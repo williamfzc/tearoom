@@ -9,8 +9,7 @@ use std::time::{Duration, Instant};
 use tearoom::store::Store;
 
 use crate::workspace::{
-    load_known, merge_roots, registry_roots, save_known, spotlight_roots, sweep_roots, ScanState,
-    SWEEP_EVERY,
+    registry_roots, remember_discovered, spotlight_roots, sweep_roots, ScanState, SWEEP_EVERY,
 };
 
 /// The dashboard payload: every workspace with its rooms, most recently
@@ -35,15 +34,11 @@ pub fn workspaces_json(
             let config = config_path.to_path_buf();
             std::thread::spawn(move || {
                 let found = sweep_roots(&home);
-                let known = load_known(&config);
-                let merged = merge_roots(&found, &[], &known);
-                let _ = save_known(&config, &merged);
+                remember_discovered(&config, &found, &[]);
             });
         }
     }
-    let known = load_known(config_path);
-    let roots = merge_roots(&registry, &spotlight, &known);
-    let _ = save_known(config_path, &roots);
+    let roots = remember_discovered(config_path, &registry, &spotlight);
 
     let mut workspaces: Vec<Value> = roots
         .iter()
@@ -83,32 +78,7 @@ pub fn workspace_json(root: &Path) -> Result<Value> {
     let rooms: Vec<Value> = store
         .rooms()?
         .into_iter()
-        .map(|room| {
-            let roles = config
-                .rooms
-                .get(&room.id)
-                .map(|binding| binding.roles.clone())
-                .unwrap_or_default();
-            let last = match store.read(&room.id, 0) {
-                Ok(records) => records.last().map_or(Value::Null, |record| {
-                    json!({
-                        "author": record.author,
-                        "text": preview_text(&record.content),
-                        "at": record.at,
-                    })
-                }),
-                Err(_) => Value::Null,
-            };
-            json!({
-                "id": room.id,
-                "name": room.name,
-                "parent": room.parent,
-                "description": room.description,
-                "created": room.created,
-                "roles": roles,
-                "last": last,
-            })
-        })
+        .map(|room| room_value(&store, &config, &room))
         .collect();
     // Nested workspaces read as their project: show the parent directory
     // too ("cartridge/tacticsfront"), unless it is the home directory.
@@ -132,11 +102,65 @@ pub fn workspace_json(root: &Path) -> Result<Value> {
         (Some(_), Some(base)) => base.to_string_lossy().into_owned(),
         _ => root.display().to_string(),
     };
+    let role_options: Vec<Value> = config
+        .roles
+        .iter()
+        .map(|(name, role)| json!({ "name": name, "description": role.description }))
+        .collect();
     Ok(json!({
         "root": root.display().to_string(),
         "name": name,
         "rooms": rooms,
+        "roleOptions": role_options,
     }))
+}
+
+/// The complete dashboard shape for one Room, used after CLI creation too.
+pub fn room_json(root: &Path, id: &str) -> Result<Value> {
+    let store = Store::open(root)?;
+    let config = tearoom::collab::Config::load(store.root())?;
+    let room = store
+        .rooms()?
+        .into_iter()
+        .find(|room| room.id == id)
+        .ok_or_else(|| anyhow::anyhow!("room {id:?}: not found"))?;
+    Ok(room_value(&store, &config, &room))
+}
+
+fn room_value(
+    store: &Store,
+    config: &tearoom::collab::Config,
+    room: &tearoom::core::Room,
+) -> Value {
+    let roles = config
+        .rooms
+        .get(&room.id)
+        .map(|binding| binding.roles.clone())
+        .unwrap_or_default();
+    let coordinator = config
+        .rooms
+        .get(&room.id)
+        .and_then(|binding| binding.effective_mediator());
+    let last = match store.read(&room.id, 0) {
+        Ok(records) => records.last().map_or(Value::Null, |record| {
+            json!({
+                "author": record.author,
+                "text": preview_text(&record.content),
+                "at": record.at,
+            })
+        }),
+        Err(_) => Value::Null,
+    };
+    json!({
+        "id": room.id,
+        "name": room.name,
+        "parent": room.parent,
+        "description": room.description,
+        "created": room.created,
+        "roles": roles,
+        "coordinator": coordinator,
+        "last": last,
+    })
 }
 
 /// The plain preview text of one record: a message's text, a plain JSON
@@ -175,5 +199,29 @@ mod tests {
         store.create_room("matches", "").unwrap();
         let value = workspace_json(&nested).unwrap();
         assert_eq!(value["name"], "cartridge/tacticsfront");
+    }
+
+    #[test]
+    fn workspace_lists_reusable_roles_with_descriptions() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::init(dir.path()).unwrap();
+        tearoom::collab::Config::update(store.root(), |config| {
+            config.roles.insert(
+                "reviewer".into(),
+                tearoom::collab::Role {
+                    description: "Checks the change".into(),
+                    agent_type: "probe".into(),
+                    command: vec!["true".into()],
+                    ..Default::default()
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        let value = workspace_json(dir.path()).unwrap();
+        assert_eq!(
+            value["roleOptions"],
+            serde_json::json!([{"name":"reviewer","description":"Checks the change"}])
+        );
     }
 }

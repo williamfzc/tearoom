@@ -19,12 +19,24 @@ function desktop() {
   const { invoke } = window.__TAURI__.core;
   return {
     kind: "desktop",
-    capabilities: { terminal: true, pick: true, remove: true },
+    capabilities: { terminal: true, pick: true, remove: true, create: true },
     async listWorkspaces() {
       return invoke("workspaces");
     },
-    async pickWorkspace() {
-      return invoke("workspace_pick");
+    async pickWorkspace(allowNew = false) {
+      return invoke("workspace_pick", { allowNew });
+    },
+    async startChat(request) {
+      return invoke("start_chat", request);
+    },
+    async updateRoomRoles(request) {
+      return invoke("update_room_roles", request);
+    },
+    async availableAgents() {
+      return invoke("available_agents");
+    },
+    async saveProjectRole(request) {
+      return invoke("save_project_role", request);
     },
     async records(root, room, after) {
       return invoke("room_records", { root, room, after });

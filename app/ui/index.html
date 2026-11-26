@@ -8,6 +8,7 @@
   <title>Tearoom</title>
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="chat.css">
+  <link rel="stylesheet" href="room-create.css">
   <link rel="stylesheet" href="drawer.css">
   <link rel="stylesheet" href="mobile.css">
   <link rel="stylesheet" href="vendor/xterm.min.css">
@@ -39,6 +40,7 @@
       <h1>Tearoom</h1>
       <p id="gate-hint"></p>
       <p id="gate-error" class="error" role="alert" hidden></p>
+      <button id="gate-new-chat" type="button" class="primary" hidden>New chat</button>
       <button id="pick" type="button" class="primary">Choose folder…</button>
       <button id="reconnect" type="button" class="primary" hidden>Pair again…</button>
     </div>
@@ -67,6 +69,7 @@
         <button id="refresh" class="icon-button" type="button"
                 title="Refresh" aria-label="Refresh rooms and messages">↻</button>
       </header>
+      <button id="new-chat" class="new-chat" type="button" hidden><span aria-hidden="true">+</span> New chat</button>
       <form id="room-search" class="room-search" role="search" aria-label="Room search" autocomplete="off">
         <div class="room-search-field">
           <input type="search" name="query" aria-label="Search rooms" placeholder="Search rooms"
@@ -92,6 +95,7 @@
             <h2 id="room-name"></h2>
           </div>
           <p id="stream-status" class="stream-status" role="status" aria-live="polite"></p>
+          <button id="room-people" class="chat-setup-secondary" type="button" hidden>Participants</button>
           <button id="room-delete" class="head-danger" type="button" hidden>Delete</button>
         </header>
 
@@ -131,6 +135,55 @@
       <div id="drawer-term" class="drawer-term"></div>
     </aside>
   </div>
+
+  <dialog id="room-create" aria-labelledby="room-create-title">
+    <form id="room-create-form" autocomplete="off">
+      <h2 id="room-create-title">New chat</h2>
+      <fieldset id="room-create-controls">
+        <fieldset id="chat-opening" class="chat-opening">
+          <label class="chat-setup-field">First message
+            <textarea name="message" rows="3" placeholder="What needs to get done?" autofocus></textarea>
+          </label>
+          <div class="chat-setup-location">
+            <label class="chat-setup-field">Project
+              <select name="workspace"></select>
+            </label>
+            <button name="folder" type="button" class="chat-setup-secondary">Choose folder…</button>
+          </div>
+          <label class="chat-setup-field">Chat name <span class="chat-optional">(optional)</span>
+            <input name="name" placeholder="Use the first message">
+          </label>
+        </fieldset>
+        <fieldset class="chat-team">
+          <legend>Participants</legend>
+          <div id="chat-role-options" class="chat-role-options"></div>
+          <p id="chat-role-hint" class="chat-setup-hint"></p>
+        </fieldset>
+        <details id="chat-role-setup" class="chat-role-setup">
+          <summary>Create a project role</summary>
+          <div class="chat-role-fields">
+            <label class="chat-setup-field">Role name<input name="roleName" placeholder="reviewer"></label>
+            <label class="chat-setup-field">Agent tool<select name="agent"></select></label>
+            <label class="chat-setup-field">Role instructions
+              <textarea name="instructions" rows="2" placeholder="Describe this role’s job"></textarea>
+            </label>
+            <button name="addRole" type="button" class="chat-setup-secondary">Save role</button>
+          </div>
+        </details>
+        <label id="chat-first-recipient" class="chat-setup-field">Send first message to
+          <select name="recipient"></select>
+        </label>
+        <label id="chat-coordinator" class="chat-setup-field" hidden>Coordinator
+          <select name="coordinator"></select>
+        </label>
+        <p id="room-create-error" class="error" role="alert" hidden></p>
+        <div class="chat-setup-actions">
+          <button name="cancel" type="button" class="chat-setup-secondary">Cancel</button>
+          <button name="create" type="submit" class="primary">Send and start chat</button>
+        </div>
+      </fieldset>
+    </form>
+  </dialog>
 
   <script src="vendor/xterm.min.js"></script>
   <script src="vendor/addon-fit.min.js"></script>

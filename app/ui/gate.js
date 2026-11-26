@@ -4,7 +4,6 @@
 // The app controller supplies the hooks that run once a gate is passed.
 
 export function initGates(els, transport, hooks) {
-  const firstRoom = "tearoom room init --name project";
   const showGate = (message, hasWorkspace = false) => {
     els.gateError.textContent = message || "";
     els.gateError.hidden = !message;
@@ -14,12 +13,12 @@ export function initGates(els, transport, hooks) {
       transport.kind === "remote"
         ? message
           ? "The phone could not read the paired workspace. Tearoom keeps trying; check the Mac's service."
-          : `Your Mac's workspace has no rooms yet. Create one with ${firstRoom}.`
+          : "Your Mac’s project has no rooms yet. Start a chat on the Mac."
         : message
           ? "Tearoom could not discover workspaces."
           : hasWorkspace
-            ? `No rooms yet. In your workspace folder, run ${firstRoom}.`
-            : `Choose an existing Tearoom workspace, or run ${firstRoom} in your project folder.`;
+            ? "Start a chat in your workspace."
+            : "Start a chat in a project folder, or open an existing Tearoom workspace.";
     els.app.hidden = true;
     els.gate.hidden = false;
   };

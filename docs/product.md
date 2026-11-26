@@ -45,12 +45,17 @@ person to set direction, review progress, make decisions, and intervene.
 
 ## Everyday use
 
-One common path is to set up reusable roles when needed, create a Room for the work, and give it a
-goal. A worker records progress there; a separate reviewer can use the same
-conversation. Read the Room to continue later, and use Herdr when available to
-inspect running collaborators. Rooms can be organized under a parent when work needs
-that structure. Role definitions and Room assignments can also be changed
-after creation; preparation is not a fixed phase.
+Start a chat from the project you are working in. Write the goal and send it
+to one collaborator. Reuse roles configured in the project, and set up the
+first one from the chat when needed. A Room with one role is a direct chat
+between the person and that role. Add other roles to the same Room when the
+work calls for them. A worker can ask a reviewer to read the conversation,
+verify the result, and leave a verdict with evidence.
+
+Reopen the Room to continue the same work. Its conversation stays the main
+view; a role's live panel is available when someone needs to inspect or
+intervene. The [desktop kickoff story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+defines the first-send and participant behavior.
 
 The product should make this path understandable without requiring users to
 learn delivery recovery, storage details, or every available tree operation.
@@ -94,7 +99,8 @@ These rules shape conversation and dispatch. Roles and role instances belong to
 the collaboration runtime; they do not add kernel concepts or an authorization
 boundary:
 
-- A Room may configure multiple collaborator roles. Each role has a reusable
+- A Room has at least one collaborator role. Its roster can change as work
+  progresses and must retain at least one role. Each role has a reusable
   definition (including its command, working directory, and role instructions)
   and a Room-scoped runtime instance bound to an hc panel. Reusing a definition
   in another Room creates a separate instance there.
@@ -150,22 +156,24 @@ boundary:
   delivery routes an explicit recipient to that role's
   Room-scoped panel. [Agent setup](reference/agent-integration.md#startup-and-observed-readiness)
   covers readiness checks before relying on unattended wakes.
-- A Room with a roster has a default mediator and may override the
-  [selection](architecture/collaboration.md#silence-mediation). The runtime
-  wakes the mediator through an ordinary addressed record when the Room goes
-  quiet or a role needs attention. The mediator can help resolve the blockage,
-  direct the next step, close the Room, or record a blocker.
+- A Room can explicitly designate a coordinator from its roster. Automatic
+  coordination starts after the person sends the first addressed assignment.
+  After that, the runtime can wake that role through an ordinary addressed
+  record when work goes quiet or a role needs attention. See
+  [S12](domain/user-stories.md#s12-a-quiet-room-is-adjudicated-once-per-stop)
+  for acceptance and [implementation status](architecture/status.md) for
+  the remaining gap.
 
 ## Command surface
 
 The CLI must support configuring and discovering collaborators, creating a
 Room, sending and reading messages, and seeing the Room structure. An
-optional local desktop app is a view over the same Store and message rules: it
-navigates Rooms, reads history, appends messages, and removes a leaf Room on
-one machine, and it can open a configured role's live panel as an inline
-viewer. It adds
-no entity, identity, or remote-serving boundary; its sends and Room deletion
-go through the CLI's own commands, and it opens only local workspaces. The
+optional local desktop app is a view over the same Store and message rules. It
+can set up project roles, start a Room on the first addressed send, adjust a
+Room's participants and coordinator, navigate Rooms, read history, append
+messages, remove a leaf Room, and open a role's live panel. Its Room and Role
+mutations and sends use the CLI's commands. It opens only local workspaces and
+adds no entity, identity, or remote-serving boundary. The
 [CLI reference](reference/cli.md) documents what ships, including lower-frequency
 operations; inclusion there does not make an operation essential to the main
 journey.

@@ -46,7 +46,8 @@ Room's history.
 can** read the relevant Rooms and continue, optionally using a different tool.
 
 **Accept when:** from Room records alone it answers the goal, prior work,
-whether acceptance is met, and the next step.
+whether acceptance is met, and the next step. A person reopening the Room can
+find the latest handoff or decision request and reach its supporting record.
 
 ## Room conversation and routing
 
@@ -112,15 +113,36 @@ into a sibling Room.
 
 ### S10: Reuse role definitions across Rooms
 
-**When** a person or Agent creates a Room, **they can** choose from reusable
-role definitions, such as builder or reviewer, and add those roles to the
-Room's collaboration setup. Each Room-role assignment has its own hc panel so
-the role's running Agent context is independent within that Room.
+**When** a person has a new goal, **they can** open New chat from the current
+project, write the first message, and start with one role or choose several
+participants. A direct chat can grow into a group in the same Room as the
+work changes.
 
-**Accept when:** one role definition can be reused in multiple Rooms, each
-Room's configured roles can be listed, and activity in one Room's role panel
-does not silently become another Room's panel history. Role configuration is
-for collaboration and routing, not access control or signature validation.
+**Accept when:**
+
+- On the first visit, a person can choose an available Agent and save its
+  role in the project from the draft. On later visits the project's saved
+  roles are available by name and purpose. One selected role is the visible default
+  recipient; with several participants the person explicitly chooses who
+  receives the first assignment. Choosing a participant alone starts no work.
+- The first send saves the goal and opens the Room under the selected project,
+  then wakes the addressed roles. Starting with no roles prompts for a choice
+  or first-time setup. A blank or canceled draft creates no Room. A refusal
+  keeps the draft, and a saved assignment with a delivery problem remains
+  visible in the Room. Retrying an uncertain first send preserves one Room and
+  one opening record.
+- With a builder and reviewer both selected, directing the goal to the
+  builder leaves the reviewer waiting until addressed. Starting with only the
+  builder also works. When review is needed, the person adds a reviewer in
+  the same Room. Adding the reviewer preserves the conversation and starts no
+  work on its own. Once addressed, the reviewer can read the existing records
+  and start without a human relay.
+- Removing one of several participants leaves the remaining roles and records
+  in place. Removing the final role is refused.
+- A new Room can reuse the same role definition with its own Agent
+  conversation. Reopening the original Room keeps the original shared
+  history. From the shared conversation a person can open the role's live
+  panel and return to the same place in the conversation.
 
 ### S11: Choose a collaborator by role and agent type
 
@@ -147,21 +169,20 @@ once execution of external side effects.
 
 ### S12: A quiet Room is adjudicated once per stop
 
-**When** a Room with an effective mediator
-[goes quiet](../architecture/collaboration.md#silence-mediation), **the runtime
-can** wake that role to adjudicate the stop through an ordinary addressed
+**When** assigned work in a Room with an explicitly designated coordinator
+goes quiet, **the runtime can** wake that role through an ordinary addressed
 record in the Room stream.
 
 **Accept when:** the wake reaches the mediator like any addressed message; the
 mediator closes the Room, addresses the next step, or records a blocker; and a
 Room that falls quiet again after a wake is treated as ended, waking nobody,
 until a record from someone other than the runtime and the mediator begins a
-new stop. A Room with a roster and no mediator setting uses its first role
-without a separate setup step. Silence is detected immediately, with no
-timeout. The wake uses the readiness and recovery behavior of
+new stop. A Room before its first addressed assignment, or a Room without a
+designated coordinator, generates no automatic wake. The wake uses the
+readiness and recovery behavior of
 [S4](#s4-a-message-reaches-its-intended-collaborator).
 
-If a role reports that its terminal needs attention, the same mediator can
+If a role reports that its terminal needs attention, the same coordinator can
 wake while work is in flight. The wake identifies the role and terminal so
 the mediator can investigate, act within its authority, or request input.
 

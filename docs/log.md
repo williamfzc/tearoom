@@ -8,6 +8,26 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-26 — Make the first send the start of work
+
+The [desktop kickoff story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+separates reusable project roles, Room participants, and message recipients.
+The [Room roster rule](product.md#conversation-and-runtime-policy) sets the
+minimum at one role across both CLI and desktop; a direct chat can grow by
+adding roles in place, and new project roles can be saved from installed Agent
+tools inside the chat draft. The
+[coordination story](domain/user-stories.md#s12-a-quiet-room-is-adjudicated-once-per-stop)
+replaces alphabetical selection and empty-Room wakes with explicit coordinator
+designation and a person-assignment kickoff gate. Revisit automatic coordinator
+selection only if a project can explicitly opt in to a visible choice that
+users can review before kickoff. Remaining real-Agent proof is tracked in
+[status](architecture/status.md).
+
+## 2026-11-26 — Start a chat with selected roles on desktop
+
+[New chat](reference/app.md#behavior) brings first-Room creation and reusable
+role selection into the desktop window. The same Room also opens in the CLI.
+
 ## 2026-11-19 — Show each macOS Room role's status independently
 
 The [desktop roster](reference/app.md#role-panel-drawer) checks statuses on

@@ -5,9 +5,12 @@
 #![cfg(unix)]
 
 use serde_json::json;
+use std::sync::Mutex;
 use tauri::Manager;
 use tearoom_app::commands::AppState;
 use tearoom_app::terminal::TerminalState;
+
+static CLI_ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn stub_cli(dir: &std::path::Path) -> std::path::PathBuf {
     let path = dir.join("tearoom-stub");
@@ -54,6 +57,7 @@ fn invoke(
 
 #[test]
 fn commands_resolve_their_managed_state() {
+    let _guard = CLI_ENV_LOCK.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();
     std::env::set_var("TEAROOM_CLI", stub_cli(dir.path()));
     let app = build_app(&dir.path().join("workspace.json"));
@@ -113,4 +117,78 @@ fn room_records_reads_a_real_workspace() {
     let records = body["records"].as_array().expect("records array");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["author"], "tester");
+}
+
+#[test]
+fn desktop_kickoff_and_role_commands_resolve_through_the_handler() {
+    let _guard = CLI_ENV_LOCK.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = build_app(&dir.path().join("workspace.json"));
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+
+    let agents =
+        invoke(&webview, "available_agents", json!({})).expect("available_agents must resolve");
+    let agents: serde_json::Value = agents.deserialize().unwrap();
+    assert!(agents.is_array(), "{agents}");
+
+    std::env::set_var("TEAROOM_CLI", stub_cli(dir.path()));
+    let missing_role = invoke(
+        &webview,
+        "start_chat",
+        json!({
+            "root": dir.path(),
+            "name": "kickoff",
+            "roles": [],
+            "to": [],
+            "text": "hello",
+            "author": "me",
+            "key": "k1"
+        }),
+    )
+    .expect_err("start_chat must refuse an empty roster");
+    assert!(
+        missing_role.to_string().contains("at least one role"),
+        "unexpected error: {missing_role}"
+    );
+
+    let store = tearoom::store::Store::init(dir.path()).unwrap();
+    store.create_room("solo", "").unwrap();
+    tearoom::collab::Config::update(store.root(), |config| {
+        config.roles.insert(
+            "builder".into(),
+            tearoom::collab::Role {
+                agent_type: "probe".into(),
+                command: vec!["true".into()],
+                ..Default::default()
+            },
+        );
+        config.rooms.insert(
+            "solo".into(),
+            tearoom::collab::RoomRoles {
+                roles: vec!["builder".into()],
+                ..Default::default()
+            },
+        );
+        Ok(())
+    })
+    .unwrap();
+    let remove_last = invoke(
+        &webview,
+        "update_room_roles",
+        json!({
+            "root": dir.path(),
+            "room": "solo",
+            "add": [],
+            "remove": ["builder"],
+            "coordinator": null
+        }),
+    )
+    .expect_err("update_room_roles must refuse removing the final role");
+    assert!(
+        remove_last.to_string().contains("at least one role"),
+        "unexpected error: {remove_last}"
+    );
+    std::env::remove_var("TEAROOM_CLI");
 }

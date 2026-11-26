@@ -71,21 +71,34 @@ pub async fn workspaces(state: State<'_, Arc<AppState>>) -> Result<Value, String
     Ok(value)
 }
 
-/// Fallback for the zero-workspaces case: pick a folder by hand.
+/// Pick an existing workspace, or a plain folder for the first Room.
 #[tauri::command]
-pub fn workspace_pick(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+pub fn workspace_pick(
+    state: State<'_, Arc<AppState>>,
+    allow_new: Option<bool>,
+) -> Result<Value, String> {
     let Some(dir) = rfd::FileDialog::new()
         .set_title("Choose a Tearoom workspace folder")
         .pick_folder()
     else {
         return Ok(json!({ "root": null }));
     };
-    let root = workspace::validate_candidate(&dir).map_err(|e| format!("{e:#}"))?;
-    let known = workspace::add_known(state.config_path(), &root).map_err(|e| format!("{e:#}"))?;
-    Ok(json!({
+    let allow_new = allow_new.unwrap_or(false);
+    let root = workspace::pick_candidate(&dir, allow_new).map_err(|e| format!("{e:#}"))?;
+    let known = if allow_new {
+        workspace::load_known(state.config_path())
+    } else {
+        workspace::add_known(state.config_path(), &root).map_err(|e| format!("{e:#}"))?
+    };
+    let mut result = json!({
         "root": root.display().to_string(),
         "known": known.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-    }))
+    });
+    if let Ok(details) = dashboard::workspace_json(&root) {
+        result["name"] = details["name"].clone();
+        result["roleOptions"] = details["roleOptions"].clone();
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -171,6 +184,18 @@ fn send_json(
     to: &[String],
     author: &str,
 ) -> Result<Value> {
+    send_json_with_key(root, cli, room, text, to, author, "")
+}
+
+pub(crate) fn send_json_with_key(
+    root: &Path,
+    cli: &Path,
+    room: &str,
+    text: &str,
+    to: &[String],
+    author: &str,
+    key: &str,
+) -> Result<Value> {
     if text.trim().is_empty() {
         bail!("message text is required");
     }
@@ -192,6 +217,9 @@ fn send_json(
         .collect();
     if !targets.is_empty() {
         command.arg("--to").arg(targets.join(","));
+    }
+    if !key.trim().is_empty() {
+        command.args(["--idempotency-key", key.trim()]);
     }
     let output = command.output().context("cannot run the tearoom CLI")?;
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -220,7 +248,7 @@ fn send_json(
 
 /// The tearoom CLI binary, found the way a person's shell would find it even
 /// when the app is launched from Finder with a minimal PATH.
-pub fn cli_path() -> Result<PathBuf> {
+pub(crate) fn cli_path() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("TEAROOM_CLI").map(PathBuf::from) {
         if executable(&path) {
             return Ok(path);
@@ -235,7 +263,7 @@ pub fn cli_path() -> Result<PathBuf> {
     bail!("cannot find the tearoom CLI; install it or set TEAROOM_CLI")
 }
 
-fn search_dirs() -> Vec<PathBuf> {
+pub(crate) fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
@@ -250,11 +278,11 @@ fn search_dirs() -> Vec<PathBuf> {
 
 /// The PATH handed to the CLI so the service and Agent terminals it spawns
 /// later resolve tools the way a person's shell would.
-fn child_path() -> std::ffi::OsString {
+pub(crate) fn child_path() -> std::ffi::OsString {
     std::env::join_paths(search_dirs()).unwrap_or_default()
 }
 
-fn executable(path: &Path) -> bool {
+pub(crate) fn executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

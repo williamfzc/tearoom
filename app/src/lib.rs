@@ -9,6 +9,12 @@ pub mod commands;
 #[cfg(not(target_os = "ios"))]
 pub mod dashboard;
 #[cfg(not(target_os = "ios"))]
+pub mod role_setup;
+#[cfg(not(target_os = "ios"))]
+pub mod room_creation;
+#[cfg(not(target_os = "ios"))]
+pub mod room_roles;
+#[cfg(not(target_os = "ios"))]
 pub mod terminal;
 #[cfg(not(target_os = "ios"))]
 pub mod workspace;
@@ -30,7 +36,7 @@ pub fn run() {
 
 #[cfg(not(target_os = "ios"))]
 mod desktop {
-    use super::{commands, terminal};
+    use super::{commands, role_setup, room_creation, room_roles, terminal};
     use commands::AppState;
     use std::sync::Arc;
     use tauri::Manager;
@@ -40,6 +46,10 @@ mod desktop {
         tauri::generate_handler![
             commands::workspaces,
             commands::workspace_pick,
+            room_creation::start_chat,
+            room_roles::update_room_roles,
+            role_setup::available_agents,
+            role_setup::save_project_role,
             commands::room_records,
             commands::send_message,
             commands::delete_room,

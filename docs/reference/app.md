@@ -9,8 +9,7 @@ timestamp: 2026-11-20
 # App contract
 
 The app (`app/`, one Tauri crate, two faces) is the optional windowed view of
-Tearoom: it navigates the Room tree, reads a Room's ordered record stream,
-and appends text messages with explicit `@role` addresses. It is a view over
+Tearoom's Rooms and conversation. It is a view over
 the same Store and message rules as the CLI; it adds no entity, identity, or
 remote-serving boundary. The product statement is in
 [product.md](../product.md#command-surface); the browser face it replaced is
@@ -23,6 +22,20 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
 
 ## Behavior
 
+- **New chat** (desktop) drafts an opening message in an existing workspace or
+  picked project folder, selects one or more reusable roles (or creates a new
+  project role from an installed Agent tool through `role init`), and on send
+  creates the top-level Room (`room init --role`) and appends its first
+  addressed message (`send --idempotency-key`) through the CLI. One selected
+  role is the visible default recipient; with several participants, the person
+  explicitly chooses who receives the first assignment. Canceling or leaving
+  the draft incomplete creates no Room. Retrying an uncertain first send with
+  the same draft preserves one Room and one opening record, while a duplicate
+  Room name is refused without losing the draft.
+- **Participants** (desktop) edits the open Room's roster (`room roles --add/--remove`)
+  and optional coordinator (`--mediator`) in place, so a direct chat can grow
+  into a group in the same Room. Adding a role preserves history and starts no
+  work until addressed; removing the final role is refused.
 - **Reads** go through the Tearoom Store directly (`Store::open`,
   `resolve_room`, `read`). Reads never start the collaboration service and
   persist no cursor; the read boundary lives in the window only.
@@ -53,8 +66,8 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   registry, Spotlight, a bounded home-directory scan, and the app's folder
   history. It validates each candidate by opening the Store. Selecting a Room
   selects its workspace for reads, sends, and panel attach. With no discovered
-  workspace, the app offers a folder picker and shows the command for creating
-  the first Room. A discovered workspace with no Rooms shows the creation hint.
+  workspace, the app offers to start a chat in a project folder or open an
+  existing workspace.
 - **Room list** — collapse a workspace or a Room's child branch to focus the
   list. Rows show a coarse age label (`now`, `5m`, `3h`, `2d`, then the date)
   instead of a clock time. Search filters the list immediately and shows
@@ -120,10 +133,9 @@ the webview renders it with the vendored xterm.js.
 
 ## What it refuses
 
-- No editing of records, moving of Rooms, or room creation: setup stays with
-  the CLI (`tearoom room init`, `role init`). Deletion is the one Room
-  mutation the app offers, and only as a subprocess of the CLI's
-  `room delete`.
+- No editing of records, moving of Rooms, or editing/deleting existing
+  reusable role definitions. Creating a child Room and updating or deleting
+  reusable role definitions stay with the CLI.
 - No network serving from the desktop window: it is a client of the local
   Store and CLI, never a server. The phone face is likewise a client only —
   its serving counterpart is the paired Mac's LAN face (see
@@ -141,6 +153,8 @@ it behaves like the desktop conversation with these differences:
 
 - One workspace (the paired one); discovery, the folder picker, and the
   workspace picker gate do not exist on the phone.
+- New chat, in-app role setup, and participant editing are desktop-only; the
+  LAN face carries no Room or Role mutation endpoints.
 - The role-panel drawer does not exist: the LAN face carries no terminal
   stream, so role pills render as static text without the attach affordance.
   The phone webview boots without the Tauri global; terminal commands resolve

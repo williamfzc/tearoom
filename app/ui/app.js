@@ -6,6 +6,7 @@ import { RoomList, rememberRoom, restoreRoom } from "./room-list.js";
 import { Composer } from "./composer.js";
 import { TerminalDrawer } from "./terminal.js";
 import { initRoomDelete } from "./room-delete.js";
+import { initRoomCreate } from "./room-create.js";
 import { transport } from "./transport.js";
 import { initGates } from "./gate.js";
 
@@ -57,7 +58,6 @@ const roomDelete = initRoomDelete(document.getElementById("room-delete"), transp
 });
 /* Boot gates: the desktop workspace picker and the phone's connect screen. */
 const gateCard = document.getElementById("gate");
-const connectCard = document.getElementById("connect");
 const gates = initGates(
   {
     app: ui.app,
@@ -66,7 +66,7 @@ const gates = initGates(
     gateError: document.getElementById("gate-error"),
     pick: document.getElementById("pick"),
     reconnect: document.getElementById("reconnect"),
-    connect: connectCard,
+    connect: document.getElementById("connect"),
     connectForm: document.getElementById("connect-form"),
     connectAddress: document.getElementById("connect-address"),
     connectCode: document.getElementById("connect-code"),
@@ -92,13 +92,20 @@ const gates = initGates(
     },
   },
 );
-
-/* Rooms and history -------------------------------------------------------- */
-
-function totalRooms() {
-  return state.workspaces.reduce((sum, workspace) => sum + (workspace.rooms?.length || 0), 0);
+initRoomCreate(transport, state, {
+  author: () => composer.author, room: selectedRoom, changed: refreshState, created: openNewRoom,
+});
+function openNewRoom(workspace, { room, warning }) {
+  const current = state.workspaces.find(({ root }) => root === workspace.root);
+  if (current) current.rooms = [...current.rooms.filter(({ id }) => id !== room.id), room];
+  else state.workspaces.push({ ...workspace, rooms: [room] });
+  state.poll += 1; // An older workspace read cannot hide the newly created room.
+  gates.showApp();
+  roomList.clearSearch();
+  selectRoom(workspace.root, room);
+  if (warning) composer.error(warning, true);
 }
-
+const totalRooms = () => state.workspaces.reduce((sum, workspace) => sum + (workspace.rooms?.length || 0), 0);
 function selectedRoom(selection = state.selected) {
   const workspace = selection && state.workspaces.find((w) => w.root === selection.root);
   return workspace?.rooms?.find((room) => room.id === selection.id) || null;
@@ -110,7 +117,6 @@ function updateRoomChrome(room) {
   renderRoster(ui.roomRoles, room, drawer ? openRolePanel : null);
   refreshSelectedRoster();
 }
-
 function isRoleSender(author) {
   if (!drawer) return false;
   const room = selectedRoom();
@@ -250,8 +256,6 @@ function refreshSelectedRoster() {
   if (drawer && selection) refreshRoster(ui.roomRoles, selection, () => state.selected === selection,
     (states) => composer.setRoleStates(states));
 }
-
-/* Wiring ------------------------------------------------------------------- */
 
 ui.refresh.addEventListener("click", async () => {
   await refreshState();
