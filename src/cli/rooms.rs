@@ -50,38 +50,37 @@ pub(super) fn room_command(args: &[String]) -> Result<()> {
     if args.get("name").trim().is_empty() {
         bail!("--name is required: rooms are addressed by name");
     }
+    let selected = mentions::parse_explicit(args.get("role")).map_err(|e| anyhow!(e))?;
+    if selected.is_empty() {
+        bail!("--role is required: a Room must start with at least one reusable role");
+    }
     let cwd = std::env::current_dir()?;
     let store = match Store::find(&cwd) {
         Ok(_) => Store::open(&cwd)?,
         Err(e) if e.to_string().contains("no workspace") => Store::init(&cwd)?,
         Err(e) => return Err(e),
     };
-    let selected = mentions::parse_explicit(args.get("role")).map_err(|e| anyhow!(e))?;
     let parent = if args.get("parent").trim().is_empty() {
         String::new()
     } else {
         resolve(&store, args.get("parent"))?
     };
-    let room = if selected.is_empty() {
-        store.create_room(args.get("name"), &parent)?
-    } else {
-        Config::update(store.root(), |config| {
-            for role in &selected {
-                if !config.roles.contains_key(role) {
-                    bail!("unknown role {role:?}; init it first with 'tearoom role init'");
-                }
+    let room = Config::update(store.root(), |config| {
+        for role in &selected {
+            if !config.roles.contains_key(role) {
+                bail!("unknown role {role:?}; init it first with 'tearoom role init'");
             }
-            let room = store.create_room(args.get("name"), &parent)?;
-            config.rooms.insert(
-                room.id.clone(),
-                RoomRoles {
-                    roles: selected.clone(),
-                    ..Default::default()
-                },
-            );
-            Ok(room)
-        })?
-    };
+        }
+        let room = store.create_room(args.get("name"), &parent)?;
+        config.rooms.insert(
+            room.id.clone(),
+            RoomRoles {
+                roles: selected.clone(),
+                ..Default::default()
+            },
+        );
+        Ok(room)
+    })?;
     let room = if args.get("description").trim().is_empty() {
         room
     } else {

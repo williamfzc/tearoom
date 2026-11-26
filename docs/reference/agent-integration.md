@@ -24,32 +24,34 @@ details for operators.
 
 ## Example: configure a Room and its roles
 
-Run from the project directory. The first Room creates `.tearoom`; each role is
-a reusable launch definition. A Room selects which definitions participate.
+Run from the project directory. The first `role init` creates `.tearoom`; each
+role is a reusable launch definition. A Room selects at least one definition
+when created and can change its roster later while keeping at least one role.
 This roster routes addressed messages and is not an access-control list.
 
 ```bash
 (
 set -eu
-tearoom room init --name project
-
-(set -C; tearoom skill --pi-extension > .tearoom/pi-hc-status.ts)
-export PI_HC_STATUS_EXTENSION="$PWD/.tearoom/pi-hc-status.ts"
 export PI_BIN="${PI_BIN:-pi}"
-test -r "$PI_HC_STATUS_EXTENSION"
 "$PI_BIN" --version
 
 tearoom role init --name builder --description 'Implement the requested change' \
   --agent-type pi --command "$PI_BIN" \
-  --arg=--extension --arg="$PI_HC_STATUS_EXTENSION" \
   --instructions 'Implement the change and record evidence. Address @reviewer with --to when ready for review.'
+
+(set -C; tearoom skill --pi-extension > .tearoom/pi-hc-status.ts)
+export PI_HC_STATUS_EXTENSION="$PWD/.tearoom/pi-hc-status.ts"
+test -r "$PI_HC_STATUS_EXTENSION"
+
+tearoom role update --name builder --command "$PI_BIN" \
+  --arg=--extension --arg="$PI_HC_STATUS_EXTENSION"
 
 tearoom role init --name reviewer --description 'Review implementation evidence' \
   --agent-type pi --command "$PI_BIN" \
   --arg=--extension --arg="$PI_HC_STATUS_EXTENSION" \
   --instructions 'Review the implementation and its evidence. Record a verdict with concrete findings.'
 
-tearoom room roles --room project --add builder,reviewer
+tearoom room init --name project --role builder,reviewer
 )
 ```
 

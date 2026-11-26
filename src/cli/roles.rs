@@ -36,38 +36,29 @@ pub(super) fn role_command(args: &[String]) -> Result<()> {
         return Ok(());
     }
     args.no_positional()?;
-    let root = Store::find(std::env::current_dir()?)?;
     match action.as_str() {
         "delete" => {
-            let name = args.get("name");
-            if name.trim().is_empty() {
-                bail!("--name is required");
-            }
-            delete_role(&root, name)?;
+            let name = require_name(args.get("name"))?;
+            delete_role(&existing_root()?, name)?;
             eprintln!("role {name:?} deleted; any already-running Agent process is unaffected");
             print_json(&serde_json::json!({"name":name,"deleted":true}))
         }
         "init" => {
-            let name = args.get("name");
-            if name.trim().is_empty() {
-                bail!("--name is required");
-            }
-            let command = args.get("command");
-            if command.trim().is_empty() {
+            let name = require_name(args.get("name"))?;
+            if args.get("command").trim().is_empty() {
                 bail!("--command is required");
             }
             if args.get("agent-type").trim().is_empty() {
                 bail!("--agent-type is required");
             }
-            let argv = args.argv("command", "arg");
             let role = Role {
                 description: args.get("description").trim().into(),
                 agent_type: args.get("agent-type").trim().into(),
-                command: argv,
+                command: args.argv("command", "arg"),
                 directory: args.get("cwd").trim().into(),
                 instructions: args.get("instructions").into(),
             };
-            Config::update(&root, |config| {
+            Config::update(&init_root()?, |config| {
                 if config.roles.contains_key(name) {
                     bail!("role {name:?} already exists; use 'tearoom role update' to change it");
                 }
@@ -77,15 +68,12 @@ pub(super) fn role_command(args: &[String]) -> Result<()> {
             print_json(&serde_json::json!({"name":name,"role":role}))
         }
         "update" => {
-            let name = args.get("name");
-            if name.trim().is_empty() {
-                bail!("--name is required");
-            }
+            let name = require_name(args.get("name"))?;
             let has_command = args.values.contains_key("command");
             if args.repeated.contains_key("arg") && !has_command {
                 bail!("--arg requires --command during role update");
             }
-            let updates_definition = [
+            if ![
                 "description",
                 "agent-type",
                 "command",
@@ -93,13 +81,13 @@ pub(super) fn role_command(args: &[String]) -> Result<()> {
                 "instructions",
             ]
             .iter()
-            .any(|key| args.values.contains_key(*key));
-            if !updates_definition {
+            .any(|key| args.values.contains_key(*key))
+            {
                 bail!("provide at least one role field to update");
             }
             let mut updated = None;
             let mut restart_required = false;
-            Config::update(&root, |config| {
+            Config::update(&existing_root()?, |config| {
                 let role = config
                     .roles
                     .get_mut(name)
@@ -113,8 +101,7 @@ pub(super) fn role_command(args: &[String]) -> Result<()> {
                     role.agent_type = agent_type.into();
                 }
                 if has_command {
-                    let command = args.get("command");
-                    if command.trim().is_empty() {
+                    if args.get("command").trim().is_empty() {
                         bail!("--command must not be empty");
                     }
                     let argv = args.argv("command", "arg");
@@ -139,17 +126,14 @@ pub(super) fn role_command(args: &[String]) -> Result<()> {
             print_json(&serde_json::json!({"name":name,"role":updated.unwrap()}))
         }
         "list" => {
-            for (name, role) in Config::load(&root)?.roles {
+            for (name, role) in Config::load(&existing_root()?)?.roles {
                 print_json(&serde_json::json!({"name":name,"role":role}))?;
             }
             Ok(())
         }
         "show" => {
-            let name = args.get("name");
-            if name.is_empty() {
-                bail!("--name is required");
-            }
-            let config = Config::load(&root)?;
+            let name = require_name(args.get("name"))?;
+            let config = Config::load(&existing_root()?)?;
             let role = config
                 .roles
                 .get(name)
@@ -157,6 +141,28 @@ pub(super) fn role_command(args: &[String]) -> Result<()> {
             print_json(&serde_json::json!({"name":name,"role":role}))
         }
         _ => bail!("unknown role command {action:?}"),
+    }
+}
+
+fn require_name(name: &str) -> Result<&str> {
+    if name.trim().is_empty() {
+        bail!("--name is required");
+    }
+    Ok(name)
+}
+
+fn existing_root() -> Result<std::path::PathBuf> {
+    Ok(open()?.root().to_path_buf())
+}
+
+fn init_root() -> Result<std::path::PathBuf> {
+    let cwd = std::env::current_dir()?;
+    match Store::find(&cwd) {
+        Ok(_) => Ok(Store::open(&cwd)?.root().to_path_buf()),
+        Err(error) if error.to_string().contains("no workspace") => {
+            Ok(Store::init(&cwd)?.root().to_path_buf())
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -204,7 +210,7 @@ fn delete_role(root: &std::path::Path, name: &str) -> Result<()> {
 pub(super) fn room_roles(args: &[String]) -> Result<()> {
     let args = parse(args, &["room", "add", "remove", "mediator"], &["observe"])?;
     if args.help(
-        "Usage: tearoom room roles --room <name> [--add <roles>] [--remove <roles>] [--mediator <role>] [--observe]\n       The first listed role mediates by default. --mediator selects another roster role;\n       --mediator \"\" disables mediation.",
+        "Usage: tearoom room roles --room <name> [--add <roles>] [--remove <roles>] [--mediator <role>] [--observe]\n       Mediation is off unless a roster role is named with --mediator;\n       --mediator \"\" clears it.",
     ) {
         return Ok(());
     }
@@ -241,6 +247,9 @@ pub(super) fn room_roles(args: &[String]) -> Result<()> {
             }
             for name in &removes {
                 roles.remove(name);
+            }
+            if roles.is_empty() && (!adds.is_empty() || !removes.is_empty()) {
+                bail!("a Room must keep at least one reusable role; add a replacement before removing the last role");
             }
             let mediator = match wanted {
                 // Flag absent: keep the binding's mediator.

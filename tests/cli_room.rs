@@ -25,11 +25,7 @@ fn dispatcher_survives_a_busy_delivery_lock_and_duplicate_registration() {
 
     let dir = tempfile::tempdir().unwrap();
     let _cleanup = ServiceCleanup::new(dir.path());
-    assert!(command(dir.path())
-        .args(["room", "init", "--name", "project"])
-        .status()
-        .unwrap()
-        .success());
+    room_init(dir.path(), &["--name", "project"]);
     let root = tearoom::store::Store::find(dir.path()).unwrap();
     let held = tearoom::collab::state::dispatch_lock(&root).unwrap();
     let first = command(dir.path())
@@ -104,6 +100,36 @@ fn command(dir: &Path) -> Command {
     command
 }
 
+fn room_init(dir: &Path, options: &[&str]) {
+    let role = command(dir)
+        .args([
+            "role",
+            "init",
+            "--name",
+            "worker",
+            "--agent-type",
+            "probe",
+            "--command",
+            "worker",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        role.status.success() || String::from_utf8_lossy(&role.stderr).contains("already exists"),
+        "{}",
+        String::from_utf8_lossy(&role.stderr)
+    );
+    let mut args = vec!["room", "init"];
+    args.extend_from_slice(options);
+    args.extend_from_slice(&["--role", "worker"]);
+    let output = command(dir).args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn skill_command(dir: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tearoom"));
     command
@@ -145,8 +171,8 @@ fn room_tree_append_and_tail() {
         );
         output.stdout
     };
-    run(&["room", "init", "--name", "root"]);
-    run(&["room", "init", "--name", "child", "--parent", "root"]);
+    room_init(dir.path(), &["--name", "root"]);
+    room_init(dir.path(), &["--name", "child", "--parent", "root"]);
     for text in ["first", "second"] {
         run(&["send", "--room", "child", "--text", text, "--as", "test"]);
     }
@@ -164,17 +190,9 @@ fn room_tree_append_and_tail() {
 fn room_move_changes_tree_without_changing_room_history() {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| command(dir.path()).args(args).output().unwrap();
-    assert!(run(&["room", "init", "--name", "root"]).status.success());
-    assert!(
-        run(&["room", "init", "--name", "child", "--parent", "root"])
-            .status
-            .success()
-    );
-    assert!(
-        run(&["room", "init", "--name", "leaf", "--parent", "child"])
-            .status
-            .success()
-    );
+    room_init(dir.path(), &["--name", "root"]);
+    room_init(dir.path(), &["--name", "child", "--parent", "root"]);
+    room_init(dir.path(), &["--name", "leaf", "--parent", "child"]);
     assert!(
         run(&["send", "--room", "child", "--text", "kept", "--as", "agent"])
             .status
@@ -235,7 +253,6 @@ fn roles_and_room_mentions_are_discoverable() {
         );
         output.stdout
     };
-    run(&["room", "init", "--name", "project"]);
     run(&[
         "role",
         "init",
@@ -250,6 +267,7 @@ fn roles_and_room_mentions_are_discoverable() {
         "--description",
         "reviews",
     ]);
+    run(&["room", "init", "--name", "project", "--role", "reviewer"]);
     let role: serde_json::Value =
         serde_json::from_slice(&run(&["role", "show", "--name", "reviewer"])).unwrap();
     assert_eq!(
@@ -474,7 +492,12 @@ fn room_mediators_are_configured_and_shown() {
         );
         output.stdout
     };
-    run(&["room", "init", "--name", "project"]);
+    let missing_role = command(dir.path())
+        .args(["room", "init", "--name", "project"])
+        .output()
+        .unwrap();
+    assert!(!missing_role.status.success());
+    assert!(String::from_utf8_lossy(&missing_role.stderr).contains("--role is required"));
     run(&[
         "role",
         "init",
@@ -495,7 +518,14 @@ fn room_mediators_are_configured_and_shown() {
         "--command",
         "pi",
     ]);
-    run(&["room", "roles", "--room", "project", "--add", "reviewer"]);
+    run(&["room", "init", "--name", "project", "--role", "reviewer"]);
+    // Removing the only role on a Room is refused.
+    let empty_roster = command(dir.path())
+        .args(["room", "roles", "--room", "project", "--remove", "reviewer"])
+        .output()
+        .unwrap();
+    assert!(!empty_roster.status.success());
+    assert!(String::from_utf8_lossy(&empty_roster.stderr).contains("at least one reusable role"));
     // A mediator must be a known role and already on the roster.
     let off_roster = command(dir.path())
         .args([
@@ -520,15 +550,16 @@ fn room_mediators_are_configured_and_shown() {
     let show = || -> serde_json::Value {
         serde_json::from_slice(&run(&["room", "show", "--room", "project"])).unwrap()
     };
-    assert_eq!(show()["mediator"], "reviewer");
+    // Mediation stays off until explicitly designated.
+    assert!(show()["mediator"].is_null());
     let roster = String::from_utf8(run(&["room", "roles", "--room", "project"])).unwrap();
     let entry: serde_json::Value = serde_json::from_str(roster.lines().next().unwrap()).unwrap();
     assert_eq!(entry["role"], "reviewer");
-    assert_eq!(entry["mediator"], serde_json::json!(true));
+    assert_eq!(entry["mediator"], serde_json::json!(false));
     run(&["room", "roles", "--room", "project", "--remove", "reviewer"]);
-    assert_eq!(show()["mediator"], "watcher");
+    assert!(show()["mediator"].is_null());
     run(&["room", "roles", "--room", "project", "--add", "reviewer"]);
-    assert_eq!(show()["mediator"], "reviewer");
+    assert!(show()["mediator"].is_null());
     run(&[
         "room",
         "roles",
@@ -538,6 +569,15 @@ fn room_mediators_are_configured_and_shown() {
         "watcher",
     ]);
     assert_eq!(show()["mediator"], "watcher");
+    let roster = String::from_utf8(run(&["room", "roles", "--room", "project"])).unwrap();
+    let entries: Vec<serde_json::Value> = roster
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(entries[0]["role"], "reviewer");
+    assert_eq!(entries[0]["mediator"], serde_json::json!(false));
+    assert_eq!(entries[1]["role"], "watcher");
+    assert_eq!(entries[1]["mediator"], serde_json::json!(true));
     let conflict = command(dir.path())
         .args(["room", "roles", "--room", "project", "--remove", "watcher"])
         .output()
@@ -557,7 +597,7 @@ fn role_delete_preserves_rooms_and_refuses_bindings_or_unresolved_work() {
     let dir = tempfile::tempdir().unwrap();
     let _cleanup = ServiceCleanup::new(dir.path());
     let run = |args: &[&str]| command(dir.path()).args(args).output().unwrap();
-    assert!(run(&["room", "init", "--name", "project"]).status.success());
+    room_init(dir.path(), &["--name", "project"]);
     assert!(run(&[
         "role",
         "init",
@@ -635,7 +675,7 @@ fn role_delete_preserves_rooms_and_refuses_bindings_or_unresolved_work() {
     );
     let listed = run(&["role", "list"]);
     assert!(listed.status.success());
-    assert!(listed.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&listed.stdout).contains("reviewer"));
     assert!(
         String::from_utf8_lossy(&run(&["read", "--room", "project"]).stdout).contains("keep this")
     );
@@ -646,7 +686,7 @@ fn concurrent_send_and_role_delete_do_not_drop_a_cli_handoff() {
     let dir = tempfile::tempdir().unwrap();
     let _cleanup = ServiceCleanup::new(dir.path());
     let run = |args: &[&str]| command(dir.path()).args(args).output().unwrap();
-    assert!(run(&["room", "init", "--name", "project"]).status.success());
+    room_init(dir.path(), &["--name", "project"]);
     assert!(run(&[
         "role",
         "init",
@@ -729,12 +769,8 @@ fn concurrent_send_and_role_delete_do_not_drop_a_cli_handoff() {
 fn room_delete_requires_confirmation_resolves_children_and_unresolved_deliveries() {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| command(dir.path()).args(args).output().unwrap();
-    assert!(run(&["room", "init", "--name", "root"]).status.success());
-    assert!(
-        run(&["room", "init", "--name", "child", "--parent", "root"])
-            .status
-            .success()
-    );
+    room_init(dir.path(), &["--name", "root"]);
+    room_init(dir.path(), &["--name", "child", "--parent", "root"]);
     assert!(run(&[
         "role",
         "init",
@@ -825,7 +861,7 @@ fn exit_codes_and_signature_follow_the_cli_contract() {
             .unwrap()
     };
     assert_eq!(run(&["read"]).status.code(), Some(4));
-    assert!(run(&["room", "init", "--name", "project"]).status.success());
+    room_init(dir.path(), &["--name", "project"]);
     let appended = run(&["send", "--as", "  alice  ", "--text", "hello"]);
     assert!(appended.status.success());
     let record: serde_json::Value = serde_json::from_slice(&appended.stdout).unwrap();
@@ -837,7 +873,7 @@ fn exit_codes_and_signature_follow_the_cli_contract() {
 fn command_specific_flags_and_boolean_values_are_checked() {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| command(dir.path()).args(args).output().unwrap();
-    assert!(run(&["room", "init", "--name", "root"]).status.success());
+    room_init(dir.path(), &["--name", "root"]);
     assert_eq!(
         run(&["role", "list", "--name", "unexpected"]).status.code(),
         Some(1)
@@ -868,14 +904,10 @@ fn room_update_edits_labels_without_touching_identity() {
         );
         output.stdout
     };
-    run(&[
-        "room",
-        "init",
-        "--name",
-        "child",
-        "--description",
-        "early work",
-    ]);
+    room_init(
+        dir.path(),
+        &["--name", "child", "--description", "early work"],
+    );
     run(&[
         "send", "--room", "child", "--text", "kept", "--as", "person",
     ]);
@@ -958,7 +990,7 @@ fn a_birth_name_stays_reserved_and_labels_edit_freely() {
         );
         output.stdout
     };
-    run(&["room", "init", "--name", "alpha"]);
+    room_init(dir.path(), &["--name", "alpha"]);
     run(&[
         "send", "--room", "alpha", "--text", "old work", "--as", "person",
     ]);
@@ -969,12 +1001,12 @@ fn a_birth_name_stays_reserved_and_labels_edit_freely() {
     // The birth name is the id and stays reserved: neither a new Room nor
     // another Room's label may take it.
     let reused = command(dir.path())
-        .args(["room", "init", "--name", "alpha"])
+        .args(["room", "init", "--name", "alpha", "--role", "worker"])
         .output()
         .unwrap();
     assert!(!reused.status.success());
     assert!(String::from_utf8_lossy(&reused.stderr).contains("already in use"));
-    run(&["room", "init", "--name", "gamma"]);
+    room_init(dir.path(), &["--name", "gamma"]);
     let clash = command(dir.path())
         .args(["room", "update", "--room", "gamma", "--name", "alpha"])
         .output()

@@ -126,8 +126,18 @@ fn session_arg(call: &[String]) -> &str {
 #[test]
 fn each_room_gets_a_distinct_named_session_and_repeated_ensure_reuses_its_workspace() {
     let fixture = Fixture::new();
-    fixture.success(&["room", "init", "--name", "alpha"]);
-    fixture.success(&["room", "init", "--name", "beta"]);
+    fixture.success(&[
+        "role",
+        "init",
+        "--name",
+        "worker",
+        "--agent-type",
+        "probe",
+        "--command",
+        "worker",
+    ]);
+    fixture.success(&["room", "init", "--name", "alpha", "--role", "worker"]);
+    fixture.success(&["room", "init", "--name", "beta", "--role", "worker"]);
     let first = fixture.workspace_binding("alpha");
     let second = fixture.workspace_binding("beta");
     assert_ne!(first["session"], second["session"]);
@@ -153,7 +163,17 @@ fn each_room_gets_a_distinct_named_session_and_repeated_ensure_reuses_its_worksp
 #[test]
 fn legacy_default_session_binding_is_preserved_without_calling_default_session() {
     let fixture = Fixture::new();
-    fixture.success(&["room", "init", "--name", "legacy"]);
+    fixture.success(&[
+        "role",
+        "init",
+        "--name",
+        "worker",
+        "--agent-type",
+        "probe",
+        "--command",
+        "worker",
+    ]);
+    fixture.success(&["room", "init", "--name", "legacy", "--role", "worker"]);
     let binding = fixture.workspace_binding("legacy");
     let label = binding["label"].as_str().unwrap();
     let state_path = fixture.dir.path().join(".tearoom/herdr.json");

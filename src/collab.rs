@@ -67,18 +67,14 @@ impl Role {
 pub struct RoomRoles {
     #[serde(default, deserialize_with = "null_default")]
     pub roles: Vec<String>,
-    /// Explicit roster role, an empty string to disable, or absent for the first role.
+    /// Explicit roster role, or an empty string to disable mediation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mediator: Option<String>,
 }
 
 impl RoomRoles {
     pub fn effective_mediator(&self) -> Option<&str> {
-        match self.mediator.as_deref() {
-            Some("") => None,
-            Some(role) => Some(role),
-            None => self.roles.iter().min().map(String::as_str),
-        }
+        self.mediator.as_deref().filter(|role| !role.is_empty())
     }
 }
 

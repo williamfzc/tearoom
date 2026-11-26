@@ -98,7 +98,6 @@ impl ServiceSandbox {
 
     fn setup_workspace(&self, path: &Path, script: &Path) {
         fs::create_dir_all(path).unwrap();
-        self.success(path, &["room", "init", "--name", "project"]);
         self.success(
             path,
             &[
@@ -116,16 +115,7 @@ impl ServiceSandbox {
         );
         self.success(
             path,
-            &[
-                "room",
-                "roles",
-                "--room",
-                "project",
-                "--add",
-                "worker",
-                "--mediator",
-                "",
-            ],
+            &["room", "init", "--name", "project", "--role", "worker"],
         );
     }
 
@@ -515,7 +505,23 @@ fn stop_reports_replaced_workspace_without_killing_new_workspace_terminals() {
 
     fs::rename(&root, &old_root).unwrap();
     fs::create_dir_all(&root).unwrap();
-    sandbox.success(&root, &["room", "init", "--name", "project"]);
+    sandbox.success(
+        &root,
+        &[
+            "role",
+            "init",
+            "--name",
+            "worker",
+            "--agent-type",
+            "probe",
+            "--command",
+            "worker",
+        ],
+    );
+    sandbox.success(
+        &root,
+        &["room", "init", "--name", "project", "--role", "worker"],
+    );
     sandbox.success(
         &root,
         &[

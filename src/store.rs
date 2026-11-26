@@ -126,6 +126,19 @@ impl Store {
             .filter(|r| r.seq > after)
             .collect())
     }
+    pub fn has_idempotency_key(&self, room: &str, author: &str, key: &str) -> Result<bool> {
+        let room = room.trim();
+        validate_name(room)?;
+        let author = author.trim();
+        let key = key.trim();
+        if key.is_empty() {
+            return Ok(false);
+        }
+        let _guard = self.lock(false)?;
+        self.require_room(room)?;
+        let ledger: Vec<Ledger> = read_jsonl(&self.path(room, "idempotency.jsonl"))?;
+        Ok(ledger.iter().any(|e| e.author == author && e.key == key))
+    }
     pub fn append(&self, room: &str, author: &str, request: AppendRequest<'_>) -> Result<Record> {
         self.append_record(room, author, request, true, None)?
             .context("unconditional append skipped")

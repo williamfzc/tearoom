@@ -188,7 +188,6 @@ fn cli_delivers_a_room_mention_to_hc() {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    run(&["room", "init", "--name", "project"]);
     run(&[
         "role",
         "init",
@@ -215,13 +214,11 @@ fn cli_delivers_a_room_mention_to_hc() {
     ]);
     run(&[
         "room",
-        "roles",
-        "--room",
+        "init",
+        "--name",
         "project",
-        "--add",
+        "--role",
         "builder,reviewer",
-        "--mediator",
-        "",
     ]);
     run(&[
         "send",

@@ -942,7 +942,7 @@ mod tests {
     fn working_panel_blocks_silence_after_a_task_receipt() {
         let (_temp, existing) = setup(false);
         Config::update(existing.store.root(), |config| {
-            config.rooms.get_mut("project").unwrap().mediator = None;
+            config.rooms.get_mut("project").unwrap().mediator = Some("reviewer".into());
             Ok(())
         })
         .unwrap();
@@ -956,7 +956,7 @@ mod tests {
         };
         let task = append(
             &dispatcher.store,
-            "builder",
+            "operator",
             &Message {
                 text: "review".into(),
                 mentions: vec!["reviewer".into()],
@@ -994,44 +994,59 @@ mod tests {
     fn task_appended_after_dispatch_scan_blocks_silence() {
         let (_temp, existing) = setup(false);
         Config::update(existing.store.root(), |config| {
-            config.rooms.get_mut("project").unwrap().mediator = None;
+            config.rooms.get_mut("project").unwrap().mediator = Some("reviewer".into());
             Ok(())
         })
         .unwrap();
+        append(
+            &existing.store,
+            "operator",
+            &Message {
+                text: "kickoff".into(),
+                mentions: vec!["reviewer".into()],
+                reply_to: None,
+            },
+        );
         let writer = Store::open(existing.store.root()).unwrap();
         let dispatcher = Dispatcher {
             store: existing.store,
             runtime: Panel {
                 status: Cell::new(PanelStatus::Idle),
                 blocked: Default::default(),
-                on_observe: RefCell::new(Some(Box::new(move || {
-                    append(
-                        &writer,
-                        "builder",
-                        &Message {
-                            text: "review".into(),
-                            mentions: vec!["reviewer".into()],
-                            reply_to: None,
-                        },
-                    );
-                }))),
+                on_observe: RefCell::new(None),
             },
         };
         dispatcher.pump().unwrap();
-        assert_eq!(dispatcher.store.read("project", 0).unwrap().len(), 1);
+        dispatcher.runtime.status.set(PanelStatus::Done);
+        dispatcher
+            .runtime
+            .on_observe
+            .replace(Some(Box::new(move || {
+                append(
+                    &writer,
+                    "operator",
+                    &Message {
+                        text: "review".into(),
+                        mentions: vec!["reviewer".into()],
+                        reply_to: None,
+                    },
+                );
+            })));
         dispatcher.pump().unwrap();
-        assert_eq!(dispatcher.store.read("project", 0).unwrap().len(), 1);
+        assert_eq!(dispatcher.store.read("project", 0).unwrap().len(), 2);
+        dispatcher.pump().unwrap();
+        assert_eq!(dispatcher.store.read("project", 0).unwrap().len(), 2);
         assert_eq!(
-            dispatcher.deliveries().unwrap()[0].deliveries[0].state,
+            dispatcher.deliveries().unwrap()[1].deliveries[0].state,
             DeliveryState::Submitted
         );
     }
 
     #[test]
-    fn a_quiet_room_wakes_its_default_mediator_once_per_stop() {
+    fn a_quiet_room_wakes_its_explicit_mediator_once_per_stop() {
         let (_temp, existing) = setup(false);
         Config::update(existing.store.root(), |config| {
-            config.rooms.get_mut("project").unwrap().mediator = None;
+            config.rooms.get_mut("project").unwrap().mediator = Some("reviewer".into());
             Ok(())
         })
         .unwrap();
@@ -1043,29 +1058,44 @@ mod tests {
                 on_observe: Default::default(),
             },
         };
-        // An empty ledger with no work in flight is the first stop: one wake.
+        // An empty Room stays quiet before a person sends an addressed assignment.
+        dispatcher.pump().unwrap();
+        assert!(dispatcher.store.read("project", 0).unwrap().is_empty());
+        // The first addressed assignment from a person starts work; once it finishes,
+        // the quiet stop produces one wake.
+        append(
+            &dispatcher.store,
+            "operator",
+            &Message {
+                text: "start".into(),
+                mentions: vec!["reviewer".into()],
+                reply_to: None,
+            },
+        );
+        dispatcher.pump().unwrap();
+        dispatcher.runtime.status.set(PanelStatus::Done);
         dispatcher.pump().unwrap();
         let records = dispatcher.store.read("project", 0).unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].author, mediation::RUNTIME_AUTHOR);
-        let wake: Message = serde_json::from_str(records[0].content.get()).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[1].author, mediation::RUNTIME_AUTHOR);
+        let wake: Message = serde_json::from_str(records[1].content.get()).unwrap();
         assert_eq!(wake.mentions, ["reviewer"]);
         // Simulate a crash after the first wake was appended and before its marker was saved.
         let root = dispatcher.store.root();
         let mut state = DispatchState::load(root).unwrap();
-        assert_eq!(state.mediated.remove("project"), Some(records[0].seq));
+        assert_eq!(state.mediated.remove("project"), Some(records[1].seq));
         state.save(root).unwrap();
         // The next pass routes the wake like any addressed record.
         dispatcher.pump().unwrap();
         assert_eq!(
-            dispatcher.deliveries().unwrap()[0].deliveries[0].state,
+            dispatcher.deliveries().unwrap()[1].deliveries[0].state,
             DeliveryState::Submitted
         );
         // The turn ends with no third party speaking: recover the marker without appending.
         dispatcher.runtime.status.set(PanelStatus::Done);
         dispatcher.pump().unwrap();
-        assert_eq!(dispatcher.store.read("project", 0).unwrap().len(), 1);
-        assert_eq!(DispatchState::load(root).unwrap().mediated["project"], 1);
+        assert_eq!(dispatcher.store.read("project", 0).unwrap().len(), 2);
+        assert_eq!(DispatchState::load(root).unwrap().mediated["project"], 2);
         // A third-party broadcast arms the next stop.
         append(
             &dispatcher.store,
@@ -1078,17 +1108,17 @@ mod tests {
         );
         dispatcher.pump().unwrap();
         let records = dispatcher.store.read("project", 0).unwrap();
-        assert_eq!(records.len(), 3);
-        assert_eq!(records[2].author, mediation::RUNTIME_AUTHOR);
+        assert_eq!(records.len(), 4);
+        assert_eq!(records[3].author, mediation::RUNTIME_AUTHOR);
         // The second wake is delivered and, with nobody new speaking, is the last.
         dispatcher.pump().unwrap();
         assert_eq!(
-            dispatcher.deliveries().unwrap()[1].deliveries[0].state,
+            dispatcher.deliveries().unwrap()[2].deliveries[0].state,
             DeliveryState::Submitted
         );
         dispatcher.runtime.status.set(PanelStatus::Done);
         dispatcher.pump().unwrap();
-        assert_eq!(dispatcher.store.read("project", 0).unwrap().len(), 3);
+        assert_eq!(dispatcher.store.read("project", 0).unwrap().len(), 4);
     }
 
     #[test]
@@ -1100,7 +1130,7 @@ mod tests {
             config.roles.insert("worker".into(), worker);
             let room = config.rooms.get_mut("project").unwrap();
             room.roles.push("worker".into());
-            room.mediator = None;
+            room.mediator = Some("reviewer".into());
             Ok(())
         })
         .unwrap();

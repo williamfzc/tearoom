@@ -44,7 +44,8 @@ room="$WORK/room"
 mkdir -p "$room"
 
 # Process 1: create the workspace and append three records, then exit.
-expect "process 1: room init creates the workspace" "$room" "$BIN" room init --name main-line
+expect "process 1: role init creates the workspace" "$room" "$BIN" role init --name worker --agent-type probe --command worker
+expect "process 1: room init creates the main room" "$room" "$BIN" room init --name main-line --role worker
 expect "process 1: records event one" "$room" "$BIN" send "first" --as alice
 expect "process 1: records event two" "$room" "$BIN" send --json '{"plan":2}' --as alice
 expect "process 1: records event three" "$room" "$BIN" send "third" --as alice

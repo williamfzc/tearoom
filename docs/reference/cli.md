@@ -16,13 +16,13 @@ and complete user journeys belong in [evaluations.md](../evaluations.md).
 ## Command contract
 
 ```text
-tearoom room init --name <name> [--parent <room>] [--role <role,...>] [--description <text>]
+tearoom room init --name <name> --role <role,...> [--parent <room>] [--description <text>]
 tearoom room update --room <room> [--name <new-name>] [--description <text>]
 tearoom room show --room <room>
 tearoom room delete --room <room> [--confirm]
 tearoom room open --room <room>
 tearoom room move --room <room> [--parent <room>]
-tearoom room roles --room <room> [--add <role,...>] [--remove <role,...>] [--observe]
+tearoom room roles --room <room> [--add <role,...>] [--remove <role,...>] [--mediator <role>] [--observe]
 tearoom room herdr ensure --room <room>
 tearoom role init --name <name> --agent-type <type> --command <program> [--arg <arg>] [--cwd <dir>] [--description <text>] [--instructions <text>]
 tearoom role update --name <name> [--agent-type <type>] [--command <program> [--arg <arg>]] [--cwd <dir>] [--description <text>] [--instructions <text>]
@@ -48,14 +48,15 @@ tearoom --version
 
 ### Room lifecycle
 
-- `room init --name <name>` creates a Room. Without `--parent` the Room is a
-  root; with `--parent <room>` it records that existing Room as its parent.
+- `room init --name <name> --role <role,...>` creates a Room with at least one
+  existing reusable role. Without `--parent` the Room is a root; with
+  `--parent <room>` it records that existing Room as its parent.
   Room names are unique within the workspace and never collide with any
   Room's id. Every Room has an immutable id — its birth directory name; see
   [Room selection](#room-selection).
-- The first `room init` in a directory creates the workspace (`.tearoom`);
-  later inits add Rooms to the same tree. There is no join, no admission, and
-  no credential step.
+- The first `role init` in a directory creates the workspace (`.tearoom`);
+  later `room init` calls add Rooms to the same tree. There is no join, no
+  admission, and no credential step.
 - `room update --room <room> [--name <new-name>] [--description <text>]`
   edits the Room's info card: its display name and description. The id,
   records, parent pointers, rosters, delivery state, and Herdr bindings stay
@@ -75,23 +76,26 @@ tearoom --version
   deliveries, and while a dispatcher holds the workspace lock. Without
   `--confirm` it refuses and states what would be removed; the removal is
   irreversible.
-- `--role` binds existing reusable role definitions to the new Room.
+- `--role` is required and binds one or more existing reusable role definitions
+  to the new Room.
 - Room creation attempts to prepare an independent local Herdr session.
   `room open --room <name>` opens it in the current terminal. Failure leaves
   the Room usable and is reported on stderr; `room herdr ensure` retries
   the association. See the
   [integration guide](agent-integration.md#herdr-session-per-room).
-- `room roles` lists configured roles or adds/removes bindings. `--observe`
-  explicitly queries hc for each panel's observed availability; failures are
-  shown as unknown. The roster does not grant or restrict read/write access.
-  Removing a binding does not stop its running process or cancel an existing
-  delivery intent.
-- `room roles --mediator <role>` explicitly selects a roster role.
-  `--mediator ""` disables mediation. Change or disable an explicit selection
-  before removing that role. The role listing is sorted by name and marks the
-  effective mediator with `"mediator": true`. See
-  [silence mediation](../architecture/collaboration.md#silence-mediation) for the
-  default selection and wake behavior.
+- `room roles` lists configured roles or adds/removes bindings. A Room must
+  keep at least one reusable role; add a replacement before removing the final
+  role. `--observe` explicitly queries hc for each panel's observed
+  availability; failures are shown as unknown. The roster does not grant or
+  restrict read/write access. Removing a binding does not stop its running
+  process or cancel an existing delivery intent.
+- `room roles --mediator <role>` explicitly designates a roster role as
+  mediator; without an explicit designation, mediation is off. `--mediator ""`
+  clears the designation. Clear or change the mediator before removing that
+  role. The role listing is sorted by name and marks the effective mediator
+  with `"mediator": true`. See
+  [silence mediation](../architecture/collaboration.md#silence-mediation) for
+  the kickoff gate and wake behavior.
 - A Role is a reusable launch definition. A Room's roster binds selected Role
   definitions for message routing; it is not an access-control list. A given
   Room and Role pair has its own hc panel.
@@ -192,15 +196,11 @@ main-line
 
 ### Local desktop app
 
-The optional desktop app (`app/`) is a separate application, not a CLI
-command. It has three jobs: navigate the Room tree, read a Room's ordered
-record stream, and append text messages with optional `@role` addresses. It
-reads through the same Store seam and sends through the CLI's `send` command,
-so message composition and delivery activation keep one owner; it does not
-edit records, move Rooms, or persist a read cursor. It opens only local
-workspaces and serves nothing over the network; this is not a hosted control
-plane. Its contract is in [app.md](app.md), together with the paired phone
-face that consumes the [LAN face](lan-face.md) instead of the local Store.
+The optional desktop app (`app/`) is a separate application. Its
+[contract](app.md) covers starting a chat, setting up project roles, adjusting
+Room participants, navigating the Room tree, reading history, sending messages,
+and the paired phone face. Desktop Room creation, role setup, roster updates,
+deletion, and sends use the CLI commands documented here.
 
 ### Agent guide
 

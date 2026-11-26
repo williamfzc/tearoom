@@ -24,7 +24,7 @@ initial message, not a guaranteed system prompt. Credentials
 remain with the agent environment; Room messages and role descriptions do not
 store secrets.
 
-Room creation may select role definitions; they can also be changed later. The roster is discoverable
+Room creation selects at least one role definition; the roster can be changed later while keeping at least one role. The roster is discoverable
 through the CLI and is routing configuration, not permission to read or write.
 One Room-role binding identifies one logical panel and at most one active hc
 terminal at a time. Different Rooms using the same definition have separate
@@ -94,11 +94,13 @@ coordination across branches, with the relevant roles configured there.
 
 ## Silence mediation
 
-By default, a Room uses the first role in its roster by name as its mediator.
-This applies to existing Rooms that have no mediator setting.
-An explicit roster role overrides the default, and an explicit empty setting
-disables mediation. A Room with an empty roster has no mediator. See the
-[CLI reference](../reference/cli.md#room-lifecycle) for the available flags.
+Mediation is off by default. A Room mediates quiet stops and reported terminal
+blockages only when a roster role is explicitly designated with
+`room roles --mediator <role>` and a person has sent at least one addressed
+assignment to a Room role. Clearing the setting with `--mediator ""` disables
+mediation again. See the [CLI reference](../reference/cli.md#room-lifecycle)
+for the available flags and [S12](../domain/user-stories.md#s12-a-quiet-room-is-adjudicated-once-per-stop)
+for acceptance criteria.
 The mediator is an ordinary Role with its own command and instructions.
 
 The dispatcher considers a quiet stop once every delivery is terminal and no
@@ -127,12 +129,14 @@ authored by someone other than the runtime and the recipient of the previous
 wake. This remains true if the roster or mediator selection changes. The
 dispatch state records the last wake's sequence, so each pass reads from that
 wake onward. The wake's idempotency key makes a crashed append
-retry-safe. Consequences of the immediate, timeout-free detection: every
-broadcast in a mediated Room is followed by one adjudication once the ledger
-settles; a service start mediates each historically quiet mediated Room once;
-and a mediator that answers without involving anyone ends the Room until a
-third party writes again. An `unknown` delivery awaiting recovery or a stuck
-`pending` delivery prevents a silence wake.
+retry-safe. Consequences of the immediate, timeout-free detection: in a
+designated, person-started mediated Room, every broadcast is followed by one
+adjudication once the ledger settles; a service start mediates each historically
+quiet person-started mediated Room once; and a mediator that answers without
+involving anyone ends the Room until a third party writes again. Rooms without a
+designated mediator or before their first person assignment stay quiet. An
+`unknown` delivery awaiting recovery or a stuck `pending` delivery prevents a
+silence wake.
 The guard trusts record signatures, which are unverified labels like every
 other signature in the product.
 

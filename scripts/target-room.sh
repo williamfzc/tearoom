@@ -62,12 +62,14 @@ echo "E1: the room tree"
 local_room="$WORK/local-room"
 mkdir -p "$local_room"
 
-expect "room init creates the named root" "$local_room" "$BIN" room init --name main-line
-expect "room init creates a child under its parent" "$local_room" "$BIN" room init --name implementation --parent main-line
-expect "a second root joins the same workspace" "$local_room" "$BIN" room init --name review --parent main-line
-reject "a duplicate room name is refused" "$local_room" "$BIN" room init --name implementation --parent main-line
-reject "an unknown parent is refused" "$local_room" "$BIN" room init --name orphan --parent missing
-reject "a blank name is refused" "$local_room" "$BIN" room init --name "  "
+expect "role init creates a reusable role" "$local_room" "$BIN" role init --name worker --agent-type probe --command worker
+reject "room init without a role is refused" "$local_room" "$BIN" room init --name main-line
+expect "room init creates the named root" "$local_room" "$BIN" room init --name main-line --role worker
+expect "room init creates a child under its parent" "$local_room" "$BIN" room init --name implementation --parent main-line --role worker
+expect "a second root joins the same workspace" "$local_room" "$BIN" room init --name review --parent main-line --role worker
+reject "a duplicate room name is refused" "$local_room" "$BIN" room init --name implementation --parent main-line --role worker
+reject "an unknown parent is refused" "$local_room" "$BIN" room init --name orphan --parent missing --role worker
+reject "a blank name is refused" "$local_room" "$BIN" room init --name "  " --role worker
 
 # Each room owns its own stream; the child's first record is seq 1.
 for text in one two three; do
@@ -91,7 +93,7 @@ check "a record without a signature carries an empty author" \
   "$(printf '%s' "$anon" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["author"] == "" else 1)' && echo 0 || echo 1)"
 
 # Reads slice: a tail keeps the last records; a subtree walks the branch.
-expect "implementation grows a child room" "$local_room" "$BIN" room init --name login-page --parent implementation
+expect "implementation grows a child room" "$local_room" "$BIN" room init --name login-page --parent implementation --role worker
 expect "login-page records a note" "$local_room" "$BIN" send "note" --room login-page
 tail_seqs="$(in_dir "$local_room" "$BIN" read --room main-line --tail 2 | seqs_of)"
 check "--tail 2 keeps the last two records ($tail_seqs)" "$([ "$tail_seqs" = "2 3" ] && echo 0 || echo 1)"
@@ -109,7 +111,7 @@ reject "same key with different content conflicts" "$local_room" "$BIN" send --j
 check "the retry created no new record" "$(printf '%s' "$(in_dir "$local_room" "$BIN" read --room main-line | seqs_of)" | grep -q '^1 2 3 4$' && echo 0 || echo 1)"
 
 # Six writers append concurrently to one room; the store issues one dense sequence.
-expect "a fresh room hosts the concurrency run" "$local_room" "$BIN" room init --name busy
+expect "a fresh room hosts the concurrency run" "$local_room" "$BIN" room init --name busy --role worker
 pids=()
 for id in erin frank grace hank iris joy; do
   in_dir "$local_room" "$BIN" send "from $id" --room busy --as "$id" >/dev/null 2>&1 &

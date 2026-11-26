@@ -2,7 +2,7 @@
 //! Each wake is an ordinary addressed Record routed by the dispatcher.
 use super::super::runtime::{BlockedPanel, PanelStatus};
 use super::super::state::{DeliveryState, DispatchState};
-use super::super::{message_content, panel_name, Config, Message};
+use super::super::{message_content, panel_name, Config, Message, RoomRoles};
 use crate::core::{AppendRequest, Record};
 use crate::store::Store;
 use anyhow::Result;
@@ -24,6 +24,28 @@ fn silence_wake_recipient(record: &Record) -> Option<String> {
 
 fn third_party(record: &Record, mediator: &str) -> bool {
     record.author != RUNTIME_AUTHOR && record.author != mediator
+}
+
+/// Record authors are unverified labels. The only durable boundary available
+/// here is the Room roster: a roster role is an Agent, while any other author
+/// is treated as the person who assigned work. The runtime is never a person.
+fn person_assignment(record: &Record, binding: &RoomRoles) -> bool {
+    if record.author == RUNTIME_AUTHOR || binding.roles.contains(&record.author) {
+        return false;
+    }
+    let Ok(message) = serde_json::from_str::<Message>(record.content.get()) else {
+        return false;
+    };
+    message
+        .mentions
+        .iter()
+        .any(|role| binding.roles.contains(role))
+}
+
+fn started_by_person(records: &[Record], binding: &RoomRoles) -> bool {
+    records
+        .iter()
+        .any(|record| person_assignment(record, binding))
 }
 
 /// A stop may be mediated when the previous wake (if any) was followed by
@@ -82,6 +104,10 @@ pub(super) fn mediate(
         let Some(mediator) = binding.effective_mediator() else {
             continue;
         };
+        let history = store.read(&card.id, 0)?;
+        if !started_by_person(&history, binding) {
+            continue;
+        }
         let mut room_blocked = false;
         if !blocked.is_empty() {
             for role in &binding.roles {
@@ -271,6 +297,50 @@ mod tests {
     }
 
     #[test]
+    fn only_a_person_addressing_a_room_role_starts_mediation() {
+        let binding = RoomRoles {
+            roles: vec!["builder".into(), "reviewer".into()],
+            mediator: Some("reviewer".into()),
+        };
+        assert!(person_assignment(
+            &record("r", 1, "person", &["builder"]),
+            &binding
+        ));
+        assert!(!person_assignment(
+            &record("r", 1, RUNTIME_AUTHOR, &["builder"]),
+            &binding
+        ));
+        assert!(!person_assignment(
+            &record("r", 1, "builder", &["reviewer"]),
+            &binding
+        ));
+        assert!(!person_assignment(&record("r", 1, "person", &[]), &binding));
+        assert!(!person_assignment(
+            &record("r", 1, "person", &["missing"]),
+            &binding
+        ));
+    }
+
+    #[test]
+    fn room_without_a_person_assignment_is_not_eligible() {
+        let binding = RoomRoles {
+            roles: vec!["builder".into()],
+            mediator: Some("builder".into()),
+        };
+        assert!(!started_by_person(
+            &[record("r", 1, "builder", &["builder"])],
+            &binding
+        ));
+        assert!(started_by_person(
+            &[
+                record("r", 1, "builder", &[]),
+                record("r", 2, "person", &["builder"]),
+            ],
+            &binding
+        ));
+    }
+
+    #[test]
     fn quiet_requires_every_delivery_terminal() {
         use crate::collab::state::{Delivery, Intent};
         let mut state = DispatchState::default();
@@ -307,7 +377,7 @@ mod tests {
             "project".into(),
             crate::collab::RoomRoles {
                 roles: vec!["referee".into()],
-                mediator: None,
+                mediator: Some("referee".into()),
             },
         );
         let mut state = DispatchState::default();
@@ -315,20 +385,40 @@ mod tests {
         let idle = |_: &str| Ok(PanelStatus::Idle);
         mediate(&config, &store, &mut state, no_blockage, idle).unwrap();
         let wake = store.read("project", 0).unwrap();
-        assert_eq!(wake.len(), 1);
-        assert_eq!(wake[0].author, RUNTIME_AUTHOR);
-        let message: Message = serde_json::from_str(wake[0].content.get()).unwrap();
+        assert!(wake.is_empty());
+        store
+            .append(
+                "project",
+                "person",
+                AppendRequest {
+                    content: &serde_json::to_string(&Message {
+                        text: "start".into(),
+                        mentions: vec!["referee".into()],
+                        reply_to: None,
+                    })
+                    .unwrap(),
+                    idempotency_key: "",
+                },
+            )
+            .unwrap();
+        state.cursor.insert("project".into(), 1);
+        mediate(&config, &store, &mut state, no_blockage, idle).unwrap();
+        let wake = store.read("project", 0).unwrap();
+        assert_eq!(wake.len(), 2);
+        assert_eq!(wake[1].author, RUNTIME_AUTHOR);
+        let message: Message = serde_json::from_str(wake[1].content.get()).unwrap();
         assert_eq!(message.mentions, ["referee"]);
         assert!(message.text.contains("Mediate the stop"));
-        assert_eq!(state.mediated.get("project"), Some(&1));
-        state.cursor.insert("project".into(), 1);
+        assert_eq!(state.mediated.get("project"), Some(&2));
+        state.cursor.insert("project".into(), 2);
         // The same quiet state mediates nothing more.
         mediate(&config, &store, &mut state, no_blockage, idle).unwrap();
-        assert_eq!(store.read("project", 0).unwrap().len(), 1);
+        assert_eq!(store.read("project", 0).unwrap().len(), 2);
         let binding = config.rooms.get_mut("project").unwrap();
         binding.roles.push("auditor".into());
+        binding.mediator = Some("auditor".into());
         mediate(&config, &store, &mut state, no_blockage, idle).unwrap();
-        assert_eq!(store.read("project", 0).unwrap().len(), 1);
+        assert_eq!(store.read("project", 0).unwrap().len(), 2);
         // A reply from the role originally woken leaves the stop closed.
         store
             .append(
@@ -340,9 +430,9 @@ mod tests {
                 },
             )
             .unwrap();
-        state.cursor.insert("project".into(), 2);
+        state.cursor.insert("project".into(), 3);
         mediate(&config, &store, &mut state, no_blockage, idle).unwrap();
-        assert_eq!(store.read("project", 0).unwrap().len(), 2);
+        assert_eq!(store.read("project", 0).unwrap().len(), 3);
         // A third party speaking arms the next stop.
         store
             .append(
@@ -354,14 +444,14 @@ mod tests {
                 },
             )
             .unwrap();
-        state.cursor.insert("project".into(), 3);
+        state.cursor.insert("project".into(), 4);
         mediate(&config, &store, &mut state, no_blockage, idle).unwrap();
         let records = store.read("project", 0).unwrap();
-        assert_eq!(records.len(), 4);
-        assert_eq!(records[3].author, RUNTIME_AUTHOR);
-        let message: Message = serde_json::from_str(records[3].content.get()).unwrap();
+        assert_eq!(records.len(), 5);
+        assert_eq!(records[4].author, RUNTIME_AUTHOR);
+        let message: Message = serde_json::from_str(records[4].content.get()).unwrap();
         assert_eq!(message.mentions, ["auditor"]);
-        assert_eq!(state.mediated.get("project"), Some(&4));
+        assert_eq!(state.mediated.get("project"), Some(&5));
     }
 
     #[test]
@@ -390,16 +480,43 @@ mod tests {
         store
             .append(
                 "project",
-                RUNTIME_AUTHOR,
+                "person",
                 AppendRequest {
-                    content: record("project", 1, RUNTIME_AUTHOR, &[""]).content.get(),
-                    idempotency_key: "silence-1",
+                    content: &serde_json::to_string(&Message {
+                        text: "start".into(),
+                        mentions: vec!["referee".into()],
+                        reply_to: None,
+                    })
+                    .unwrap(),
+                    idempotency_key: "",
                 },
             )
             .unwrap();
-        state.cursor.insert("project".into(), 1);
-        state.mediated.insert("project".into(), 1);
+        store
+            .append(
+                "project",
+                RUNTIME_AUTHOR,
+                AppendRequest {
+                    content: record("project", 2, RUNTIME_AUTHOR, &[""]).content.get(),
+                    idempotency_key: "silence-2",
+                },
+            )
+            .unwrap();
+        state.cursor.insert("project".into(), 2);
+        state.mediated.insert("project".into(), 2);
+        // No mediator stays quiet even after a person assignment.
         config.rooms.get_mut("project").unwrap().mediator = None;
+        mediate(
+            &config,
+            &store,
+            &mut state,
+            || unreachable!("unset mediator does not observe panels"),
+            |_| unreachable!("unset mediator does not observe panels"),
+        )
+        .unwrap();
+        assert_eq!(store.read("project", 0).unwrap().len(), 2);
+        // An explicit mediator ignores the earlier blank wake and mediates once.
+        config.rooms.get_mut("project").unwrap().mediator = Some("referee".into());
         mediate(
             &config,
             &store,
@@ -409,11 +526,11 @@ mod tests {
         )
         .unwrap();
         let records = store.read("project", 0).unwrap();
-        assert_eq!(records.len(), 2);
+        assert_eq!(records.len(), 3);
         assert_eq!(
-            silence_wake_recipient(&records[1]).as_deref(),
+            silence_wake_recipient(&records[2]).as_deref(),
             Some("referee")
         );
-        assert_eq!(state.mediated.get("project"), Some(&2));
+        assert_eq!(state.mediated.get("project"), Some(&3));
     }
 }
