@@ -214,7 +214,6 @@ tracked in [../architecture/status.md](../architecture/status.md).
 
 ## Verification
 
-Command behavior (state, reads, send argument building, the saved-record
-warning, and CLI discovery) is unit-tested in `app/src/commands.rs` under
-`make app-test`. The window journey itself cannot run in `make check`; it is
-hand-run evidence in [../evaluations.md](../evaluations.md).
+See [focused checks](../operations/building.md#focused-checks) for the desktop
+command tests and the browser checks for both faces. The real-Agent desktop
+journey is tracked in the [evaluation set](../evaluations.md#evaluations).

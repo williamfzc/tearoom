@@ -1,0 +1,7 @@
+{
+  "name": "tearoom-browser-checks",
+  "private": true,
+  "devDependencies": {
+    "playwright": "1.65.1"
+  }
+}

@@ -8,6 +8,13 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-27 — Make the browser checks reproducible
+
+The [focused checks](operations/building.md#focused-checks) give desktop chat
+and phone regressions a shared setup and repeatable entry points. The browser
+job runs alongside the Rust checks. Real-Agent acceptance stays with the
+[evaluation journeys](evaluations.md#the-acceptance-journeys).
+
 ## 2026-11-27 — Send only the addressed message on wake
 
 The [wake](architecture/collaboration.md#message-and-addressing) includes the

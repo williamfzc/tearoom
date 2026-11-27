@@ -40,9 +40,9 @@ executable proof in [../evaluations.md](../evaluations.md).
   navigation, record history, addressed text append, and an inline viewer for
   a configured role's live panel (framed `terminal.attach` through
   `hc/attach.rs`). It reads through the same Store as the CLI and sends
-  through the CLI `send` command; command and attach behavior is tested
-  under `make test` plus the ignored `panel_attach` suite, and the UI journey
-  is hand-run evidence (see [../evaluations.md](../evaluations.md)). The
+  through the CLI `send` command. [Focused checks](../operations/building.md#focused-checks)
+  cover the desktop commands and browser journey. Native attachment is
+  exercised by the ignored `panel_attach` suite. The
   2026-11-10 loopback browser face was removed with it (see
   [../log.md](../log.md)).
 - `src/lan.rs` and `lan/` are the opt-in LAN face inside the per-user
@@ -112,6 +112,5 @@ Rust cutover retired the Go implementation with it (preserved at tag
 the Git revision and a data snapshot — never an in-product compatibility
 mode.
 
-`make check` (formatting, Clippy, unit tests, E1/E2 target evaluations,
-evaluation registry, line budget, docs bundle, release-package checks) is
-the completion proof for every change.
+The [Test workflow](../../.github/workflows/test.yml) runs `make check`
+and the [browser checks](../operations/building.md#focused-checks).

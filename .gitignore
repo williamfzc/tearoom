@@ -2,6 +2,7 @@
 # would only create merge conflicts.
 bin/
 target/
+/scripts/node_modules/
 
 # Tauri codegen writes JSON schemas here at build time; `app/capabilities/`
 # is the checked-in source they describe.

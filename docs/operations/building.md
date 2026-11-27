@@ -41,3 +41,35 @@ Go compatibility tests are marked ignored because they require external
 binaries. The hc runtime is built into Tearoom; real-Agent integration journeys
 still require an installed and authenticated Agent CLI. Run ignored integration
 tests explicitly when validating those boundaries.
+
+## Focused checks
+
+Use Node.js 24 and the locked browser tools for the desktop and phone UI.
+From the repository root, set them up once per checkout:
+
+```bash
+npm ci --prefix scripts
+./scripts/node_modules/.bin/playwright install chromium
+```
+
+On Linux, add `--with-deps` to the browser install command if the host lacks
+Chromium's system libraries. The [Test workflow](../../.github/workflows/test.yml)
+runs `make check-browser` in a separate job.
+
+| Change | Smallest relevant check |
+|---|---|
+| Desktop chat or composer | `make desktop-chat` for the page and `cargo test --locked --manifest-path app/Cargo.toml --test app_commands` for desktop command wiring |
+| Phone polling, drafts, or send retry | `make phone-poll` for the page and `cargo test --locked --test lan` for the LAN service |
+| Dispatch decisions or service-crash recovery | `cargo test --locked --lib collab::dispatch` for dispatch decisions and `cargo test --locked --test service crashed_service_can_continue_the_room_after_reconciliation -- --ignored --exact` for recovery with an isolated service and a scripted role |
+
+`make check-browser` runs both browser checks. They serve the production UI
+in Chromium with controlled desktop command or LAN responses. A desktop
+failure writes a screenshot and details under `target/browser-tests/`, which
+the browser job uploads. The
+[evaluation set](../evaluations.md#the-acceptance-journeys) defines the
+separate journeys that require real Agents.
+
+For the next three comparable desktop changes, record minutes from task start
+to the first repeatable check, review rounds that require another change, and
+occasions when a person must unblock the Agent. Compare medians with comparable
+prior changes if records exist. Otherwise, use those first runs as the baseline.

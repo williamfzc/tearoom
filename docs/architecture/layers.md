@@ -75,6 +75,18 @@ The per-user local collaboration service is a new lifecycle boundary, not the
 removed hosted profile or HTTP face; its contract and limits are in
 [collaboration.md](collaboration.md#local-collaboration-service).
 
+### Where to change a collaboration flow
+
+Keep each rule with its owner and use the owning entry point in a focused
+check. Changes to the desktop or phone adapter verify the outcome shown to
+the user as well as any affected command or service behavior.
+
+| Behavior | Start here | Verification |
+|---|---|---|
+| Set up Bots, open a chat, or edit participants | [`app/ui/room-create.js`](../../app/ui/room-create.js) owns the desktop dialog. The desktop commands translate its requests into the [CLI's Room and Role operations](../reference/cli.md). | [Desktop browser and command checks](../operations/building.md#focused-checks) |
+| Compose, address, or send a message | [`app/ui/composer.js`](../../app/ui/composer.js) owns drafts and explicit recipient selection. [`app/ui/transport.js`](../../app/ui/transport.js) adapts desktop and phone responses to the [app's send behavior](../reference/app.md#behavior). The CLI and Store own delivery activation and record persistence, respectively. | [Desktop, phone, and LAN send checks](../operations/building.md#focused-checks) |
+| Recover delivery after a service interruption | [`src/collab/dispatch.rs`](../../src/collab/dispatch.rs) coordinates dispatch state through the [runtime boundary](#collaboration-runtime-boundary). The [delivery contract](collaboration.md#delivery-and-recovery) defines what can be retried or reconciled. | [Dispatch and isolated recovery checks](../operations/building.md#focused-checks) |
+
 ## Collaboration runtime boundary
 
 `herdr-core` (`hc`) is compiled into Tearoom and runs as a separate background
