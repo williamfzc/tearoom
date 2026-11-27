@@ -1,15 +1,18 @@
-/* New chat: a workspace and an explicit team, in the desktop app's modal. */
+/* Desktop Bot setup and chat membership picker. */
+
+.chat-rail-actions { display: flex; gap: 6px; margin: 0 14px 8px; }
+.chat-rail-actions:has(> [hidden] + [hidden]) { display: none; }
+#new-chat { flex: 1; }
 
 .new-chat {
   display: flex; align-items: center; gap: 8px;
-  margin: 0 14px 8px; padding: 6px 9px;
+  padding: 6px 9px;
   border: 1px solid var(--card-edge); border-radius: 8px;
   background: transparent; color: var(--ink); font: inherit;
   text-align: left; cursor: pointer;
 }
 .new-chat span { color: var(--rail-muted); font-size: 18px; line-height: 1; }
 .new-chat:hover { background: var(--hover); }
-#gate-new-chat + #pick { margin-inline-start: 6px; background: var(--panel); color: var(--ink); }
 
 #room-create {
   width: min(450px, calc(100% - 28px)); max-height: calc(100% - 28px);
@@ -22,7 +25,7 @@
 #room-create-title { margin: 0 0 18px; font-size: 22px; letter-spacing: -0.025em; }
 #room-create fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 #room-create-controls { display: grid; gap: 15px; }
-.chat-opening, .chat-role-fields { display: grid; gap: 12px; }
+.chat-role-fields { display: grid; gap: 12px; }
 .chat-setup-field { display: block; min-width: 0; font-weight: 600; }
 .chat-setup-field :is(input, select, textarea) {
   width: 100%; min-height: 36px; padding: 6px 9px;
@@ -32,27 +35,24 @@
 }
 .chat-setup-field :is(input, textarea)::placeholder { color: var(--rail-muted); }
 .chat-setup-field textarea { display: block; resize: vertical; }
-.chat-opening textarea { min-height: 84px; }
-.chat-optional { color: var(--rail-muted); font-size: 12px; font-weight: 400; }
 .chat-setup-location { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .chat-setup-secondary {
   min-height: 36px; padding: 6px 11px; border: 1px solid var(--card-edge); border-radius: 7px;
   background: transparent; color: var(--ink); font: inherit; cursor: pointer;
 }
 .chat-setup-secondary:hover { background: var(--hover); }
-.chat-team legend { margin-bottom: 5px; padding: 0; font-weight: 600; }
 .chat-role-options {
   max-height: min(220px, 32vh); overflow-y: auto;
   border: 1px solid var(--card-edge); border-radius: 10px;
 }
 .chat-role-option {
   display: flex; align-items: center; gap: 9px;
-  min-height: 44px; padding: 7px 10px; cursor: pointer;
+  min-height: 40px; padding: 7px 10px;
 }
 .chat-role-option + .chat-role-option { border-top: 1px solid var(--card-edge); }
-.chat-role-option:hover, .chat-role-option:has(:checked) { background: var(--hover); }
+label.chat-role-option { cursor: pointer; }
+label.chat-role-option:hover, .chat-role-option:has(:checked) { background: var(--hover); }
 .chat-role-option input { margin: 0; accent-color: var(--accent); }
-.chat-role-option .avatar { width: 25px; height: 25px; font-size: 11px; }
 .chat-role-label { min-width: 0; overflow-wrap: anywhere; }
 .chat-role-description, .chat-setup-hint { color: var(--rail-muted); font-size: 12px; }
 .chat-role-description { display: block; }

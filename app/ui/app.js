@@ -1,7 +1,7 @@
 // Tearoom face controller: selection by workspace and Room, polling, and sending
 // for the local desktop and paired-Mac app.
 
-import { renderRoster, refreshRoster, avatarFill, MessageList } from "./ui.js";
+import { renderRoster, refreshRoster, MessageList } from "./ui.js";
 import { RoomList, rememberRoom, restoreRoom } from "./room-list.js";
 import { Composer } from "./composer.js";
 import { TerminalDrawer } from "./terminal.js";
@@ -15,7 +15,6 @@ const ui = {
   refresh: document.getElementById("refresh"),
   empty: document.getElementById("empty"),
   panel: document.getElementById("room-panel"),
-  roomAvatar: document.getElementById("room-avatar"),
   roomName: document.getElementById("room-name"),
   roomRoles: document.getElementById("room-roles"),
   status: document.getElementById("stream-status"),
@@ -93,11 +92,11 @@ const gates = initGates(
   },
 );
 initRoomCreate(transport, state, {
-  author: () => composer.author, room: selectedRoom, changed: refreshState, created: openNewRoom,
+  room: selectedRoom, changed: refreshState, created: openNewRoom,
 });
 function openNewRoom(workspace, { room, warning }) {
   const current = state.workspaces.find(({ root }) => root === workspace.root);
-  if (current) current.rooms = [...current.rooms.filter(({ id }) => id !== room.id), room];
+  if (current) current.rooms = [...(current.rooms ?? []).filter(({ id }) => id !== room.id), room];
   else state.workspaces.push({ ...workspace, rooms: [room] });
   state.poll += 1; // An older workspace read cannot hide the newly created room.
   gates.showApp();
@@ -113,7 +112,6 @@ function selectedRoom(selection = state.selected) {
 
 function updateRoomChrome(room) {
   ui.roomName.textContent = room.name;
-  avatarFill(ui.roomAvatar, room.name);
   renderRoster(ui.roomRoles, room, drawer ? openRolePanel : null);
   refreshSelectedRoster();
 }

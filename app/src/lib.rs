@@ -46,7 +46,7 @@ mod desktop {
         tauri::generate_handler![
             commands::workspaces,
             commands::workspace_pick,
-            room_creation::start_chat,
+            room_creation::create_chat,
             room_roles::update_room_roles,
             role_setup::available_agents,
             role_setup::save_project_role,

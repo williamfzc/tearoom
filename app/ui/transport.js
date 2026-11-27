@@ -26,8 +26,8 @@ function desktop() {
     async pickWorkspace(allowNew = false) {
       return invoke("workspace_pick", { allowNew });
     },
-    async startChat(request) {
-      return invoke("start_chat", request);
+    async createChat(request) {
+      return invoke("create_chat", request);
     },
     async updateRoomRoles(request) {
       return invoke("update_room_roles", request);

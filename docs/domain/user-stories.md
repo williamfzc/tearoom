@@ -113,30 +113,25 @@ into a sibling Room.
 
 ### S10: Reuse role definitions across Rooms
 
-**When** a person has a new goal, **they can** open New chat from the current
-project, write the first message, and start with one role or choose several
-participants. A direct chat can grow into a group in the same Room as the
-work changes.
+**When** a person has a new goal, **they can** open New chat, pick one or more
+of the project's saved Bots, and enter the conversation. A Bot is the
+desktop view of a reusable Role. A direct chat can grow into a group in the
+same Room as the work changes.
 
 **Accept when:**
 
-- On the first visit, a person can choose an available Agent and save its
-  role in the project from the draft. On later visits the project's saved
-  roles are available by name and purpose. One selected role is the visible default
-  recipient; with several participants the person explicitly chooses who
-  receives the first assignment. Choosing a participant alone starts no work.
-- The first send saves the goal and opens the Room under the selected project,
-  then wakes the addressed roles. Starting with no roles prompts for a choice
-  or first-time setup. A blank or canceled draft creates no Room. A refusal
-  keeps the draft, and a saved assignment with a delivery problem remains
-  visible in the Room. Retrying an uncertain first send preserves one Room and
-  one opening record.
-- With a builder and reviewer both selected, directing the goal to the
-  builder leaves the reviewer waiting until addressed. Starting with only the
-  builder also works. When review is needed, the person adds a reviewer in
-  the same Room. Adding the reviewer preserves the conversation and starts no
-  work on its own. Once addressed, the reviewer can read the existing records
-  and start without a human relay.
+- A person can save Bots in the project's Bots view before opening a chat.
+  Each Bot's name and purpose are visible when choosing participants.
+- New chat opens an empty Room with at least one Bot and an automatic title.
+  Canceling creates no Room. Opening the Room starts no Agent work.
+- An ordinary desktop message reaches the first Bot in the roster. Selecting
+  an `@` mention directs the message to the selected Bot or Bots. Clearing
+  the recipient lets the person leave a shared note.
+- Adding a reviewer preserves the conversation and starts no work on its own.
+  Once addressed, the reviewer can read the existing records and start
+  without a human relay. The person can see each Bot's name and current
+  status alongside the conversation.
+
 - Removing one of several participants leaves the remaining roles and records
   in place. Removing the final role is refused.
 - A new Room can reuse the same role definition with its own Agent

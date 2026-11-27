@@ -8,6 +8,13 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-27 — Set up Bots before starting a chat
+
+The desktop [chat story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+sets up reusable Bots in the project and opens a chat as soon as the person
+chooses its participants. The conversation shows each Bot's name and status
+in place.
+
 ## 2026-11-26 — Make the first send the start of work
 
 The [desktop kickoff story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)

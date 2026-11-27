@@ -17,8 +17,8 @@ export function initGates(els, transport, hooks) {
         : message
           ? "Tearoom could not discover workspaces."
           : hasWorkspace
-            ? "Start a chat in your workspace."
-            : "Start a chat in a project folder, or open an existing Tearoom workspace.";
+            ? "Start a chat with your saved Bots."
+            : "Set up Bots in a project folder to start chatting.";
     els.app.hidden = true;
     els.gate.hidden = false;
   };

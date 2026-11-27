@@ -84,70 +84,25 @@
 /* Touch faces have no hover: the copy affordance stays visible there. */
 @media (hover: none) { .msg-copy { opacity: 1; } }
 .msg.mine .routes .route { color: var(--accent); }
-/* The role strip keeps details outside its layout. */
-.roster { position: relative; margin: 0 16px; padding: 7px 0; border-block: 1px solid var(--line); }
-.roster-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* Bot names and live status stay readable without opening the panel. */
+.roster { margin: 0 16px; padding: 5px 0; border-block: 1px solid var(--line); }
+.roster-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .roster-card {
-  display: flex; align-items: center; gap: 6px; min-width: 0;
-  padding: 4px; border: 1px solid transparent; border-radius: 10px; background: transparent;
-  color: var(--ink); font: inherit; text-align: left;
+  display: flex; min-width: 0; max-width: 100%; align-items: center;
+  padding: 4px 8px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--ink); font: inherit; text-align: left;
 }
 button.roster-card { cursor: pointer; }
 button.roster-card:hover, button.roster-card:focus-visible { background: var(--panel); }
 button.roster-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* Role avatars live in a slow organic morph, in the spirit of Grok's bot
-   avatar; a working role breathes faster and carries a rotating light
-   sweep. The initial stays pinned on top; only the shape and light move. */
-.role-avatar {
-  position: relative; display: grid; place-items: center; width: 27px; height: 27px; flex: none;
-  border-radius: 8px; color: #fff; font-size: 11px; font-weight: 650;
-  animation: avatar-morph 11s ease-in-out infinite alternate;
+.role-detail { display: grid; gap: 2px; }
+.role-name { overflow-wrap: anywhere; font-size: 12px; font-weight: 650; }
+.role-status { display: flex; gap: 5px; align-items: center; color: var(--rail-muted); font-size: 11px; }
+.role-status[data-state]::before {
+  content: ""; width: 6px; height: 6px; flex: none;
+  border-radius: 50%; background: currentColor;
 }
-/* The sheen is a circle spinning about its center, inset from the edge so
-   it never pokes past the morphing silhouette or the corner status dot. */
-.role-avatar::before {
-  content: ""; position: absolute; inset: 4px;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, transparent 0 62%, #fff6 78%, transparent 92%);
-  animation: avatar-sheen 9s linear infinite;
-}
-.roster-card:has(.role-status[data-state="working"]) .role-avatar { animation-duration: 6.5s; }
-.roster-card:has(.role-status[data-state="working"]) .role-avatar::before { animation-duration: 2.8s; }
-
-@keyframes avatar-morph {
-  0% { border-radius: 55% 45% 60% 40% / 50% 58% 42% 55%; }
-  50% { border-radius: 45% 60% 40% 58% / 58% 45% 55% 42%; }
-  100% { border-radius: 60% 42% 52% 48% / 45% 52% 60% 48%; }
-}
-@keyframes avatar-sheen { to { transform: rotate(360deg); } }
-button.roster-card .role-detail {
-  visibility: hidden; position: absolute; z-index: 2; inset-inline-start: 0; top: 100%;
-  display: grid; gap: 2px; width: max-content; max-width: 100%; padding: 7px 10px;
-  border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
-  box-shadow: 0 4px 12px #0002;
-}
-button.roster-card:not([data-dismissed]):is(:hover, :focus-visible) .role-detail { visibility: visible; }
-.roster-list:has(button:hover) button:not(:hover) .role-detail { visibility: hidden; }
-.role-name { display: block; max-width: 100%; overflow-wrap: anywhere; font-size: 12px; font-weight: 650; }
-.role-status { font-size: 11px; color: color-mix(in srgb, var(--ink) 72%, var(--bg)); }
-button.roster-card .role-avatar::after {
-  content: ""; position: absolute; right: -3px; bottom: -2px;
-  width: 11px; height: 11px; border: 2px solid var(--bg); border-radius: 50%;
-  background: var(--muted);
-}
-.roster-card:has(.role-status:is([data-state="missing"], [data-state="unreported"], [data-state="unavailable"])) .role-avatar::after {
-  background: var(--bg); box-shadow: inset 0 0 0 1px var(--muted);
-}
-.roster-card:has(.role-status[data-state="done"]) .role-avatar::after { background: #459365; }
-.roster-card:has(.role-status:is([data-state="blocked"], [data-state="error"])) .role-avatar::after { background: #bf752a; }
-.roster-card:has(.role-status[data-state="working"]) .role-avatar::after {
-  background: var(--accent); animation: role-pulse 1.25s ease-in-out 3;
-}
-
-@keyframes role-pulse {
-  50% { transform: scale(1.55); opacity: 0.55; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .roster-card:has(.role-status[data-state="working"]) .role-avatar::after { animation: none; }
-  .role-avatar, .role-avatar::before { animation: none; }
+.role-status[data-state="working"] { color: color-mix(in srgb, var(--accent) 70%, var(--ink)); }
+.role-status:is([data-state="blocked"], [data-state="error"]) {
+  color: color-mix(in srgb, #c77a30 68%, var(--ink));
 }

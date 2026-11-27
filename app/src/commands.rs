@@ -184,18 +184,6 @@ fn send_json(
     to: &[String],
     author: &str,
 ) -> Result<Value> {
-    send_json_with_key(root, cli, room, text, to, author, "")
-}
-
-pub(crate) fn send_json_with_key(
-    root: &Path,
-    cli: &Path,
-    room: &str,
-    text: &str,
-    to: &[String],
-    author: &str,
-    key: &str,
-) -> Result<Value> {
     if text.trim().is_empty() {
         bail!("message text is required");
     }
@@ -217,9 +205,6 @@ pub(crate) fn send_json_with_key(
         .collect();
     if !targets.is_empty() {
         command.arg("--to").arg(targets.join(","));
-    }
-    if !key.trim().is_empty() {
-        command.args(["--idempotency-key", key.trim()]);
     }
     let output = command.output().context("cannot run the tearoom CLI")?;
     let stdout = String::from_utf8_lossy(&output.stdout);

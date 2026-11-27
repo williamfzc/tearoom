@@ -136,18 +136,13 @@ fn desktop_kickoff_and_role_commands_resolve_through_the_handler() {
     std::env::set_var("TEAROOM_CLI", stub_cli(dir.path()));
     let missing_role = invoke(
         &webview,
-        "start_chat",
+        "create_chat",
         json!({
             "root": dir.path(),
-            "name": "kickoff",
             "roles": [],
-            "to": [],
-            "text": "hello",
-            "author": "me",
-            "key": "k1"
         }),
     )
-    .expect_err("start_chat must refuse an empty roster");
+    .expect_err("create_chat must refuse an empty roster");
     assert!(
         missing_role.to_string().contains("at least one role"),
         "unexpected error: {missing_role}"

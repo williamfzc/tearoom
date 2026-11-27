@@ -38,13 +38,13 @@ const AGENTS: &[AgentSpec] = &[
 /// Supported Agent tools installed on this machine, ready for role setup.
 #[tauri::command]
 pub async fn available_agents() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(|| Ok(available_agents_in(&search_dirs())))
+    tauri::async_runtime::spawn_blocking(|| Ok(available_agents_in(&agent_search_dirs())))
         .await
         .map_err(|e| format!("agent discovery task failed: {e}"))?
 }
 
 /// Create one reusable Role in a project folder through the CLI and return
-/// the updated role list for the desktop draft.
+/// the updated role list for the desktop Bots view.
 #[tauri::command]
 pub async fn save_project_role(
     state: State<'_, Arc<AppState>>,
@@ -59,7 +59,7 @@ pub async fn save_project_role(
         let mut result = save_role_json(
             Path::new(&root),
             &cli,
-            &search_dirs(),
+            &agent_search_dirs(),
             &name,
             &agent,
             &instructions,
@@ -86,6 +86,23 @@ fn available_agents_in(dirs: &[PathBuf]) -> Value {
         .map(|spec| json!({ "id": spec.id, "name": spec.name }))
         .collect();
     Value::Array(found)
+}
+
+fn agent_search_dirs() -> Vec<PathBuf> {
+    let dirs = search_dirs();
+    #[cfg(target_os = "macos")]
+    let dirs = {
+        let mut dirs = dirs;
+        // The bundled Codex can report lifecycle status even when an older
+        // shell installation shadows it or Finder starts with a minimal PATH.
+        let codex = "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS";
+        dirs.insert(0, Path::new("/Applications").join(codex));
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.insert(0, PathBuf::from(home).join("Applications").join(codex));
+        }
+        dirs
+    };
+    dirs
 }
 
 fn save_role_json(

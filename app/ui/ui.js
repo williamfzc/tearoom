@@ -41,40 +41,26 @@ export function renderRoster(node, room, onRole) {
   node.replaceChildren(list);
   roles.forEach((role) => {
     const card = element(onRole ? "button" : "span", onRole ? "roster-card" : "roster-card static");
-    const avatar = element("span", "role-avatar");
-    avatar.setAttribute("aria-hidden", "true");
-    avatarFill(avatar, role);
     const detail = element("span", "role-detail");
-    detail.append(element("span", "role-name", `@${role}`));
+    detail.append(element("span", "role-name", role));
     if (onRole) {
       card.type = "button";
       card.setAttribute("aria-label", `Open @${role}'s terminal. Checking status.`);
       card.addEventListener("click", () => onRole(role));
-      const positionDetails = () => {
-        const left = Math.min(card.offsetLeft, node.clientWidth - detail.offsetWidth);
-        detail.style.left = `${Math.max(0, left)}px`;
-      };
-      card.addEventListener("pointerenter", positionDetails);
-      card.addEventListener("focus", positionDetails);
-      card.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") card.dataset.dismissed = "";
-      });
-      card.addEventListener("blur", () => delete card.dataset.dismissed);
-      card.addEventListener("pointerleave", () => delete card.dataset.dismissed);
       const status = element("span", "role-status", "Checking…");
       status.dataset.role = role;
       detail.append(status);
     }
-    card.append(avatar, detail);
+    card.append(detail);
     list.append(card);
   });
 }
 
 export function roleStatus(info) {
   if (!info) return "Status unavailable";
-  if (!info.live) return "No active panel";
+  if (!info.live) return "Inactive";
   const labels = {
-    working: "Working", idle: "Idle", done: "Turn ended", blocked: "Needs attention",
+    working: "Working", idle: "Ready", done: "Finished", blocked: "Needs attention",
     error: "Needs attention", unreported: "No status reported",
   };
   return Object.hasOwn(labels, info.status) ? labels[info.status] : "Status unknown";

@@ -45,17 +45,16 @@ person to set direction, review progress, make decisions, and intervene.
 
 ## Everyday use
 
-Start a chat from the project you are working in. Write the goal and send it
-to one collaborator. Reuse roles configured in the project, and set up the
-first one from the chat when needed. A Room with one role is a direct chat
-between the person and that role. Add other roles to the same Room when the
-work calls for them. A worker can ask a reviewer to read the conversation,
-verify the result, and leave a verdict with evidence.
+Set up reusable roles in the project's **Bots** view. Open **New chat**,
+pick the people for this conversation, and start typing. A Room with
+one Bot is a direct chat. Add others to the same Room when the work calls
+for them. A worker can ask a reviewer to read the conversation, verify the
+result, and leave a verdict with evidence.
 
-Reopen the Room to continue the same work. Its conversation stays the main
-view; a role's live panel is available when someone needs to inspect or
-intervene. The [desktop kickoff story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
-defines the first-send and participant behavior.
+Reopen the Room to continue the same work. The conversation stays in the
+main view, with each Bot's current status above it. Open a Bot's live panel
+to inspect its work or intervene. The [desktop chat story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+defines who replies and how membership changes.
 
 The product should make this path understandable without requiring users to
 learn delivery recovery, storage details, or every available tree operation.
@@ -169,7 +168,7 @@ boundary:
 The CLI must support configuring and discovering collaborators, creating a
 Room, sending and reading messages, and seeing the Room structure. An
 optional local desktop app is a view over the same Store and message rules. It
-can set up project roles, start a Room on the first addressed send, adjust a
+can set up project roles, start a chat with saved roles, adjust a
 Room's participants and coordinator, navigate Rooms, read history, append
 messages, remove a leaf Room, and open a role's live panel. Its Room and Role
 mutations and sends use the CLI's commands. It opens only local workspaces and

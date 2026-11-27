@@ -22,16 +22,13 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
 
 ## Behavior
 
-- **New chat** (desktop) drafts an opening message in an existing workspace or
-  picked project folder, selects one or more reusable roles (or creates a new
-  project role from an installed Agent tool through `role init`), and on send
-  creates the top-level Room (`room init --role`) and appends its first
-  addressed message (`send --idempotency-key`) through the CLI. One selected
-  role is the visible default recipient; with several participants, the person
-  explicitly chooses who receives the first assignment. Canceling or leaving
-  the draft incomplete creates no Room. Retrying an uncertain first send with
-  the same draft preserves one Room and one opening record, while a duplicate
-  Room name is refused without losing the draft.
+- **Bots** (desktop) lists and creates reusable roles per project through
+  `role init`. On macOS setup prefers Codex bundled with ChatGPT when present,
+  then looks for the standalone CLI.
+- **New chat** (desktop) picks at least one saved Bot, creates an empty Room
+  through `room init --role`, and focuses the conversation composer. The
+  current project is selected when available and the title comes from the
+  selected Bots. Canceling creates no Room.
 - **Participants** (desktop) edits the open Room's roster (`room roles --add/--remove`)
   and optional coordinator (`--mediator`) in place, so a direct chat can grow
   into a group in the same Room. Adding a role preserves history and starts no
@@ -47,12 +44,17 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
 - **Composer** — the Mac uses `TEAROOM_ACTOR` when set, then the macOS
   account name, with `me` as a fallback. The phone keeps a previously saved
   sender name or uses `me`. Type `@` to find a role in the current Room and
-  select it to add a removable recipient. Selected roles become explicit
-  delivery targets. When an addressed role's live panel reports Working,
+  select it to address that Bot. On desktop, a fresh message goes to the first
+  Bot in the roster by default. Choosing a mention replaces that default
+  and further mentions add recipients. Clear the recipients to leave a
+  shared note. These choices become explicit delivery targets.
+  When an addressed role's live panel reports Working,
   the placeholder announces queueing, because the runtime queues addressed
   delivery to a busy instance. The app remembers draft text and recipients
   together per workspace and Room while the window is open. Text left in the
   message body follows the [ordinary addressing rule](cli.md#append-and-read).
+  If a participant is removed, the app drops that recipient from the draft
+  and asks the person to check the remaining recipients.
 - **Room deletion** — the chat head offers a Delete affordance for the
   selected Room. The first click runs the CLI's guards unarmed and reads its
   confirmation sentence (the record count); the second click deletes. The
@@ -109,21 +111,13 @@ the webview renders it with the vendored xterm.js.
   and terminal approach equal widths, and its indicator yields slightly at
   the width limits. Reduced Motion removes the indicator movement. The
   terminal relayouts live and both scroll positions are preserved.
-- The desktop role strip shows avatars and status dots. Each avatar keeps a
-  slow organic morph and a faint light sweep, faster while the role reports
-  Working; Reduced Motion keeps them static. Hover or focus an
-  avatar to see the role name and full status.
-  It checks each role as soon as the Room opens,
-  then refreshes each result independently. A live panel without a lifecycle
-  report shows `No status reported`. `No active panel` means hc has no live
-  panel for the role, and `Status unavailable` means the lookup failed.
-  A brief pulse marks a role entering Working. A Working pill also counts
-  the time since the strip observed the role enter Working; a Working state
-  joined without a visible transition shows no count, because a start time
-  read from the hc report would be invented. Reduced Motion keeps the
-  same status cues static.
+- The desktop roster shows each Bot's full name and status in the
+  conversation. Each result updates independently. `Inactive` means hc has
+  no live panel for the role. `No status reported` means the live panel has
+  provided no lifecycle status. `Status unavailable` means the lookup failed.
+  `Working` includes a timer once the app observes the transition to working.
+  `Finished` describes the Agent's turn. Judge the work from its evidence.
   The drawer uses the same labels and connects if a panel appears.
-  `Turn ended` describes the Agent's turn. Judge the work from its evidence.
 - The drawer explains when it is waiting for output, when no panel is live,
   and when a connection fails. It stays reachable at narrow desktop widths.
   A previously used missing panel can require reconciliation. See the
@@ -153,10 +147,10 @@ it behaves like the desktop conversation with these differences:
 
 - One workspace (the paired one); discovery, the folder picker, and the
   workspace picker gate do not exist on the phone.
-- New chat, in-app role setup, and participant editing are desktop-only; the
+- New chat, Bot setup, and participant editing are desktop-only; the
   LAN face carries no Room or Role mutation endpoints.
 - The role-panel drawer does not exist: the LAN face carries no terminal
-  stream, so role pills render as static text without the attach affordance.
+  stream, so Bot names render as static text without the attach affordance.
   The phone webview boots without the Tauri global; terminal commands resolve
   only when the desktop drawer is used.
 - Reads poll `records` with the same explicit `after` boundary at the same
