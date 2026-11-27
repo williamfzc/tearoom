@@ -45,20 +45,46 @@ person to set direction, review progress, make decisions, and intervene.
 
 ## Everyday use
 
-Set up reusable roles in the project's **Bots** view. Open **New chat**,
-pick the people for this conversation, and start typing. A Room with
-one Bot is a direct chat. Add others to the same Room when the work calls
-for them. A worker can ask a reviewer to read the conversation, verify the
-result, and leave a verdict with evidence.
-
-Reopen the Room to continue the same work. The conversation stays in the
-main view, with each Bot's current status above it. Open a Bot's live panel
-to inspect its work or intervene. The [desktop chat story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
-defines who replies and how membership changes.
+Set up reusable roles in the project's **Bots** view. Choose the Bots for
+the Room when creating it. A Room can start as a direct chat and grow into a
+group as more Agents are needed. The first addressed assignment
+starts work. Reopen the same Room to read the goal, discussion, and results.
 
 The product should make this path understandable without requiring users to
 learn delivery recovery, storage details, or every available tree operation.
 A shipped operation is not automatically a required part of the main journey.
+
+### Desktop task workspace
+
+This section describes the design target. The [app reference](reference/app.md)
+describes the current desktop interface.
+
+The left pane lists the project's task Rooms. Selecting one opens its group
+conversation in the center. The goal and acceptance conditions can be saved
+in a shared note or included in the first assignment. The right pane is an
+optional live terminal for a Bot in that Room. It starts closed. Open it
+from the Bot's avatar, switch between participants' terminals, or close it
+to give the conversation more space. The [desktop design mockup](domain/task-workspace.png)
+shows the terminal open with illustrative output and a branch name. The
+[desktop task story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+defines the interaction and how it will be accepted.
+
+The task list and group chat show the same Room. Group the list by recorded
+progress: **To do** before the first addressed assignment, **In progress**
+after it, and **Delivered** once a person or designated reviewer records
+explicit acceptance with evidence. An explicit reopening brings the task
+back to **In progress**. Delivery and reopening are shared Room records with
+a readable reason and an explicit outcome in their content. The CLI and task
+list read the same history. **Needs you** is a separate indicator for a pending
+human decision or intervention. It leads to the Room message or Bot terminal
+that needs a response. A Bot ending its turn only updates its own activity.
+
+Keep the conversation visually primary. Each Bot has a compact activity
+indicator. Show an observed action such as running tests or a specific reason
+such as needing a reply when available, with a brief lifecycle label as the
+fallback. Working avatars pulse gently. Requests for attention and
+reduced-motion indicators stay still. The live terminal carries the detailed
+output and provides the place to intervene.
 
 ## Concept budget
 
@@ -176,6 +202,11 @@ adds no entity, identity, or remote-serving boundary. The
 [CLI reference](reference/cli.md) documents what ships, including lower-frequency
 operations; inclusion there does not make an operation essential to the main
 journey.
+
+For the [task workspace](#desktop-task-workspace), `room show` exposes the
+derived progress. The CLI writes acceptance and reopening through `send`
+using structured record content. Agents still use the existing commands for
+Room creation, addressed assignments, and terminal inspection.
 
 ## What it refuses
 

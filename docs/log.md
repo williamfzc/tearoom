@@ -8,6 +8,14 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-28 — Put task Rooms in a desktop task list
+
+The [desktop task workspace](product.md#desktop-task-workspace) makes tasks
+the entry point for project work, with group chat in the center and the live
+Agent terminal available on demand. This supersedes chat-first navigation
+as the design target. [S10](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+owns the acceptance criteria.
+
 ## 2026-11-27 — Make the browser checks reproducible
 
 The [focused checks](operations/building.md#focused-checks) give desktop chat

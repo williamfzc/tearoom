@@ -113,31 +113,43 @@ into a sibling Room.
 
 ### S10: Reuse role definitions across Rooms
 
-**When** a person has a new goal, **they can** open New chat, pick one or more
-of the project's saved Bots, and enter the conversation. A Bot is the
-desktop view of a reusable Role. A direct chat can grow into a group in the
-same Room as the work changes.
+**When** a person wants to start or resume a task, **they can** find its Room
+in the project task list, open the group conversation, and inspect a Bot's
+live work without leaving that conversation. The layout and progress rules
+are in the [desktop task workspace](../product.md#desktop-task-workspace).
 
 **Accept when:**
 
 - A person can save Bots in the project's Bots view before opening a chat.
   Each Bot's name and purpose are visible when choosing participants.
-- New chat opens an empty Room with at least one Bot and an automatic title.
-  Canceling creates no Room. Opening the Room starts no Agent work.
+- Start creating a task from the project list. Choose one or more saved
+  Bots before saving the Room. Canceling creates no Room. Selecting a task
+  opens its conversation, and opening it starts no Agent work. Reopen a task
+  and find its goal and acceptance conditions in the same Room history.
 - An ordinary desktop message reaches the first Bot in the roster. Selecting
   an `@` mention directs the message to the selected Bot or Bots. Clearing
   the recipient lets the person leave a shared note.
 - Adding a reviewer preserves the conversation and starts no work on its own.
   Once addressed, the reviewer can read the existing records and start
-  without a human relay. The person can see each Bot's name and current
-  status alongside the conversation.
-
+  without a human relay.
 - Removing one of several participants leaves the remaining roles and records
   in place. Removing the final role is refused.
 - A new Room can reuse the same role definition with its own Agent
-  conversation. Reopening the original Room keeps the original shared
-  history. From the shared conversation a person can open the role's live
-  panel and return to the same place in the conversation.
+  conversation. Reopening the original Room keeps its shared history.
+- From the conversation, a person can tell which Bot is working and which
+  needs a reply. A specific action is shown only when observed. The working
+  animation stops when the Bot stops working, and the indicator remains
+  understandable with reduced motion and on keyboard focus.
+- Open Builder's live terminal from its avatar, switch to Reviewer's, and
+  close the drawer. Each terminal belongs to the selected Bot in the open
+  Room. Switching and closing preserve the draft and position in the chat.
+  Opening or closing the drawer leaves Agent execution as it was.
+- A first addressed assignment moves a task into progress. A Bot finishing
+  its turn leaves the task in progress. A recorded acceptance moves the task
+  to Delivered, where opening it shows the evidence in the same conversation.
+  A reopening record returns it to In progress. When Reviewer is waiting for
+  a human reply, the list shows Needs you alongside progress. Open the
+  request from the list and find the original message in the same Room.
 
 ### S11: Choose a collaborator by role and agent type
 

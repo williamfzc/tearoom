@@ -58,7 +58,7 @@ journeys and their remaining cases are still open.
 | S7 | Builder and reviewer use mentions for review and revision in one Room | open | acceptance | [user-stories.md](domain/user-stories.md#s7-review-and-revision-continue-in-one-room) |
 | S8 | Pending delivery recovers after runtime interruption | open | acceptance | [user-stories.md](domain/user-stories.md#s8-pending-work-survives-runtime-interruption) |
 | S9 | Agents in separate Rooms coordinate through their common parent Room | open | acceptance | [user-stories.md](domain/user-stories.md#s9-separate-rooms-coordinate-through-their-common-parent) |
-| S10 | Start work from a project chat and reuse roles across independent Rooms | open | acceptance | [user-stories.md](domain/user-stories.md#s10-reuse-role-definitions-across-rooms) |
+| S10 | Start and resume work from the task list with reusable Bots | open | acceptance | [user-stories.md](domain/user-stories.md#s10-reuse-role-definitions-across-rooms) |
 | S11 | Inspect the Agent implementation assigned to a role | open | acceptance | [user-stories.md](domain/user-stories.md#s11-choose-a-collaborator-by-role-and-agent-type) |
 | S12 | A quiet Room is adjudicated once per stop | open | acceptance | [user-stories.md](domain/user-stories.md#s12-a-quiet-room-is-adjudicated-once-per-stop) |
 
@@ -70,7 +70,7 @@ journeys and their remaining cases are still open.
 | E2 | Replay across real processes using caller-supplied read boundaries | `make target-replay` | [target-replay.sh](../scripts/target-replay.sh) | shipped |
 | E3 | The original journeys S1–S3 with real, independent Agent products | hand-run | — | planned |
 | E4 | Room message delivery and explicit mention through hc, including a worker started when the target Agent is not already running | hand-run | — | planned |
-| E5 | Set up desktop Bots and reuse them in a new chat; verify required participation, canceled creation, default and explicit recipients, expanding a direct chat into a group, refusing final-role removal, reading Bot status, returning from a live panel, and independent Agent conversations when roles are reused | hand-run | — | planned |
+| E5 | Start a desktop task Room with saved Bots and follow [S10](domain/user-stories.md#s10-reuse-role-definitions-across-rooms) through assignment, group handoff, live terminal inspection, and recorded acceptance | hand-run | — | planned |
 | E6 | End-to-end builder/reviewer collaboration in one Room and branch coordination through a common parent Room | hand-run | — | planned |
 | E7 | Recovery after stopping the runtime at delivery and execution boundaries; reconcile uncertain work before retrying | hand-run | — | planned |
 | E8 | Agent discovery across multiple Agent types and explicit selection of a configured Room role | hand-run | — | planned |
@@ -151,14 +151,16 @@ only and does not prove this hc-backed design.
 A scripted stand-in for the second product collapses the proof into E1/E2
 and is not acceptance evidence.
 
-For the desktop chat in E5, start with a project that has no roles.
-Save a builder in Bots, start a direct chat, and add a reviewer later.
-Start another chat with the existing builder and reviewer selected from the
-beginning. Record the empty Room, first send, and handoff. Use the
-[S10 acceptance criteria](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
-for cancellation, addressing, and participant changes. The CLI-created Room setup
-above exercises collaboration after setup, so it cannot establish this
-desktop kickoff.
+For the desktop task workspace in E5, start with a project that has no roles.
+Save a builder in Bots, create a task Room through the project list, and add a
+reviewer later. Use another task Room to check that reused Bots have their
+own sessions. Capture the list and chat before assignment, during work,
+while the reviewer needs input, and at delivery. Record the real Agent
+activity shown, which terminals open, and the Room evidence of acceptance.
+For a task that requests a local commit, check the reported commit and
+verification commands against Git and the Agent's actual run.
+Exercise the remaining [S10 acceptance criteria](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+from the desktop entry point.
 
 | Date | Evaluation | Cases | Outcome | Record |
 |---|---|---|---|---|
