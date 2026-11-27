@@ -677,10 +677,13 @@ while IFS= read -r line; do
             seq=${{seq%%.*}}
             printf '%s\n' "$seq" >> "$marker"
             printf '\033]7501;state=working\007' ;;
-        '['*)
-            case "$seq:$line" in
-                1:*) receipt='saved checkpoint' ;;
-                4:*'saved checkpoint'*) receipt='continued from checkpoint' ;;
+        'Message from '*)
+            case "$seq" in
+                1) receipt='saved checkpoint' ;;
+                4)
+                    case "$line" in *'saved checkpoint'*) exit 1 ;; esac
+                    "$tearoom" read --room project | grep -q 'saved checkpoint'
+                    receipt='continued from checkpoint' ;;
                 *) continue ;;
             esac
             "$tearoom" send --room project --as worker --reply-to "project#$seq" --text "$receipt"

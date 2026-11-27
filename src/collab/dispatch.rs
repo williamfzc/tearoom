@@ -226,26 +226,27 @@ impl<R: Runtime> Dispatcher<R> {
                 "role panel disappeared; inspect and explicitly restart before retry".into();
             return Ok(());
         }
-        let after = if status == PanelStatus::Missing || fresh {
-            0
-        } else {
-            previous
-        };
-        let records: Vec<_> = self
+        let record = self
             .store
-            .read(&room, after)?
+            .read(&room, seq.saturating_sub(1))?
             .into_iter()
-            .filter(|record| record.seq <= seq)
-            .collect();
-        let history = serde_json::to_string(&records)?;
-        let card = self.store.rooms()?.into_iter().find(|card| card.id == room);
-        let task = task::compose(card.as_ref(), &room, &role_name, seq, &history, &cli);
-        let task = if after == 0 {
-            format!("{}\n\n{task}", role.instructions).trim().to_owned()
-        } else {
-            task
-        };
+            .next()
+            .filter(|record| record.seq == seq)
+            .context("addressed Room record is missing")?;
         let dir = role.directory(root)?;
+        let workspace = root.parent().context("workspace has no parent")?;
+        let command = if dir == workspace {
+            cli
+        } else {
+            format!("cd {} && {cli}", quote(&workspace.to_string_lossy()))
+        };
+        let first = status == PanelStatus::Missing || fresh || previous == 0;
+        let task = task::compose(
+            &record,
+            &role_name,
+            &command,
+            first.then_some(role.instructions.as_str()),
+        )?;
         state.intents[i].deliveries[j].state = DeliveryState::Submitting;
         state.intents[i].deliveries[j].error.clear();
         state.save(root)?; // Durable before any hc side effect.
@@ -708,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn the_room_description_rides_along_in_dispatch_prompts() {
+    fn the_wake_points_to_the_room_without_copying_its_description() {
         struct Trace {
             prompts: RefCell<Vec<String>>,
         }
@@ -763,16 +764,14 @@ mod tests {
         dispatcher.pump().unwrap();
         let prompts = dispatcher.runtime.prompts.borrow();
         assert_eq!(prompts.len(), 1);
-        assert!(
-            prompts[0].contains("Room project (review payments changes), addressed to reviewer"),
-            "{:?}",
-            prompts[0]
-        );
+        assert!(prompts[0].contains("Room project, addressed to reviewer"));
+        assert!(!prompts[0].contains("review payments changes"));
+        assert!(prompts[0].contains("read --room 'project'"));
         assert!(prompts[0].contains(&format!("record {seq}")));
     }
 
     #[test]
-    fn done_releases_queue_and_delivers_only_new_records() {
+    fn done_releases_queue_and_delivers_only_the_addressed_record() {
         struct Trace {
             status: Cell<PanelStatus>,
             prompts: RefCell<Vec<String>>,
@@ -839,7 +838,8 @@ mod tests {
         assert_eq!(prompts.len(), 2);
         assert!(prompts[0].contains("first task"));
         assert!(!prompts[1].contains("first task"));
-        assert!(prompts[1].contains("shared update"));
+        assert!(!prompts[1].contains("shared update"));
+        assert!(prompts[1].contains("read --room 'project'"));
         assert!(prompts[1].contains("second task"));
         drop(prompts);
         let mut state = DispatchState::load(dispatcher.store.root()).unwrap();
@@ -853,7 +853,8 @@ mod tests {
         dispatcher.runtime.status.set(PanelStatus::Done);
         dispatcher.pump().unwrap();
         let prompts = dispatcher.runtime.prompts.borrow();
-        assert!(prompts[2].contains("first task"));
+        assert!(!prompts[2].contains("first task"));
+        assert!(prompts[2].contains("read --room 'project'"));
         assert!(prompts[2].contains("after restart"));
         assert!(DispatchState::load(dispatcher.store.root())
             .unwrap()

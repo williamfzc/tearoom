@@ -80,17 +80,16 @@ reports an undeliverable target without changing the record or routing to
 another role.
 
 Address a role only when its participation is needed and the message requests
-action. An address wakes that role and creates work for it; updates,
-acknowledgments, completion reports, and references to a role belong in the
-shared stream without an address unless action is needed. Each delivery prompt
-reminds Agents of this convention; it is guidance, not semantic enforcement.
+action. Updates, acknowledgments, and completion reports stay in the shared
+stream unless action is needed. The first wake in a conversation includes
+this guidance and any configured role instructions.
 
-The wake carries Room records since the role's last confirmed delivery through
-the addressed record; the first wake and an explicit restart carry the Room
-history through that record. The Agent may read more history if needed. The Room
-stream remains the shared history. Builder and reviewer work in the same Room; the
-reviewer is a different agent instance. A shared ancestor Room can carry
-coordination across branches, with the relevant roles configured there.
+Each wake includes the addressed record's sender, message, and reply
+reference when present, with commands to read the Room and reply to that
+record. The Agent can read the shared history and Room card as needed,
+including after an explicit restart. Builder and reviewer work in the same
+Room in separate Agent instances. A shared ancestor Room can carry
+coordination across branches.
 
 ## Silence mediation
 
@@ -158,9 +157,9 @@ and tries again on its next iteration. Other lock errors remain failures.
 Manual operations may still report a busy dispatch lock and can be retried.
 
 For each directed message, resolve the configured role and its panel. A first
-missing panel is started with its configured command and new Room records;
-creating a terminal does not prove that the task was sent. An existing ready
-panel receives new records through hc. A busy panel leaves the message pending.
+missing panel is started with its configured command. Once ready, it receives
+the same [wake format](#message-and-addressing) as an existing panel.
+A busy panel leaves the message pending.
 Never force input into a blocked or unready panel. hc readiness and reported
 status vary by agent; a tool without reliable status cannot be assumed idle or
 done. When readiness cannot be established, the delivery remains pending or is

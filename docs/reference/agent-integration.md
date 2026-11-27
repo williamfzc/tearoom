@@ -109,8 +109,9 @@ stale. A visible status or successful attachment does not prove task completion.
 
 An interactive Agent keeps its conversation in its own process. While its panel
 stays alive, every later wake is typed into that same conversation; the
-dispatcher does not restart the Agent per record. Each wake carries the new
-Room records; the Agent can read more history when needed.
+dispatcher does not restart the Agent per record. The
+[wake](../architecture/collaboration.md#message-and-addressing) includes the
+addressed message and a command for reading the rest of the Room.
 
 A previously used missing panel is reported as uncertain; an operator may
 explicitly restart it. The new process starts a fresh Agent conversation. Tearoom does

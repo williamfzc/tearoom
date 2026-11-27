@@ -8,6 +8,12 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-27 — Send only the addressed message on wake
+
+The [wake](architecture/collaboration.md#message-and-addressing) includes the
+current request and Room read and reply commands. The Agent reads earlier
+records when it needs them.
+
 ## 2026-11-27 — Set up Bots before starting a chat
 
 The desktop [chat story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
