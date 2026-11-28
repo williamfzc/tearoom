@@ -13,7 +13,13 @@ const DELIVERED: &str = "delivered";
 
 /// Return the current progress derived from a Room's records in stream order.
 pub fn room_progress(records: &[Record]) -> &'static str {
+    room_progress_with_delivery(records).0
+}
+
+/// Return task progress with the Record carrying the current delivery evidence.
+pub fn room_progress_with_delivery(records: &[Record]) -> (&'static str, Option<&Record>) {
     let mut progress = TODO;
+    let mut delivery = None;
     for record in records {
         if record.author == RUNTIME_AUTHOR {
             continue;
@@ -42,12 +48,18 @@ pub fn room_progress(records: &[Record]) -> &'static str {
         }
 
         match object.get("room_progress").and_then(Value::as_str) {
-            Some(DELIVERED) => progress = DELIVERED,
-            Some("reopened") if progress == DELIVERED => progress = IN_PROGRESS,
+            Some(DELIVERED) => {
+                progress = DELIVERED;
+                delivery = Some(record);
+            }
+            Some("reopened") if progress == DELIVERED => {
+                progress = IN_PROGRESS;
+                delivery = None;
+            }
             _ => {}
         }
     }
-    progress
+    (progress, delivery)
 }
 
 fn has_recipients(mentions: Option<&Value>) -> bool {

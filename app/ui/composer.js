@@ -1,7 +1,6 @@
-// The composer owns draft text and explicit Room-role selection at the UI boundary.
-// It sends both through the desktop or LAN transport.
-
+// The composer owns draft text and Room-role selection for desktop and LAN.
 import { transport } from "./transport.js";
+import { element } from "./ui.js";
 export class Composer {
   constructor(els) {
     this.els = els;
@@ -18,7 +17,6 @@ export class Composer {
     this.setAuthor();
     this.#wire();
   }
-
   setAuthor(value) {
     if (transport.kind === "remote") {
       try {
@@ -29,26 +27,20 @@ export class Composer {
     }
     this.author = value?.trim() || "me";
   }
-
   error(text, warn = false) {
     const node = this.els.error;
     node.textContent = text || "";
     node.hidden = !text;
     node.classList.toggle("warn", warn);
   }
-
-  setRoom(target, room) {
+  setRoom(target, room, options = []) {
     const key = target ? JSON.stringify([target.root, target.id]) : null;
     const field = this.els.text;
+    const priorRoster = key === this.draftKey ? this.roles : this.drafts.get(key)?.roster ?? [];
     const previous = this.#addressed();
+    if (this.draftKey && key !== this.draftKey) this.drafts.set(this.draftKey, { text: field.value, to: this.recipients, roster: this.roles });
     this.roles = Array.isArray(room?.roles) ? room.roles : [];
-    this.roomName = room?.name || "";
     if (key !== this.draftKey) {
-      if (this.draftKey && (field.value || this.recipients !== null)) {
-        this.drafts.set(this.draftKey, { text: field.value, to: this.recipients });
-      } else {
-        this.drafts.delete(this.draftKey);
-      }
       this.draftKey = key;
       this.roleStates = null;
       const draft = this.drafts.get(key);
@@ -61,34 +53,47 @@ export class Composer {
       this.recipients = new Set(previous);
     }
     for (const role of this.recipients ?? []) {
-      if (this.roles.includes(role)) continue;
+      if (this.roles.includes(role) || (!priorRoster.includes(role) && options.some(({ name }) => name === role))) continue;
       this.recipients.delete(role);
       if (field.value) this.error("A recipient left. Review who should receive this draft.");
     }
+    const { assign } = this.els;
+    const purposes = new Map(options.map(({ name, description }) => [name, description]));
+    const names = [...new Set([...this.roles, ...purposes.keys()])];
+    assign.hidden = transport.kind !== "desktop" || !names.length;
+    const choices = assign.querySelector(".overflow-items");
+    const identity = JSON.stringify(names.map((name) => [name, purposes.get(name)]));
+    if (choices.dataset.identity !== identity) choices.replaceChildren(...names.map((name) => {
+      const button = element("button", "", name);
+      button.type = "button";
+      button.value = name;
+      const purpose = purposes.get(name);
+      if (purpose && purpose !== name) button.append(element("small", "role-picker-purpose", purpose));
+      return button;
+    }));
+    choices.dataset.identity = identity;
     this.#updateSuggestions();
     this.#renderRecipients();
     this.#resize();
     this.#updateSendState();
   }
-  setRoleStates(states) {
-    this.roleStates = states;
-    this.#renderRecipients();
-  }
+  setRoleStates(states) { this.roleStates = states; this.#renderRecipients(); }
   clearDrafts() { this.setRoom(null); this.drafts = new Map(); }
   focus() { this.els.text.focus(); }
+  restoreAssignment({ text, roles }) {
+    this.els.text.value = text;
+    this.recipients = new Set(roles);
+    this.#renderRecipients();
+    this.#resize();
+    this.#updateSendState();
+  }
   #addressed() {
     if (this.recipients) return [...this.recipients];
-    return transport.kind === "desktop" ? this.roles.slice(0, 1) : [];
+    return transport.kind === "desktop" && this.roles.length === 1 ? this.roles : [];
   }
-
   async send(target, loadHistory) {
-    if (!target || this.sending) return;
     const text = this.els.text.value;
-    if (!text.trim()) {
-      this.error("Write a message first.");
-      this.focus();
-      return;
-    }
+    if (!target || this.sending || !text.trim()) return;
     const to = this.#addressed();
     const chosen = this.recipients && [...this.recipients];
     const { draftKey, drafts } = this;
@@ -98,13 +103,9 @@ export class Composer {
     this.#closeSuggestions();
     this.error("");
     try {
-      const result = await transport.send({
-        root: target.root,
-        room: target.id,
-        text,
-        to,
-        author: this.author,
-      });
+      const add = to.filter((role) => !this.roles.includes(role));
+      if (add.length) await transport.updateRoomRoles({ root: target.root, room: target.id, add, remove: [] });
+      const result = await transport.send({ root: target.root, room: target.id, text, to, author: this.author });
       const draft = stillInRoom()
         ? { text: this.els.text.value, to: this.recipients }
         : drafts.get(draftKey);
@@ -133,16 +134,16 @@ export class Composer {
       this.#updateSendState();
     }
   }
-
   #renderRecipients() {
     const { selected } = this.els;
     const roles = this.#addressed();
-    selected.hidden = !roles.length;
+    const queued = roles.length > 0 && roles.every((role) => this.roleStates?.get(role) === "working");
+    this.els.bar.hidden = !roles.length && transport.kind !== "desktop";
+    this.els.context.textContent = roles.length ? (queued ? "Queue for" : "To") : "Shared note";
     selected.replaceChildren(...roles.map((role) => {
-      const chip = document.createElement("button");
+      const chip = element("button", "address-chip");
       chip.type = "button";
-      chip.className = "address-chip";
-      chip.textContent = `@${role} ×`;
+      chip.textContent = `@${role}${!queued && this.roleStates?.get(role) === "working" ? " · working" : ""} ×`;
       chip.setAttribute("aria-label", `Remove @${role}`);
       chip.addEventListener("click", () => {
         (this.recipients ??= new Set(roles)).delete(role);
@@ -152,21 +153,21 @@ export class Composer {
       });
       return chip;
     }));
-    const busy = roles.filter((role) => this.roleStates?.get(role) === "working");
-    this.els.text.placeholder = busy.length ? `Queue for ${busy.map((role) => `@${role}`).join(", ")} — working…`
-      : !this.roles.length ? "Add a shared note · add participants to assign work"
-        : !roles.length ? "Add a shared note · @ to address a Bot"
-          : this.roles.length > 1 ? "Message the group · @ to mention a Bot" : `Message ${this.roomName}`.trimEnd();
+    this.els.text.placeholder = roles.length ? "Write to the selected roles…" : "Write a shared note…";
+    if (transport.kind === "desktop") {
+      const label = roles.length ? `${queued ? "Queue for" : "Send to"} ${roles.map((role) => `@${role}`).join(", ")}` : "Save shared note";
+      this.els.send.setAttribute("aria-label", label);
+      this.els.send.title = label;
+    }
   }
-
   #closeSuggestions() {
     this.mention = null;
     this.options = [];
-    this.els.suggestions.hidden = true;
-    this.els.suggestions.replaceChildren();
-    this.els.text.removeAttribute("aria-activedescendant");
+    const { suggestions, text } = this.els;
+    suggestions.hidden = true;
+    suggestions.replaceChildren();
+    text.removeAttribute("aria-activedescendant");
   }
-
   #updateSuggestions() {
     const { text, suggestions } = this.els;
     const caret = text.selectionStart;
@@ -205,7 +206,6 @@ export class Composer {
     suggestions.hidden = false;
     this.#highlight();
   }
-
   #highlight() {
     const { suggestions, text } = this.els;
     for (const [index, option] of [...suggestions.children].entries()) {
@@ -215,7 +215,6 @@ export class Composer {
     text.setAttribute("aria-activedescendant", current.id);
     current.scrollIntoView({ block: "nearest" });
   }
-
   #choose(role) {
     const { text } = this.els;
     const { start, end } = this.mention;
@@ -227,16 +226,21 @@ export class Composer {
     this.#updateSendState();
     this.focus();
   }
-  #updateSendState() {
-    this.els.send.disabled = this.sending || this.els.text.value.trim().length === 0;
-  }
+  #updateSendState() { this.els.send.disabled = this.sending || !this.els.text.value.trim(); }
   #resize() {
-    this.els.text.style.height = "auto";
-    this.els.text.style.height = `${Math.min(this.els.text.scrollHeight, 132)}px`;
+    const { text } = this.els;
+    text.style.height = "auto";
+    text.style.height = `${Math.min(text.scrollHeight, 132)}px`;
   }
-
   #wire() {
-    const { composer, text } = this.els;
+    const { composer, text, assign } = this.els;
+    assign.addEventListener("click", (event) => {
+      const role = event.target.closest("button")?.value;
+      if (!role) return;
+      (this.recipients ??= new Set()).add(role);
+      this.#renderRecipients();
+      this.focus();
+    });
     composer.addEventListener("submit", (event) => {
       event.preventDefault();
       composer.dispatchEvent(new CustomEvent("tearoom:send", { bubbles: true }));

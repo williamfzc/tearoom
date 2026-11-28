@@ -23,19 +23,34 @@ async function scenario(name, body) {
   const browser = await chromium.launch({ ...browserLaunch, headless: true });
   const context = await browser.newContext({ viewport: { width: 1180, height: 760 }, colorScheme: "light" });
   const errors = [];
-  const withCatalog = name === "task-first desktop" || name === "bot setup from the rail";
-  await context.addInitScript(({ root, withRecent, withCatalog }) => {
+  // Project-only scenarios exercise existing Rooms. Creation is task-catalog
+  // only now; keep the project fixture useful for read/send regressions.
+  const withCatalog = !["existing project send", "definite send rejection", "recent project chooser"].includes(name);
+  const withHistory = name === "history navigation";
+  await context.addInitScript(({ root, withRecent, withCatalog, withHistory }) => {
     const project = {
       root,
       name: "Browser project",
-      rooms: [],
+      rooms: withCatalog || withRecent ? [] : [{
+        id: "existing-project-room", name: "Existing project Room", parent: "",
+        roles: ["builder"], coordinator: null, last: null,
+      }],
       roleOptions: [
         { name: "builder", description: "Build the agreed change" },
         { name: "reviewer", description: "Check the result" },
       ],
     };
     const projects = [project];
-    const taskWorkspace = { root: `${root}/tasks`, name: "Tasks", rooms: [], roleOptions: [] };
+    const taskWorkspace = {
+      root: `${root}/tasks`, name: "Tasks",
+      rooms: withHistory ? [{
+        id: "done-task", name: "Completed task", parent: "", roles: ["claude"],
+        coordinator: null, progress: "delivered", directory: null,
+        last: { text: "Follow-up filed", author: "Casey", at: "2026-11-28T00:00:05.000Z" },
+        outcome: { text: "Accepted after browser checks", author: "Casey", seq: 4, at: "2026-11-28T00:00:04.000Z" },
+      }] : [],
+      roleOptions: [],
+    };
     const repository = `${root}/repo`;
     const existingWorktree = `${root}/some-worktree`;
     // What the desktop reads back from each bound path: kind and branch.
@@ -54,6 +69,16 @@ async function scenario(name, body) {
     };
     let sendPlan = [];
     const refreshRecords = () => { data.records = [...records.values()].flat(); };
+    if (withHistory) {
+      records.set("done-task", [
+        { room: "done-task", seq: 1, at: "2026-11-28T00:00:01.000Z", author: "Casey", content: { text: "Initial task note", mentions: [] } },
+        { room: "done-task", seq: 2, at: "2026-11-28T00:00:02.000Z", author: "claude", content: { text: "Implemented the change", mentions: [] } },
+        { room: "done-task", seq: 3, at: "2026-11-28T00:00:03.000Z", author: "Casey", content: { text: "Please verify the result", mentions: ["claude"] } },
+        { room: "done-task", seq: 4, at: "2026-11-28T00:00:04.000Z", author: "Casey", content: { text: "Accepted after browser checks", mentions: [], room_progress: "delivered" } },
+        { room: "done-task", seq: 5, at: "2026-11-28T00:00:05.000Z", author: "Casey", content: { text: "Follow-up filed", mentions: [] } },
+      ]);
+      refreshRecords();
+    }
     const panels = new Map();
     window.__desktopTest = {
       data, armSend: (steps) => { sendPlan = steps; }, panels, externalTask, missingTask, unavailableTask,
@@ -106,22 +131,6 @@ async function scenario(name, body) {
         projects.push(added);
         return { root: added.root };
       }
-      if (name === "create_chat") {
-        data.createCalls.push(request);
-        const room = {
-          id: `chat-${data.createCalls.length}`,
-          name: request.name || request.roles.join(" + "),
-          parent: "",
-          roles: [...request.roles],
-          coordinator: null,
-          last: null,
-          progress: "todo",
-        };
-        project.rooms.push(room);
-        records.set(room.id, []);
-        refreshRecords();
-        return { room: structuredClone(room), warning: null };
-      }
       if (name === "create_task") {
         data.createCalls.push(request);
         const room = {
@@ -149,7 +158,7 @@ async function scenario(name, body) {
       if (name === "save_project_role") {
         assertRoot(request.root);
         data.botCalls.push(request);
-        const role = { name: request.name, agentType: request.agent, description: request.instructions, instructions: request.instructions, configured: true };
+        const role = { name: request.name, agentType: request.agent, description: request.description || request.instructions, instructions: request.instructions, configured: true };
         if (request.model) role.model = request.model;
         taskWorkspace.roleOptions.push(role);
         return { name: taskWorkspace.name, role, roleOptions: structuredClone(taskWorkspace.roleOptions) };
@@ -159,7 +168,7 @@ async function scenario(name, body) {
         data.updateBotCalls.push(request);
         const role = taskWorkspace.roleOptions.find((item) => item.name === request.name);
         role.instructions = request.instructions;
-        role.description = request.instructions.split(/\r?\n/)[0] || "";
+        role.description = request.description || request.instructions.split(/\r?\n/)[0] || "";
         if (request.model) role.model = request.model;
         else delete role.model;
         return { name: taskWorkspace.name, role: structuredClone(role), roleOptions: structuredClone(taskWorkspace.roleOptions) };
@@ -234,7 +243,7 @@ async function scenario(name, body) {
         directory: `${root}/elsewhere`, directoryError: "task directory could not be read: permission denied",
       });
     }
-  }, { root: `/tmp/tearoom-desktop-${name}`, withRecent: name === "recent project chooser", withCatalog });
+  }, { root: `/tmp/tearoom-desktop-${name}`, withRecent: name === "recent project chooser", withCatalog, withHistory });
 
   const page = await context.newPage();
   page.on("pageerror", (error) => errors.push(String(error)));
@@ -244,7 +253,8 @@ async function scenario(name, body) {
   const newChat = page.getByRole("button", { name: "New task", exact: true }).first();
   try {
     await page.goto(baseUrl);
-    await page.locator(withCatalog ? ".task-face" : "#gate").waitFor({ state: "visible", timeout: 5000 });
+    const surface = withCatalog ? ".task-face" : (name === "recent project chooser" ? "#gate" : ".desktop-face");
+    await page.locator(surface).waitFor({ state: "visible", timeout: 5000 });
     await body({ page, dialog, newChat, state, armSend });
     check(`${name}: no page errors`, errors.length === 0, errors.join(" | "));
   } catch (error) {
@@ -262,30 +272,22 @@ async function scenario(name, body) {
 
 console.log(`desktop-chat: ui=${UI} chrome=${browserLaunch.executablePath || "playwright default"}\n`);
 
-await scenario("create and send", async ({ page, dialog, newChat, state, armSend }) => {
-  await newChat.click();
-  await dialog.getByRole("checkbox", { name: /builder/ }).check();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  check("cancel before confirmation creates no Room", (await state()).createCalls.length === 0 && (await state()).rooms.length === 0);
-
-  await newChat.click();
-  await dialog.getByRole("checkbox", { name: /builder/ }).check();
-  await dialog.getByRole("button", { name: "Create task" }).click();
-  await page.getByRole("heading", { name: "builder" }).waitFor();
+await scenario("existing project send", async ({ page, state, armSend }) => {
+  await page.getByRole("heading", { name: "Existing project Room" }).waitFor();
   await page.getByText("No messages yet.", { exact: true }).waitFor();
-  const created = await state();
-  check("confirm creates an empty Room", created.createCalls.length === 1 && created.rooms.length === 1 && created.records.length === 0);
+  const existing = await state();
+  check("opening an existing project Room does not create a Room", existing.createCalls.length === 0 && existing.rooms.length === 1);
 
   const message = page.getByRole("textbox", { name: "Message" });
   await message.fill("First message from the desktop.");
-  await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByRole("button", { name: /Send to @builder/ }).click();
   await page.getByText("First message from the desktop.", { exact: true }).waitFor();
   const firstSend = (await state()).sendCalls[0];
-  check("first send reaches the selected Bot", firstSend.text === "First message from the desktop." && firstSend.to.length === 1 && firstSend.to[0] === "builder");
+  check("the normal composer sends to the existing project's role", firstSend.text === "First message from the desktop." && firstSend.to.length === 1 && firstSend.to[0] === "builder" && firstSend.room === "existing-project-room");
 
   await armSend([{ warning: "wake unavailable" }]);
   await message.fill("Saved even though wake failed.");
-  await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByRole("button", { name: /Send to @builder/ }).click();
   await page.getByRole("alert").filter({ hasText: "Message saved, but collaboration did not start" }).waitFor();
   const warned = await state();
   check(
@@ -295,15 +297,12 @@ await scenario("create and send", async ({ page, dialog, newChat, state, armSend
   );
 });
 
-await scenario("definite send rejection", async ({ page, dialog, newChat, state, armSend }) => {
-  await newChat.click();
-  await dialog.getByRole("checkbox", { name: /builder/ }).check();
-  await dialog.getByRole("button", { name: "Create task" }).click();
-  await page.getByRole("heading", { name: "builder" }).waitFor();
+await scenario("definite send rejection", async ({ page, state, armSend }) => {
+  await page.getByRole("heading", { name: "Existing project Room" }).waitFor();
   const message = page.getByRole("textbox", { name: "Message" });
   await armSend([{ reject: "desktop send refused" }]);
   await message.fill("Retry this refused message.");
-  await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByRole("button", { name: /Send to @builder/ }).click();
   await page.getByRole("alert").filter({ hasText: "desktop send refused" }).waitFor();
   const rejected = await state();
   check(
@@ -313,7 +312,7 @@ await scenario("definite send rejection", async ({ page, dialog, newChat, state,
   );
 
   await armSend([{}]);
-  await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByRole("button", { name: /Send to @builder/ }).click();
   await page.getByText("Retry this refused message.", { exact: true }).waitFor();
   const retried = await state();
   check(
@@ -323,63 +322,62 @@ await scenario("definite send rejection", async ({ page, dialog, newChat, state,
   );
 });
 
-await scenario("task progress and role terminals", async ({ page, dialog, newChat, state, armSend }) => {
-  await newChat.click();
-  await dialog.getByRole("textbox", { name: "Task name" }).fill("Fix Room search");
-  await dialog.getByRole("checkbox", { name: /builder/ }).check();
-  await dialog.getByRole("checkbox", { name: /reviewer/ }).check();
-  await dialog.getByRole("button", { name: "Create task" }).click();
-  await page.locator("#rooms").getByText("To do", { exact: true }).waitFor();
+await scenario("task progress and role terminals", async ({ page, dialog, state, armSend }) => {
+  const home = page.locator("#home-composer");
+  await home.getByRole("button", { name: /^codex\b/ }).click();
+  await page.getByRole("textbox", { name: "Task prompt" }).fill("Fix Room search");
+  await home.getByRole("button", { name: "Assign to 2 roles" }).click();
+  await page.locator("#rooms").getByText("In progress", { exact: true }).waitFor();
   await page.getByRole("heading", { name: "Fix Room search" }).waitFor();
   const message = page.getByRole("textbox", { name: "Message" });
   await message.fill("Fix search and run the checks.");
-  await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByRole("button", { name: "Save shared note" }).click();
   await page.locator("#rooms").getByText("In progress", { exact: true }).waitFor();
 
   await page.evaluate(() => {
     const mock = window.__desktopTest;
-    mock.panels.set("builder", { live: true, status: "working", activity: "Running browser checks", directory: "/worktrees/tearoom/fix-room-search", branch: "fix/room-search" });
-    mock.panels.set("reviewer", { live: true, status: "blocked", reason: "question" });
-    mock.data.rooms[0].attentionRole = "reviewer";
+    mock.panels.set("claude", { live: true, status: "working", activity: "Running browser checks", directory: "/worktrees/tearoom/fix-room-search", branch: "fix/room-search" });
+    mock.panels.set("codex", { live: true, status: "blocked", reason: "question" });
+    mock.data.taskRooms[0].attentionRole = "codex";
   });
   await page.locator("#room-roles").getByText(/Running browser checks/).waitFor();
   await page.locator("#room-roles").getByText("Needs your reply", { exact: true }).waitFor();
-  const avatar = page.getByRole("button", { name: /Open @builder.*terminal/ }).locator(".role-avatar");
+  const avatar = page.getByRole("button", { name: /Open @claude.*terminal/ }).locator(".role-avatar");
   check("working Bot avatar pulses", await avatar.evaluate((node) => getComputedStyle(node).animationName) === "role-pulse");
   await page.emulateMedia({ reducedMotion: "reduce" });
   check("reduced motion keeps the working label and stops the pulse",
     await avatar.evaluate((node) => getComputedStyle(node).animationName) === "none" &&
     await page.locator("#room-roles").getByText(/Running browser checks/).isVisible());
 
-  await page.evaluate(() => window.__desktopTest.addRecord("chat-1", "builder", "Patched. Running browser checks."));
+  await page.evaluate(() => window.__desktopTest.addRecord("task-1", "claude", "Patched. Running browser checks."));
   await page.locator("#records").getByText("Patched. Running browser checks.", { exact: true }).waitFor({ timeout: 6000 });
   await page.evaluate(() => window.__desktopTest.addRecord(
-    "chat-1", "reviewer", "Confirming `search` works:\n```sh\nmake check-browser\n```", { room: "chat-1", seq: 2 }));
+    "task-1", "codex", "Confirming `search` works:\n```sh\nmake check-browser\n```", { room: "task-1", seq: 3 }));
   // The bubble's text also carries the reply reference, so match the message.
   await page.locator("#records .msg", { hasText: "Confirming" }).waitFor();
   check("inline and fenced code render cleanly",
     await page.locator("#records .inline-code").textContent() === "search" &&
     await page.locator("#records .msg-code code").textContent() === "make check-browser");
-  const replyRef = page.locator("#records .reply-ref").filter({ hasText: "builder" }).first();
+  const replyRef = page.locator("#records .reply-ref").filter({ hasText: "claude" }).first();
   check("a reply reference names the referenced record's author",
-    await replyRef.textContent() === "↩ builder" &&
-    (await replyRef.getAttribute("title")).includes("chat-1#2"));
+    await replyRef.textContent() === "↩ claude" &&
+    (await replyRef.getAttribute("title")).includes("task-1#3"));
   await replyRef.click();
   check("clicking a reply reference highlights the target message",
-    await page.locator('#records li[data-seq="2"]').evaluate((node) => node.classList.contains("flash")));
-  await page.getByRole("button", { name: "Open @builder terminal", exact: true }).click();
-  await page.waitForFunction(() => window.__desktopTest.data.attachCalls.includes("builder"));
+    await page.locator('#records li[data-seq="3"]').evaluate((node) => node.classList.contains("flash")));
+  await page.getByRole("button", { name: "Open @claude terminal", exact: true }).click();
+  await page.waitForFunction(() => window.__desktopTest.data.attachCalls.includes("claude"));
   check("a role message's avatar opens that Bot's panel", await page.locator("#drawer").isVisible());
   await page.getByRole("button", { name: "Close panel view" }).click();
 
   await message.fill("Draft stays in the group.");
-  await page.getByRole("button", { name: /Needs you: open @reviewer/ }).click();
+  await page.getByRole("button", { name: /Needs you: open @codex/ }).click();
   await page.locator("#drawer").waitFor();
-  await page.waitForFunction(() => window.__desktopTest.data.attachCalls.includes("reviewer"));
+  await page.waitForFunction(() => window.__desktopTest.data.attachCalls.includes("codex"));
   check("the drawer header carries the Bot's blocked state",
     await page.locator("#drawer-status").getAttribute("data-state") === "blocked");
-  await page.locator('#drawer-roles button[data-role="builder"]').click();
-  await page.waitForFunction(() => window.__desktopTest.data.attachCalls.includes("builder"));
+  await page.locator('#drawer-roles button[data-role="claude"]').click();
+  await page.waitForFunction(() => window.__desktopTest.data.attachCalls.includes("claude"));
   const contextLabels = await page.locator("#drawer-context .ctx-label").allTextContents();
   const contextValues = await page.locator("#drawer-context .ctx-value").allTextContents();
   check("the drawer labels the Agent's directory in label/value lines",
@@ -402,49 +400,46 @@ await scenario("task progress and role terminals", async ({ page, dialog, newCha
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await dialog.getByRole("alert").filter({ hasText: "Response lost" }).waitFor();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await page.locator("#rooms").getByText("Delivered", { exact: true }).waitFor();
   await page.locator("#records .progress-tag.delivered").getByText("Delivered", { exact: true }).waitFor();
   await page.locator("#records").getByText("Browser checks passed. Commit abc123.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "More Room actions" }).click();
   await page.getByRole("button", { name: "Reopen", exact: true }).click();
   await dialog.getByRole("textbox", { name: "Reason" }).fill("Cover hidden subrooms too.");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await page.locator("#rooms").getByText("In progress", { exact: true }).waitFor();
   await page.locator("#records .progress-tag.reopened").getByText("Reopened", { exact: true }).waitFor();
   const { sendCalls, records } = await state();
   const writes = sendCalls.slice(1);
+  const progressWrites = writes.filter(({ roomProgress }) => roomProgress === "delivered");
   check("delivery and reopening write shared Room records without waking a Bot",
     writes.every(({ to }) => !to.length) && records.map(({ content }) => content.room_progress).filter(Boolean).join() === "delivered,reopened");
   check("a lost delivery response reuses the same CLI idempotency key",
-    Boolean(writes[0].idempotencyKey) && writes[0].idempotencyKey === writes[1].idempotencyKey);
+    progressWrites.length === 2 && Boolean(progressWrites[0].idempotencyKey) && progressWrites[0].idempotencyKey === progressWrites[1].idempotencyKey);
 });
 
-await scenario("task groups retain collapsed subrooms", async ({ page, dialog, newChat }) => {
-  await newChat.click();
-  await dialog.getByRole("textbox", { name: "Task name" }).fill("Parent task");
-  await dialog.getByRole("checkbox", { name: /builder/ }).check();
-  await dialog.getByRole("button", { name: "Create task" }).click();
+await scenario("task groups retain collapsed subrooms", async ({ page }) => {
+  const home = page.locator("#home-composer");
+  await page.getByRole("textbox", { name: "Task prompt" }).fill("Parent task");
+  await home.getByRole("button", { name: /Assign to / }).click();
   await page.getByRole("heading", { name: "Parent task" }).waitFor();
   await page.evaluate(() => {
-    const [parent] = window.__desktopTest.data.rooms;
-    window.__desktopTest.data.rooms.push({ ...parent, id: "child-task", parent: parent.id, name: "Child task" });
+    const [parent] = window.__desktopTest.data.taskRooms;
+    window.__desktopTest.data.taskRooms.push({ ...parent, id: "child-task", parent: parent.id, name: "Child task" });
   });
   const child = page.locator("#rooms .room-item").filter({ hasText: "Child task" });
   await child.waitFor();
   await page.getByRole("button", { name: "Subrooms of Parent task" }).click();
   await child.waitFor({ state: "hidden" });
-  const search = page.getByRole("searchbox", { name: "Search rooms" });
+  const search = page.getByRole("searchbox", { name: "Search tasks" });
   await search.fill("Child task");
   await child.waitFor();
   await search.fill("");
   await child.waitFor({ state: "hidden" });
 });
 
-await scenario("explicit project picker", async ({ page, dialog, newChat, state }) => {
-  await newChat.click();
-  await dialog.getByRole("textbox", { name: "Task name" }).fill("Current task");
-  await dialog.getByRole("checkbox", { name: /builder/ }).check();
-  await dialog.getByRole("button", { name: "Create task" }).click();
+await scenario("explicit project picker", async ({ page, dialog, state }) => {
+  const home = page.locator("#home-composer");
+  await page.getByRole("textbox", { name: "Task prompt" }).fill("Current task");
+  await home.getByRole("button", { name: /Assign to / }).click();
   await page.getByRole("heading", { name: "Current task" }).waitFor();
   const draft = page.getByRole("textbox", { name: "Message" });
   await draft.fill("Leave this draft here.");
@@ -474,12 +469,35 @@ await scenario("recent project chooser", async ({ page, state }) => {
     await picker.getByRole("button", { name: "Previous project" }).count() === 0);
 });
 
+await scenario("history navigation", async ({ page }) => {
+  const historyTab = page.getByRole("button", { name: "History", exact: true });
+  await historyTab.waitFor();
+  await historyTab.click();
+  const task = page.locator('#rooms .room-item[data-evidence-seq="4"]');
+  await task.waitFor();
+  check("History shows delivered tasks with an evidence sequence", await task.getAttribute("data-evidence-seq") === "4");
+
+  const search = page.getByRole("searchbox", { name: "Search tasks" });
+  await search.fill("after browser checks");
+  await task.waitFor();
+  check("history search matches words in the delivery evidence", await task.isVisible());
+  await task.click();
+  await page.locator('#records li[data-seq="4"]').waitFor();
+  check("opening a historical task focuses its evidence despite a newer message",
+    await page.locator('#records li[data-seq="4"]').evaluate((node) => node === document.activeElement) &&
+      await page.locator('#records li[data-seq="5"]').isVisible());
+  const activeTab = page.getByRole("button", { name: "Active", exact: true });
+  await activeTab.click();
+  check("Active remains selectable with a delivered Room open", await activeTab.getAttribute("aria-pressed") === "true");
+
+});
+
 await scenario("bot setup from the rail", async ({ page, state }) => {
-  await page.getByRole("button", { name: "Agents & prompts" }).click();
-  const bots = page.getByRole("dialog", { name: "Agents & prompts" });
-  await bots.getByText("Default: codex/gpt-6.2-sol").waitFor();
+  await page.getByRole("button", { name: "Roles" }).click();
+  const bots = page.getByRole("dialog", { name: "Roles" });
+  await bots.getByText(/codex\/gpt-6\.2-sol/).first().waitFor();
   await bots.getByRole("button", { name: "Edit claude" }).click();
-  await bots.getByRole("textbox", { name: "Instructions" }).fill("Reply concisely in Chinese.");
+  await bots.getByRole("textbox", { name: "Standing instructions" }).fill("Reply concisely in Chinese.");
   await bots.getByRole("textbox", { name: "Model" }).fill("opus");
   await bots.getByRole("button", { name: "Save changes" }).click();
   await bots.getByText("claude updated.").waitFor();
@@ -487,16 +505,18 @@ await scenario("bot setup from the rail", async ({ page, state }) => {
   check("editing a bootstrapped agent saves custom instructions and model override",
     updates.length === 1 && updates[0].name === "claude" && updates[0].instructions === "Reply concisely in Chinese." && updates[0].model === "opus");
 
-  await bots.locator("#bot-setup-new summary").click();
+  await bots.getByRole("button", { name: "New role", exact: true }).click();
   await bots.getByRole("textbox", { name: "Name", exact: true }).fill("reviewer");
-  await bots.getByRole("combobox", { name: "Tool" }).selectOption("codex");
+  await bots.getByRole("textbox", { name: "Purpose" }).fill("Verify the result");
+  await bots.getByRole("combobox", { name: "Runtime" }).selectOption("codex");
   await bots.getByRole("textbox", { name: "Model" }).fill("sonnet");
-  await bots.getByRole("button", { name: "Save Bot" }).click();
+  await bots.getByRole("button", { name: "Save role" }).click();
   await bots.getByText("reviewer saved.").waitFor();
-  await bots.locator(".chat-role-model", { hasText: "sonnet" }).waitFor();
+  await bots.locator(".chat-role-execution", { hasText: "sonnet" }).waitFor();
   const { botCalls } = await state();
-  check("the rail's Bots entry creates a reusable Bot and round-trips its model",
-    botCalls.length === 1 && botCalls[0].name === "reviewer" && botCalls[0].model === "sonnet" &&
+  check("the Roles entry saves a reusable purpose and separate runtime and model",
+    botCalls.length === 1 && botCalls[0].name === "reviewer" && botCalls[0].description === "Verify the result" &&
+    botCalls[0].agent === "codex" && botCalls[0].model === "sonnet" &&
     botCalls[0].root.endsWith("/tasks"));
   await bots.getByRole("button", { name: "Done" }).click();
   check("the Bot editor closes without touching any Room", (await state()).createCalls.length === 0 && (await state()).taskRooms.length === 0);
@@ -507,14 +527,13 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   await home.waitFor({ state: "visible" });
   check("desktop startup auto-bootstraps ready agents and lands directly on the instant composer",
     (await state()).bootstrapCalls === 1 && (await state()).inspectCalls.length === 0 &&
-    await page.getByRole("heading", { name: "What do you want to get done?" }).isVisible());
+    await page.getByRole("heading", { name: "New task" }).isVisible());
   check("the first run hides the task search until a task exists", await page.locator("#room-search").isHidden());
   const claudeChip = home.getByRole("button", { name: /^claude\b/ });
   const codexChip = home.getByRole("button", { name: /^codex\b/ });
-  check("home defaults to one ready Agent with its detected model",
+  check("home defaults to one ready Role",
     (await claudeChip.getAttribute("aria-pressed")) === "true" &&
-    (await codexChip.getAttribute("aria-pressed")) === "false" &&
-    (await claudeChip.textContent()).includes("codex/gpt-6.2-sol"));
+    (await codexChip.getAttribute("aria-pressed")) === "false");
 
   await home.getByRole("button", { name: "Task directory (auto)" }).click();
   await dialog.getByRole("button", { name: "Tearoom", exact: true }).click();
@@ -531,7 +550,7 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
 
   const homePrompt = page.getByRole("textbox", { name: "Task prompt" });
   await homePrompt.fill("Review onboarding\nCheck the first-run screens.");
-  await home.getByRole("button", { name: "Create and assign task" }).click();
+  await home.getByRole("button", { name: "Assign to 2 roles" }).click();
   await page.getByRole("heading", { name: "Review onboarding" }).waitFor();
   await page.locator("#records").getByText("Check the first-run screens.").waitFor();
   check("instant dispatch creates the task, binds directory, adds both agents, and sends in one step",
@@ -555,19 +574,36 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   await claudeChip.click();
   await codexChip.click();
   await homePrompt.fill("Empty unstaffed task\nJust a shared note for later.");
-  await home.getByRole("button", { name: "Create and assign task" }).click();
+  await home.getByRole("button", { name: "Save as To do" }).click();
   await page.getByRole("heading", { name: "Empty unstaffed task" }).waitFor();
   await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Empty unstaffed task" }).waitFor();
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  check("unstaffed task composer asks for a shared note",
-    (await message.getAttribute("placeholder")) === "Add a shared note · add participants to assign work");
+  check("unstaffed task composer defaults to a shared note",
+    (await message.getAttribute("placeholder")) === "Write a shared note…" &&
+      await page.getByRole("button", { name: "Save shared note" }).isVisible());
 
-  await page.getByRole("button", { name: "Add participants" }).click();
+  const roleCallsBeforeInvite = (await state()).roleCalls.length;
+  await page.getByRole("button", { name: "Assign to role" }).click();
+  await page.locator("#assign-role").getByRole("button", { name: /^claude/ }).click();
+  check("the normal composer offers saved Roles for assignment",
+    await page.getByRole("button", { name: "Send to @claude" }).isVisible());
+  await message.fill("Assign this existing task to Claude.");
+  await page.getByRole("button", { name: "Send to @claude" }).click();
+  await page.getByText("Assign this existing task to Claude.", { exact: true }).waitFor();
+  const afterInvite = await state();
+  check("composer invite adds the missing Role before one addressed send",
+    afterInvite.roleCalls.length === roleCallsBeforeInvite + 1 &&
+      afterInvite.roleCalls.at(-1).add.join(",") === "claude" &&
+      afterInvite.sendCalls.length === 2 && afterInvite.sendCalls.at(-1).to.join(",") === "claude");
+
+  await page.getByRole("button", { name: "Participants" }).click();
   const editor = page.getByRole("dialog", { name: "Participants" });
-  await editor.getByRole("checkbox", { name: "claude" }).check();
+  const roleCallsBeforeEditor = (await state()).roleCalls.length;
+  await editor.getByRole("checkbox", { name: "codex" }).check();
   await editor.getByRole("button", { name: "Save participants" }).click();
   await page.getByRole("button", { name: /Open @claude.*terminal/ }).waitFor();
-  check("adding a participant later does not replay an extra wake", (await state()).sendCalls.length === 1);
+  check("adding a participant later changes only the roster, not wake count",
+    (await state()).roleCalls.length === roleCallsBeforeEditor + 1 && (await state()).sendCalls.length === 2);
 
   await page.getByRole("button", { name: "Repo · main" }).isVisible().catch(() => false);
   await page.getByRole("button", { name: "Bind directory" }).click();
@@ -605,7 +641,7 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
 
   await newChat.click();
   await homePrompt.fill("Blank unstaffed follow-up");
-  await home.getByRole("button", { name: "Create and assign task" }).click();
+  await home.getByRole("button", { name: "Save as To do" }).click();
   await page.getByRole("heading", { name: "Blank unstaffed follow-up" }).waitFor();
   await page.getByRole("button", { name: "More Room actions" }).click();
   await page.getByRole("button", { name: "Delete this room and its history" }).isVisible();
@@ -614,6 +650,44 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
     todoNames[0] === "Blank unstaffed follow-up");
   check("light theme keeps the home prompt placeholder readable",
     await message.evaluate((node) => getComputedStyle(node, "::placeholder").color) === "rgb(109, 109, 116)");
+});
+
+await scenario("save a task without dispatching", async ({ page, state, newChat }) => {
+  const home = page.locator("#home-composer");
+  const role = home.getByRole("button", { name: "claude", exact: true });
+  await page.getByRole("textbox", { name: "Task prompt" }).fill("Plan release review");
+  await home.getByRole("button", { name: "Save as To do", exact: true }).click();
+  await page.getByRole("heading", { name: "Plan release review" }).waitFor();
+  const data = await state();
+  check("saving a To do does not start a selected Role",
+    data.taskRooms[0].progress === "todo" && !data.sendCalls.length && !data.roleCalls.length);
+  await newChat.click();
+  check("saving a To do keeps the next task's role preference", await role.getAttribute("aria-pressed") === "true");
+});
+
+await scenario("compact desktop navigation", async ({ page, newChat }) => {
+  await page.setViewportSize({ width: 760, height: 570 });
+  await newChat.click();
+  await page.getByRole("textbox", { name: "Task prompt" }).waitFor();
+  await page.getByRole("button", { name: "Back to tasks" }).click();
+  check("a compact desktop can return from a new task to the rail", await newChat.isVisible());
+});
+
+await scenario("retry first assignment", async ({ page, state, armSend }) => {
+  await armSend([{ reject: "Initial assignment refused" }]);
+  await page.getByRole("textbox", { name: "Task prompt" }).fill("Retry this task");
+  await page.getByRole("button", { name: "Assign to claude" }).click();
+  await page.getByRole("heading", { name: "Retry this task" }).waitFor();
+  await page.getByRole("alert").filter({ hasText: "Initial assignment refused" }).waitFor();
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  assert.equal(await message.inputValue(), "Retry this task");
+
+  await page.getByRole("button", { name: "Send to @claude" }).click();
+  const saved = page.locator("#records").getByText("Retry this task", { exact: true });
+  await saved.waitFor();
+  const data = await state();
+  check("retrying the first assignment reuses the saved task", data.createCalls.length === 1 &&
+    data.sendCalls.length === 2 && data.sendCalls[0].room === data.sendCalls[1].room && data.records.length === 1);
 });
 
 await server.close();

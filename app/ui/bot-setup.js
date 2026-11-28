@@ -1,10 +1,8 @@
-// Bot management: the reusable helpers a project keeps, listed and created in
-// one dialog. The rail opens it on its own; room-create.js opens it above the
-// participant editor and refreshes its options when it closes.
+// Desktop Role management: purpose, standing instructions, and execution defaults.
 
 import { element } from "./ui.js";
 
-export function initBotSetup(transport, state, { changed }) {
+export function initRoleSetup(transport, state, { changed }) {
   if (!transport.capabilities.create) return null;
 
   const get = (id) => document.getElementById(id);
@@ -12,6 +10,9 @@ export function initBotSetup(transport, state, { changed }) {
   const form = get("bot-setup-form");
   const controls = get("bot-setup-controls");
   const list = get("bot-setup-list");
+  const empty = get("bot-setup-empty");
+  const count = get("bot-setup-count");
+  const createTrigger = get("role-create");
   const projectRow = get("bot-setup-project");
   const setup = get("bot-setup-new");
   const note = get("bot-setup-note");
@@ -19,9 +20,9 @@ export function initBotSetup(transport, state, { changed }) {
   const field = (name) => form.elements.namedItem(name);
   const location = field("workspace");
   const summary = setup.querySelector("summary");
-  const toolRow = field("agent").closest("label");
+  const runtimeRow = field("agent").closest("label");
   const submitBtn = field("addRole");
-  // The select options come from the open-time snapshot; the saved Bot list
+  // The select options come from the open-time snapshot; the saved Role list
   // always reads the live store, so concurrent refreshes cannot go stale.
   let workspaces = [];
   let editingRole = null;
@@ -35,14 +36,15 @@ export function initBotSetup(transport, state, { changed }) {
 
   function setCreateMode() {
     editingRole = null;
-    summary.textContent = "New Bot";
+    summary.textContent = "Add role";
     field("roleName").value = "";
     field("roleName").readOnly = false;
     field("model").value = "";
-    field("model").placeholder = "Agent default";
+    field("model").placeholder = "Runtime default";
+    field("description").value = "";
     field("instructions").value = "";
-    if (toolRow) toolRow.hidden = false;
-    submitBtn.textContent = "Save Bot";
+    if (runtimeRow) runtimeRow.hidden = false;
+    submitBtn.textContent = "Save role";
   }
 
   function startEdit(role) {
@@ -53,9 +55,10 @@ export function initBotSetup(transport, state, { changed }) {
     field("roleName").value = role.name;
     field("roleName").readOnly = true;
     field("model").value = role.model || "";
-    field("model").placeholder = role.detectedModel ? `Agent default (${role.detectedModel})` : "Agent default";
+    field("model").placeholder = role.detectedModel ? `Runtime default (${role.detectedModel})` : "Runtime default";
+    field("description").value = role.description || "";
     field("instructions").value = role.instructions || "";
-    if (toolRow) toolRow.hidden = true;
+    if (runtimeRow) runtimeRow.hidden = true;
     submitBtn.textContent = "Save changes";
     setup.hidden = false;
     setup.open = true;
@@ -80,27 +83,41 @@ export function initBotSetup(transport, state, { changed }) {
     const project = workspace();
     const roles = project?.roleOptions ?? [];
     const rows = roles.map((role) => {
-      const { name, agentType, description, model, detectedModel, configured } = role;
-      const row = element("div", "chat-role-option");
-      const label = element("span", "chat-role-label", name);
-      if (agentType) label.append(" ", element("small", "chat-role-agent", agentType));
-      if (configured !== undefined) {
-        label.append(" ", element("small", configured ? "bot-ready-tag" : "bot-ready-tag unconfigured", configured ? "Ready" : "Not configured"));
-      }
-      const modelLabel = model || (detectedModel ? `Default: ${detectedModel}` : "");
-      if (modelLabel) label.append(" ", element("small", "chat-role-model", modelLabel));
-      if (description && description !== name) label.append(element("small", "chat-role-description", description));
-      const edit = element("button", "chat-setup-secondary bot-edit-btn", "Edit");
+      const { name, agentType, description, model, detectedModel, home } = role;
+      const row = element("article", "chat-role-option role-card");
+      const top = element("div", "role-card-top");
+      const avatar = element("span", "role-card-avatar", name.slice(0, 2).toUpperCase());
+      avatar.setAttribute("aria-hidden", "true");
+      const label = element("span", "chat-role-label");
+      label.append(element("strong", "role-card-name", name));
+      label.append(element("small", "chat-role-purpose", description || "Purpose not set"));
+      top.append(avatar, label);
+      const actions = element("div", "role-card-actions");
+      const edit = element("button", "chat-setup-secondary role-edit-btn", "Edit");
       edit.type = "button";
       edit.setAttribute("aria-label", `Edit ${name}`);
       edit.addEventListener("click", () => startEdit(role));
-      row.append(label, edit);
+      actions.append(edit);
+      top.append(actions);
+      row.append(top);
+      const execution = [];
+      if (agentType) execution.push(`Runtime: ${runtimeName(agentType)}`);
+      const modelLabel = model || detectedModel;
+      if (modelLabel) execution.push(`Model: ${modelLabel}`);
+      if (execution.length) label.append(element("small", "chat-role-execution", execution.join(" · ")));
+      if (home) label.append(element("small", "chat-role-home", `Home: ${home}`));
       return row;
     });
     list.replaceChildren(...rows);
-    list.hidden = !roles.length;
+    list.hidden = !project || !roles.length;
+    empty.hidden = !project || Boolean(roles.length);
+    count.textContent = project ? `${roles.length} ${roles.length === 1 ? "role" : "roles"}` : "";
     setup.hidden = !project;
     setup.open = Boolean(project) && (!roles.length || Boolean(editingRole));
+  }
+
+  function runtimeName(id) {
+    return { claude: "Claude Code", codex: "Codex", pi: "Pi" }[id] || id;
   }
 
   function renderWorkspaces(preferred) {
@@ -134,17 +151,32 @@ export function initBotSetup(transport, state, { changed }) {
     feedback(note);
     renderWorkspaces(preferred ?? state.taskWorkspace?.root ?? state.selected?.root);
     if (!dialog.open) dialog.showModal();
-    (workspace() ? (setup.open ? field("roleName") : summary) : field("folder"))?.focus();
+    (workspace() ? (setup.open ? field("roleName") : createTrigger) : field("folder"))?.focus();
+    dialog.scrollTop = 0;
     loadAgents();
   }
 
-  async function saveBot() {
+  function beginCreate() {
+    if (!workspace()) {
+      field("folder").focus();
+      return;
+    }
+    setCreateMode();
+    setup.hidden = false;
+    setup.open = true;
+    feedback(error);
+    feedback(note);
+    field("roleName").focus();
+  }
+
+  async function saveRole() {
     if (controls.disabled) return;
     const project = workspace();
     if (editingRole) {
       const result = await run(() => transport.updateProjectRole({
         root: project.root,
         name: editingRole,
+        description: field("description").value.trim(),
         instructions: field("instructions").value.trim(),
         model: field("model").value.trim(),
       }));
@@ -159,11 +191,17 @@ export function initBotSetup(transport, state, { changed }) {
     const name = field("roleName").value.trim();
     const agent = field("agent").value;
     if (!project || !name || !agent) {
-      feedback(error, "Enter a name and choose a tool for this Bot.");
+      feedback(error, "Enter a role name and choose a runtime.");
       return;
     }
     // The model rides along only when set; the CLI keeps its own default otherwise.
-    const request = { root: project.root, name, agent, instructions: field("instructions").value.trim() };
+    const request = {
+      root: project.root,
+      name,
+      agent,
+      description: field("description").value.trim(),
+      instructions: field("instructions").value.trim(),
+    };
     const model = field("model").value.trim();
     if (model) request.model = model;
     const result = await run(() => transport.saveProjectRole(request));
@@ -189,6 +227,7 @@ export function initBotSetup(transport, state, { changed }) {
       renderList();
     }
   });
+  createTrigger.addEventListener("click", beginCreate);
   field("folder").addEventListener("click", async () => {
     const picked = await run(() => transport.pickWorkspace(true));
     if (!picked?.root || picked.root === location.value) return;
@@ -196,29 +235,17 @@ export function initBotSetup(transport, state, { changed }) {
     renderWorkspaces(picked.root);
     if (setup.open) field("roleName").focus();
   });
-  submitBtn.addEventListener("click", saveBot);
+  submitBtn.addEventListener("click", saveRole);
   field("done").addEventListener("click", () => dialog.close());
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (setup.open && !controls.disabled) await saveBot();
+    if (setup.open && !controls.disabled) await saveRole();
   });
   dialog.addEventListener("cancel", (event) => {
     if (controls.disabled) event.preventDefault();
   });
 
-  // Rail footer and gate entry. Desktop only: the phone has no Bot setup.
-  for (const id of ["rail-bots", "gate-bots"]) {
-    const button = get(id);
-    if (!button) continue;
-    button.hidden = transport.kind !== "desktop";
-    button.addEventListener("click", () => open());
-  }
-
-  return {
-    open,
-    // The participant editor refreshes its options when this dialog closes.
-    onClosed(callback) {
-      dialog.addEventListener("close", () => callback());
-    },
-  };
+  const trigger = get("rail-bots");
+  trigger.hidden = false;
+  trigger.addEventListener("click", () => open());
 }

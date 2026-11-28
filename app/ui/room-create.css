@@ -1,19 +1,18 @@
-/* Desktop task, Bot, membership, and directory controls. The rail's New */
+/* Desktop task, Role, membership, and directory controls. The rail's New */
 /* task button and the task-face header chrome live here too. */
 
-.chat-rail-actions { display: flex; gap: 6px; margin: 0 14px 8px; }
-.chat-rail-actions:not(:has(> button:not([hidden]))) { display: none; }
-#new-chat { flex: 1; }
-
-.new-chat {
-  display: flex; align-items: center; gap: 8px;
-  padding: 6px 9px;
-  border: 1px solid var(--card-edge); border-radius: 8px;
+:is(.new-chat, .rail-tool) {
+  display: inline-flex; align-items: center; gap: 7px;
+  min-height: 28px; padding: 4px 8px;
+  border: 1px solid var(--card-edge); border-radius: 7px;
   background: transparent; color: var(--ink); font: inherit;
   text-align: left; cursor: pointer;
 }
-.new-chat span { color: var(--rail-muted); font-size: 18px; line-height: 1; }
-.new-chat:hover { background: var(--hover); }
+.new-chat-icon, .rail-tool svg { color: var(--rail-muted); flex: none; }
+.new-chat-icon { font-size: 18px; line-height: 1; }
+.rail-tool svg { width: 15px; height: 15px; fill: currentColor; }
+.new-chat-label, .rail-tool span { font-size: 12px; }
+:is(.new-chat, .rail-tool):hover { background: var(--hover); }
 
 :is(#room-create, #bot-setup, .room-dialog) {
   width: min(450px, calc(100% - 28px)); max-height: calc(100% - 28px);
@@ -24,9 +23,51 @@
 }
 :is(#room-create, #bot-setup, .room-dialog)::backdrop { background: #0008; }
 :is(#room-create-title, #bot-setup-title, #room-progress-title, #task-directory-title) { margin: 0 0 18px; font-size: 22px; letter-spacing: -0.025em; }
-/* The Bot editor's two-line header: what this is, and what a Bot is. */
+/* The Role editor's two-line header: what this is, and what a Role is. */
 #bot-setup-title { margin: 0; }
 .bot-setup-sub { margin: 4px 0 18px; color: var(--rail-muted); font-size: 13px; }
+#bot-setup.role-dialog {
+  width: min(720px, calc(100% - 28px)); max-height: calc(100% - 28px); padding: 0; overflow: auto;
+  background: var(--panel); border-color: color-mix(in srgb, var(--accent) 22%, var(--card-edge));
+}
+#bot-setup.role-dialog form { padding: 28px; }
+.role-dialog #bot-setup-title { font-size: 30px; letter-spacing: -.04em; }
+.role-dialog .bot-setup-sub { max-width: 44rem; margin-bottom: 24px; font-size: 14px; line-height: 1.55; }
+.role-dialog #bot-setup-controls { gap: 20px; }
+.role-dialog .chat-setup-location {
+  padding: 12px 14px; border: 1px solid var(--card-edge); border-radius: 11px;
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+}
+.role-project-label { display: block; color: var(--rail-muted); font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.role-library { display: grid; gap: 10px; }
+.role-library-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; }
+.role-library-head h3 { margin: 0; font-size: 16px; letter-spacing: -.01em; }
+.role-library-count { min-height: 18px; margin: 2px 0 0; color: var(--rail-muted); font-size: 12px; }
+.role-library-head .primary { flex: none; min-height: 34px; padding-inline: 14px; }
+.role-dialog .chat-role-options { max-height: min(320px, 40vh); display: grid; gap: 8px; overflow-y: auto; border: 0; border-radius: 0; }
+/* The height-constrained dialog compresses this grid's rows, so each card's
+   minimum must track its content: a fixed floor lets content paint outside. */
+.role-dialog .chat-role-option { min-height: auto; padding: 13px 14px; border: 1px solid var(--card-edge); border-radius: 12px; background: color-mix(in srgb, var(--bg) 66%, transparent); }
+.role-dialog .chat-role-option:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--card-edge)); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); }
+.role-card-top { display: flex; align-items: flex-start; gap: 11px; }
+.role-card-avatar { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 10px; color: #fff; background: linear-gradient(145deg, var(--accent), color-mix(in srgb, var(--accent) 52%, #8c42d8)); font-size: 12px; font-weight: 750; letter-spacing: .04em; }
+.role-card .chat-role-label { display: grid; gap: 2px; }
+.role-card-name { font-size: 14px; line-height: 1.3; }
+.role-card-actions { margin-left: auto; }
+.role-card-actions .role-edit-btn { min-height: 28px; padding: 3px 9px; font-size: 12px; }
+.role-card .chat-role-purpose { color: var(--ink); font-size: 12px; line-height: 1.4; }
+.role-card .chat-role-execution, .role-card .chat-role-home { margin-top: 6px; padding-left: 45px; color: var(--rail-muted); font-size: 11px; }
+.role-empty { display: grid; justify-items: center; padding: 28px 26px 30px; border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--card-edge)); border-radius: 14px; background: color-mix(in srgb, var(--accent) 5%, transparent); text-align: center; }
+.role-empty-mark { display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 8px; border-radius: 11px; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); font-size: 19px; }
+.role-empty h3 { margin: 0; font-size: 15px; }
+.role-empty p { max-width: 31rem; margin: 5px 0 0; color: var(--rail-muted); font-size: 12px; line-height: 1.5; }
+.role-dialog .chat-role-setup { padding: 16px 0 0; border-block: 1px solid var(--line); }
+.role-dialog .chat-role-setup summary { color: var(--ink); font-weight: 650; }
+.role-dialog .role-authoring-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 13px 14px; padding-top: 10px; }
+.role-dialog .role-instructions-field { grid-column: 1 / -1; }
+.role-execution-grid { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 14px; padding-top: 3px; border-top: 1px solid var(--line); }
+.role-dialog .role-authoring-fields > .primary { grid-column: 1 / -1; justify-self: start; }
+.role-dialog .chat-setup-actions { margin-top: 2px; padding-top: 16px; border-top: 1px solid var(--line); }
 #room-progress-form .chat-setup-actions { margin-top: 12px; }
 .recent-projects { margin: 16px 0; text-align: left; }
 .recent-projects :is(h2, h3) { margin: 0 0 6px; font-size: 13px; color: var(--rail-muted); font-weight: 600; }
@@ -72,11 +113,13 @@ label.chat-role-option { cursor: pointer; }
 label.chat-role-option:hover, .chat-role-option:has(:checked) { background: var(--hover); }
 .chat-role-option input { margin: 0; accent-color: var(--accent); }
 .chat-role-label { min-width: 0; overflow-wrap: anywhere; }
-/* A saved Bot's tool and model read as small muted text right after its name. */
-.chat-role-agent, .chat-role-model { color: var(--rail-muted); font-weight: 400; }
-.chat-role-agent {
+/* A saved Role's purpose and execution details sit below its stable name. */
+.chat-role-agent, .chat-role-runtime, .chat-role-model,
+.chat-role-purpose, .chat-role-execution, .chat-role-home { color: var(--rail-muted); font-weight: 400; }
+.chat-role-agent, .chat-role-runtime {
   padding: 1px 6px; border: 1px solid var(--card-edge); border-radius: 999px; font-size: 11px;
 }
+.chat-role-purpose, .chat-role-execution, .chat-role-home { display: block; font-size: 12px; }
 .chat-role-description, .chat-setup-hint { color: var(--rail-muted); font-size: 12px; }
 .chat-role-description { display: block; }
 .chat-setup-hint { margin: 6px 0 0; }
@@ -96,17 +139,34 @@ label.chat-role-option:hover, .chat-role-option:has(:checked) { background: var(
 }
 
 .room-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.task-face { --rail-width: 240px; }
-.task-face .rail-section { font-size: 22px; }
-.task-face .room-search { margin-bottom: 9px; }
-.task-queue .progress-head { color: var(--ink); font-weight: 650; margin-bottom: 4px; }
+.task-face { --rail-width: 276px; }
+.task-face .rail-section { font-size: 21px; }
+.task-face .new-chat { width: 30px; height: 30px; justify-content: center; padding: 0; border-color: var(--card-edge); border-radius: 8px; }
+.task-face .new-chat-icon { color: var(--ink); font-size: 22px; font-weight: 300; }
+.task-face .new-chat-label, .task-face .new-chat .shortcut-hint { display: none; }
+.task-face .room-search { margin-bottom: 10px; }
+.task-view-toggle {
+  display: flex; gap: 16px; margin: 0 18px 8px; padding: 0;
+  border: 0; border-bottom: 1px solid var(--line); background: transparent;
+}
+.task-view-tab {
+  min-width: 0; padding: 5px 1px 7px; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--rail-muted); font: inherit; font-size: 12px;
+  cursor: pointer;
+}
+.task-view-tab:hover { color: var(--ink); }
+.task-view-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.task-view-tab[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 650; }
+.task-queue .progress-head { color: var(--ink); font-weight: 650; margin: 10px 8px 5px; }
 .task-face .task-queue .room-row { grid-template-columns: 0 minmax(0, 1fr) auto; }
 .task-queue .room-row:has(.room-toggle) { grid-template-columns: 12px minmax(0, 1fr) auto; }
 /* The selected task row's ring encloses the Needs-you marker with it. */
 .task-queue .room-row { border: 1px solid transparent; }
 .task-queue .room-row.current { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
-.legacy-projects { margin-top: 16px; border-top: 1px solid var(--line); }
-.legacy-projects-title { margin: 12px 8px 2px; color: var(--rail-muted); font-size: 12px; font-weight: 600; }
+.desktop-face .task-queue .history-rooms .row-preview { display: -webkit-box; }
+.desktop-face .task-queue .history-rooms .row-time { display: inline; }
+.legacy-projects { margin-top: 18px; padding-top: 5px; border-top: 1px solid var(--line); }
+.legacy-projects-title { margin: 10px 8px 3px; color: var(--rail-muted); font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
 .task-face .chat-head {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px; padding: 14px 18px 10px;

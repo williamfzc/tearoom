@@ -57,11 +57,10 @@ export function initGates(transport, hooks) {
     }
   }
 
-  const showGate = (message, hasWorkspace = false) => {
+  const showGate = (message) => {
     els.gateError.textContent = message || "";
     els.gateError.hidden = !message;
     els.pick.hidden = transport.kind !== "desktop";
-    els.gate.querySelector("#gate-new-chat").hidden = transport.kind !== "desktop" || !hasWorkspace;
     els.reconnect.hidden = transport.kind !== "remote";
     els.gateHint.textContent =
       transport.kind === "remote"
@@ -70,11 +69,7 @@ export function initGates(transport, hooks) {
           : "Your Mac’s project has no rooms yet. Start a chat on the Mac."
         : message
           ? "Tearoom could not load the task list."
-          : hasWorkspace
-            ? "Create a task with your saved Bots."
-            : gateRecent.hidden
-              ? "Open a Tearoom project or set up Bots in a new folder."
-              : "Choose a recent project or open a folder.";
+          : "Open a Tearoom project.";
     els.app.hidden = true;
     els.gate.hidden = false;
   };

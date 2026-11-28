@@ -24,8 +24,8 @@
 
   /* The conversation covers the rail while a room is open. */
   .rail { width: 100%; min-width: 0; }
-  .app.in-room .rail,
-  .app:not(.in-room) .conversation { display: none; }
+  .app:is(.in-room, .new-task-open) .rail,
+  .app:not(.in-room, .new-task-open) .conversation { display: none; }
   .room-search input { font-size: 16px; }
 
   .conversation {

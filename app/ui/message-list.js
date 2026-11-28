@@ -106,20 +106,23 @@ export class MessageList {
     this.statusNode.textContent = text;
   }
 
-  showEmpty(unstaffed = false) {
-    const nodes = [element("p", "empty-line", "No messages yet.")];
-    if (unstaffed) nodes.push(element("p", "empty-sub", "Add participants above to start work, or write a shared note below."));
-    this.list.replaceChildren(...nodes);
+  showEmpty() {
+    this.list.replaceChildren(element("p", "empty-line", "No messages yet."));
   }
 
-  #jumpTo(seq) {
+  jumpTo(seq, focus = false) {
     const target = this.list.querySelector(`li[data-seq="${CSS.escape(String(seq))}"]`);
-    if (!target) return;
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!target) return false;
+    if (focus) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    }
+    target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center" });
     target.classList.remove("flash");
     void target.offsetWidth;
     target.classList.add("flash");
     setTimeout(() => target.classList.remove("flash"), 1200);
+    return true;
   }
 
   append(record, me) {
@@ -176,7 +179,7 @@ export class MessageList {
       ref.title = citation;
       if (sameRoom) {
         ref.type = "button";
-        ref.addEventListener("click", () => this.#jumpTo(info.replyTo.seq));
+        ref.addEventListener("click", () => this.jumpTo(info.replyTo.seq));
       }
       bubble.append(ref, document.createTextNode(" "));
     }

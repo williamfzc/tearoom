@@ -64,21 +64,35 @@ body {
 /* Conversation list -------------------------------------------------------- */
 .rail {
   width: var(--rail-width); min-width: var(--rail-width);
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--panel);
 }
 .rail-head {
   position: relative;
   display: flex; align-items: center;
-  padding: 14px 14px 8px;
+  justify-content: space-between; gap: 12px;
+  padding: 14px 14px 10px;
 }
+.rail-brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.rail-brand-mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; color: var(--ink); flex: none;
+}
+.rail-brand-mark svg { width: 25px; height: 25px; fill: currentColor; }
+.rail-head-actions { display: flex; align-items: center; gap: 5px; margin-left: auto; }
+.rail-head-actions .overflow { order: 1; }
+.rail-head-actions .overflow-items { top: calc(100% + 7px); }
+.rail-head-actions .overflow summary { width: 28px; height: 28px; }
 .rail-section {
   font-size: 11px; font-weight: 650; letter-spacing: 0.09em;
   text-transform: uppercase; color: var(--rail-muted);
 }
 
 .desktop-face .rail { background: color-mix(in srgb, var(--bg) 97%, var(--ink)); border-right: 1px solid var(--line); }
-.desktop-face .rail-head { padding: 12px 14px 8px; }
-.desktop-face .rail-section { color: var(--ink); font-size: 19px; font-weight: 650; letter-spacing: 0; text-transform: none; }
+.desktop-face .rail-head { padding: 18px 16px 12px; }
+.desktop-face .rail-brand-mark { width: 30px; height: 30px; }
+.desktop-face .rail-brand-mark svg { width: 27px; height: 27px; }
+.desktop-face .rail-section { color: var(--ink); font-size: 20px; font-weight: 650; letter-spacing: -0.02em; text-transform: none; }
 
 /* One <details> overflow menu serves the chat head and the rail head. */
 .overflow { position: relative; }
@@ -90,14 +104,17 @@ body {
 .overflow-items button { border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; text-align: left; padding: 7px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
 .overflow-items button:hover { background: var(--hover); }
 .overflow-items button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.room-search { margin: 0 14px 6px; }
+.room-search { margin: 0 14px 8px; }
 .room-search-field {
-  display: flex; align-items: center; background: var(--bg);
-  border: 1px solid var(--card-edge); border-radius: 8px;
+  display: flex; align-items: center; min-height: 32px; background: var(--bg);
+  border: 1px solid var(--card-edge); border-radius: 9px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-.room-search-field:focus-within { border-color: var(--accent); }
+.room-search-field:focus-within { border-color: color-mix(in srgb, var(--accent) 65%, var(--card-edge)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+.search-glyph { width: 14px; height: 14px; margin-left: 9px; fill: var(--rail-muted); flex: none; }
+.room-search-field:focus-within .search-glyph { fill: var(--accent); }
 .room-search input {
-  flex: 1; min-width: 0; padding: 6px 8px;
+  flex: 1; min-width: 0; padding: 6px 7px;
   background: none; color: var(--ink); border: none; font: inherit;
 }
 .room-search input::placeholder { color: var(--rail-muted); }
@@ -108,9 +125,13 @@ body {
   background: transparent; color: var(--rail-muted); font-size: 19px; cursor: pointer;
 }
 .room-search button:hover { color: var(--ink); }
-.room-search-status { margin: 10px 0 4px; color: var(--rail-muted); font-size: 13px; }
+.room-search-status { margin: 12px 8px 6px; color: var(--rail-muted); font-size: 12px; line-height: 1.4; }
+.room-search-status:not(:empty) { display: flex; align-items: center; gap: 8px; }
+.room-search-status:not(:empty)::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
 .room-search-status:empty { margin: 0; }
-.room-list { flex: 1; overflow-y: auto; padding: 0 8px 10px; }
+.room-list { flex: 1; overflow-y: auto; padding: 0 10px 12px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--rail-muted) 42%, transparent) transparent; }
+.room-list::-webkit-scrollbar { width: 8px; }
+.room-list::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--rail-muted) 35%, transparent); border: 2px solid transparent; border-radius: 999px; background-clip: padding-box; }
 .room-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; }
 .room-toggle {
   grid-column: 1; padding: 2px 0;
@@ -124,7 +145,7 @@ body {
   display: flex; align-items: flex-start; gap: 10px;
   grid-column: 2; min-width: 0; text-align: left;
   border: none; background: transparent; color: var(--ink);
-  font: inherit; padding: 8px; border-radius: 9px; cursor: pointer;
+  font: inherit; padding: 8px; border-radius: 8px; cursor: pointer;
 }
 .room-item:hover { background: var(--hover); }
 /* The selection highlight is the whole grid row — a Needs-you marker on the
@@ -176,8 +197,8 @@ body {
 }
 .desktop-face .room-attention::before { content: none; }
 .desktop-face .room-attention:hover { background: color-mix(in srgb, var(--warn) 14%, transparent); }
-.progress-group { margin: 8px 0 2px; }
-.progress-head { display: flex; align-items: center; gap: 6px; margin: 4px 6px 2px; color: var(--rail-muted); font: inherit; font-size: 12px; font-weight: 650; }
+.progress-group { margin: 10px 0 3px; }
+.progress-head { display: flex; align-items: center; gap: 6px; margin: 4px 6px 3px; color: var(--rail-muted); font: inherit; font-size: 12px; font-weight: 650; letter-spacing: .01em; }
 .progress-rooms :is(.room-item > .avatar, .row-preview:not(.parent-context)) { display: none; }
 .progress-rooms { min-width: 0; }
 .desktop-face .progress-group { margin: 10px 0 0; }

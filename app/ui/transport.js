@@ -32,9 +32,6 @@ function desktop() {
       return invoke("workspace_pick", { allowNew });
     },
     async openWorkspace(root) { return invoke("workspace_open", { root }); },
-    async createChat(request) {
-      return invoke("create_chat", request);
-    },
     async createTask(request) { return invoke("create_task", request); },
     async pickTaskDirectory() { return invoke("task_pick_directory"); },
     async bindTaskDirectory(request) { return invoke("task_bind_directory", request); },

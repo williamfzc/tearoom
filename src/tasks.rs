@@ -156,11 +156,30 @@ pub fn managed_directory(store: &Store, room: &str) -> Result<PathBuf> {
 }
 
 pub fn bot_home(store: &Store, role: &str) -> Result<PathBuf> {
+    let path = bot_home_path(store, role)?;
+    let bots = ensure_directory(path.parent().context("Bot home has no parent")?)?;
+    ensure_directory(&bots.join(role))
+}
+
+/// Returns an existing Bot home without creating directories or changing the Store.
+pub fn existing_bot_home(store: &Store, role: &str) -> Result<Option<PathBuf>> {
+    let path = bot_home_path(store, role)?;
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_dir() => Ok(Some(real_directory(&path)?)),
+        Ok(_) => bail!(
+            "{} must be a real directory inside the task list",
+            path.display()
+        ),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn bot_home_path(store: &Store, role: &str) -> Result<PathBuf> {
     if !mentions::valid_role_name(role) {
         bail!("invalid Bot name {role:?}");
     }
-    let bots = ensure_directory(&catalog_workspace(store)?.join("bots"))?;
-    ensure_directory(&bots.join(role))
+    Ok(catalog_workspace(store)?.join("bots").join(role))
 }
 
 fn catalog_workspace(store: &Store) -> Result<&Path> {
@@ -224,12 +243,17 @@ mod tests {
         assert!(bot_home(&project, "builder").is_err());
         assert!(bot_home(&store, "not a name").is_err());
         assert!(!temp.path().join("bots").exists());
+        assert_eq!(existing_bot_home(&store, "builder").unwrap(), None);
         let home = bot_home(&store, "builder").unwrap();
         assert_eq!(
             home,
             temp.path().canonicalize().unwrap().join("bots/builder")
         );
         assert!(home.is_dir());
+        assert_eq!(
+            existing_bot_home(&store, "builder").unwrap(),
+            Some(home.clone())
+        );
         assert_eq!(bot_home(&store, "builder").unwrap(), home);
     }
 }

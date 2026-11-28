@@ -56,7 +56,6 @@ mod desktop {
             commands::workspace_pick,
             commands::workspace_open,
             agent_discovery::bootstrap_agents,
-            room_creation::create_chat,
             room_creation::create_task,
             room_roles::update_room_roles,
             task_directory::task_pick_directory,

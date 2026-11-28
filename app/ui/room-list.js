@@ -1,5 +1,5 @@
-// Room navigation for the shared app rail: workspace groups, room trees,
-// search, and the remembered selection across reopenings.
+// Room navigation for the shared app rail: workspace groups, Active/History
+// task views, room trees, search, and the remembered selection across reopenings.
 import { avatarFill, element, ageLabel } from "./ui.js";
 const ROOM_SELECTION = "tearoom.selectedRoom";
 export function rememberRoom(selection) {
@@ -22,6 +22,9 @@ function roomPreview(room) {
   const author = typeof last.author === "string" ? last.author : "";
   return author ? `${author}: ${last.text}` : last.text;
 }
+function outcomePreview(room) {
+  return roomPreview({ ...room, last: room.outcome ?? room.last });
+}
 const PROGRESS_GROUPS = [
   ["todo", "To do"],
   ["in_progress", "In progress"],
@@ -33,7 +36,7 @@ function projectLabel(workspace) {
   const parts = name.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] || name;
 }
-function roomButton(room, selected) {
+function roomButton(room, selected, historical = false) {
   const button = element("button", "room-item");
   button.type = "button";
   if (selected) button.setAttribute("aria-current", "true");
@@ -44,9 +47,10 @@ function roomButton(room, selected) {
   const text = element("span", "row-text");
   const top = element("span", "row-top");
   top.append(element("span", "row-name", room.name));
-  const time = room.last ? ageLabel(room.last.at) : "";
+  const at = (historical && room.outcome?.at) || room.last?.at;
+  const time = at ? ageLabel(at) : "";
   if (time) top.append(element("time", "row-time", time));
-  text.append(top, element("span", "row-preview", roomPreview(room)));
+  text.append(top, element("span", "row-preview", historical ? outcomePreview(room) : roomPreview(room)));
   button.append(avatar, text);
   return button;
 }
@@ -68,6 +72,16 @@ export class RoomList {
     this.collapsed = new Set();
     this.workspaces = [];
     this.selected = null;
+    this.taskView = "active";
+    this.viewToggle = element("div", "task-view-toggle");
+    this.viewToggle.setAttribute("role", "group");
+    this.viewToggle.setAttribute("aria-label", "Task view");
+    for (const [view, label] of [["active", "Active"], ["history", "History"]]) {
+      const button = element("button", "task-view-tab", label); button.type = "button";
+      button.dataset.taskView = view; button.setAttribute("aria-pressed", "false");
+      button.addEventListener("click", () => this.setTaskView(view)); this.viewToggle.append(button);
+    }
+    search.before(this.viewToggle);
     search.addEventListener("input", () => this.updateSearch());
     search.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -76,17 +90,17 @@ export class RoomList {
     this.clear.addEventListener("click", () => this.clearSearch());
     search.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !event.isComposing && this.input.value) {
-        event.preventDefault();
-        this.clearSearch();
+        event.preventDefault(); this.clearSearch();
       }
     });
   }
-  updateSearch() {
+  updateSearch() { this.container.scrollTop = 0; this.render(this.workspaces, this.selected); }
+  setTaskView(view) {
+    if (!["active", "history"].includes(view) || this.taskView === view) return;
+    this.taskView = view;
     this.container.scrollTop = 0;
     this.render(this.workspaces, this.selected);
   }
-  // The search names the list it filters — tasks in the task workspace,
-  // rooms in opened projects — and steps aside on a first run.
   setScope(taskFace, quiet = false) {
     const label = taskFace ? "Search tasks" : "Search rooms";
     if (this.input.placeholder !== label) {
@@ -126,25 +140,33 @@ export class RoomList {
     return expanded;
   }
   render(workspaces, selected) {
+    // Polls rerun render every 2.5s; skip the DOM rebuild when nothing changed.
+    const key = JSON.stringify([workspaces, selected, this.taskView, this.input.value, [...this.collapsed]]);
+    if (key === this.renderKey) { this.workspaces = workspaces; this.selected = selected; return; }
+    this.renderKey = key;
     this.workspaces = workspaces;
     this.selected = selected;
     const active = document.activeElement;
     const focusKey = this.container.contains(active) && active.dataset.railKey;
     const scrollTop = this.container.scrollTop;
     const query = this.input.value.trim().toLowerCase();
-    const grouped = workspaces.some((workspace) =>
-      (workspace.rooms || []).some((room) => Object.hasOwn(room, "progress")),
-    );
+    const grouped = workspaces.some((workspace) => (workspace.rooms || []).some((room) => Object.hasOwn(room, "progress")));
     this.clear.hidden = !this.input.value;
     const sections = [];
     const legacy = [];
     const hasCatalog = workspaces.some(({ catalog }) => catalog);
-    // Tasks when the task workspace is listed; aside while it is still empty.
+    const taskWorkspace = workspaces.find(({ catalog }) => catalog);
+    const hasTasks = Boolean(taskWorkspace?.rooms?.length);
+    if (!hasTasks) this.taskView = "active";
+    this.viewToggle.hidden = !hasTasks;
+    for (const button of this.viewToggle.children) button.setAttribute("aria-pressed", String(button.dataset.taskView === this.taskView));
     this.setScope(hasCatalog, hasCatalog && !workspaces.some(({ rooms }) => rooms?.length));
     for (const workspace of workspaces) {
+      if (this.taskView === "history" && hasCatalog && !workspace.catalog) continue;
       const rooms = workspace.rooms || [];
-      const matches = query ? rooms.filter((room) => room.name.toLowerCase().includes(query)) : rooms;
-      if (query && !matches.length) continue;
+      const scoped = workspace.catalog ? this.roomsForView(rooms) : rooms;
+      const matches = query ? scoped.filter((room) => this.matchesSearch(room, query)) : scoped;
+      if (!matches.length && (query || workspace.catalog && this.taskView === "history")) continue;
       const destination = hasCatalog && !workspace.catalog ? legacy : sections;
       destination.push(this.workspaceSection(workspace, matches, Boolean(query), grouped));
     }
@@ -154,12 +176,20 @@ export class RoomList {
       projects.append(element("h2", "legacy-projects-title", "Projects"), ...legacy);
       sections.push(projects);
     }
-    const status = query && !sections.length
-      ? (hasCatalog ? "No tasks match your search." : "No rooms match your search.") : "";
+    const status = !sections.length && hasCatalog ? (query
+      ? (this.taskView === "history" ? "No past tasks match your search." : "No tasks match your search.")
+      : this.taskView === "history" ? "No past tasks yet." : "No active tasks.") : query && !sections.length ? "No rooms match your search." : "";
     if (this.status.textContent !== status) this.status.textContent = status;
     this.container.replaceChildren(...sections);
     this.container.scrollTop = scrollTop;
     if (focusKey) (this.button(focusKey) || this.input).focus({ preventScroll: true });
+  }
+  roomsForView(rooms) {
+    const history = this.taskView === "history";
+    return rooms.filter((room) => (progressGroup(room) === "delivered") === history);
+  }
+  matchesSearch(room, query) {
+    return [room.name, room.description, roomPreview(room), outcomePreview(room)].some((value) => typeof value === "string" && value.toLowerCase().includes(query));
   }
   workspaceSection(workspace, rooms, searching, grouped = false) {
     const { root } = workspace;
@@ -185,7 +215,6 @@ export class RoomList {
     else this.renderTree(roomGroup, root, rooms, searching);
     return section;
   }
-
   renderTree(container, root, rooms, searching, parentNames = null) {
     const ids = new Set(rooms.map(({ id }) => id));
     const byParent = new Map();
@@ -194,26 +223,25 @@ export class RoomList {
       if (!byParent.has(parent)) byParent.set(parent, []);
       byParent.get(parent).push(room);
     }
+    const historical = this.taskView === "history" && root === this.workspaces.find(({ catalog }) => catalog)?.root;
     const appendRooms = (target, parent, depth) => {
       for (const room of byParent.get(parent) || []) {
         const key = roomKey(root, room.id);
         const selected = this.selected?.root === root && this.selected.id === room.id;
-        const item = roomButton(room, selected);
+        const item = roomButton(room, selected, historical);
+        const seq = historical ? room.outcome?.seq : undefined;
         item.dataset.railKey = key;
-        item.addEventListener("click", () => this.onSelect(root, room));
+        if (seq !== undefined) item.dataset.evidenceSeq = String(seq);
+        item.addEventListener("click", () => this.onSelect(root, room, seq));
         const parentName = parentNames && room.parent && !ids.has(room.parent) && parentNames.get(room.parent);
         if (parentName) {
           const preview = item.querySelector(".row-preview");
           preview.classList.add("parent-context");
           preview.textContent = `↳ ${parentName}`;
         }
-        // The row carries the selection so the highlight encloses the
-        // Needs-you marker sharing the grid with the room's button.
-        const row = element("div", selected ? "room-row current" : "room-row");
-        row.style.paddingLeft = `${Math.min(depth, 4) * 12}px`;
-        row.append(item);
+        const row = element("div", selected ? "room-row current" : "room-row"); row.style.paddingLeft = `${Math.min(depth, 4) * 12}px`;
         const alert = this.attentionButton(root, room, room.attentionRole, key);
-        if (alert) row.append(alert);
+        row.append(item); if (alert) row.append(alert);
         target.append(row);
         if (!searching && byParent.has(room.id)) {
           const children = element("div");
@@ -227,9 +255,6 @@ export class RoomList {
     };
     appendRooms(container, "", 0);
   }
-
-  // One marker for every reason a Room needs the person. A Bot keeps the
-  // marker's action; a missing directory only joins its title.
   attentionButton(root, room, role, key) {
     const missing = Boolean(room.directoryMissing);
     if ((!role && !missing) || !this.onAttention) return null;
@@ -247,21 +272,26 @@ export class RoomList {
     return button;
   }
   progressSections(container, workspace, rooms, searching) {
+    const historical = workspace.catalog && this.taskView === "history";
+    const activityAt = (room) => (historical && room.outcome?.at) || room.last?.at || room.created || "";
+    const recentFirst = (a, b) => activityAt(b).localeCompare(activityAt(a)) || a.name.localeCompare(b.name);
+    if (historical) {
+      const rows = element("div", "progress-rooms history-rooms");
+      this.renderTree(rows, workspace.root, [...rooms].sort(recentFirst), true);
+      container.append(rows);
+      return;
+    }
     const parentNames = new Map((workspace.rooms || []).map(({ id, name }) => [id, name]));
-    const activityAt = (room) => room.last?.at || room.created || "";
     const byProgress = new Map(PROGRESS_GROUPS.map(([key]) => [key, []]));
     rooms.forEach((room) => byProgress.get(progressGroup(room)).push(room));
     for (const [progress, label] of PROGRESS_GROUPS) {
-      const groupRooms = byProgress.get(progress)
-        .sort((a, b) => activityAt(b).localeCompare(activityAt(a)) || a.name.localeCompare(b.name));
+      const groupRooms = byProgress.get(progress).sort(recentFirst);
       if (!groupRooms.length) continue;
       const group = element("section", "progress-group");
       group.setAttribute("aria-label", label);
-      const heading = element("h3", "progress-head");
-      heading.textContent = label;
+      const heading = element("h3", "progress-head"); heading.textContent = label;
       group.append(heading);
-      const rows = element("div", "progress-rooms");
-      group.append(rows);
+      const rows = element("div", "progress-rooms"); group.append(rows);
       this.renderTree(rows, workspace.root, groupRooms, searching, parentNames);
       container.append(group);
     }

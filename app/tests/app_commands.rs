@@ -207,6 +207,39 @@ fn desktop_task_list_opens_without_project_and_accepts_shared_intake() {
     assert_eq!(desktop_room["directoryKind"], "managed");
     assert!(desktop_room.get("directoryMissing").is_none());
     assert!(!legacy_root.join("work").exists());
+
+    let store = tearoom::tasks::open().unwrap().unwrap();
+    let evidence = store
+        .append(
+            &external.id,
+            "reviewer",
+            tearoom::core::AppendRequest {
+                content: r#"{"text":"All checks passed.","room_progress":"delivered"}"#,
+                idempotency_key: "",
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            &external.id,
+            "external",
+            tearoom::core::AppendRequest {
+                content: r#""Follow-up filed.""#,
+                idempotency_key: "",
+            },
+        )
+        .unwrap();
+    let dashboard = call("workspaces", json!({}));
+    let delivered = dashboard["taskWorkspace"]["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["id"] == external.id)
+        .unwrap();
+    assert_eq!(delivered["progress"], "delivered");
+    assert_eq!(delivered["last"]["text"], "Follow-up filed.");
+    assert_eq!(delivered["outcome"]["seq"], json!(evidence.seq));
+    assert_eq!(delivered["outcome"]["text"], "All checks passed.");
     std::env::remove_var("TEAROOM_TASK_HOME");
 }
 
@@ -373,20 +406,6 @@ fn desktop_kickoff_and_role_commands_resolve_through_the_handler() {
     std::env::remove_var("TEAROOM_TASK_HOME");
 
     std::env::set_var("TEAROOM_CLI", stub_cli(dir.path()));
-    let missing_role = invoke(
-        &webview,
-        "create_chat",
-        json!({
-            "root": dir.path(),
-            "roles": [],
-        }),
-    )
-    .expect_err("create_chat must refuse an empty roster");
-    assert!(
-        missing_role.to_string().contains("at least one role"),
-        "unexpected error: {missing_role}"
-    );
-
     let store = tearoom::store::Store::init(dir.path()).unwrap();
     store.create_room("solo", "").unwrap();
     tearoom::collab::Config::update(store.root(), |config| {

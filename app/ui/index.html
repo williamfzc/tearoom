@@ -47,8 +47,6 @@
         <div class="recent-project-list"></div>
         <p class="error" role="alert" hidden></p>
       </section>
-      <button id="gate-new-chat" type="button" class="primary" hidden>New task</button>
-      <button id="gate-bots" type="button" class="chat-setup-secondary" hidden>Bots</button>
       <button id="pick" type="button" class="chat-setup-secondary">Open project…</button>
       <button id="reconnect" type="button" class="primary" hidden>Pair again…</button>
     </div>
@@ -73,19 +71,24 @@
   <div id="app" class="app" hidden>
     <aside class="rail" aria-labelledby="rail-title">
       <header class="rail-head">
-        <span id="rail-title" class="rail-section">Rooms</span>
-        <details class="overflow">
-          <summary role="button" aria-label="More rail actions" title="More rail actions">⋯</summary>
-          <div class="overflow-items">
-            <button id="add-project" type="button" hidden>Open project…</button>
-          </div>
-        </details>
+        <div class="rail-brand">
+          <span class="rail-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.2 9.1h11.6v3.2c0 3-2.5 5.2-5.8 5.2s-5.8-2.2-5.8-5.2V9.1Zm-1.7 0H3.4a2.2 2.2 0 0 0 0 4.4h1.3v-1.4H3.4a.8.8 0 1 1 0-1.6h1.1V9.1Zm13.6 0h1.1a.8.8 0 1 1 0 1.6h-1.3v1.4h1.3a2.2 2.2 0 1 0 0-4.4h-1.1v1.4ZM8.5 5.4c0-1.1.8-1.5.8-2.4 0-.5-.2-.9-.5-1.3.9.4 1.5 1.2 1.5 2.2 0 .7-.4 1.3-.9 1.9-.4.5-.7.9-.7 1.6H7.3c0-.8.4-1.4 1.2-2Zm4.2 0c0-1.1.8-1.5.8-2.4 0-.5-.2-.9-.5-1.3.9.4 1.5 1.2 1.5 2.2 0 .7-.4 1.3-.9 1.9-.4.5-.7.9-.7 1.6h-1.4c0-.8.4-1.4 1.2-2ZM5.9 19.4h12.2v1.4H5.9v-1.4Z"/></svg></span>
+          <span id="rail-title" class="rail-section">Rooms</span>
+        </div>
+        <div class="rail-head-actions">
+          <button id="new-chat" class="new-chat" type="button" hidden aria-label="New task" aria-keyshortcuts="Meta+N Control+N"><span class="new-chat-icon" aria-hidden="true">+</span><span class="new-chat-label">New task</span><kbd class="shortcut-hint" aria-hidden="true">⌘N</kbd></button>
+          <button id="rail-bots" class="rail-tool" type="button" hidden aria-label="Roles" title="Roles"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.22-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6 1.62 3.6 3.6 3.6 3.6 1.62 3.6 3.6z"/></svg><span>Roles</span></button>
+          <details class="overflow">
+            <summary role="button" aria-label="More rail actions" title="More rail actions">⋯</summary>
+            <div class="overflow-items">
+              <button id="add-project" type="button" hidden>Open project…</button>
+            </div>
+          </details>
+        </div>
       </header>
-      <div class="chat-rail-actions">
-        <button id="new-chat" class="new-chat" type="button" hidden aria-keyshortcuts="Meta+N Control+N"><span aria-hidden="true">+</span> New task <kbd class="shortcut-hint" aria-hidden="true">⌘N</kbd></button>
-      </div>
       <form id="room-search" class="room-search" role="search" aria-label="Room search" autocomplete="off">
         <div class="room-search-field">
+          <svg class="search-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m15.8 14.4 4.3 4.3-1.4 1.4-4.3-4.3a7 7 0 1 1 1.4-1.4ZM10.5 15A4.5 4.5 0 1 0 10.5 6a4.5 4.5 0 0 0 0 9Z"/></svg>
           <input type="search" name="query" aria-label="Search rooms" placeholder="Search rooms"
                  aria-controls="rooms" enterkeyhint="search" spellcheck="false">
           <button type="button" name="clear" aria-label="Clear room search" hidden>×</button>
@@ -93,27 +96,27 @@
         <p class="room-search-status" role="status"></p>
       </form>
       <nav id="rooms" class="room-list" aria-label="Rooms across workspaces"></nav>
-      <footer class="rail-foot">
-        <button id="rail-bots" class="rail-foot-btn" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg><span>Agents &amp; prompts</span></button>
-      </footer>
     </aside>
 
     <main class="conversation">
       <section id="home-composer" class="home-composer" aria-label="New task" hidden>
         <div class="home-stage">
-          <h1 class="home-heading">What do you want to get done?</h1>
+          <header class="home-head">
+            <button id="home-back" class="back-button" type="button" aria-label="Back to tasks">‹</button>
+            <h1 class="home-heading">New task</h1>
+          </header>
           <form id="home-form" class="home-card" autocomplete="off">
-            <div class="home-card-top">
-              <button id="home-dir" class="home-dir-chip" type="button"><svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg><span class="chip-label">Task directory (auto)</span></button>
-              <button id="home-dir-clear" class="home-dir-clear" type="button" aria-label="Reset to auto directory" hidden>×</button>
-            </div>
             <label class="sr-only" for="home-prompt">Task prompt</label>
-            <textarea id="home-prompt" rows="3" placeholder="Describe the work, press Enter to assign…"></textarea>
+            <textarea id="home-prompt" rows="3" placeholder="Describe the task, the result you want, or what to check…"></textarea>
             <div class="home-card-bottom">
-              <div id="home-agents" class="home-agents" role="group" aria-label="Assign agents"></div>
+              <div id="home-agents" class="home-agents" role="group" aria-label="Assign roles"></div>
+              <div class="home-card-top">
+                <button id="home-dir" class="home-dir-chip" type="button"><svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg><span class="chip-label">Task directory (auto)</span></button>
+                <button id="home-dir-clear" class="home-dir-clear" type="button" aria-label="Reset to auto directory" hidden>×</button>
+              </div>
               <div class="home-actions">
-                <button id="home-customize" class="home-customize" type="button">Customize</button>
-                <button id="home-send" class="home-send" type="submit" aria-label="Create and assign task" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l-7 7 1.41 1.41L11 7.83V20h2V7.83l4.59 4.58L19 11z"/></svg></button>
+                <button id="home-save" type="submit" class="chat-setup-secondary" hidden>Save as To do</button>
+                <button id="home-send" class="primary home-send" type="submit" disabled>Save as To do</button>
               </div>
             </div>
           </form>
@@ -132,6 +135,7 @@
           <h2 id="room-name" class="chat-title"></h2>
           <p id="stream-status" class="stream-status" role="status" aria-live="polite"></p>
           <div class="room-actions">
+            <span id="room-stage" class="room-stage" hidden></span>
             <button id="room-people" class="chat-setup-secondary" type="button" hidden>
               <svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11c1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 3-1.34 3-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
               <span class="chip-label">Participants</span>
@@ -150,7 +154,7 @@
           </div>
         </header>
 
-        <div id="room-roles" class="roster" role="group" aria-label="Bots in this chat" hidden></div>
+        <div id="room-roles" class="roster" role="group" aria-label="Roles in this Room" hidden></div>
         <ol id="records" class="messages" aria-label="Room history"></ol>
 
         <form id="composer" class="composer" autocomplete="off">
@@ -158,8 +162,14 @@
               aria-label="Room roles" hidden></ul>
           <div class="input-shell">
             <div class="draft">
-              <div id="selected-recipients" class="selected-recipients"
-                   role="group" aria-label="Selected recipients" hidden></div>
+              <div id="recipient-bar" class="selected-recipients" hidden>
+                <span id="recipient-context"></span>
+                <div id="selected-recipients" role="group" aria-label="Selected recipients"></div>
+                <details id="assign-role" class="overflow role-picker" hidden>
+                  <summary role="button" aria-label="Assign to role">Assign…</summary>
+                  <div class="overflow-items"></div>
+                </details>
+              </div>
               <label class="sr-only" for="text">Message</label>
               <textarea id="text" name="text" rows="1" required
                         aria-autocomplete="list" aria-controls="mention-options"
@@ -201,26 +211,43 @@
       <div class="chat-setup-actions"><button name="cancel" type="button" class="chat-setup-secondary">Cancel</button><button name="save" type="submit" class="primary">Save</button></div>
     </form>
   </dialog>
-  <dialog id="bot-setup" aria-labelledby="bot-setup-title">
+  <dialog id="bot-setup" class="role-dialog" aria-labelledby="bot-setup-title">
     <form id="bot-setup-form" autocomplete="off">
       <header class="bot-setup-head">
-        <h2 id="bot-setup-title">Agents &amp; prompts</h2>
-        <p class="bot-setup-sub">Ready local Agents appear on new tasks. Customize instructions or add roles here.</p>
+        <h2 id="bot-setup-title">Roles</h2>
+        <p class="bot-setup-sub">Reusable launch definitions for your projects. Give every Role a clear purpose, then tune how it runs.</p>
       </header>
       <fieldset id="bot-setup-controls">
         <div id="bot-setup-project" class="chat-setup-location">
-          <label class="chat-setup-field">Project<select name="workspace"></select></label>
+          <label class="chat-setup-field"><span class="role-project-label">Project</span><select name="workspace"></select></label>
           <button name="folder" type="button" class="chat-setup-secondary">Choose directory…</button>
         </div>
-        <div id="bot-setup-list" class="chat-role-options" aria-label="Saved Bots"></div>
+        <section class="role-library" aria-labelledby="role-library-title">
+          <div class="role-library-head">
+            <div>
+              <h3 id="role-library-title">Saved roles</h3>
+              <p id="bot-setup-count" class="role-library-count" aria-live="polite"></p>
+            </div>
+            <button id="role-create" name="newRole" type="button" class="primary">New role</button>
+          </div>
+          <div id="bot-setup-list" class="chat-role-options" aria-label="Saved roles"></div>
+          <div id="bot-setup-empty" class="role-empty" hidden>
+            <span class="role-empty-mark" aria-hidden="true">✦</span>
+            <h3>No roles in this project yet</h3>
+            <p>Create a reusable brief for work you hand off. It will be ready to assign from the task composer.</p>
+          </div>
+        </section>
         <details id="bot-setup-new" class="chat-role-setup" hidden>
-          <summary>New Bot</summary>
-          <div class="chat-role-fields">
+          <summary>Role authoring</summary>
+          <div class="chat-role-fields role-authoring-fields">
             <label class="chat-setup-field">Name<input name="roleName" placeholder="reviewer"></label>
-            <label class="chat-setup-field">Tool<select name="agent"></select></label>
-            <label class="chat-setup-field">Model<input name="model" placeholder="Agent default"><small class="chat-setup-hint">Optional, passed to the Agent's CLI — for example <code>sonnet</code> (Claude Code), a model id (Codex), <code>provider/model</code> (Pi).</small></label>
-            <label class="chat-setup-field">Instructions<textarea name="instructions" rows="2" placeholder="What should this Agent focus on?"></textarea></label>
-            <button name="addRole" type="button" class="primary">Save Bot</button>
+            <label class="chat-setup-field">Purpose<input name="description" placeholder="Reviews changes for correctness"></label>
+            <label class="chat-setup-field role-instructions-field">Standing instructions<textarea name="instructions" rows="3" placeholder="What should this Role focus on?"></textarea></label>
+            <div class="role-execution-grid">
+              <label class="chat-setup-field">Runtime<select name="agent"></select></label>
+              <label class="chat-setup-field">Model<input name="model" placeholder="Runtime default"><small class="chat-setup-hint">Optional execution detail.</small></label>
+            </div>
+            <button name="addRole" type="button" class="primary">Save role</button>
           </div>
         </details>
         <p id="bot-setup-note" class="chat-setup-hint" role="status" hidden></p>
@@ -231,18 +258,16 @@
   </dialog>
   <dialog id="room-create" aria-labelledby="room-create-title">
     <form id="room-create-form" autocomplete="off">
-      <h2 id="room-create-title">New task</h2>
+      <h2 id="room-create-title">Participants</h2>
       <fieldset id="room-create-controls">
-        <div id="chat-project" class="chat-setup-location"><label class="chat-setup-field">Project<select name="workspace"></select></label></div>
-        <label id="task-name-field" class="chat-setup-field">Task name<input name="taskName" placeholder="Optional"></label>
-        <label id="task-note-field" class="chat-setup-field" hidden>First note <span class="optional">(optional)</span><textarea name="taskNote" rows="3"></textarea></label>
-        <div id="chat-role-options" class="chat-role-options" aria-label="Bots"></div>
-        <p id="chat-role-hint" class="chat-setup-hint"></p>
-        <button name="bots" type="button" class="chat-setup-secondary" hidden>Set up Bots</button>
-        <label id="chat-coordinator" class="chat-setup-field" hidden>Coordinator<select name="coordinator"></select></label>
-        <p id="room-create-note" class="chat-setup-hint" role="status" hidden></p>
+        <div id="chat-role-options" class="chat-role-options" aria-label="Roles"></div>
+        <p id="chat-role-hint" class="chat-setup-hint" hidden></p>
+        <details>
+          <summary>Automatic coordination</summary>
+          <label class="chat-setup-field">Coordinator<select name="coordinator"></select></label>
+        </details>
         <p id="room-create-error" class="error" role="alert" hidden></p>
-        <div class="chat-setup-actions"><button name="cancel" type="button" class="chat-setup-secondary">Cancel</button><button name="create" type="submit" class="primary">Create task</button></div>
+        <div class="chat-setup-actions"><button name="cancel" type="button" class="chat-setup-secondary">Cancel</button><button name="create" type="submit" class="primary">Save participants</button></div>
       </fieldset>
     </form>
   </dialog>

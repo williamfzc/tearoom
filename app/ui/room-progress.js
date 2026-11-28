@@ -3,6 +3,7 @@
 export function initRoomProgress(transport, current, author, onSaved) {
   if (transport.kind !== "desktop") return () => {};
   const button = document.getElementById("room-progress-action");
+  const stage = document.getElementById("room-stage");
   const dialog = document.getElementById("room-progress");
   const form = document.getElementById("room-progress-form");
   const note = form.elements.namedItem("note");
@@ -13,6 +14,10 @@ export function initRoomProgress(transport, current, author, onSaved) {
 
   function refresh() {
     const progress = current()?.progress;
+    const label = { todo: "To do", in_progress: "In progress", delivered: "Delivered" }[progress];
+    stage.hidden = !label;
+    stage.textContent = label || "";
+    stage.dataset.stage = progress || "";
     button.hidden = !["in_progress", "delivered"].includes(progress);
     button.textContent = progress === "delivered" ? "Reopen" : "Mark delivered";
   }

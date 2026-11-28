@@ -1,7 +1,7 @@
 //! In-app reusable Role setup: discover installed Agent CLIs and save or
 //! update Roles through the CLI for the task list or an explicitly opened project.
 
-use crate::agent_discovery::{probe_agents_in, AGENTS};
+use crate::agent_discovery::{agent_summary_json, probe_agents_in, AGENTS};
 use crate::cli_runner::{agent_search_dirs, cli_path, last_stderr_line, run, select_agent_binary};
 use crate::commands::AppState;
 use crate::{dashboard, workspace};
@@ -13,7 +13,6 @@ use std::sync::Arc;
 use tauri::State;
 use tearoom::tasks;
 
-/// Supported Agent tools installed on this machine, ready for role setup.
 #[tauri::command]
 pub async fn available_agents() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -24,6 +23,14 @@ pub async fn available_agents() -> Result<Value, String> {
     .map_err(|e| format!("agent discovery task failed: {e}"))?
 }
 
+pub(crate) struct RoleDefinition<'a> {
+    pub name: &'a str,
+    pub agent: &'a str,
+    pub description: &'a str,
+    pub instructions: &'a str,
+    pub model: &'a str,
+}
+
 /// Create one reusable Role through the CLI and return the updated role list.
 #[tauri::command]
 pub async fn save_project_role(
@@ -31,22 +38,22 @@ pub async fn save_project_role(
     root: String,
     name: String,
     agent: String,
+    description: Option<String>,
     instructions: String,
     model: Option<String>,
 ) -> Result<Value, String> {
     let cli = cli_path().map_err(|e| e.to_string())?;
     let config_path = state.config_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut result = save_role_json(
-            Path::new(&root),
-            &cli,
-            &agent_search_dirs(),
-            &name,
-            &agent,
-            &instructions,
-            model.as_deref().unwrap_or_default(),
-        )
-        .map_err(|e| format!("{e:#}"))?;
+        let definition = RoleDefinition {
+            name: &name,
+            agent: &agent,
+            description: description.as_deref().unwrap_or_default(),
+            instructions: &instructions,
+            model: model.as_deref().unwrap_or_default(),
+        };
+        let mut result = save_role_json(Path::new(&root), &cli, &agent_search_dirs(), &definition)
+            .map_err(|e| format!("{e:#}"))?;
         if let Some(actual_root) = result["root"]
             .as_str()
             .filter(|root| !task_root(Path::new(root)))
@@ -64,20 +71,21 @@ pub async fn save_project_role(
     .map_err(|e| format!("role setup task failed: {e}"))?
 }
 
-/// Update an existing Role's instructions and optional model override through the CLI.
 #[tauri::command]
 pub async fn update_project_role(
     root: String,
     name: String,
+    description: Option<String>,
     instructions: String,
     model: Option<String>,
 ) -> Result<Value, String> {
     let cli = cli_path().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        update_role_json(
+        update_role_json_with_description(
             Path::new(&root),
             &cli,
             &name,
+            description.as_deref().unwrap_or_default(),
             &instructions,
             model.as_deref().unwrap_or_default(),
         )
@@ -88,33 +96,28 @@ pub async fn update_project_role(
 }
 
 fn available_agents_in(dirs: &[PathBuf], home: Option<&Path>) -> Value {
-    let found: Vec<Value> = probe_agents_in(dirs, home)
-        .into_iter()
-        .filter(|agent| agent.binary.is_some())
-        .map(|agent| {
-            let mut entry = json!({
-                "id": agent.id,
-                "name": agent.name,
-                "configured": agent.configured,
-            });
-            if let Some(model) = agent.detected_model {
-                entry["detectedModel"] = json!(model);
-            }
-            entry
-        })
-        .collect();
-    Value::Array(found)
+    Value::Array(
+        probe_agents_in(dirs, home)
+            .iter()
+            .filter(|agent| agent.binary.is_some())
+            .map(agent_summary_json)
+            .collect(),
+    )
 }
 
 pub(crate) fn save_role_json(
     root: &Path,
     cli: &Path,
     dirs: &[PathBuf],
-    name: &str,
-    agent: &str,
-    instructions: &str,
-    model: &str,
+    definition: &RoleDefinition<'_>,
 ) -> Result<Value> {
+    let RoleDefinition {
+        name,
+        agent,
+        description,
+        instructions,
+        model,
+    } = definition;
     let name = name.trim();
     if name.is_empty() {
         bail!("role name is required");
@@ -146,7 +149,7 @@ pub(crate) fn save_role_json(
         _ => {}
     }
     let instructions = instructions.trim();
-    let description = role_description(instructions);
+    let description = role_description(description, instructions);
     let model = model.trim();
     let mut argv: Vec<String> = vec![
         "role".into(),
@@ -194,10 +197,11 @@ pub(crate) fn save_role_json(
     Ok(result)
 }
 
-fn update_role_json(
+fn update_role_json_with_description(
     root: &Path,
     cli: &Path,
     name: &str,
+    description: &str,
     instructions: &str,
     model: &str,
 ) -> Result<Value> {
@@ -215,7 +219,7 @@ fn update_role_json(
         workspace::validate_candidate(root)?
     };
     let instructions = instructions.trim();
-    let description = role_description(instructions);
+    let description = role_description(description, instructions);
     let model = model.trim();
     let argv: Vec<String> = vec![
         "role".into(),
@@ -271,21 +275,27 @@ fn ensure_pi_extension(root: &Path, cli: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn role_description(instructions: &str) -> String {
-    let line = instructions.lines().map(str::trim).find(|l| !l.is_empty());
-    line.unwrap_or("").chars().take(120).collect()
+fn role_description(description: &str, instructions: &str) -> String {
+    let description = description.trim();
+    let text = if description.is_empty() {
+        instructions
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("")
+    } else {
+        description
+    };
+    text.chars().take(120).collect()
 }
 
 fn append_warning(result: &mut Value, warning: String) {
-    let warning = warning.trim();
-    if !warning.is_empty() {
-        let existing = result["warning"].as_str().unwrap_or("");
-        result["warning"] = json!(if existing.is_empty() {
-            warning.into()
-        } else {
-            format!("{existing}; {warning}")
-        });
-    }
+    let existing = result["warning"].as_str().unwrap_or_default();
+    result["warning"] = if existing.is_empty() {
+        json!(warning)
+    } else {
+        json!(format!("{existing}; {warning}"))
+    };
 }
 
 #[cfg(test)]
@@ -328,7 +338,15 @@ mod tests {
             "tearoom",
             "printf '%s\\n' \"$*\" > args.txt\necho '{\"name\":\"claude\",\"role\":{}}'",
         );
-        update_role_json(work.path(), &cli, "claude", "Verify tests first.", "").unwrap();
+        update_role_json_with_description(
+            work.path(),
+            &cli,
+            "claude",
+            "",
+            "Verify tests first.",
+            "",
+        )
+        .unwrap();
         let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();
         assert!(args.contains("role update"), "{args}");
         assert!(args.contains("--name=claude"), "{args}");
@@ -354,10 +372,13 @@ mod tests {
             work.path(),
             &cli,
             &[bin_dir.path().to_path_buf()],
-            "builder",
-            "codex",
-            "Implement the agreed change.\nRecord test evidence.",
-            "",
+            &RoleDefinition {
+                name: "builder",
+                agent: "codex",
+                description: "",
+                instructions: "Implement the agreed change.\nRecord test evidence.",
+                model: "",
+            },
         )
         .unwrap();
         assert_eq!(value["role"]["name"], "builder");
@@ -388,10 +409,13 @@ mod tests {
             home.path(),
             &cli,
             &[bin_dir.path().to_path_buf()],
-            "builder",
-            "codex",
-            "Implement the agreed change.\nRecord test evidence.",
-            "",
+            &RoleDefinition {
+                name: "builder",
+                agent: "codex",
+                description: "",
+                instructions: "Implement the agreed change.\nRecord test evidence.",
+                model: "",
+            },
         )
         .unwrap();
         assert_eq!(value["name"], "Tasks");
@@ -425,10 +449,13 @@ mod tests {
             work.path(),
             &cli,
             &[bin_dir.path().to_path_buf()],
-            "reviewer",
-            "pi",
-            "Check evidence",
-            "",
+            &RoleDefinition {
+                name: "reviewer",
+                agent: "pi",
+                description: "",
+                instructions: "Check evidence",
+                model: "",
+            },
         )
         .unwrap();
         let ext = work.path().join(".tearoom/pi-hc-status.ts");
@@ -442,10 +469,13 @@ mod tests {
             work.path(),
             &cli,
             &[bin_dir.path().to_path_buf()],
-            "auditor",
-            "pi",
-            "",
-            "",
+            &RoleDefinition {
+                name: "auditor",
+                agent: "pi",
+                description: "",
+                instructions: "",
+                model: "",
+            },
         )
         .unwrap();
         assert_eq!(std::fs::read_to_string(&ext).unwrap(), "// custom");
@@ -465,10 +495,13 @@ mod tests {
             work.path(),
             &cli,
             &[bin_dir.path().to_path_buf()],
-            "builder",
-            "codex",
-            "",
-            " example-model ",
+            &RoleDefinition {
+                name: "builder",
+                agent: "codex",
+                description: "",
+                instructions: "",
+                model: " example-model ",
+            },
         )
         .unwrap();
         let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();
@@ -477,10 +510,13 @@ mod tests {
             work.path(),
             &cli,
             &[bin_dir.path().to_path_buf()],
-            "builder",
-            "codex",
-            "",
-            "  ",
+            &RoleDefinition {
+                name: "builder",
+                agent: "codex",
+                description: "",
+                instructions: "",
+                model: "  ",
+            },
         )
         .unwrap();
         let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();
@@ -495,10 +531,13 @@ mod tests {
             work.path(),
             Path::new("/does/not/run"),
             &[bin_dir.path().to_path_buf()],
-            "builder",
-            "claude",
-            "",
-            "",
+            &RoleDefinition {
+                name: "builder",
+                agent: "claude",
+                description: "",
+                instructions: "",
+                model: "",
+            },
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("not installed"));
@@ -523,10 +562,13 @@ mod tests {
                 older_dir.path().to_path_buf(),
                 newer_dir.path().to_path_buf(),
             ],
-            "builder",
-            "claude",
-            "",
-            "",
+            &RoleDefinition {
+                name: "builder",
+                agent: "claude",
+                description: "",
+                instructions: "",
+                model: "",
+            },
         )
         .unwrap();
         let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();

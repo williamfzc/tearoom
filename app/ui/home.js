@@ -1,5 +1,5 @@
-// Centered task-dispatch composer: choose an optional directory, pick one or
-// more ready Agent Roles, write the task, and create + bind + assign in one step.
+// Centered task-dispatch composer: choose an optional directory, pick ready
+// Agent Roles, write the task, then save it as a To do or dispatch in one step.
 
 import { element } from "./ui.js";
 
@@ -39,10 +39,10 @@ function defaultRoleName(options) {
     const ready = options.find((r) => (r.name === id || r.agentType === id) && r.configured !== false);
     if (ready) return ready.name;
   }
-  return (options.find((r) => r.configured !== false) || options[0])?.name || null;
+  return options.find((r) => r.configured !== false)?.name || null;
 }
 
-export function initHome(transport, state, { onCreated, openDirectoryDraft, openBots, author }) {
+export function initHome(transport, state, { onCreated, openDirectoryDraft, author }) {
   const section = document.getElementById("home-composer");
   const form = document.getElementById("home-form");
   const prompt = document.getElementById("home-prompt");
@@ -50,9 +50,9 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, open
   const dirLabel = dirBtn?.querySelector(".chip-label");
   const dirClear = document.getElementById("home-dir-clear");
   const agentsBox = document.getElementById("home-agents");
-  const customizeBtn = document.getElementById("home-customize");
   const errorNode = document.getElementById("home-error");
   const sendBtn = document.getElementById("home-send");
+  const saveBtn = document.getElementById("home-save");
   let draftDir = null;
   let busy = false;
   let selected = null;
@@ -104,32 +104,34 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, open
       chip.type = "button";
       const active = selected.has(role.name);
       chip.setAttribute("aria-pressed", String(active));
-      if (role.configured === false) chip.dataset.ready = "false";
-      if (role.instructions) chip.title = role.instructions;
-      const dot = element("span", "home-agent-dot");
-      dot.setAttribute("aria-hidden", "true");
+      if (role.description && role.description !== role.name) {
+        chip.title = role.description;
+        chip.setAttribute("aria-description", role.description);
+      }
       const name = element("span", "home-agent-name", role.name);
-      chip.append(dot, name);
-      const modelText = role.model || role.detectedModel || role.agentType || "";
-      if (modelText) chip.append(element("small", "home-agent-model", modelText));
+      chip.append(name);
       chip.addEventListener("click", () => {
         if (busy) return;
         if (selected.has(role.name)) selected.delete(role.name);
         else selected.add(role.name);
         saveHomeRoles(selected);
         renderAgents(true);
+        updateSendState();
         prompt?.focus();
       });
       return chip;
     });
     if (!options.length) {
-      nodes.push(element("span", "home-agents-empty", "No ready Agents detected yet — add one to assign work"));
+      nodes.push(element("span", "home-agents-empty", "Set up a role before assigning work"));
     }
     agentsBox.replaceChildren(...nodes);
   }
 
   function updateSendState() {
-    if (sendBtn && prompt) sendBtn.disabled = busy || !prompt.value.trim();
+    sendBtn.disabled = saveBtn.disabled = busy || !prompt.value.trim();
+    saveBtn.hidden = !selected?.size;
+    sendBtn.textContent = selected?.size === 1 ? `Assign to ${[...selected][0]}`
+      : selected?.size > 1 ? `Assign to ${selected.size} roles` : "Save as To do";
   }
 
   dirBtn?.addEventListener("click", () => {
@@ -148,8 +150,6 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, open
     prompt?.focus();
   });
 
-  customizeBtn?.addEventListener("click", () => openBots?.(state.taskWorkspace?.root));
-
   prompt?.addEventListener("input", () => {
     showError("");
     resizePrompt();
@@ -159,7 +159,7 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, open
   prompt?.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.isComposing || event.shiftKey) return;
     event.preventDefault();
-    form?.requestSubmit();
+    form?.requestSubmit(sendBtn);
   });
 
   form?.addEventListener("submit", async (event) => {
@@ -170,7 +170,8 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, open
     busy = true;
     showError("");
     updateSendState();
-    const roles = [...(selected ?? resolveSelection())].filter((n) => roleOptions().some((r) => r.name === n));
+    const saveOnly = event.submitter === saveBtn;
+    const roles = saveOnly ? [] : [...(selected ?? resolveSelection())].filter((n) => roleOptions().some((r) => r.name === n));
     let createdRoom = null;
     try {
       const title = deriveTitle(text);
@@ -181,6 +182,7 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, open
       } else if (draftDir?.kind === "existing") {
         await transport.bindTaskDirectory({ room: createdRoom.id, kind: "existing", directory: draftDir.directory });
       }
+      draftDir = null;
       let sendWarning = null;
       if (roles.length) {
         const updated = await transport.updateRoomRoles({ root: workspace.root, room: createdRoom.id, add: roles, remove: [] });
@@ -188,15 +190,27 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, open
         const sent = await transport.send({ root: workspace.root, room: createdRoom.id, text, to: roles, author: author() });
         sendWarning = sent?.warning || null;
       }
-      saveHomeRoles(roles);
+      if (!saveOnly) saveHomeRoles(roles);
       prompt.value = "";
-      draftDir = null;
       resizePrompt();
       renderDirectory();
       onCreated(workspace, { room: createdRoom, warning: sendWarning });
     } catch (failure) {
       showError(String(failure));
-      if (createdRoom) onCreated(workspace, { room: createdRoom, warning: String(failure) });
+      if (createdRoom) {
+        const bindingFailed = Boolean(draftDir);
+        prompt.value = "";
+        draftDir = null;
+        resizePrompt();
+        renderDirectory();
+        onCreated(workspace, {
+          room: createdRoom,
+          warning: bindingFailed
+            ? `Task saved. Check its directory before assigning work. ${failure}`
+            : `Task saved. ${failure}`,
+          draft: roles.length ? { text, roles: bindingFailed ? [] : roles } : null,
+        });
+      }
     } finally {
       busy = false;
       updateSendState();
@@ -212,15 +226,6 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, open
     },
     focus() {
       prompt?.focus();
-    },
-    reset() {
-      if (prompt) prompt.value = "";
-      draftDir = null;
-      showError("");
-      renderDirectory();
-      renderAgents(true);
-      resizePrompt();
-      updateSendState();
     },
     element: section,
   };

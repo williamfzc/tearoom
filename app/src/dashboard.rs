@@ -11,7 +11,6 @@ use tearoom::tasks;
 
 use crate::task_directory;
 use crate::workspace::{load_known, open_exact, recent_projects, recent_repositories};
-
 /// The dashboard payload: every workspace with its rooms, most recently
 /// active first. Roots come only from explicit folder selection or an in-app
 /// project creation action; no service, Spotlight, or home-directory scan is
@@ -29,7 +28,6 @@ pub fn workspaces_json(config_path: &Path) -> Result<Value> {
     } else {
         attention_panels()
     };
-
     let detected = crate::agent_discovery::probe_configs();
     let mut workspaces: Vec<Value> = roots
         .iter()
@@ -71,7 +69,6 @@ fn activity(workspace: &Value) -> String {
         })
         .unwrap_or_default()
 }
-
 /// One workspace's dashboard entry: its rooms with roles and last activity.
 pub fn workspace_json(root: &Path) -> Result<Value> {
     let detected = crate::agent_discovery::probe_configs();
@@ -120,7 +117,9 @@ fn workspace_value(
     let role_options: Vec<Value> = config
         .roles
         .iter()
-        .map(|(name, role)| crate::agent_discovery::role_option_json(name, role, detected))
+        .map(|(name, role)| {
+            crate::agent_discovery::role_option_json(name, role, detected, catalog.then_some(store))
+        })
         .collect();
     Ok(json!({
         "root": root.display().to_string(),
@@ -190,7 +189,7 @@ fn room_value(
         .rooms
         .get(&room.id)
         .and_then(|binding| binding.effective_mediator());
-    let (last, progress) = match store.read(&room.id, 0) {
+    let (last, outcome, progress) = match store.read(&room.id, 0) {
         Ok(records) => {
             let last = records.last().map_or(Value::Null, |record| {
                 json!({
@@ -199,10 +198,15 @@ fn room_value(
                     "at": record.at,
                 })
             });
-            let progress = tearoom::collab::progress::room_progress(&records);
-            (last, json!(progress))
+            let (progress, delivery) =
+                tearoom::collab::progress::room_progress_with_delivery(&records);
+            let outcome = delivery.map_or(Value::Null, |record| {
+                    let content = serde_json::from_str::<Value>(record.content.get()).unwrap_or_default();
+                    json!({ "author": record.author, "seq": record.seq, "text": content["text"], "at": record.at })
+                });
+            (last, outcome, json!(progress))
         }
-        Err(_) => (Value::Null, Value::Null),
+        Err(_) => (Value::Null, Value::Null, Value::Null),
     };
     let attention_role = roles
         .iter()
@@ -234,6 +238,7 @@ fn room_value(
         "roles": roles,
         "coordinator": coordinator,
         "last": last,
+        "outcome": outcome,
         "progress": progress,
     });
     if let Some(role) = attention_role {
@@ -268,7 +273,6 @@ fn room_value(
     }
     value
 }
-
 /// Return live panels whose runtime has explicitly reported a blockage.
 /// Missing/unknown status is intentionally not an attention signal.
 fn attention_panels() -> HashSet<String> {

@@ -15,7 +15,23 @@
   background: var(--accent); color: var(--accent-ink);
 }
 
-.selected-recipients { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 3px; }
+.selected-recipients, #selected-recipients { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.selected-recipients { padding-top: 3px; }
+#recipient-context { color: var(--rail-muted); font-size: 12px; }
+/* The same disclosure menu used in the toolbar opens upward at the draft. */
+.role-picker > summary { width: auto; padding-inline: 7px; height: 26px; font-size: 12px; }
+.role-picker .overflow-items {
+  top: auto; bottom: calc(100% + 6px); left: 0; right: auto;
+  width: clamp(190px, 36vw, 305px); max-height: 44vh; overflow: auto;
+}
+.role-picker .overflow-items button { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
+.role-picker-purpose { display: block; color: var(--rail-muted); font-size: 11px; font-weight: 400; }
+.desktop-face .composer { width: min(100%, 812px); margin-inline: auto; padding: 8px 26px 15px; }
+.desktop-face .input-shell { border-radius: 12px; padding: 8px 8px 8px 12px; }
+.desktop-face .send { border-radius: 8px; }
+.desktop-face #compose-error { padding: 6px 10px; margin-top: 6px; border-left: 2px solid currentColor; }
+@media (max-width: 768px) { .desktop-face .composer { padding-inline: 12px; } }
+.input-shell:has(#recipient-bar:not([hidden])) { border-radius: 16px; }
 .address-chip {
   max-width: 100%; overflow-wrap: anywhere; font: inherit; font-size: 12px;
   padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px;

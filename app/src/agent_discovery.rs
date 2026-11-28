@@ -74,8 +74,14 @@ pub(crate) fn role_option_json(
     name: &str,
     role: &tearoom::collab::Role,
     detected: &[DetectedAgent],
+    task_store: Option<&tearoom::store::Store>,
 ) -> Value {
     let mut entry = json!({ "name": name, "description": role.description });
+    if let Some(home) =
+        task_store.and_then(|store| tasks::existing_bot_home(store, name).ok().flatten())
+    {
+        entry["home"] = json!(home);
+    }
     for (key, val) in [
         ("agentType", &role.agent_type),
         ("model", &role.model),
@@ -131,7 +137,18 @@ fn bootstrap_agents_in(
             .context("task Store has no parent")?
             .to_path_buf();
         for agent in pending {
-            role_setup::save_role_json(&task_root, &cli, dirs, agent.id, agent.id, "", "")?;
+            role_setup::save_role_json(
+                &task_root,
+                &cli,
+                dirs,
+                &role_setup::RoleDefinition {
+                    name: agent.id,
+                    agent: agent.id,
+                    description: "",
+                    instructions: "",
+                    model: "",
+                },
+            )?;
             created.push(agent.id.to_owned());
         }
         workspace::record_bootstrapped_agents(config_path, &created)?;
