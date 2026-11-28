@@ -47,8 +47,14 @@ function desktop() {
     async availableAgents() {
       return invoke("available_agents");
     },
+    async bootstrapAgents() {
+      return invoke("bootstrap_agents");
+    },
     async saveProjectRole(request) {
       return invoke("save_project_role", request);
+    },
+    async updateProjectRole(request) {
+      return invoke("update_project_role", request);
     },
     async records(root, room, after) {
       return invoke("room_records", { root, room, after });

@@ -30,14 +30,15 @@ pub fn workspaces_json(config_path: &Path) -> Result<Value> {
         attention_panels()
     };
 
+    let detected = crate::agent_discovery::probe_configs();
     let mut workspaces: Vec<Value> = roots
         .iter()
         .filter(|root| **root != task_root)
-        .filter_map(|root| workspace_json_with_attention(root, &attention_panels).ok())
+        .filter_map(|root| workspace_json_with_attention(root, &attention_panels, &detected).ok())
         .collect();
     workspaces.sort_by_key(|workspace| std::cmp::Reverse(activity(workspace)));
     let task_workspace = match catalog {
-        Some(store) => workspace_value(&task_root, &store, &attention_panels)?,
+        Some(store) => workspace_value(&task_root, &store, &attention_panels, &detected)?,
         None => {
             json!({ "root": task_root.display().to_string(), "name": "Tasks", "rooms": [], "roleOptions": [] })
         }
@@ -73,18 +74,24 @@ fn activity(workspace: &Value) -> String {
 
 /// One workspace's dashboard entry: its rooms with roles and last activity.
 pub fn workspace_json(root: &Path) -> Result<Value> {
-    workspace_json_with_attention(root, &HashSet::new())
+    let detected = crate::agent_discovery::probe_configs();
+    workspace_json_with_attention(root, &HashSet::new(), &detected)
 }
 
-fn workspace_json_with_attention(root: &Path, attention_panels: &HashSet<String>) -> Result<Value> {
+fn workspace_json_with_attention(
+    root: &Path,
+    attention_panels: &HashSet<String>,
+    detected: &[crate::agent_discovery::DetectedAgent],
+) -> Result<Value> {
     let store = open_exact(root)?;
-    workspace_value(root, &store, attention_panels)
+    workspace_value(root, &store, attention_panels, detected)
 }
 
 fn workspace_value(
     root: &Path,
     store: &Store,
     attention_panels: &HashSet<String>,
+    detected: &[crate::agent_discovery::DetectedAgent],
 ) -> Result<Value> {
     let config = tearoom::collab::Config::load(store.root())?;
     let dispatch = tearoom::collab::state::DispatchState::load(store.root()).ok();
@@ -113,16 +120,7 @@ fn workspace_value(
     let role_options: Vec<Value> = config
         .roles
         .iter()
-        .map(|(name, role)| {
-            let mut entry = json!({ "name": name, "description": role.description });
-            if !role.agent_type.is_empty() {
-                entry["agentType"] = json!(role.agent_type);
-            }
-            if !role.model.is_empty() {
-                entry["model"] = json!(role.model);
-            }
-            entry
-        })
+        .map(|(name, role)| crate::agent_discovery::role_option_json(name, role, detected))
         .collect();
     Ok(json!({
         "root": root.display().to_string(),
@@ -339,13 +337,24 @@ mod tests {
         })
         .unwrap();
         let value = workspace_json(dir.path()).unwrap();
-        assert_eq!(
-            value["roleOptions"],
-            serde_json::json!([
-                {"name":"builder","description":"Implements","agentType":"claude","model":"example-model"},
-                {"name":"reviewer","description":"Checks the change","agentType":"probe"}
-            ])
-        );
+        let builder = value["roleOptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "builder")
+            .unwrap();
+        assert_eq!(builder["description"], "Implements");
+        assert_eq!(builder["agentType"], "claude");
+        assert_eq!(builder["model"], "example-model");
+        let reviewer = value["roleOptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "reviewer")
+            .unwrap();
+        assert_eq!(reviewer["description"], "Checks the change");
+        assert_eq!(reviewer["agentType"], "probe");
+        assert!(reviewer.get("model").is_none());
     }
 
     #[test]

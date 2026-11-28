@@ -76,6 +76,72 @@ pub fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Agent executable search directories, prioritizing bundled macOS Codex.
+pub(crate) fn agent_search_dirs() -> Vec<PathBuf> {
+    let dirs = search_dirs();
+    #[cfg(target_os = "macos")]
+    let dirs = {
+        let mut dirs = dirs;
+        let codex = "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS";
+        dirs.insert(0, Path::new("/Applications").join(codex));
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.insert(0, PathBuf::from(home).join("Applications").join(codex));
+        }
+        dirs
+    };
+    dirs
+}
+
+/// Select an Agent executable from `dirs`, picking the newest semver for `claude`.
+pub(crate) fn select_agent_binary(
+    dirs: &[PathBuf],
+    id: &str,
+    binaries: &[&str],
+) -> Option<PathBuf> {
+    let mut matches = binaries
+        .iter()
+        .flat_map(|name| dirs.iter().map(move |dir| dir.join(name)))
+        .filter(|path| executable(path));
+    if id != "claude" {
+        return matches.next();
+    }
+    let mut seen = std::collections::HashSet::new();
+    let candidates: Vec<PathBuf> = matches
+        .filter(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
+        .collect();
+    if candidates.len() <= 1 {
+        return candidates.into_iter().next();
+    }
+    candidates
+        .into_iter()
+        .enumerate()
+        .max_by_key(|(idx, p)| {
+            (
+                claude_version(p).unwrap_or((0, 0, 0)),
+                std::cmp::Reverse(*idx),
+            )
+        })
+        .map(|(_, path)| path)
+}
+
+fn claude_version(path: &Path) -> Option<(u64, u64, u64)> {
+    let out = Command::new(path).arg("--version").output().ok()?;
+    let text = out
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout))?;
+    let mut parts = text
+        .split_whitespace()
+        .next()?
+        .trim_start_matches('v')
+        .split('.');
+    Some((
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ))
+}
+
 /// The PATH handed to the CLI so the service and Agent terminals it spawns
 /// later resolve tools the way a person's shell would.
 pub fn child_path() -> std::ffi::OsString {

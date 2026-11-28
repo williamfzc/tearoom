@@ -15,6 +15,7 @@ const ICONS = {
   picked: "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z",
   repo: "M6 3a2 2 0 100 4 2 2 0 000-4zM17 3a2 2 0 100 4 2 2 0 000-4zM6 17a2 2 0 100 4 2 2 0 000-4zM5 7h2v10H5zM16 7h2v1a6 6 0 01-6 6H6v-2h6a4 4 0 004-4V7z",
 };
+const baseName = (path) => path?.split(/[\\/]/).filter(Boolean).at(-1) || path || "";
 function iconNode(kind) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   node.setAttribute("viewBox", "0 0 24 24");
@@ -35,6 +36,7 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
   const close = dialog.querySelector("[data-close]");
   let busy = false;
   let target = null;
+  let draftMode = null;
 
   const showError = (message = "") => {
     error.textContent = message;
@@ -76,11 +78,23 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
     await refresh();
   }
 
-  const bind = async (kind, directory) => finish(await transport.bindTaskDirectory({ room: target.id, kind, directory }));
+  async function selectDraftOrBind(kind, directory, label, branch = null) {
+    if (draftMode) {
+      draftMode.onSelect(kind === "managed" ? null : { kind, directory, label: label || baseName(directory), branch });
+      dialog.close();
+      return;
+    }
+    if (kind === "worktree") {
+      await finish(await transport.createTaskWorktree({ room: target.id, directory, branch }));
+    } else {
+      await finish(await transport.bindTaskDirectory({ room: target.id, kind, directory }));
+    }
+  }
 
   function showWorktrees(directory, { primary, worktrees, current }, pickedFolder) {
     title.textContent = "Choose a checkout";
     const existing = worktrees.filter(({ path }) => path !== primary);
+    const primaryBranch = worktrees.find(({ path }) => path === primary)?.branch || "main";
     const form = element("form", "task-worktree-form");
     const field = element("label", "chat-setup-field", "New worktree branch");
     const branch = document.createElement("input");
@@ -93,15 +107,16 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const name = branch.value.trim();
-      if (name) run(async () => finish(await transport.createTaskWorktree({ room: target.id, directory, branch: name })));
+      if (name) run(() => selectDraftOrBind("worktree", directory, `Worktree · ${name}`, name));
     });
     content.replaceChildren(
-      choice("Primary checkout", primary, () => run(() => bind("existing", primary))),
+      choice("Primary checkout", primary, () => run(() => selectDraftOrBind("existing", primary, `Repo · ${primaryBranch}`))),
       ...existing.map(({ path, branch: name }) => choice(
-        name ? `Worktree · ${name}` : "Detached worktree", path, () => run(() => bind("existing", path)),
+        name ? `Worktree · ${name}` : "Detached worktree", path,
+        () => run(() => selectDraftOrBind("existing", path, name ? `Worktree · ${name}` : "Detached worktree")),
       )),
       ...(pickedFolder && directory !== current ? [choice("Use selected directory", directory,
-        () => run(() => bind("existing", directory)), "picked")] : []),
+        () => run(() => selectDraftOrBind("existing", directory, baseName(directory))), "picked")] : []),
       form,
       choice("Back", "", showLocations),
     );
@@ -112,14 +127,16 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
   async function inspect(directory, allowFolder = false) {
     const git = await transport.taskWorktrees(directory);
     if (git) showWorktrees(directory, git, allowFolder);
-    else if (allowFolder) await bind("existing", directory);
+    else if (allowFolder) await selectDraftOrBind("existing", directory, baseName(directory));
     else showError("This folder is no longer a Git repository.");
   }
 
   function showLocations() {
-    title.textContent = target.directory ? "Task directory" : "Bind directory";
+    title.textContent = target?.directory ? "Task directory" : "Bind directory";
     const options = [];
-    if (target.directory) {
+    if (draftMode?.current?.directory) {
+      options.push(element("p", "task-directory-current", draftMode.current.directory));
+    } else if (target?.directory) {
       options.push(element("p", "task-directory-current", target.directory));
       if (!target.directoryMissing) options.push(choice("Open directory", "", () => run(async () => {
         await transport.openTaskDirectory(target.id);
@@ -131,7 +148,7 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
         const { directory } = await transport.pickTaskDirectory();
         if (directory) await inspect(directory, true);
       }), "folder"),
-      choice("Use task directory", "Managed by Tearoom", () => run(() => bind("managed")), "managed"),
+      choice("Use task directory", "Managed by Tearoom", () => run(() => selectDraftOrBind("managed")), "managed"),
     );
     if (state.recentRepositories?.length) {
       options.push(element("h3", "task-directory-subtitle", "Recent repositories"));
@@ -148,6 +165,7 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
   button.addEventListener("click", () => {
     target = selectedRoom();
     if (!target) return;
+    draftMode = null;
     showError(target.directoryMissing ? MISSING : target.directoryError);
     dialog.showModal();
     showLocations();
@@ -155,23 +173,32 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
 
-  return () => {
-    const room = selectedRoom();
-    button.hidden = !state.taskWorkspace || !room || state.selected.root !== state.taskWorkspace.root;
-    if (button.hidden) return;
-    const path = room.directory;
-    const branch = room.directoryBranch || "";
-    const name = path?.split(/[\\/]/).filter(Boolean).at(-1) || path;
-    const kind = Object.hasOwn(KINDS, room.directoryKind) ? KINDS[room.directoryKind] : "";
-    const text = kind && kind !== "Task directory" ? `${kind} · ${branch || name}` : kind || name;
-    button.title = room.directoryError || [path, branch].filter(Boolean).join(" · ");
-    // The label span only: the button also carries the chip's inline icon.
-    // Missing names the vanished directory; a binding that cannot be read
-    // names itself unavailable — the tooltip carries the error either way.
-    button.querySelector(".chip-label").textContent =
-      room.directoryMissing ? "Directory missing · Locate…"
-        : room.directoryError ? "Directory unavailable · Locate…"
-        : text || "Bind directory";
-    button.classList.toggle("directory-missing", Boolean(room.directoryMissing || room.directoryError));
+  return {
+    refresh() {
+      const room = selectedRoom();
+      button.hidden = !state.taskWorkspace || !room || state.selected.root !== state.taskWorkspace.root;
+      if (button.hidden) return;
+      const path = room.directory;
+      const branch = room.directoryBranch || "";
+      const name = baseName(path);
+      const kind = Object.hasOwn(KINDS, room.directoryKind) ? KINDS[room.directoryKind] : "";
+      const text = kind && kind !== "Task directory" ? `${kind} · ${branch || name}` : kind || name;
+      button.title = room.directoryError || [path, branch].filter(Boolean).join(" · ");
+      // The label span only: the button also carries the chip's inline icon.
+      // Missing names the vanished directory; a binding that cannot be read
+      // names itself unavailable — the tooltip carries the error either way.
+      button.querySelector(".chip-label").textContent =
+        room.directoryMissing ? "Directory missing · Locate…"
+          : room.directoryError ? "Directory unavailable · Locate…"
+          : text || "Bind directory";
+      button.classList.toggle("directory-missing", Boolean(room.directoryMissing || room.directoryError));
+    },
+    openDraft(current, onSelect) {
+      target = null;
+      draftMode = { current, onSelect };
+      showError();
+      dialog.showModal();
+      showLocations();
+    },
   };
 }

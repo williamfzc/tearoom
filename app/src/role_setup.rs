@@ -1,7 +1,8 @@
-//! In-app reusable Role setup: discover installed Agent CLIs and save Roles
-//! through the CLI for the task list or an explicitly opened project.
+//! In-app reusable Role setup: discover installed Agent CLIs and save or
+//! update Roles through the CLI for the task list or an explicitly opened project.
 
-use crate::cli_runner::{cli_path, executable, last_stderr_line, run, search_dirs};
+use crate::agent_discovery::{probe_agents_in, AGENTS};
+use crate::cli_runner::{agent_search_dirs, cli_path, last_stderr_line, run, select_agent_binary};
 use crate::commands::AppState;
 use crate::{dashboard, workspace};
 use anyhow::{anyhow, bail, Context, Result};
@@ -12,36 +13,15 @@ use std::sync::Arc;
 use tauri::State;
 use tearoom::tasks;
 
-struct AgentSpec {
-    id: &'static str,
-    name: &'static str,
-    binaries: &'static [&'static str],
-}
-
-const AGENTS: &[AgentSpec] = &[
-    AgentSpec {
-        id: "codex",
-        name: "Codex",
-        binaries: &["codex"],
-    },
-    AgentSpec {
-        id: "claude",
-        name: "Claude Code",
-        binaries: &["claude"],
-    },
-    AgentSpec {
-        id: "pi",
-        name: "Pi",
-        binaries: &["pi-real", "pi"],
-    },
-];
-
 /// Supported Agent tools installed on this machine, ready for role setup.
 #[tauri::command]
 pub async fn available_agents() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(|| Ok(available_agents_in(&agent_search_dirs())))
-        .await
-        .map_err(|e| format!("agent discovery task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(|| {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        Ok(available_agents_in(&agent_search_dirs(), home.as_deref()))
+    })
+    .await
+    .map_err(|e| format!("agent discovery task failed: {e}"))?
 }
 
 /// Create one reusable Role through the CLI and return the updated role list.
@@ -84,37 +64,49 @@ pub async fn save_project_role(
     .map_err(|e| format!("role setup task failed: {e}"))?
 }
 
-fn available_agents_in(dirs: &[PathBuf]) -> Value {
-    let found: Vec<Value> = AGENTS
-        .iter()
-        .filter(|spec| {
-            spec.binaries
-                .iter()
-                .any(|name| dirs.iter().any(|dir| executable(&dir.join(name))))
+/// Update an existing Role's instructions and optional model override through the CLI.
+#[tauri::command]
+pub async fn update_project_role(
+    root: String,
+    name: String,
+    instructions: String,
+    model: Option<String>,
+) -> Result<Value, String> {
+    let cli = cli_path().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        update_role_json(
+            Path::new(&root),
+            &cli,
+            &name,
+            &instructions,
+            model.as_deref().unwrap_or_default(),
+        )
+        .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| format!("role update task failed: {e}"))?
+}
+
+fn available_agents_in(dirs: &[PathBuf], home: Option<&Path>) -> Value {
+    let found: Vec<Value> = probe_agents_in(dirs, home)
+        .into_iter()
+        .filter(|agent| agent.binary.is_some())
+        .map(|agent| {
+            let mut entry = json!({
+                "id": agent.id,
+                "name": agent.name,
+                "configured": agent.configured,
+            });
+            if let Some(model) = agent.detected_model {
+                entry["detectedModel"] = json!(model);
+            }
+            entry
         })
-        .map(|spec| json!({ "id": spec.id, "name": spec.name }))
         .collect();
     Value::Array(found)
 }
 
-fn agent_search_dirs() -> Vec<PathBuf> {
-    let dirs = search_dirs();
-    #[cfg(target_os = "macos")]
-    let dirs = {
-        let mut dirs = dirs;
-        // The bundled Codex can report lifecycle status even when an older
-        // shell installation shadows it or Finder starts with a minimal PATH.
-        let codex = "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS";
-        dirs.insert(0, Path::new("/Applications").join(codex));
-        if let Some(home) = std::env::var_os("HOME") {
-            dirs.insert(0, PathBuf::from(home).join("Applications").join(codex));
-        }
-        dirs
-    };
-    dirs
-}
-
-fn save_role_json(
+pub(crate) fn save_role_json(
     root: &Path,
     cli: &Path,
     dirs: &[PathBuf],
@@ -131,7 +123,7 @@ fn save_role_json(
         .iter()
         .find(|spec| spec.id == agent.trim())
         .ok_or_else(|| anyhow!("unsupported agent tool {:?}", agent.trim()))?;
-    let binary = select_binary(dirs, spec)
+    let binary = select_agent_binary(dirs, spec.id, spec.binaries)
         .ok_or_else(|| anyhow!("{} is not installed on this machine", spec.name))?;
     let catalog = task_root(root);
     let root = if catalog {
@@ -202,58 +194,57 @@ fn save_role_json(
     Ok(result)
 }
 
+fn update_role_json(
+    root: &Path,
+    cli: &Path,
+    name: &str,
+    instructions: &str,
+    model: &str,
+) -> Result<Value> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("role name is required");
+    }
+    let root = if task_root(root) {
+        tasks::ensure()?
+            .root()
+            .parent()
+            .context("task Store has no parent")?
+            .to_path_buf()
+    } else {
+        workspace::validate_candidate(root)?
+    };
+    let instructions = instructions.trim();
+    let description = role_description(instructions);
+    let model = model.trim();
+    let argv: Vec<String> = vec![
+        "role".into(),
+        "update".into(),
+        format!("--name={name}"),
+        format!("--description={description}"),
+        format!("--instructions={instructions}"),
+        format!("--model={model}"),
+    ];
+    let output = run(cli, &root, &argv)?;
+    if !output.status.success() {
+        bail!(
+            "{}",
+            last_stderr_line(&output.stderr, "the tearoom CLI refused the Role update")
+        );
+    }
+    let ws = dashboard::workspace_json(&root)?;
+    Ok(json!({
+        "root": root.display().to_string(),
+        "name": ws["name"],
+        "role": { "name": name, "description": description, "instructions": instructions, "model": model },
+        "roleOptions": ws["roleOptions"],
+        "warning": Value::Null,
+    }))
+}
+
 fn task_root(path: &Path) -> bool {
     tasks::root()
         .is_ok_and(|root| root == path || root.canonicalize().ok().is_some_and(|root| root == path))
-}
-
-fn select_binary(dirs: &[PathBuf], spec: &AgentSpec) -> Option<PathBuf> {
-    let mut matches = spec
-        .binaries
-        .iter()
-        .flat_map(|name| dirs.iter().map(move |dir| dir.join(name)))
-        .filter(|path| executable(path));
-    if spec.id != "claude" {
-        return matches.next();
-    }
-    let mut seen = std::collections::HashSet::new();
-    let candidates: Vec<PathBuf> = matches
-        .filter(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
-        .collect();
-    if candidates.len() <= 1 {
-        return candidates.into_iter().next();
-    }
-    candidates
-        .into_iter()
-        .enumerate()
-        .max_by_key(|(idx, p)| {
-            (
-                claude_version(p).unwrap_or((0, 0, 0)),
-                std::cmp::Reverse(*idx),
-            )
-        })
-        .map(|(_, path)| path)
-}
-
-fn claude_version(path: &Path) -> Option<(u64, u64, u64)> {
-    let out = std::process::Command::new(path)
-        .arg("--version")
-        .output()
-        .ok()?;
-    let text = out
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout))?;
-    let mut parts = text
-        .split_whitespace()
-        .next()?
-        .trim_start_matches('v')
-        .split('.');
-    Some((
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-    ))
 }
 
 fn ensure_pi_extension(root: &Path, cli: &Path) -> Result<PathBuf> {
@@ -305,9 +296,48 @@ mod tests {
     #[test]
     fn available_agents_lists_only_installed_tools() {
         let bin_dir = tempfile::tempdir().unwrap();
+        let home_dir = tempfile::tempdir().unwrap();
         stub_cli(bin_dir.path(), "codex", "exit 0");
-        let found = available_agents_in(&[bin_dir.path().to_path_buf()]);
-        assert_eq!(found, json!([{ "id": "codex", "name": "Codex" }]));
+        let found = available_agents_in(&[bin_dir.path().to_path_buf()], Some(home_dir.path()));
+        let list = found.as_array().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["id"], "codex");
+        assert_eq!(list[0]["name"], "Codex");
+    }
+
+    #[test]
+    fn update_role_passes_instructions_and_clears_empty_model() {
+        let work = tempfile::tempdir().unwrap();
+        let store = tearoom::store::Store::init(work.path()).unwrap();
+        tearoom::collab::Config::update(store.root(), |config| {
+            config.roles.insert(
+                "claude".into(),
+                tearoom::collab::Role {
+                    agent_type: "claude".into(),
+                    command: vec!["claude".into()],
+                    model: "opus".into(),
+                    ..Default::default()
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        let bin_dir = tempfile::tempdir().unwrap();
+        let cli = stub_cli(
+            bin_dir.path(),
+            "tearoom",
+            "printf '%s\\n' \"$*\" > args.txt\necho '{\"name\":\"claude\",\"role\":{}}'",
+        );
+        update_role_json(work.path(), &cli, "claude", "Verify tests first.", "").unwrap();
+        let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();
+        assert!(args.contains("role update"), "{args}");
+        assert!(args.contains("--name=claude"), "{args}");
+        assert!(args.contains("--description=Verify tests first."), "{args}");
+        assert!(
+            args.contains("--instructions=Verify tests first."),
+            "{args}"
+        );
+        assert!(args.contains("--model="), "{args}");
     }
 
     #[test]

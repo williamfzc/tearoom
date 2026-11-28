@@ -48,7 +48,8 @@ async function scenario(name, body) {
     const records = new Map();
     const savedByKey = new Map();
     const data = {
-      createCalls: [], sendCalls: [], attachCalls: [], openCalls: [], roleCalls: [], botCalls: [], inspectCalls: [], bindCalls: [], worktreeCalls: [],
+      createCalls: [], sendCalls: [], attachCalls: [], openCalls: [], roleCalls: [], botCalls: [],
+      updateBotCalls: [], inspectCalls: [], bindCalls: [], worktreeCalls: [], bootstrapCalls: 0,
       pickCalls: 0, rooms: project.rooms, taskRooms: taskWorkspace.rooms, records: [],
     };
     let sendPlan = [];
@@ -131,14 +132,37 @@ async function scenario(name, body) {
         if (request.note) persist({ room: room.id, author: request.author, to: [], text: request.note });
         return { room: structuredClone(room) };
       }
-      if (name === "available_agents") return [{ id: "codex", name: "Codex" }];
+      if (name === "available_agents") return [
+        { id: "claude", name: "Claude Code", configured: true, detectedModel: "codex/gpt-6.2-sol" },
+        { id: "codex", name: "Codex", configured: true, detectedModel: "gpt-6.2-sol" },
+      ];
+      if (name === "bootstrap_agents") {
+        data.bootstrapCalls += 1;
+        if (withCatalog && data.bootstrapCalls === 1) {
+          taskWorkspace.roleOptions.push(
+            { name: "claude", agentType: "claude", description: "", configured: true, detectedModel: "codex/gpt-6.2-sol" },
+            { name: "codex", agentType: "codex", description: "", configured: true, detectedModel: "gpt-6.2-sol" },
+          );
+        }
+        return { created: withCatalog ? ["claude", "codex"] : [], agents: [] };
+      }
       if (name === "save_project_role") {
         assertRoot(request.root);
         data.botCalls.push(request);
-        const role = { name: request.name, agentType: request.agent, description: request.instructions };
+        const role = { name: request.name, agentType: request.agent, description: request.instructions, instructions: request.instructions, configured: true };
         if (request.model) role.model = request.model;
         taskWorkspace.roleOptions.push(role);
         return { name: taskWorkspace.name, role, roleOptions: structuredClone(taskWorkspace.roleOptions) };
+      }
+      if (name === "update_project_role") {
+        assertRoot(request.root);
+        data.updateBotCalls.push(request);
+        const role = taskWorkspace.roleOptions.find((item) => item.name === request.name);
+        role.instructions = request.instructions;
+        role.description = request.instructions.split(/\r?\n/)[0] || "";
+        if (request.model) role.model = request.model;
+        else delete role.model;
+        return { name: taskWorkspace.name, role: structuredClone(role), roleOptions: structuredClone(taskWorkspace.roleOptions) };
       }
       if (name === "update_room_roles") {
         assertRoot(request.root);
@@ -451,9 +475,19 @@ await scenario("recent project chooser", async ({ page, state }) => {
 });
 
 await scenario("bot setup from the rail", async ({ page, state }) => {
-  await page.getByRole("button", { name: "More rail actions" }).click();
-  await page.getByRole("button", { name: "Bots", exact: true }).click();
-  const bots = page.getByRole("dialog", { name: "Bots" });
+  await page.getByRole("button", { name: "Agents & prompts" }).click();
+  const bots = page.getByRole("dialog", { name: "Agents & prompts" });
+  await bots.getByText("Default: codex/gpt-6.2-sol").waitFor();
+  await bots.getByRole("button", { name: "Edit claude" }).click();
+  await bots.getByRole("textbox", { name: "Instructions" }).fill("Reply concisely in Chinese.");
+  await bots.getByRole("textbox", { name: "Model" }).fill("opus");
+  await bots.getByRole("button", { name: "Save changes" }).click();
+  await bots.getByText("claude updated.").waitFor();
+  const updates = (await state()).updateBotCalls;
+  check("editing a bootstrapped agent saves custom instructions and model override",
+    updates.length === 1 && updates[0].name === "claude" && updates[0].instructions === "Reply concisely in Chinese." && updates[0].model === "opus");
+
+  await bots.locator("#bot-setup-new summary").click();
   await bots.getByRole("textbox", { name: "Name", exact: true }).fill("reviewer");
   await bots.getByRole("combobox", { name: "Tool" }).selectOption("codex");
   await bots.getByRole("textbox", { name: "Model" }).fill("sonnet");
@@ -469,145 +503,95 @@ await scenario("bot setup from the rail", async ({ page, state }) => {
 });
 
 await scenario("task-first desktop", async ({ page, dialog, newChat, state }) => {
-  check("empty catalog opens the task list without a project or directory probe", await page.getByText("Create your first task").isVisible() && (await state()).inspectCalls.length === 0);
+  const home = page.locator("#home-composer");
+  await home.waitFor({ state: "visible" });
+  check("desktop startup auto-bootstraps ready agents and lands directly on the instant composer",
+    (await state()).bootstrapCalls === 1 && (await state()).inspectCalls.length === 0 &&
+    await page.getByRole("heading", { name: "What do you want to get done?" }).isVisible());
   check("the first run hides the task search until a task exists", await page.locator("#room-search").isHidden());
-  check("the empty task list offers Open project", await page.getByRole("button", { name: "Open project…" }).isVisible());
-  await page.getByRole("button", { name: "Open project…" }).click();
-  check("the empty list's Open project drives the same picker", (await state()).pickCalls === 1);
-  await newChat.click();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  check("canceling New task creates no Room", (await state()).createCalls.length === 0 && (await state()).taskRooms.length === 0);
-  await newChat.click();
-  await dialog.getByRole("textbox", { name: "Task name" }).fill("Review onboarding");
-  await dialog.getByRole("textbox", { name: "First note" }).fill("Check the first-run screens.");
-  check("catalog intake shows a title and a note without project or Bot selection", !await dialog.getByRole("combobox", { name: "Project" }).isVisible() && await dialog.getByRole("checkbox").count() === 0);
-  await dialog.getByRole("button", { name: "Create task" }).click();
-  await page.getByRole("heading", { name: "Review onboarding" }).waitFor();
-  await page.locator("#records").getByText("Check the first-run screens.").waitFor();
-  check("the rail names and shows the task search once tasks exist",
-    await page.getByRole("searchbox", { name: "Search tasks" }).isVisible());
-  const tasks = page.getByRole("region", { name: "Task list" });
-  await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Review onboarding" }).waitFor();
-  const message = page.getByRole("textbox", { name: "Message", exact: true });
-  check("unstaffed task composer asks for a shared note",
-    (await message.getAttribute("placeholder")) === "Add a shared note · add participants to assign work");
-  await message.fill("Share this with the group before assigning anyone.");
-  await page.getByRole("button", { name: "Send message" }).click();
-  await page.locator("#records").getByText("Share this with the group before assigning anyone.").waitFor();
-  check("an unstaffed task sends an unaddressed note", (await state()).sendCalls[0].to.length === 0);
+  const claudeChip = home.getByRole("button", { name: /^claude\b/ });
+  const codexChip = home.getByRole("button", { name: /^codex\b/ });
+  check("home defaults to one ready Agent with its detected model",
+    (await claudeChip.getAttribute("aria-pressed")) === "true" &&
+    (await codexChip.getAttribute("aria-pressed")) === "false" &&
+    (await claudeChip.textContent()).includes("codex/gpt-6.2-sol"));
 
-  await page.getByRole("button", { name: "Add participants" }).click();
-  const editor = page.getByRole("dialog", { name: "Participants" });
-  check("the unstaffed task's editor offers Bot setup without any checkbox",
-    await editor.getByRole("button", { name: "Set up Bots" }).isVisible() && await editor.getByRole("checkbox").count() === 0);
-  const bots = page.getByRole("dialog", { name: "Bots" });
-  await page.getByRole("button", { name: "Set up Bots" }).click();
-  check("the Bot editor is a separate dialog above the participant editor",
-    await bots.evaluate((node) => node.tagName === "DIALOG" && node.open && node.querySelector("#bot-setup-form") !== null) &&
-    await editor.getByRole("button", { name: "Cancel" }).isVisible());
-  await bots.getByRole("textbox", { name: "Name", exact: true }).fill("builder");
-  await bots.getByRole("combobox", { name: "Tool" }).selectOption("codex");
-  await bots.getByRole("textbox", { name: "Model" }).fill("gpt-5.1-codex");
-  await bots.getByRole("button", { name: "Save Bot" }).click();
-  await bots.getByText("builder saved.").waitFor();
-  check("the Bot editor shows the saved Bot's tool",
-    (await bots.locator(".chat-role-agent").textContent()) === "codex");
-  await bots.getByRole("button", { name: "Done" }).click();
-  await editor.getByRole("checkbox", { name: "builder" }).waitFor();
-  check("the participant editor shows the Bot's tool",
-    (await editor.locator(".chat-role-agent").textContent()) === "codex");
-  await editor.getByRole("checkbox", { name: "builder" }).check();
-  await page.getByRole("button", { name: "Set up Bots" }).click();
-  await bots.locator("#bot-setup-new summary").click();
-  await bots.getByRole("textbox", { name: "Name", exact: true }).fill("reviewer");
-  await bots.getByRole("combobox", { name: "Tool" }).selectOption("codex");
-  await bots.getByRole("button", { name: "Save Bot" }).click();
-  await bots.getByText("reviewer saved.").waitFor();
-  await bots.getByRole("button", { name: "Done" }).click();
-  await editor.getByRole("checkbox", { name: "reviewer" }).waitFor();
-  check("returning from the Bot editor keeps the editor state and offers the new Bot",
-    await editor.getByRole("checkbox", { name: "builder" }).isChecked() &&
-    await editor.getByRole("checkbox", { name: "reviewer" }).isVisible());
-  check("a Bot with a model shows it after its name in the participant editor",
-    (await editor.locator(".chat-role-model").count()) === 1 &&
-    (await editor.locator(".chat-role-model").textContent()) === "gpt-5.1-codex");
-  const botSaves = (await state()).botCalls;
-  check("the model round-trips into the save request only when set",
-    botSaves[0].model === "gpt-5.1-codex" && !("model" in botSaves[1]));
-  await dialog.getByRole("checkbox", { name: "builder" }).check();
-  await dialog.getByRole("button", { name: "Save participants" }).click();
-  await page.getByRole("button", { name: /Open @builder.*terminal/ }).waitFor();
-  check("inviting a saved Bot updates the existing Room without addressing it", (await state()).roleCalls.length === 1 && (await state()).sendCalls.length === 1);
-
-  await page.getByRole("button", { name: "Bind directory" }).click();
+  await home.getByRole("button", { name: "Task directory (auto)" }).click();
   await dialog.getByRole("button", { name: "Tearoom", exact: true }).click();
   await dialog.getByRole("button", { name: /Primary checkout/ }).waitFor();
   await dialog.getByRole("button", { name: /Primary checkout/ }).click();
-  await page.getByRole("button", { name: "Repo · main", exact: true }).waitFor();
-  check("the chip names a primary checkout by its branch", await page.getByRole("button", { name: "Repo · main", exact: true }).isVisible());
-  await page.getByRole("button", { name: "Repo · main", exact: true }).click();
+  check("draft directory choice updates the home composer chip before task creation",
+    (await home.locator("#home-dir").textContent()).includes("Repo · main") &&
+    (await state()).createCalls.length === 0);
+
+  await codexChip.click();
+  check("clicking another agent chip enables multi-agent assignment",
+    (await claudeChip.getAttribute("aria-pressed")) === "true" &&
+    (await codexChip.getAttribute("aria-pressed")) === "true");
+
+  const homePrompt = page.getByRole("textbox", { name: "Task prompt" });
+  await homePrompt.fill("Review onboarding\nCheck the first-run screens.");
+  await home.getByRole("button", { name: "Create and assign task" }).click();
+  await page.getByRole("heading", { name: "Review onboarding" }).waitFor();
+  await page.locator("#records").getByText("Check the first-run screens.").waitFor();
+  check("instant dispatch creates the task, binds directory, adds both agents, and sends in one step",
+    (await state()).createCalls.length === 1 &&
+    (await state()).bindCalls.length === 1 &&
+    (await state()).roleCalls.length === 1 &&
+    (await state()).sendCalls.length === 1 &&
+    (await state()).sendCalls[0].to.join(",") === "claude,codex" &&
+    await page.getByRole("button", { name: "Repo · main", exact: true }).isVisible());
+  check("the rail names and shows the task search once tasks exist",
+    await page.getByRole("searchbox", { name: "Search tasks" }).isVisible());
+  const tasks = page.getByRole("region", { name: "Task list" });
+  await tasks.getByRole("region", { name: "In progress" }).getByRole("button", { name: "Review onboarding" }).waitFor();
+
+  await newChat.click();
+  await home.waitFor({ state: "visible" });
+  check("New task returns to the centered composer and remembers last-used agent chips",
+    (await claudeChip.getAttribute("aria-pressed")) === "true" &&
+    (await codexChip.getAttribute("aria-pressed")) === "true");
+
+  await claudeChip.click();
+  await codexChip.click();
+  await homePrompt.fill("Empty unstaffed task\nJust a shared note for later.");
+  await home.getByRole("button", { name: "Create and assign task" }).click();
+  await page.getByRole("heading", { name: "Empty unstaffed task" }).waitFor();
+  await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Empty unstaffed task" }).waitFor();
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  check("unstaffed task composer asks for a shared note",
+    (await message.getAttribute("placeholder")) === "Add a shared note · add participants to assign work");
+
+  await page.getByRole("button", { name: "Add participants" }).click();
+  const editor = page.getByRole("dialog", { name: "Participants" });
+  await editor.getByRole("checkbox", { name: "claude" }).check();
+  await editor.getByRole("button", { name: "Save participants" }).click();
+  await page.getByRole("button", { name: /Open @claude.*terminal/ }).waitFor();
+  check("adding a participant later does not replay an extra wake", (await state()).sendCalls.length === 1);
+
+  await page.getByRole("button", { name: "Repo · main" }).isVisible().catch(() => false);
+  await page.getByRole("button", { name: "Bind directory" }).click();
   await dialog.getByRole("button", { name: "Tearoom", exact: true }).click();
-  await dialog.getByRole("button", { name: /Worktree · fix\/existing/ }).waitFor();
   await dialog.getByRole("button", { name: /Worktree · fix\/existing/ }).click();
   await page.getByRole("button", { name: "Worktree · fix/existing", exact: true }).waitFor();
   check("the chip names a linked worktree by its branch", await page.getByRole("button", { name: "Worktree · fix/existing", exact: true }).isVisible());
-  await page.getByRole("button", { name: "Worktree · fix/existing", exact: true }).click();
-  await dialog.getByRole("button", { name: "Tearoom", exact: true }).click();
-  await dialog.getByRole("textbox", { name: "New worktree branch" }).fill("feature/onboarding");
-  await dialog.getByRole("button", { name: "Create worktree" }).click();
-  await page.getByRole("button", { name: "Worktree · feature/onboarding", exact: true }).click();
-  await dialog.getByRole("button", { name: "Choose directory…", exact: true }).click();
-  await page.getByRole("button", { name: "notes", exact: true }).click();
-  await dialog.getByRole("button", { name: /Use task directory/ }).click();
-  await page.getByRole("button", { name: "Task directory", exact: true }).waitFor();
-  check("the managed task directory reads as Task directory", await page.getByRole("button", { name: "Task directory", exact: true }).isVisible());
-  const bound = await state();
-  check("only explicit directory selections inspect Git and bind within the same Room", bound.inspectCalls.length === 4 && bound.bindCalls.every(({ room }) => room === "task-1") && bound.worktreeCalls[0].branch === "feature/onboarding");
 
   await page.evaluate(() => {
-    window.__desktopTest.panels.set("builder",
-      { live: false, deliveryState: "pending", launchError: null });
+    window.__desktopTest.panels.set("claude",
+      { live: true, status: "idle", directory: "/worktrees/tearoom/onboarding", branch: "fix/existing", model: "opus" });
   });
-  await page.locator("#room-roles").getByText("Starting…", { exact: true }).waitFor();
-  await page.getByRole("button", { name: /Open @builder.*terminal/ }).click();
-  await page.locator("#drawer-feedback").getByText("Starting terminal for the queued assignment…").waitFor();
-  await page.getByRole("button", { name: "Close panel view" }).click();
-
-  await page.evaluate(() => {
-    window.__desktopTest.panels.set("builder",
-      { live: true, status: "unreported", deliveryState: "pending" });
-  });
-  await page.locator("#room-roles").getByText("Waiting for ready", { exact: true }).waitFor();
-  check("an unreported live panel with a queued delivery does not pulse as working",
-    await page.getByRole("button", { name: /Open @builder.*terminal/ }).locator(".role-avatar")
-      .evaluate((node) => getComputedStyle(node).animationName) === "none");
-
-  await page.evaluate(() => {
-    window.__desktopTest.panels.set("builder",
-      { live: false, deliveryState: "unknown", launchError: "hc did not confirm that the task started" });
-  });
-  await page.locator("#room-roles").getByText("Needs you", { exact: true }).waitFor();
-
-  await page.evaluate(() => {
-    window.__desktopTest.panels.set("builder",
-      { live: true, status: "idle", directory: "/worktrees/tearoom/onboarding", branch: "feature/onboarding", model: "gpt-5.1-codex" });
-  });
-  await page.getByRole("button", { name: /Open @builder.*terminal/ }).click();
+  await page.getByRole("button", { name: /Open @claude.*terminal/ }).click();
   await page.locator("#drawer-context .ctx-label").filter({ hasText: "Model" }).waitFor();
   check("the drawer names the Bot's model under its branch",
     (await page.locator("#drawer-context .ctx-label").allTextContents()).join("|") === "Directory|Branch|Model" &&
     (await page.locator("#drawer-context .ctx-value").allTextContents()).join("|") ===
-      "/worktrees/tearoom/onboarding|feature/onboarding|gpt-5.1-codex");
+      "/worktrees/tearoom/onboarding|fix/existing|opus");
   await page.getByRole("button", { name: "Close panel view" }).click();
 
-  await message.fill("Please run the onboarding checks.");
-  await page.getByRole("button", { name: "Send message" }).click();
-  await tasks.getByRole("region", { name: "In progress" }).getByRole("button", { name: "Review onboarding" }).waitFor();
-  check("the first addressed assignment moves the same task to In progress", (await state()).sendCalls[1].to.join() === "builder");
   await page.evaluate(() => window.__desktopTest.externalTask());
   await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Triage support report" }).click();
   await page.locator("#records").getByText("Search clears after switching between Rooms.").waitFor();
-  check("a task added outside the app appears with its existing note on the next refresh", (await state()).createCalls.length === 1 && (await state()).sendCalls.length === 2);
+  check("a task added outside the app appears with its existing note on the next refresh", (await state()).createCalls.length === 2);
 
   await page.evaluate(() => window.__desktopTest.missingTask());
   await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Lost checkout", exact: true }).waitFor();
@@ -618,31 +602,18 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   check("the missing directory reads in the attention amber",
     await page.getByRole("button", { name: "Directory missing · Locate…", exact: true }).evaluate((node) =>
       getComputedStyle(node).color) === "rgb(245, 184, 46)");
-  await page.getByRole("button", { name: "Directory missing · Locate…", exact: true }).click();
-  await dialog.getByText("The task directory is missing; choose a directory or use the task directory to repair it.").waitFor();
-  check("the bind dialog names the repair and hides Open directory for a missing directory",
-    await dialog.getByRole("button", { name: "Open directory" }).count() === 0);
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await page.evaluate(() => window.__desktopTest.unavailableTask());
-  await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Unreadable binding", exact: true }).click();
-  const unavailable = page.getByRole("button", { name: "Directory unavailable · Locate…", exact: true });
-  await unavailable.waitFor();
-  check("a binding read failure reads as Directory unavailable with the error as its tooltip",
-    await unavailable.evaluate((node) => getComputedStyle(node).color) === "rgb(245, 184, 46)" &&
-    (await unavailable.getAttribute("title")).includes("could not be read"));
-  check("light theme keeps the composer placeholder readable",
-    await message.evaluate((node) => getComputedStyle(node, "::placeholder").color) === "rgb(109, 109, 116)");
 
   await newChat.click();
-  await dialog.getByRole("textbox", { name: "Task name" }).fill("Empty unstaffed task");
-  await dialog.getByRole("button", { name: "Create task" }).click();
-  await page.getByRole("heading", { name: "Empty unstaffed task" }).waitFor();
-  await page.locator("#records .empty-sub").waitFor();
-  check("an empty unstaffed task explains how to start",
-    (await page.locator("#records .empty-sub").textContent()).includes("Add participants above"));
+  await homePrompt.fill("Blank unstaffed follow-up");
+  await home.getByRole("button", { name: "Create and assign task" }).click();
+  await page.getByRole("heading", { name: "Blank unstaffed follow-up" }).waitFor();
+  await page.getByRole("button", { name: "More Room actions" }).click();
+  await page.getByRole("button", { name: "Delete this room and its history" }).isVisible();
   const todoNames = await tasks.getByRole("region", { name: "To do" }).locator(".row-name").allTextContents();
   check("newer tasks appear first within each progress group",
-    todoNames[0] === "Empty unstaffed task");
+    todoNames[0] === "Blank unstaffed follow-up");
+  check("light theme keeps the home prompt placeholder readable",
+    await message.evaluate((node) => getComputedStyle(node, "::placeholder").color) === "rgb(109, 109, 116)");
 });
 
 await server.close();

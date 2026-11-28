@@ -345,6 +345,33 @@ fn desktop_kickoff_and_role_commands_resolve_through_the_handler() {
     let agents: serde_json::Value = agents.deserialize().unwrap();
     assert!(agents.is_array(), "{agents}");
 
+    let task_home = dir.path().join("task-home");
+    std::env::set_var("TEAROOM_TASK_HOME", &task_home);
+    let role_stub = dir.path().join("tearoom-role-stub");
+    std::fs::write(
+        &role_stub,
+        "#!/bin/sh\necho '{\"name\":\"builder\",\"role\":{}}'\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&role_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::env::set_var("TEAROOM_CLI", &role_stub);
+    let boot =
+        invoke(&webview, "bootstrap_agents", json!({})).expect("bootstrap_agents must resolve");
+    let boot: serde_json::Value = boot.deserialize().unwrap();
+    assert!(boot["agents"].is_array(), "{boot}");
+
+    let err = invoke(
+        &webview,
+        "update_project_role",
+        json!({ "root": dir.path(), "name": "", "instructions": "focus on tests", "model": null }),
+    )
+    .expect_err("blank role name must fail cleanly");
+    assert!(err.to_string().contains("role name is required"), "{err}");
+    std::env::remove_var("TEAROOM_TASK_HOME");
+
     std::env::set_var("TEAROOM_CLI", stub_cli(dir.path()));
     let missing_role = invoke(
         &webview,

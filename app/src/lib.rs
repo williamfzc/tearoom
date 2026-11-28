@@ -5,6 +5,8 @@
 //! integration tests drive [`handler`] through the mock runtime.
 
 #[cfg(not(target_os = "ios"))]
+pub mod agent_discovery;
+#[cfg(not(target_os = "ios"))]
 pub mod cli_runner;
 #[cfg(not(target_os = "ios"))]
 pub mod commands;
@@ -40,7 +42,9 @@ pub fn run() {
 
 #[cfg(not(target_os = "ios"))]
 mod desktop {
-    use super::{commands, role_setup, room_creation, room_roles, task_directory, terminal};
+    use super::{
+        agent_discovery, commands, role_setup, room_creation, room_roles, task_directory, terminal,
+    };
     use commands::AppState;
     use std::sync::Arc;
     use tauri::Manager;
@@ -51,6 +55,7 @@ mod desktop {
             commands::workspaces,
             commands::workspace_pick,
             commands::workspace_open,
+            agent_discovery::bootstrap_agents,
             room_creation::create_chat,
             room_creation::create_task,
             room_roles::update_room_roles,
@@ -61,6 +66,7 @@ mod desktop {
             task_directory::task_create_worktree,
             role_setup::available_agents,
             role_setup::save_project_role,
+            role_setup::update_project_role,
             commands::room_records,
             commands::send_message,
             commands::delete_room,

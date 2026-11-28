@@ -114,10 +114,8 @@ export function initRoomCreate(transport, state, { room, created, changed, autho
     showMode(editor, preferred);
   }
 
-  for (const id of ["new-chat", "gate-new-chat", "empty-new-task"]) {
-    if (id !== "empty-new-task") get(id).hidden = false;
-    get(id).addEventListener("click", () => open());
-  }
+  get("gate-new-chat").hidden = false;
+  get("gate-new-chat").addEventListener("click", () => open());
   const people = get("room-people");
   people.hidden = false;
   people.addEventListener("click", () => {
@@ -192,4 +190,6 @@ export function initRoomCreate(transport, state, { room, created, changed, autho
     if (editing) changed();
     else created(project, result);
   });
+
+  return { open };
 }

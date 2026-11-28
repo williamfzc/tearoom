@@ -100,8 +100,8 @@ export function initGates(transport, hooks) {
     if (gateRecent.hidden) pickProject();
     else dialog.showModal();
   });
-  // The empty task list offers the same picker one click closer to first use.
-  els.emptyOpenProject.addEventListener("click", () => els.addProject.click());
+  // The empty task list may omit Open project; guard when absent.
+  els.emptyOpenProject?.addEventListener("click", () => els.addProject.click());
   els.pick.addEventListener("click", () => pickProject());
   document.getElementById("browse-project").addEventListener("click", () => pickProject(dialog.querySelector(".error")));
 
