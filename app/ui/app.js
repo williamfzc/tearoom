@@ -78,7 +78,8 @@ const gates = initGates(transport, {
 });
 const botSetup = initBotSetup(transport, state, { changed: refreshState });
 initRoomCreate(transport, state, {
-  room: selectedRoom, changed: refreshState, created: openNewRoom, author: () => composer.author, bots: botSetup,
+  room: selectedRoom, changed: () => refreshState().then(() => { if (state.selected) composer.focus(); }),
+  created: openNewRoom, author: () => composer.author, bots: botSetup,
 });
 function openNewRoom(workspace, { room, warning }) {
   const current = state.workspaces.find(({ root }) => root === workspace.root);
@@ -130,7 +131,7 @@ async function loadHistory() {
     for (const record of data.records || []) {
       messages.append(record, composer.author);
     }
-    if (!messages.count) messages.showEmpty();
+    if (!messages.count) messages.showEmpty(!selectedRoom()?.roles?.length);
     messages.status("");
     if (stick) ui.records.scrollTop = ui.records.scrollHeight;
   } catch (error) {

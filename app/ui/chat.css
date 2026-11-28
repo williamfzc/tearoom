@@ -8,10 +8,13 @@
 }
 
 .messages .empty-line {
-  color: var(--muted); text-align: center; margin: 40px 0; font-size: 13px;
+  color: var(--muted); text-align: center; margin: 40px 0 6px; font-size: 13px;
+}
+.messages .empty-sub {
+  color: var(--rail-muted); text-align: center; margin: 0 0 24px; font-size: 12px;
 }
 
-.msg { max-width: min(72%, 560px); margin-top: 12px; --sender-h: 260; }
+.msg { max-width: min(84%, 720px); margin-top: 12px; --sender-h: 260; }
 
 /* The avatar group chat: each run's first bubble carries a round avatar;
    the indent holds for the rest of the run so bubbles stay aligned. */
@@ -76,10 +79,20 @@ button.msg-avatar:focus-visible { outline: 2px solid var(--accent); outline-offs
 .msg.mine .mention { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 .reply-ref {
-  display: inline-block; font-size: 11px; opacity: 0.75;
-  border: 1px solid currentColor; border-radius: 6px;
+  display: inline-block; font: inherit; font-size: 11px; color: inherit; opacity: 0.75;
+  background: transparent; border: 1px solid currentColor; border-radius: 6px;
   padding: 0 6px; margin-bottom: 3px;
 }
+button.reply-ref { cursor: pointer; }
+button.reply-ref:hover { opacity: 1; color: var(--accent); }
+.inline-code, .msg-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent); border-radius: 5px;
+}
+.inline-code { padding: 1px 4px; }
+.msg-code { margin: 6px 0 2px; padding: 8px 10px; overflow-x: auto; white-space: pre; }
+.msg.flash .bubble { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 200ms ease; }
+@media (prefers-reduced-motion: reduce) { .msg.flash .bubble { transition: none; } }
 
 .routes { margin: 3px 4px 0; font-size: 11px; color: var(--faint); }
 .msg.mine .routes { text-align: right; }

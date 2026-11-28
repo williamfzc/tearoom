@@ -160,6 +160,9 @@ export function initRoomCreate(transport, state, { room, created, changed, autho
     updateChoices();
   });
   cancel.addEventListener("click", () => dialog.close());
+  field("taskNote").addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); form.requestSubmit(); }
+  });
   dialog.addEventListener("cancel", (event) => {
     if (controls.disabled) event.preventDefault();
   });

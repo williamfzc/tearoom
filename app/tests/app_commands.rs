@@ -409,7 +409,7 @@ fn desktop_task_workspace_e5_with_real_agent() {
     use std::time::{Duration, Instant};
 
     let _guard = CLI_ENV_LOCK.lock().unwrap();
-    let agent = std::env::var("TEAROOM_E5_AGENT").unwrap_or_else(|_| "pi".to_owned());
+    let agent = std::env::var("TEAROOM_E5_AGENT").unwrap_or_else(|_| "claude".to_owned());
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let cli = repo_root.join("bin/tearoom");
     assert!(cli.is_file(), "build bin/tearoom first with `make cli`");
@@ -535,6 +535,40 @@ fn desktop_task_workspace_e5_with_real_agent() {
             }
         );
     };
+    let wait_panel_ready = |room: &str, role: &str| -> Value {
+        let deadline = Instant::now() + Duration::from_secs(45);
+        let mut trusted = false;
+        loop {
+            let info = call(
+                "panel_info",
+                json!({ "root": &task_home, "room": room, "role": role, "includeContext": true }),
+            );
+            if info["live"] == true {
+                if agent == "claude" && info["status"] == "blocked" && !trusted {
+                    assert_eq!(
+                        task_room(room)["attentionRole"],
+                        role,
+                        "blocked Claude trust prompt must surface Needs you: {info}"
+                    );
+                    let panel = info["panel"].as_str().unwrap().to_owned();
+                    let stream =
+                        tearoom::hc::attach::attach(&hc_socket, &panel, 80, 24, 1000, |_| {})
+                            .unwrap();
+                    stream.write(b"\x1b[B\r").unwrap();
+                    std::thread::sleep(Duration::from_millis(500));
+                    stream.detach();
+                    trusted = true;
+                } else if info["status"] != "blocked" {
+                    return info;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{role} panel in {room} never became ready: {info}"
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    };
 
     // 1. CLI intake appears in desktop dashboard without starting service.
     let cli_created: Value = serde_json::from_slice(
@@ -613,22 +647,8 @@ fn desktop_task_workspace_e5_with_real_agent() {
     assert!(service_running());
     assert_eq!(task_room(&room_a)["progress"], "in_progress");
 
-    // Observe live panel_info & attach to its real PTY stream through tearoom::hc::attach.
-    let deadline = Instant::now() + Duration::from_secs(45);
-    let live_info = loop {
-        let info = call(
-            "panel_info",
-            json!({ "root": &task_home, "room": &room_a, "role": "builder", "includeContext": true }),
-        );
-        if info["live"] == true {
-            break info;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "builder panel never became live: {info}"
-        );
-        std::thread::sleep(Duration::from_millis(500));
-    };
+    // Observe live panel_info & clear any one-time Claude trust prompt via terminal.attach.
+    let live_info = wait_panel_ready(&room_a, "builder");
     let panel_a = live_info["panel"].as_str().unwrap().to_owned();
     let expected_managed = task_home.join("work").join(&room_a);
     assert_eq!(
@@ -716,6 +736,7 @@ fn desktop_task_workspace_e5_with_real_agent() {
             "author": "operator",
         }),
     );
+    let _ = wait_panel_ready(&room_b, "builder");
     let reply_b = wait_reply(&room_b, "builder", 0);
     let seq_b = reply_b["seq"].as_u64().unwrap();
     assert_eq!(
@@ -755,6 +776,7 @@ fn desktop_task_workspace_e5_with_real_agent() {
             "author": "operator",
         }),
     );
+    let _ = wait_panel_ready(&room_b, "reviewer");
     let reply_r = wait_reply(&room_b, "reviewer", seq_b);
     assert!(
         reply_r["content"]["text"]
@@ -886,6 +908,7 @@ fn desktop_task_workspace_e5_with_real_agent() {
         "task_bind_directory",
         json!({ "room": &room_c, "kind": "managed" }),
     );
+    let _ = wait_panel_ready(&room_c, "builder");
     let repaired_reply = wait_reply(&room_c, "builder", 0);
     assert!(repaired_reply["content"]["text"]
         .as_str()

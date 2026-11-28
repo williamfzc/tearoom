@@ -87,7 +87,11 @@ pub async fn save_project_role(
 fn available_agents_in(dirs: &[PathBuf]) -> Value {
     let found: Vec<Value> = AGENTS
         .iter()
-        .filter(|spec| find_binary(dirs, spec.binaries).is_some())
+        .filter(|spec| {
+            spec.binaries
+                .iter()
+                .any(|name| dirs.iter().any(|dir| executable(&dir.join(name))))
+        })
         .map(|spec| json!({ "id": spec.id, "name": spec.name }))
         .collect();
     Value::Array(found)
@@ -127,7 +131,7 @@ fn save_role_json(
         .iter()
         .find(|spec| spec.id == agent.trim())
         .ok_or_else(|| anyhow!("unsupported agent tool {:?}", agent.trim()))?;
-    let binary = find_binary(dirs, spec.binaries)
+    let binary = select_binary(dirs, spec)
         .ok_or_else(|| anyhow!("{} is not installed on this machine", spec.name))?;
     let catalog = task_root(root);
     let root = if catalog {
@@ -203,16 +207,53 @@ fn task_root(path: &Path) -> bool {
         .is_ok_and(|root| root == path || root.canonicalize().ok().is_some_and(|root| root == path))
 }
 
-fn find_binary(dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
-    for name in names {
-        for dir in dirs {
-            let candidate = dir.join(name);
-            if executable(&candidate) {
-                return Some(candidate);
-            }
-        }
+fn select_binary(dirs: &[PathBuf], spec: &AgentSpec) -> Option<PathBuf> {
+    let mut matches = spec
+        .binaries
+        .iter()
+        .flat_map(|name| dirs.iter().map(move |dir| dir.join(name)))
+        .filter(|path| executable(path));
+    if spec.id != "claude" {
+        return matches.next();
     }
-    None
+    let mut seen = std::collections::HashSet::new();
+    let candidates: Vec<PathBuf> = matches
+        .filter(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
+        .collect();
+    if candidates.len() <= 1 {
+        return candidates.into_iter().next();
+    }
+    candidates
+        .into_iter()
+        .enumerate()
+        .max_by_key(|(idx, p)| {
+            (
+                claude_version(p).unwrap_or((0, 0, 0)),
+                std::cmp::Reverse(*idx),
+            )
+        })
+        .map(|(_, path)| path)
+}
+
+fn claude_version(path: &Path) -> Option<(u64, u64, u64)> {
+    let out = std::process::Command::new(path)
+        .arg("--version")
+        .output()
+        .ok()?;
+    let text = out
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout))?;
+    let mut parts = text
+        .split_whitespace()
+        .next()?
+        .trim_start_matches('v')
+        .split('.');
+    Some((
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ))
 }
 
 fn ensure_pi_extension(root: &Path, cli: &Path) -> Result<PathBuf> {
@@ -240,25 +281,20 @@ fn ensure_pi_extension(root: &Path, cli: &Path) -> Result<PathBuf> {
 }
 
 fn role_description(instructions: &str) -> String {
-    let line = instructions
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("");
-    line.chars().take(120).collect()
+    let line = instructions.lines().map(str::trim).find(|l| !l.is_empty());
+    line.unwrap_or("").chars().take(120).collect()
 }
 
 fn append_warning(result: &mut Value, warning: String) {
     let warning = warning.trim();
-    if warning.is_empty() {
-        return;
+    if !warning.is_empty() {
+        let existing = result["warning"].as_str().unwrap_or("");
+        result["warning"] = json!(if existing.is_empty() {
+            warning.into()
+        } else {
+            format!("{existing}; {warning}")
+        });
     }
-    let existing = result["warning"].as_str().unwrap_or("");
-    result["warning"] = if existing.is_empty() {
-        Value::String(warning.into())
-    } else {
-        Value::String(format!("{existing}; {warning}"))
-    };
 }
 
 #[cfg(test)]
@@ -436,5 +472,38 @@ mod tests {
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("not installed"));
+    }
+
+    #[test]
+    fn save_role_prefers_newer_claude_binary_when_multiple_exist() {
+        let work = tempfile::tempdir().unwrap();
+        let older_dir = tempfile::tempdir().unwrap();
+        let newer_dir = tempfile::tempdir().unwrap();
+        let older = stub_cli(older_dir.path(), "claude", "echo '2.1.270 (Claude Code)'");
+        let newer = stub_cli(newer_dir.path(), "claude", "echo '2.1.330 (Claude Code)'");
+        let cli = stub_cli(
+            newer_dir.path(),
+            "tearoom",
+            "printf '%s\\n' \"$*\" > args.txt\necho '{\"name\":\"builder\",\"role\":{}}'",
+        );
+        save_role_json(
+            work.path(),
+            &cli,
+            &[
+                older_dir.path().to_path_buf(),
+                newer_dir.path().to_path_buf(),
+            ],
+            "builder",
+            "claude",
+            "",
+            "",
+        )
+        .unwrap();
+        let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();
+        assert!(
+            args.contains(&format!("--command={}", newer.display())),
+            "{args}"
+        );
+        assert!(!args.contains(&older.display().to_string()), "{args}");
     }
 }

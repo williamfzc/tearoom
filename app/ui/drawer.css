@@ -89,6 +89,8 @@
   margin-left: auto; font-size: 11px; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.drawer-status:is([data-state="working"], [data-state="starting"]) { color: color-mix(in srgb, var(--accent) 70%, var(--ink)); }
+.drawer-status:is([data-state="blocked"], [data-state="error"]) { color: var(--warn); }
 
 .drawer-close {
   border: none; background: transparent; color: var(--muted);

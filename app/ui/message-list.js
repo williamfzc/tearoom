@@ -18,6 +18,32 @@ function withMentions(text) {
   return frag;
 }
 
+function renderInline(text) {
+  const frag = document.createDocumentFragment();
+  let last = 0;
+  for (const match of text.matchAll(/`([^`\n]+)`/g)) {
+    if (match.index > last) frag.appendChild(withMentions(text.slice(last, match.index)));
+    frag.appendChild(element("code", "inline-code", match[1]));
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) frag.appendChild(withMentions(text.slice(last)));
+  return frag;
+}
+
+function renderText(text) {
+  const frag = document.createDocumentFragment();
+  let last = 0;
+  for (const match of text.matchAll(/```(?:[^\n]*)\n([\s\S]*?)```/g)) {
+    if (match.index > last) frag.appendChild(renderInline(text.slice(last, match.index)));
+    const pre = element("pre", "msg-code");
+    pre.appendChild(element("code", "", match[1].replace(/\n$/, "")));
+    frag.appendChild(pre);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) frag.appendChild(renderInline(text.slice(last)));
+  return frag;
+}
+
 function contentOf(record) {
   const content = record.content;
   if (typeof content === "string") return { text: content, mentions: [], replyTo: null, progress: null, kind: "text" };
@@ -80,8 +106,20 @@ export class MessageList {
     this.statusNode.textContent = text;
   }
 
-  showEmpty() {
-    this.list.replaceChildren(element("p", "empty-line", "No messages yet."));
+  showEmpty(unstaffed = false) {
+    const nodes = [element("p", "empty-line", "No messages yet.")];
+    if (unstaffed) nodes.push(element("p", "empty-sub", "Add participants above to start work, or write a shared note below."));
+    this.list.replaceChildren(...nodes);
+  }
+
+  #jumpTo(seq) {
+    const target = this.list.querySelector(`li[data-seq="${CSS.escape(String(seq))}"]`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.remove("flash");
+    void target.offsetWidth;
+    target.classList.add("flash");
+    setTimeout(() => target.classList.remove("flash"), 1200);
   }
 
   append(record, me) {
@@ -92,6 +130,7 @@ export class MessageList {
     this.lastKey = record.author;
     if (record.room && record.seq) this.authors.set(`${record.room}#${record.seq}`, record.author || "");
     const node = element("li", `msg${mine ? " mine" : ""}`);
+    if (record.seq) node.dataset.seq = String(record.seq);
     node.style.setProperty("--sender-h", String(senderHue(record.author || "?")));
     if (sameRun) node.classList.add("run");
     const role = !mine && this.isRole?.(record.author);
@@ -132,11 +171,16 @@ export class MessageList {
       // the citation keeps the store's id in the title either way.
       const source = this.authors.get(`${info.replyTo.room}#${info.replyTo.seq}`);
       const citation = `↩ ${info.replyTo.room}#${info.replyTo.seq}`;
-      const ref = element("span", "reply-ref", source ? `↩ ${source}` : citation);
+      const sameRoom = info.replyTo.room === record.room;
+      const ref = element(sameRoom ? "button" : "span", "reply-ref", source ? `↩ ${source}` : citation);
       ref.title = citation;
+      if (sameRoom) {
+        ref.type = "button";
+        ref.addEventListener("click", () => this.#jumpTo(info.replyTo.seq));
+      }
       bubble.append(ref, document.createTextNode(" "));
     }
-    if (info.kind === "text") bubble.append(withMentions(info.text));
+    if (info.kind === "text") bubble.append(renderText(info.text));
     else bubble.textContent = info.text;
     node.append(bubble);
     if (info.mentions.length) {

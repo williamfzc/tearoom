@@ -30,6 +30,9 @@ export function initRoomProgress(transport, current, author, onSaved) {
   });
 
   cancel.addEventListener("click", () => dialog.close());
+  note.addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); form.requestSubmit(); }
+  });
   dialog.addEventListener("cancel", (event) => {
     if (save.disabled) event.preventDefault();
   });

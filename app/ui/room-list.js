@@ -248,10 +248,12 @@ export class RoomList {
   }
   progressSections(container, workspace, rooms, searching) {
     const parentNames = new Map((workspace.rooms || []).map(({ id, name }) => [id, name]));
+    const activityAt = (room) => room.last?.at || room.created || "";
     const byProgress = new Map(PROGRESS_GROUPS.map(([key]) => [key, []]));
     rooms.forEach((room) => byProgress.get(progressGroup(room)).push(room));
     for (const [progress, label] of PROGRESS_GROUPS) {
-      const groupRooms = byProgress.get(progress);
+      const groupRooms = byProgress.get(progress)
+        .sort((a, b) => activityAt(b).localeCompare(activityAt(a)) || a.name.localeCompare(b.name));
       if (!groupRooms.length) continue;
       const group = element("section", "progress-group");
       group.setAttribute("aria-label", label);

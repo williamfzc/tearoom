@@ -54,8 +54,10 @@ export class TerminalDrawer {
   get open() {
     return !this.els.drawer.hidden;
   }
-  status(text) {
+  status(text, state = "") {
     this.els.status.textContent = text || "";
+    if (state) this.els.status.dataset.state = state;
+    else delete this.els.status.dataset.state;
   }
 
   #feedback(text) {
@@ -110,7 +112,10 @@ export class TerminalDrawer {
       try {
         const info = await transport.panelInfo({ root, room, role, includeContext: true });
         if (generation !== this.generation) return;
-        this.status(roleActivity(info));
+        const state = info.live ? (typeof info.status === "string" ? info.status : info.status?.state)
+          : (info.deliveryState === "unknown" || info.launchError ? "blocked"
+            : (info.deliveryState === "pending" || info.deliveryState === "submitting" ? "starting" : ""));
+        this.status(roleActivity(info), state || "");
         this.#renderContext(info);
         if (info.live && !this.term) {
           this.#feedback("Waiting for terminal output…");

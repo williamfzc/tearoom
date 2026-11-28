@@ -125,7 +125,7 @@ async function scenario(name, body) {
         data.createCalls.push(request);
         const room = {
           id: `task-${data.createCalls.length}`, name: request.title, parent: "", roles: [],
-          coordinator: null, directory: null, last: null, progress: "todo",
+          coordinator: null, directory: null, created: new Date().toISOString(), last: null, progress: "todo",
         };
         taskWorkspace.rooms.push(room);
         if (request.note) persist({ room: room.id, author: request.author, to: [], text: request.note });
@@ -330,13 +330,19 @@ await scenario("task progress and role terminals", async ({ page, dialog, newCha
   await page.evaluate(() => window.__desktopTest.addRecord("chat-1", "builder", "Patched. Running browser checks."));
   await page.locator("#records").getByText("Patched. Running browser checks.", { exact: true }).waitFor({ timeout: 6000 });
   await page.evaluate(() => window.__desktopTest.addRecord(
-    "chat-1", "reviewer", "Confirming the fix reads right.", { room: "chat-1", seq: 2 }));
+    "chat-1", "reviewer", "Confirming `search` works:\n```sh\nmake check-browser\n```", { room: "chat-1", seq: 2 }));
   // The bubble's text also carries the reply reference, so match the message.
-  await page.locator("#records .msg", { hasText: "Confirming the fix reads right." }).waitFor();
+  await page.locator("#records .msg", { hasText: "Confirming" }).waitFor();
+  check("inline and fenced code render cleanly",
+    await page.locator("#records .inline-code").textContent() === "search" &&
+    await page.locator("#records .msg-code code").textContent() === "make check-browser");
   const replyRef = page.locator("#records .reply-ref").filter({ hasText: "builder" }).first();
   check("a reply reference names the referenced record's author",
     await replyRef.textContent() === "↩ builder" &&
     (await replyRef.getAttribute("title")).includes("chat-1#2"));
+  await replyRef.click();
+  check("clicking a reply reference highlights the target message",
+    await page.locator('#records li[data-seq="2"]').evaluate((node) => node.classList.contains("flash")));
   await page.getByRole("button", { name: "Open @builder terminal", exact: true }).click();
   await page.waitForFunction(() => window.__desktopTest.data.attachCalls.includes("builder"));
   check("a role message's avatar opens that Bot's panel", await page.locator("#drawer").isVisible());
@@ -346,6 +352,8 @@ await scenario("task progress and role terminals", async ({ page, dialog, newCha
   await page.getByRole("button", { name: /Needs you: open @reviewer/ }).click();
   await page.locator("#drawer").waitFor();
   await page.waitForFunction(() => window.__desktopTest.data.attachCalls.includes("reviewer"));
+  check("the drawer header carries the Bot's blocked state",
+    await page.locator("#drawer-status").getAttribute("data-state") === "blocked");
   await page.locator('#drawer-roles button[data-role="builder"]').click();
   await page.waitForFunction(() => window.__desktopTest.data.attachCalls.includes("builder"));
   const contextLabels = await page.locator("#drawer-context .ctx-label").allTextContents();
@@ -624,6 +632,17 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
     (await unavailable.getAttribute("title")).includes("could not be read"));
   check("light theme keeps the composer placeholder readable",
     await message.evaluate((node) => getComputedStyle(node, "::placeholder").color) === "rgb(109, 109, 116)");
+
+  await newChat.click();
+  await dialog.getByRole("textbox", { name: "Task name" }).fill("Empty unstaffed task");
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await page.getByRole("heading", { name: "Empty unstaffed task" }).waitFor();
+  await page.locator("#records .empty-sub").waitFor();
+  check("an empty unstaffed task explains how to start",
+    (await page.locator("#records .empty-sub").textContent()).includes("Add participants above"));
+  const todoNames = await tasks.getByRole("region", { name: "To do" }).locator(".row-name").allTextContents();
+  check("newer tasks appear first within each progress group",
+    todoNames[0] === "Empty unstaffed task");
 });
 
 await server.close();

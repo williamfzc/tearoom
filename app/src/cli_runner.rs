@@ -57,6 +57,19 @@ pub fn search_dirs() -> Vec<PathBuf> {
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         dirs.push(home.join(".cargo/bin"));
         dirs.push(home.join(".local/bin"));
+        if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+            let mut nvm_bins: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path().join("bin"))
+                .filter(|bin| bin.is_dir())
+                .collect();
+            nvm_bins.sort_by(|a, b| b.cmp(a));
+            for bin in nvm_bins {
+                if !dirs.contains(&bin) {
+                    dirs.push(bin);
+                }
+            }
+        }
     }
     dirs.push(PathBuf::from("/opt/homebrew/bin"));
     dirs.push(PathBuf::from("/usr/local/bin"));
