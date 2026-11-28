@@ -1,17 +1,36 @@
-//! Desktop chat creation: turn saved project Roles into an empty Room.
-//! The CLI remains the owner of Room creation and Herdr setup; this module
-//! adapts its result to the dashboard and remembers the workspace.
+//! Desktop Room creation for the task list and explicitly opened projects.
+//! The shared task API owns intake; legacy project chats still use the CLI.
 
-use crate::commands::{child_path, cli_path, AppState};
+use crate::cli_runner::{cli_path, last_stderr_line, run};
+use crate::commands::AppState;
 use crate::{dashboard, workspace};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use tauri::State;
 use tearoom::store::Store;
+use tearoom::tasks;
+
+/// Add an unstaffed task to the same Store as the external CLI intake.
+#[tauri::command]
+pub async fn create_task(
+    title: String,
+    note: Option<String>,
+    author: Option<String>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        create_task_json(&title, note.as_deref(), author.as_deref().unwrap_or("me"))
+            .map_err(|error| format!("{error:#}"))
+    })
+    .await
+    .map_err(|error| format!("task creation failed: {error}"))?
+}
+
+fn create_task_json(title: &str, note: Option<&str>, author: &str) -> Result<Value> {
+    let room = tasks::create(title, note, author)?;
+    Ok(json!({ "room": dashboard::room_json(&tasks::root()?, &room.id)? }))
+}
 
 /// Create an ordinary empty chat from reusable project Roles.
 #[tauri::command]
@@ -19,12 +38,19 @@ pub async fn create_chat(
     state: State<'_, Arc<AppState>>,
     root: String,
     roles: Vec<String>,
+    name: Option<String>,
 ) -> Result<Value, String> {
     let cli = cli_path().map_err(|error| error.to_string())?;
     let config_path = state.config_path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        create_chat_json(Path::new(&root), &cli, &roles, &config_path)
-            .map_err(|error| format!("{error:#}"))
+        create_chat_json(
+            Path::new(&root),
+            &cli,
+            &roles,
+            name.as_deref(),
+            &config_path,
+        )
+        .map_err(|error| format!("{error:#}"))
     })
     .await
     .map_err(|error| format!("create chat task failed: {error}"))?
@@ -34,9 +60,10 @@ fn create_chat_json(
     root: &Path,
     cli: &Path,
     requested_roles: &[String],
+    requested_name: Option<&str>,
     config_path: &Path,
 ) -> Result<Value> {
-    let roles = parse_roles(requested_roles)?;
+    let roles = crate::cli_runner::parse_role_values(requested_roles)?;
     if roles.is_empty() {
         bail!("choose at least one role to start a chat");
     }
@@ -48,8 +75,10 @@ fn create_chat_json(
         }
     }
 
-    let base = display_name(&roles);
-    let (room_id, mut warning) = create_with_unique_name(root, cli, &roles, &base)?;
+    let name = requested_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let (room_id, mut warning) = create_room(root, cli, &roles, name)?;
     let room = dashboard::room_json(root, &room_id)?;
     if let Some(actual_root) = store.root().parent() {
         if let Err(error) = workspace::add_known(config_path, actual_root) {
@@ -65,28 +94,31 @@ fn create_chat_json(
     }))
 }
 
-fn create_with_unique_name(
+fn create_room(
     root: &Path,
     cli: &Path,
     roles: &[String],
-    base: &str,
+    preferred: Option<&str>,
 ) -> Result<(String, String)> {
+    let base = preferred.map_or_else(|| display_name(roles), str::to_owned);
     for suffix in 1..=1000 {
         let name = if suffix == 1 {
             base.to_owned()
         } else {
             format!("{base} {suffix}")
         };
-        let output = Command::new(cli)
-            .current_dir(root)
-            .env("PATH", child_path())
-            .args(["room", "init"])
-            // Inline values keep generated names and role values out of the
-            // CLI parser's option-looking path.
-            .arg(format!("--name={name}"))
-            .arg(format!("--role={}", roles.join(",")))
-            .output()
-            .context("cannot run the tearoom CLI")?;
+        // Inline values keep generated names and role values out of the
+        // CLI parser's option-looking path.
+        let output = run(
+            cli,
+            root,
+            &[
+                "room",
+                "init",
+                &format!("--name={name}"),
+                &format!("--role={}", roles.join(",")),
+            ],
+        )?;
         if output.status.success() {
             let warning = String::from_utf8_lossy(&output.stderr)
                 .lines()
@@ -96,8 +128,8 @@ fn create_with_unique_name(
                 .to_owned();
             return Ok((cli_room_id(&output.stdout)?, warning));
         }
-        let detail = cli_error(&output.stderr);
-        if is_name_conflict(&detail) {
+        let detail = last_stderr_line(&output.stderr, "the tearoom CLI reported a failure");
+        if preferred.is_none() && is_name_conflict(&detail) {
             continue;
         }
         bail!("{detail}");
@@ -106,10 +138,7 @@ fn create_with_unique_name(
 }
 
 fn cli_room_id(stdout: &[u8]) -> Result<String> {
-    let payload: Value = String::from_utf8_lossy(stdout)
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str(line).ok())
+    let payload = crate::cli_runner::last_cli_json(stdout)
         .ok_or_else(|| anyhow!("the tearoom CLI did not return a Room"))?;
     payload["id"]
         .as_str()
@@ -117,16 +146,6 @@ fn cli_room_id(stdout: &[u8]) -> Result<String> {
         .filter(|id| !id.trim().is_empty())
         .map(str::to_owned)
         .ok_or_else(|| anyhow!("the tearoom CLI did not return a Room"))
-}
-
-fn cli_error(stderr: &[u8]) -> String {
-    String::from_utf8_lossy(stderr)
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("the tearoom CLI reported a failure")
-        .trim()
-        .to_owned()
 }
 
 fn is_name_conflict(detail: &str) -> bool {
@@ -159,30 +178,10 @@ fn display_name(roles: &[String]) -> String {
     }
 }
 
-fn parse_roles(values: &[String]) -> Result<Vec<String>> {
-    let mut parsed = Vec::new();
-    for value in values {
-        parsed.extend(tearoom::mentions::parse_explicit(value).map_err(|error| anyhow!(error))?);
-    }
-    let mut seen = BTreeSet::new();
-    if parsed.iter().any(|role| !seen.insert(role.as_str())) {
-        bail!("a role cannot be listed more than once");
-    }
-    Ok(parsed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
-
-    fn stub_cli(dir: &Path, body: &str) -> PathBuf {
-        let path = dir.join("tearoom-stub");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
-    }
+    use crate::cli_runner::stub_cli;
 
     fn workspace_with_roles(names: &[&str]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -227,6 +226,7 @@ mod tests {
         let cli_dir = tempfile::tempdir().unwrap();
         let cli = stub_cli(
             cli_dir.path(),
+            "tearoom-stub",
             "n=$(cat count 2>/dev/null || echo 0)\n\
              n=$((n + 1)); echo $n > count\n\
              if [ $n -eq 1 ]; then echo 'room name \"builder + reviewer\" is already in use: conflict' >&2; exit 1; fi\n\
@@ -237,6 +237,7 @@ mod tests {
             dir.path(),
             &cli,
             &["builder".into(), "reviewer".into()],
+            None,
             &dir.path().join("known.json"),
         )
         .unwrap();
@@ -258,10 +259,16 @@ mod tests {
     fn rejects_empty_or_unsaved_roles_before_running_cli() {
         let dir = workspace_with_roles(&["builder"]);
         let cli_dir = tempfile::tempdir().unwrap();
-        let cli = stub_cli(cli_dir.path(), "echo ran > ran");
+        let cli = stub_cli(cli_dir.path(), "tearoom-stub", "echo ran > ran");
         for roles in [Vec::new(), vec!["missing".into()]] {
-            let error = create_chat_json(dir.path(), &cli, &roles, &dir.path().join("known.json"))
-                .unwrap_err();
+            let error = create_chat_json(
+                dir.path(),
+                &cli,
+                &roles,
+                None,
+                &dir.path().join("known.json"),
+            )
+            .unwrap_err();
             assert!(!dir.path().join("ran").exists());
             assert!(format!("{error:#}").contains("role"));
         }

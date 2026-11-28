@@ -74,13 +74,8 @@ export class Composer {
     this.roleStates = states;
     this.#renderRecipients();
   }
-  clearDrafts() {
-    this.setRoom(null);
-    this.drafts = new Map();
-  }
-  focus() {
-    this.els.text.focus();
-  }
+  clearDrafts() { this.setRoom(null); this.drafts = new Map(); }
+  focus() { this.els.text.focus(); }
   #addressed() {
     if (this.recipients) return [...this.recipients];
     return transport.kind === "desktop" ? this.roles.slice(0, 1) : [];
@@ -158,9 +153,10 @@ export class Composer {
       return chip;
     }));
     const busy = roles.filter((role) => this.roleStates?.get(role) === "working");
-    this.els.text.placeholder = busy.length
-      ? `Queue for ${busy.map((role) => `@${role}`).join(", ")} — working…`
-      : this.roles.length > 1 ? "Message the group · @ to mention a Bot" : `Message ${this.roomName}`.trimEnd();
+    this.els.text.placeholder = busy.length ? `Queue for ${busy.map((role) => `@${role}`).join(", ")} — working…`
+      : !this.roles.length ? "Add a shared note · add participants to assign work"
+        : !roles.length ? "Add a shared note · @ to address a Bot"
+          : this.roles.length > 1 ? "Message the group · @ to mention a Bot" : `Message ${this.roomName}`.trimEnd();
   }
 
   #closeSuggestions() {

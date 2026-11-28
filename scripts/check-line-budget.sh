@@ -46,7 +46,8 @@ for p in sorted(p for base in sources for p in base.rglob("*")):
     n = len(lines)
     if p.suffix == ".rs":
         # Inline test modules are production-adjacent proof, not production source.
-        n = next((i for i, line in enumerate(lines) if line.strip() == "#[cfg(test)]"), len(lines))
+        gates = ("#[cfg(test)]", "#[cfg(all(test, unix))]")
+        n = next((i for i, line in enumerate(lines) if line.strip() in gates), len(lines))
     if n > BUDGET:
         over[p.as_posix()] = n
 

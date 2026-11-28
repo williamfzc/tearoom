@@ -1,9 +1,10 @@
-// Desktop Bot setup and chat membership share a project picker. Creating a
-// chat opens an empty Room; the regular composer owns every message.
+// Desktop task intake and the Room roster editor: a new task from a title, or
+// a Room's participants at creation or later. Bots are managed by bot-setup.js,
+// which this editor opens above itself and follows when it closes.
 
 import { element } from "./ui.js";
 
-export function initRoomCreate(transport, state, { room, created, changed }) {
+export function initRoomCreate(transport, state, { room, created, changed, author, bots }) {
   if (!transport.capabilities.create) return;
 
   const get = (id) => document.getElementById(id);
@@ -14,7 +15,6 @@ export function initRoomCreate(transport, state, { room, created, changed }) {
   const hint = get("chat-role-hint");
   const error = get("room-create-error");
   const note = get("room-create-note");
-  const setup = get("chat-role-setup");
   const field = (name) => form.elements.namedItem(name);
   const location = field("workspace");
   const coordinator = field("coordinator");
@@ -22,10 +22,12 @@ export function initRoomCreate(transport, state, { room, created, changed }) {
   const cancel = field("cancel");
   let workspaces = [];
   let editing = null;
-  let managing = false;
+  let taskIntake = false;
   let selected = new Set();
 
-  const workspace = () => workspaces.find(({ root }) => root === location.value);
+  // Role options read from the live store, not the open-time snapshot: a Bot
+  // editor round trip updates the project's saved Bots in place.
+  const workspace = () => state.workspaces.find(({ root }) => root === location.value);
 
   function feedback(node, message = "") {
     node.textContent = message;
@@ -37,97 +39,84 @@ export function initRoomCreate(transport, state, { room, created, changed }) {
     const previous = coordinator.value;
     coordinator.replaceChildren(new Option("None", ""), ...roles.map((role) => new Option(role, role)));
     coordinator.value = roles.includes(previous) ? previous : "";
-    submit.disabled = !roles.length;
-    hint.textContent = !workspace() ? "Choose a project folder."
-      : options.hidden ? "No Bots in this project yet."
-        : managing || editing ? ""
+    const catalogDraft = editing?.root === state.taskWorkspace?.root && editing?.room.progress === "todo";
+    submit.disabled = !taskIntake && !catalogDraft && !roles.length;
+    hint.textContent = taskIntake ? "" : !workspace() ? "Choose a project folder."
+      : options.hidden ? "No Bots saved yet."
+        : editing ? ""
           : roles.length > 1 ? `${roles[0]} replies by default. Use @ to ask another Bot.`
-            : "Choose who to chat with.";
+            : "Choose who to work with.";
     hint.hidden = !hint.textContent;
   }
 
-  function renderProject() {
+  // `keep` preserves the editor's pending checks and coordinator across a Bot
+  // editor round trip; a plain render re-reads the Room's current roster.
+  function renderProject(keep = false) {
     const project = workspace();
     const roles = project?.roleOptions ?? [];
-    selected = new Set(editing?.room.roles ?? []);
-    const rows = roles.map(({ name, description }) => {
-      const row = element(managing ? "div" : "label", "chat-role-option");
-      if (!managing) {
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.value = name;
-        checkbox.checked = selected.has(name);
-        row.append(checkbox);
-      }
+    if (!keep) selected = new Set(editing?.room.roles ?? []);
+    const rows = roles.map(({ name, agentType, description, model }) => {
+      const row = element("label", "chat-role-option");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = name;
+      checkbox.checked = selected.has(name);
+      row.append(checkbox);
       const label = element("span", "chat-role-label", name);
+      if (agentType) label.append(" ", element("small", "chat-role-agent", agentType));
+      if (model) label.append(" ", element("small", "chat-role-model", model));
       if (description && description !== name) label.append(element("small", "chat-role-description", description));
       row.append(label);
       return row;
     });
     options.replaceChildren(...rows);
-    options.hidden = !roles.length;
-    field("bots").hidden = managing || editing || roles.length > 0;
-    setup.hidden = !managing || !project;
-    setup.open = !roles.length;
+    options.hidden = taskIntake || !roles.length;
+    // The Bot editor link stays: saved Bots list as checkboxes, and more can
+    // be added from here without leaving the Room's editor.
+    field("bots").hidden = taskIntake || (editing && editing.root !== state.taskWorkspace?.root);
     updateChoices();
-    coordinator.value = editing?.room.coordinator || "";
+    if (!keep) coordinator.value = editing?.room.coordinator || "";
   }
 
   function renderWorkspaces(preferred) {
     location.replaceChildren(new Option("Select a project", ""),
       ...workspaces.map(({ root, name }) => new Option(name || root, root)));
     location.value = preferred || workspaces[0]?.root || "";
-    get("chat-project").hidden = Boolean(editing) || (!managing && workspaces.length < 2);
-    field("folder").hidden = !managing;
+    get("chat-project").hidden = Boolean(editing) || taskIntake || workspaces.length < 2;
     renderProject();
   }
 
-  async function loadAgents() {
-    const select = field("agent");
-    select.replaceChildren(new Option("Looking for tools…", ""));
-    try {
-      const agents = await transport.availableAgents();
-      if (!dialog.open || !managing) return;
-      select.replaceChildren(...agents.map(({ id, name }) => new Option(name, id)));
-      if (!agents.length) select.add(new Option("No supported tools found", ""));
-    } catch (failure) {
-      if (dialog.open && managing) feedback(error, String(failure));
-    }
-  }
-
-  function showMode(editor, bots, preferred) {
+  function showMode(editor, preferred) {
     editing = editor;
-    managing = bots;
+    taskIntake = !editor && Boolean(state.taskWorkspace);
     form.reset();
     feedback(error);
     feedback(note);
     get("chat-coordinator").hidden = !editing;
-    get("room-create-title").textContent = managing ? "Bots" : editing ? "Participants" : "New chat";
-    submit.hidden = managing;
-    submit.textContent = editing ? "Save participants" : "Start chat";
-    cancel.textContent = managing ? "Done" : "Cancel";
+    get("task-name-field").hidden = Boolean(editing);
+    get("task-note-field").hidden = !taskIntake;
+    field("taskName").required = taskIntake;
+    field("taskName").placeholder = taskIntake ? "" : "Optional";
+    get("room-create-title").textContent = editing ? "Participants" : "New task";
+    submit.textContent = editing ? "Save participants" : "Create task";
+    cancel.textContent = "Cancel";
     renderWorkspaces(preferred);
     if (!dialog.open) dialog.showModal();
-    const initial = managing
-      ? workspace() ? setup.open ? field("roleName") : setup.querySelector("summary") : field("folder")
-      : options.querySelector("input") ?? field("bots");
-    initial.focus();
-    if (managing) loadAgents();
+    const initial = editing
+      ? options.querySelector("input") || (!field("bots").hidden && field("bots")) || cancel
+      : field("taskName");
+    initial?.focus();
   }
 
-  function open(editor = null, bots = false) {
+  function open(editor = null) {
     workspaces = [...state.workspaces];
-    const preferred = editor?.root ?? state.selected?.root;
-    showMode(editor, bots, preferred);
+    const preferred = editor?.root ?? state.taskWorkspace?.root ?? state.selected?.root;
+    showMode(editor, preferred);
   }
 
-  for (const id of ["new-chat", "gate-new-chat"]) {
-    get(id).hidden = false;
+  for (const id of ["new-chat", "gate-new-chat", "empty-new-task"]) {
+    if (id !== "empty-new-task") get(id).hidden = false;
     get(id).addEventListener("click", () => open());
-  }
-  for (const id of ["bots", "gate-bots"]) {
-    get(id).hidden = false;
-    get(id).addEventListener("click", () => open(null, true));
   }
   const people = get("room-people");
   people.hidden = false;
@@ -135,6 +124,16 @@ export function initRoomCreate(transport, state, { room, created, changed }) {
     const current = room();
     if (state.selected && current) open({ root: state.selected.root, room: current });
   });
+
+  if (bots) {
+    bots.onClosed(() => {
+      if (!dialog.open) return;
+      feedback(error);
+      feedback(note);
+      renderProject(true);
+    });
+  }
+  field("bots").addEventListener("click", () => bots?.open(location.value));
 
   async function run(action) {
     if (controls.disabled) return;
@@ -164,55 +163,18 @@ export function initRoomCreate(transport, state, { room, created, changed }) {
   dialog.addEventListener("cancel", (event) => {
     if (controls.disabled) event.preventDefault();
   });
-  field("bots").addEventListener("click", () => showMode(null, true, location.value));
-
-  field("folder").addEventListener("click", async () => {
-    const picked = await run(() => transport.pickWorkspace(true));
-    if (!picked?.root || picked.root === location.value) return;
-    if (!workspaces.some(({ root }) => root === picked.root)) workspaces.push(picked);
-    renderWorkspaces(picked.root);
-    if (setup.open) field("roleName").focus();
-  });
-
-  async function saveBot() {
-    if (controls.disabled) return;
-    const project = workspace();
-    const name = field("roleName").value.trim();
-    const agent = field("agent").value;
-    if (!project || !name || !agent) {
-      feedback(error, "Enter a name and choose a tool for this Bot.");
-      return;
-    }
-    const result = await run(() => transport.saveProjectRole({
-      root: project.root, name, agent, instructions: field("instructions").value.trim(),
-    }));
-    if (!result) return;
-    project.roleOptions = result.roleOptions;
-    if (result.name) project.name = result.name;
-    const known = state.workspaces.find(({ root }) => root === project.root);
-    if (known) known.roleOptions = project.roleOptions;
-    else state.workspaces.push(project);
-    renderProject();
-    field("roleName").value = "";
-    field("instructions").value = "";
-    feedback(note, result.warning || `${result.role.name} saved.`);
-    setup.querySelector("summary").focus();
-    changed();
-  }
-  field("addRole").addEventListener("click", saveBot);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (managing) {
-      if (setup.open && !controls.disabled) await saveBot();
-      return;
-    }
     const project = workspace();
     if (controls.disabled || submit.disabled || !project) return;
     const roles = [...selected];
     submit.textContent = editing ? "Saving…" : "Starting…";
     const result = await run(() => {
-      if (!editing) return transport.createChat({ root: project.root, roles });
+      if (taskIntake) return transport.createTask({
+        title: field("taskName").value.trim(), note: field("taskNote").value.trim(), author: author(),
+      });
+      if (!editing) return transport.createChat({ root: project.root, roles, name: field("taskName").value.trim() });
       const previous = editing.room.roles || [];
       return transport.updateRoomRoles({
         root: editing.root, room: editing.room.id,
@@ -221,7 +183,7 @@ export function initRoomCreate(transport, state, { room, created, changed }) {
         coordinator: coordinator.value !== (editing.room.coordinator || "") ? coordinator.value : undefined,
       });
     });
-    submit.textContent = editing ? "Save participants" : "Start chat";
+    submit.textContent = editing ? "Save participants" : "Create task";
     if (!result) return;
     dialog.close();
     if (editing) changed();

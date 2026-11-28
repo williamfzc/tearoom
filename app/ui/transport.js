@@ -2,9 +2,13 @@
 // the Tauri commands (Store reads in-process, sends through the CLI); the
 // remote face talks to the LAN service on the paired Mac over fetch
 // (docs/reference/lan-face.md). Both return the same payload shapes, so the
-// renderers stay face-agnostic.
+// renderers stay face-agnostic. This is the only module that touches
+// window.__TAURI__; the phone face never calls the panel methods.
 
 const REMOTE_KEY = "tearoom.remote";
+const newKey = () => crypto.randomUUID?.() ?? Array.from(
+  crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0"),
+).join("");
 
 function isRemote() {
   try {
@@ -16,7 +20,8 @@ function isRemote() {
 }
 
 function desktop() {
-  const { invoke } = window.__TAURI__.core;
+  const { invoke, Channel } = window.__TAURI__.core;
+  const pending = new Map();
   return {
     kind: "desktop",
     capabilities: { terminal: true, pick: true, remove: true, create: true },
@@ -26,9 +31,16 @@ function desktop() {
     async pickWorkspace(allowNew = false) {
       return invoke("workspace_pick", { allowNew });
     },
+    async openWorkspace(root) { return invoke("workspace_open", { root }); },
     async createChat(request) {
       return invoke("create_chat", request);
     },
+    async createTask(request) { return invoke("create_task", request); },
+    async pickTaskDirectory() { return invoke("task_pick_directory"); },
+    async bindTaskDirectory(request) { return invoke("task_bind_directory", request); },
+    async openTaskDirectory(room) { return invoke("task_open_directory", { room }); },
+    async taskWorktrees(directory) { return invoke("task_worktrees", { directory }); },
+    async createTaskWorktree(request) { return invoke("task_create_worktree", request); },
     async updateRoomRoles(request) {
       return invoke("update_room_roles", request);
     },
@@ -41,12 +53,31 @@ function desktop() {
     async records(root, room, after) {
       return invoke("room_records", { root, room, after });
     },
-    async send({ root, room, text, to, author }) {
-      return invoke("send_message", { root, room, text, to, author });
+    async send({ root, room, text, to, author, roomProgress }) {
+      const identity = JSON.stringify([root, room, text, to, author, roomProgress]);
+      const idempotencyKey = pending.get(identity) ?? newKey();
+      pending.set(identity, idempotencyKey);
+      const result = await invoke("send_message", { root, room, text, to, author, roomProgress, idempotencyKey });
+      if (pending.get(identity) === idempotencyKey) pending.delete(identity);
+      return result;
     },
     async deleteRoom({ root, room, confirm }) {
       return invoke("delete_room", { root, room, confirm });
     },
+    async panelInfo(request) {
+      return invoke("panel_info", request);
+    },
+    // Attaches a panel viewer and delivers the framed stream to the drawer:
+    // `{ t: "data", d }` PTY bytes and `{ t: "close", reason }`. Returns the
+    // session id the write/resize/detach calls below address.
+    async attachPanel({ onData, onClose, ...request }) {
+      const channel = new Channel();
+      channel.onmessage = (message) => (message.t === "close" ? onClose : onData)?.(message);
+      return invoke("attach_panel", { ...request, on: channel });
+    },
+    async terminalWrite(request) { return invoke("terminal_write", request); },
+    async terminalResize(request) { return invoke("terminal_resize", request); },
+    async detachPanel(request) { return invoke("detach_panel", request); },
   };
 }
 
@@ -100,13 +131,6 @@ function remote() {
   // randomUUID needs a secure context, which a webview's custom scheme may
   // not provide — getRandomValues always exists.
   const PENDING = "tearoom.pendingSends";
-  const newKey = () =>
-    crypto.randomUUID
-      ? crypto.randomUUID()
-      : Array.from(
-          crypto.getRandomValues(new Uint8Array(16)),
-          (byte) => byte.toString(16).padStart(2, "0"),
-        ).join("");
   // The outgoing payload is normalized once: recipient order is canonical
   // because the Store fingerprints mention order, and the author is trimmed
   // exactly as the CLI does. Identity and body therefore always agree.

@@ -1,35 +1,49 @@
-//! Workspace discovery for the desktop app. The dashboard shows every
-//! Tearoom workspace on this machine side by side — there is no switching
-//! ceremony. Three sources merge: the collaboration service's registry
-//! (workspaces activated at least once), Spotlight (`mdfind -name
-//! .tearoom`), and the app's own history. Every candidate is validated by
-//! opening its Store before it reaches the dashboard.
+//! Explicit project registration for the desktop app.
+//! Only roots selected by a person or created by the app enter the dashboard.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 use tearoom::store::Store;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecentProject {
+    pub root: PathBuf,
+    pub name: String,
+}
 
 #[derive(Serialize, Deserialize, Default)]
 struct Saved {
+    /// Roots explicitly registered by the user or an in-app project action.
+    #[serde(default)]
+    explicit: Vec<PathBuf>,
+    /// Git primary checkouts chosen through the task directory picker.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repositories: Vec<PathBuf>,
+    /// Pre-explicit-registration history. It may contain automatic discovery
+    /// results, so it is preserved for recovery but is never opened.
     #[serde(default)]
     known: Vec<PathBuf>,
-    /// Single-root format from earlier builds; adopted into `known` once.
+    /// Single-root format from earlier builds; this was an explicit picker
+    /// selection and can therefore be migrated into `explicit` on save.
     #[serde(default)]
     root: Option<PathBuf>,
 }
 
-/// The remembered workspace directories (app-side history).
-pub fn load_known(config_path: &Path) -> Vec<PathBuf> {
+fn read_saved(config_path: &Path) -> Saved {
     let Ok(data) = std::fs::read(config_path) else {
-        return Vec::new();
+        return Saved::default();
     };
-    let saved: Saved = serde_json::from_slice(&data).unwrap_or_default();
-    let mut known = saved.known;
+    serde_json::from_slice(&data).unwrap_or_default()
+}
+
+/// Explicitly registered project roots. Legacy automatic history is not part
+/// of this result and is intentionally left untouched on disk.
+pub fn load_known(config_path: &Path) -> Vec<PathBuf> {
+    let saved = read_saved(config_path);
+    let mut known = saved.explicit;
     if let Some(root) = saved.root {
         if !known.iter().any(|k| k == &root) {
             known.push(root);
@@ -41,16 +55,35 @@ pub fn load_known(config_path: &Path) -> Vec<PathBuf> {
 static WORKSPACE_HISTORY: Mutex<()> = Mutex::new(());
 
 fn save_known(config_path: &Path, known: &[PathBuf]) -> Result<()> {
+    let mut saved = read_saved(config_path);
+    saved.explicit = known.to_vec();
+    // A legacy root has now been copied into the explicit list. Keep the
+    // legacy `known` history, but stop treating the single root as live data.
+    saved.root = None;
+    write_saved(config_path, &saved)
+}
+
+fn write_saved(config_path: &Path, saved: &Saved) -> Result<()> {
     if let Some(parent) = config_path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("cannot create {}", parent.display()))?;
     }
-    let data = serde_json::to_vec(&Saved {
-        known: known.to_vec(),
-        root: None,
-    })?;
-    std::fs::write(config_path, data)
-        .with_context(|| format!("cannot write {}", config_path.display()))
+    let data = serde_json::to_vec(saved)?;
+    let token = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let staged = config_path.with_extension(format!("new-{}-{token}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&staged)?;
+    let write = file.write_all(&data);
+    drop(file);
+    let result = write.and_then(|()| std::fs::rename(&staged, config_path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    result.with_context(|| format!("cannot write {}", config_path.display()))
 }
 
 pub fn add_known(config_path: &Path, root: &Path) -> Result<Vec<PathBuf>> {
@@ -63,16 +96,106 @@ pub fn add_known(config_path: &Path, root: &Path) -> Result<Vec<PathBuf>> {
     Ok(known)
 }
 
-pub fn remember_discovered(
-    config_path: &Path,
-    registry: &[PathBuf],
-    spotlight: &[PathBuf],
-) -> Vec<PathBuf> {
-    // A discovery poll or background sweep must keep newly created workspaces.
+pub fn remember_repository(config_path: &Path, root: &Path) -> Result<()> {
     let _guard = WORKSPACE_HISTORY.lock().unwrap();
-    let roots = merge_roots(registry, spotlight, &load_known(config_path));
-    let _ = save_known(config_path, &roots);
-    roots
+    let mut saved = read_saved(config_path);
+    if saved
+        .repositories
+        .first()
+        .is_some_and(|first| first == root)
+    {
+        return Ok(());
+    }
+    saved.repositories.retain(|repository| repository != root);
+    saved.repositories.insert(0, root.to_path_buf());
+    saved.repositories.truncate(20);
+    write_saved(config_path, &saved)
+}
+
+/// Read the explicitly selected Git roots without probing any checkout.
+pub fn recent_repositories(config_path: &Path) -> Vec<RecentProject> {
+    read_saved(config_path)
+        .repositories
+        .into_iter()
+        .map(|root| RecentProject {
+            name: lexical_display(&root),
+            root,
+        })
+        .collect()
+}
+
+/// Legacy discovery history offered as a lexical-only chooser. These paths
+/// are not opened or canonicalized until a person explicitly opens one.
+pub fn recent_projects(config_path: &Path, registered: &[PathBuf]) -> Vec<RecentProject> {
+    let saved = read_saved(config_path);
+    let mut seen = Vec::new();
+    let mut recent = Vec::new();
+    for root in saved.known {
+        if root.as_os_str().is_empty()
+            || registered.iter().any(|registered| registered == &root)
+            || seen.iter().any(|known| known == &root)
+        {
+            continue;
+        }
+        seen.push(root.clone());
+        recent.push(RecentProject {
+            name: lexical_display(&root),
+            root,
+        });
+    }
+    recent
+}
+
+fn lexical_display(root: &Path) -> String {
+    let relative = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .and_then(|home| root.strip_prefix(home).ok().map(Path::to_path_buf))
+        .unwrap_or_else(|| root.to_path_buf());
+    let display = relative
+        .to_string_lossy()
+        .trim_start_matches('/')
+        .to_owned();
+    if display.is_empty() {
+        root.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.display().to_string())
+    } else {
+        display
+    }
+}
+
+/// Open only the exact registered root. Unlike `Store::open`, this never
+/// accepts a child path by walking upward to a parent project's marker.
+pub fn open_exact(root: &Path) -> Result<Store> {
+    if !root.join(".tearoom").is_dir() {
+        anyhow::bail!(
+            "registered project has no .tearoom marker: {}",
+            root.display()
+        );
+    }
+    let expected_root = std::fs::canonicalize(root)?;
+    let store = Store::open(root)?;
+    let actual_root = store
+        .root()
+        .parent()
+        .context("workspace marker has no parent directory")?;
+    if actual_root != expected_root {
+        anyhow::bail!(
+            "registered project resolved to a different root: {}",
+            actual_root.display()
+        );
+    }
+    Ok(store)
+}
+
+/// Validate an exact registered root and return its canonical project path.
+pub fn validate_exact_candidate(root: &Path) -> Result<PathBuf> {
+    let store = open_exact(root)?;
+    store
+        .root()
+        .parent()
+        .map(Path::to_path_buf)
+        .context("workspace marker has no parent directory")
 }
 
 /// Validate a manually picked folder by opening it; report the workspace
@@ -115,158 +238,88 @@ pub fn ensure_workspace(start: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Candidate roots from one discovery source, already resolved to
-/// workspace directories (the parent of a `.tearoom` marker).
-fn candidate_dirs(raw: &[PathBuf]) -> Vec<PathBuf> {
-    raw.iter()
-        .filter_map(|path| {
-            if path.file_name()?.to_str()? == ".tearoom" {
-                path.parent().map(Path::to_path_buf)
-            } else {
-                Some(path.clone())
-            }
-        })
-        .collect()
-}
-
-/// Merge, validate and dedupe candidate roots. Validation is opening the
-/// Store; the canonical path is the dedupe key. Order is the caller's.
-pub fn merge_roots(registry: &[PathBuf], spotlight: &[PathBuf], known: &[PathBuf]) -> Vec<PathBuf> {
-    let mut seen: Vec<PathBuf> = Vec::new();
-    for candidate in candidate_dirs(registry)
-        .into_iter()
-        .chain(candidate_dirs(spotlight))
-        .chain(candidate_dirs(known))
-    {
-        let Ok(store) = Store::open(&candidate) else {
-            continue;
-        };
-        let Some(dir) = store.root().parent() else {
-            continue;
-        };
-        if !seen.iter().any(|seen| seen == dir) {
-            seen.push(dir.to_path_buf());
-        }
-    }
-    seen
-}
-
-/// Workspaces the collaboration service has registered. The service may not
-/// be running and the CLI may be absent — either way this source is empty,
-/// never a dashboard failure.
-pub(crate) fn registry_roots(cli: Option<&Path>) -> Vec<PathBuf> {
-    let Some(cli) = cli else {
-        return Vec::new();
-    };
-    let output = match Command::new(cli).args(["service", "status"]).output() {
-        Ok(output) => output,
-        Err(_) => return Vec::new(),
-    };
-    let Ok(value) = serde_json::from_slice::<Value>(&output.stdout) else {
-        return Vec::new();
-    };
-    value["workspaces"]
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|ws| ws["root"].as_str().map(PathBuf::from))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Filesystem sweep for `.tearoom` markers under the home directory —
-/// Spotlight does not index dot-directories, so this is the only source that
-/// finds workspaces nobody has opened in this app before. Bounded by depth
-/// and prune lists, run off-thread and throttled by the caller.
-pub(crate) fn sweep_roots(home: &Path) -> Vec<PathBuf> {
-    let output = Command::new("find")
-        .arg(home)
-        .args(["-maxdepth", "4", "-type", "d", "-name", ".tearoom"])
-        .args(["!", "-path", "*/Library/*"])
-        .args(["!", "-path", "*/node_modules/*"])
-        .args(["!", "-path", "*/target/*"])
-        .args(["!", "-path", "*/.git/*"])
-        .args(["!", "-path", "*/.cargo/*"])
-        .stderr(std::process::Stdio::null())
-        .output();
-    let Ok(output) = output else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(PathBuf::from)
-        .collect()
-}
-
-/// Spotlight sweep for `.tearoom` markers — instant when the index has them,
-/// but Spotlight does not index dot-directories, so the filesystem sweep
-/// below is the source that actually finds fresh workspaces.
-pub(crate) fn spotlight_roots() -> Vec<PathBuf> {
-    let Ok(output) = Command::new("mdfind")
-        .arg("kMDItemFSName == '.tearoom'")
-        .output()
-    else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(PathBuf::from)
-        .collect()
-}
-
-pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(300);
-
-/// Throttle state for the discovery scans (Spotlight + filesystem sweep).
-#[derive(Default)]
-pub struct ScanState {
-    pub spotlight: Option<Instant>,
-    pub sweep: Option<Instant>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn make_workspace(dir: &Path, name: &str) -> PathBuf {
-        let store = Store::init(dir).unwrap();
-        store.create_room(name, "").unwrap();
-        dir.to_path_buf()
-    }
-
     #[test]
-    fn merge_validates_dedupes_and_takes_marker_parents() {
-        let base = tempfile::tempdir().unwrap();
-        let ws_a = make_workspace(&base.path().join("a"), "lobby");
-        let ws_b = make_workspace(&base.path().join("b"), "notes");
-        let marker_b = ws_b.join(".tearoom");
-        let broken = base.path().join("gone");
-
-        let merged = merge_roots(
-            &[ws_a.clone(), broken, marker_b.clone()],
-            &[ws_b.join(".tearoom")],
-            &[],
-        );
-        // macOS hands back /private/var/... for /var/...: the dedupe key is
-        // the canonical dir, so compare canonically too.
-        let expected: Vec<PathBuf> = [&ws_a, &ws_b]
-            .iter()
-            .map(|p| std::fs::canonicalize(p).unwrap())
-            .collect();
-        assert_eq!(
-            merged, expected,
-            "broken root dropped, dedupe by canonical dir"
-        );
-        assert!(!merged.iter().any(|p| p.ends_with(".tearoom")));
-    }
-
-    #[test]
-    fn known_history_adopts_the_old_single_root_format() {
+    fn legacy_single_root_is_an_explicit_registration() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("workspace.json");
         std::fs::write(&config, br#"{"root":"/tmp/somewhere"}"#).unwrap();
         let known = load_known(&config);
         assert_eq!(known, vec![PathBuf::from("/tmp/somewhere")]);
+    }
+
+    #[test]
+    fn legacy_discovery_history_is_preserved_but_not_registered() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("workspace.json");
+        std::fs::write(
+            &config,
+            br#"{"known":["/tmp/previously-swept"],"explicit":[]}"#,
+        )
+        .unwrap();
+        assert!(load_known(&config).is_empty());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        assert_eq!(saved["known"][0], "/tmp/previously-swept");
+    }
+
+    #[test]
+    fn adding_a_root_migrates_single_root_without_deleting_legacy_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("workspace.json");
+        std::fs::write(
+            &config,
+            br#"{"root":"/tmp/legacy-explicit","known":["/tmp/previously-swept"]}"#,
+        )
+        .unwrap();
+        let roots = add_known(&config, Path::new("/tmp/new-explicit")).unwrap();
+        assert_eq!(
+            roots,
+            vec![
+                PathBuf::from("/tmp/legacy-explicit"),
+                PathBuf::from("/tmp/new-explicit")
+            ]
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        assert!(saved["root"].is_null());
+        assert_eq!(saved["explicit"][0], "/tmp/legacy-explicit");
+        assert_eq!(saved["known"][0], "/tmp/previously-swept");
+    }
+
+    #[test]
+    fn multiple_explicit_roots_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("workspace.json");
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        add_known(&config, &first).unwrap();
+        add_known(&config, &second).unwrap();
+
+        assert_eq!(load_known(&config), vec![first, second]);
+    }
+
+    #[test]
+    fn recent_projects_are_lexical_ordered_deduped_and_exclude_registered_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("workspace.json");
+        let first = dir.path().join("first");
+        let registered = dir.path().join("registered");
+        let second = dir.path().join("second");
+        std::fs::write(
+            &config,
+            serde_json::json!({ "known": [first, registered, first, second] }).to_string(),
+        )
+        .unwrap();
+
+        let recent = recent_projects(&config, std::slice::from_ref(&registered));
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].root, dir.path().join("first"));
+        assert_eq!(recent[1].root, dir.path().join("second"));
+        assert!(recent.iter().all(|project| !project.name.is_empty()));
     }
 
     #[test]

@@ -1,15 +1,16 @@
-//! In-app reusable Role setup: discover installed Agent CLIs and save a
-//! project Role through the CLI without duplicating launch rules in the UI.
+//! In-app reusable Role setup: discover installed Agent CLIs and save Roles
+//! through the CLI for the task list or an explicitly opened project.
 
-use crate::commands::{child_path, cli_path, executable, search_dirs, AppState};
+use crate::cli_runner::{cli_path, executable, last_stderr_line, run, search_dirs};
+use crate::commands::AppState;
 use crate::{dashboard, workspace};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use tauri::State;
+use tearoom::tasks;
 
 struct AgentSpec {
     id: &'static str,
@@ -43,8 +44,7 @@ pub async fn available_agents() -> Result<Value, String> {
         .map_err(|e| format!("agent discovery task failed: {e}"))?
 }
 
-/// Create one reusable Role in a project folder through the CLI and return
-/// the updated role list for the desktop Bots view.
+/// Create one reusable Role through the CLI and return the updated role list.
 #[tauri::command]
 pub async fn save_project_role(
     state: State<'_, Arc<AppState>>,
@@ -52,6 +52,7 @@ pub async fn save_project_role(
     name: String,
     agent: String,
     instructions: String,
+    model: Option<String>,
 ) -> Result<Value, String> {
     let cli = cli_path().map_err(|e| e.to_string())?;
     let config_path = state.config_path().to_path_buf();
@@ -63,9 +64,13 @@ pub async fn save_project_role(
             &name,
             &agent,
             &instructions,
+            model.as_deref().unwrap_or_default(),
         )
         .map_err(|e| format!("{e:#}"))?;
-        if let Some(actual_root) = result["root"].as_str() {
+        if let Some(actual_root) = result["root"]
+            .as_str()
+            .filter(|root| !task_root(Path::new(root)))
+        {
             if let Err(error) = workspace::add_known(&config_path, Path::new(actual_root)) {
                 append_warning(
                     &mut result,
@@ -112,6 +117,7 @@ fn save_role_json(
     name: &str,
     agent: &str,
     instructions: &str,
+    model: &str,
 ) -> Result<Value> {
     let name = name.trim();
     if name.is_empty() {
@@ -123,7 +129,16 @@ fn save_role_json(
         .ok_or_else(|| anyhow!("unsupported agent tool {:?}", agent.trim()))?;
     let binary = find_binary(dirs, spec.binaries)
         .ok_or_else(|| anyhow!("{} is not installed on this machine", spec.name))?;
-    let root = workspace::ensure_workspace(root)?;
+    let catalog = task_root(root);
+    let root = if catalog {
+        tasks::ensure()?
+            .root()
+            .parent()
+            .context("task Store has no parent")?
+            .to_path_buf()
+    } else {
+        workspace::ensure_workspace(root)?
+    };
     let mut args = Vec::new();
     match spec.id {
         "codex" => args.push("--no-daemon".to_owned()),
@@ -136,35 +151,56 @@ fn save_role_json(
     }
     let instructions = instructions.trim();
     let description = role_description(instructions);
-    let mut command = Command::new(cli);
-    command
-        .current_dir(&root)
-        .env("PATH", child_path())
-        .args(["role", "init"])
-        .arg(format!("--name={name}"))
-        .arg(format!("--agent-type={}", spec.id))
-        .arg(format!("--command={}", binary.display()));
+    let model = model.trim();
+    let mut argv: Vec<String> = vec![
+        "role".into(),
+        "init".into(),
+        format!("--name={name}"),
+        format!("--agent-type={}", spec.id),
+        format!("--command={}", binary.display()),
+    ];
     for arg in &args {
-        command.arg(format!("--arg={arg}"));
+        argv.push(format!("--arg={arg}"));
     }
     if !description.is_empty() {
-        command.arg(format!("--description={description}"));
+        argv.push(format!("--description={description}"));
     }
     if !instructions.is_empty() {
-        command.arg(format!("--instructions={instructions}"));
+        argv.push(format!("--instructions={instructions}"));
     }
-    let output = command.output().context("cannot run the tearoom CLI")?;
+    if !model.is_empty() {
+        argv.push(format!("--model={model}"));
+    }
+    let output = run(cli, &root, &argv)?;
     if !output.status.success() {
-        bail!("{}", cli_error(&output));
+        bail!(
+            "{}",
+            last_stderr_line(&output.stderr, "the tearoom CLI refused the Role")
+        );
     }
     let ws = dashboard::workspace_json(&root)?;
-    Ok(json!({
+    let mut result = json!({
         "root": root.display().to_string(),
         "name": ws["name"],
         "role": { "name": name, "description": description },
         "roleOptions": ws["roleOptions"],
         "warning": Value::Null,
-    }))
+    });
+    if catalog {
+        match tearoom::store::Store::open(&root).and_then(|store| tasks::bot_home(&store, name)) {
+            Ok(home) => result["role"]["home"] = json!(home),
+            Err(error) => append_warning(
+                &mut result,
+                format!("Role saved, but its home could not be created: {error:#}"),
+            ),
+        }
+    }
+    Ok(result)
+}
+
+fn task_root(path: &Path) -> bool {
+    tasks::root()
+        .is_ok_and(|root| root == path || root.canonicalize().ok().is_some_and(|root| root == path))
 }
 
 fn find_binary(dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
@@ -184,14 +220,12 @@ fn ensure_pi_extension(root: &Path, cli: &Path) -> Result<PathBuf> {
     if path.is_file() {
         return Ok(path);
     }
-    let output = Command::new(cli)
-        .current_dir(root)
-        .env("PATH", child_path())
-        .args(["skill", "--pi-extension"])
-        .output()
-        .context("cannot extract the Pi status extension")?;
+    let output = run(cli, root, &["skill", "--pi-extension"])?;
     if !output.status.success() {
-        bail!("{}", cli_error(&output));
+        bail!(
+            "{}",
+            last_stderr_line(&output.stderr, "the tearoom CLI refused the Role")
+        );
     }
     match std::fs::OpenOptions::new()
         .write(true)
@@ -227,31 +261,15 @@ fn append_warning(result: &mut Value, warning: String) {
     };
 }
 
-fn cli_error(output: &std::process::Output) -> String {
-    String::from_utf8_lossy(&output.stderr)
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("the tearoom CLI refused the Role")
-        .to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    fn stub_bin(dir: &Path, name: &str, body: &str) -> PathBuf {
-        let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
-    }
+    use crate::cli_runner::stub_cli;
 
     #[test]
     fn available_agents_lists_only_installed_tools() {
         let bin_dir = tempfile::tempdir().unwrap();
-        stub_bin(bin_dir.path(), "codex", "exit 0");
+        stub_cli(bin_dir.path(), "codex", "exit 0");
         let found = available_agents_in(&[bin_dir.path().to_path_buf()]);
         assert_eq!(found, json!([{ "id": "codex", "name": "Codex" }]));
     }
@@ -260,8 +278,8 @@ mod tests {
     fn save_role_initializes_workspace_and_passes_codex_no_daemon() {
         let work = tempfile::tempdir().unwrap();
         let bin_dir = tempfile::tempdir().unwrap();
-        stub_bin(bin_dir.path(), "codex", "exit 0");
-        let cli = stub_bin(
+        stub_cli(bin_dir.path(), "codex", "exit 0");
+        let cli = stub_cli(
             bin_dir.path(),
             "tearoom",
             "printf '%s\\n' \"$*\" > args.txt\necho '{\"name\":\"builder\",\"role\":{}}'",
@@ -273,6 +291,7 @@ mod tests {
             "builder",
             "codex",
             "Implement the agreed change.\nRecord test evidence.",
+            "",
         )
         .unwrap();
         assert_eq!(value["role"]["name"], "builder");
@@ -289,11 +308,49 @@ mod tests {
     }
 
     #[test]
+    fn save_role_in_the_task_list_creates_the_bot_home_and_keeps_the_description() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("TEAROOM_TASK_HOME", home.path());
+        let bin_dir = tempfile::tempdir().unwrap();
+        stub_cli(bin_dir.path(), "codex", "exit 0");
+        let cli = stub_cli(
+            bin_dir.path(),
+            "tearoom",
+            "printf '%s\\n' \"$*\" > args.txt\necho '{\"name\":\"builder\",\"role\":{}}'",
+        );
+        let value = save_role_json(
+            home.path(),
+            &cli,
+            &[bin_dir.path().to_path_buf()],
+            "builder",
+            "codex",
+            "Implement the agreed change.\nRecord test evidence.",
+            "",
+        )
+        .unwrap();
+        assert_eq!(value["name"], "Tasks");
+        assert_eq!(value["role"]["description"], "Implement the agreed change.");
+        let expected = home.path().canonicalize().unwrap().join("bots/builder");
+        assert_eq!(value["role"]["home"], json!(expected));
+        assert!(expected.is_dir());
+        let args = std::fs::read_to_string(home.path().join("args.txt")).unwrap();
+        assert!(
+            args.contains("--description=Implement the agreed change."),
+            "{args}"
+        );
+        assert!(
+            args.contains("--instructions=Implement the agreed change."),
+            "{args}"
+        );
+        std::env::remove_var("TEAROOM_TASK_HOME");
+    }
+
+    #[test]
     fn save_role_prepares_pi_extension_without_overwriting_existing_file() {
         let work = tempfile::tempdir().unwrap();
         let bin_dir = tempfile::tempdir().unwrap();
-        stub_bin(bin_dir.path(), "pi-real", "exit 0");
-        let cli = stub_bin(
+        stub_cli(bin_dir.path(), "pi-real", "exit 0");
+        let cli = stub_cli(
             bin_dir.path(),
             "tearoom",
             "if [ \"$1\" = \"skill\" ]; then echo '// bundled'; exit 0; fi\nprintf '%s\\n' \"$*\" > args.txt\necho '{\"name\":\"reviewer\",\"role\":{}}'",
@@ -305,6 +362,7 @@ mod tests {
             "reviewer",
             "pi",
             "Check evidence",
+            "",
         )
         .unwrap();
         let ext = work.path().join(".tearoom/pi-hc-status.ts");
@@ -321,9 +379,46 @@ mod tests {
             "auditor",
             "pi",
             "",
+            "",
         )
         .unwrap();
         assert_eq!(std::fs::read_to_string(&ext).unwrap(), "// custom");
+    }
+
+    #[test]
+    fn save_role_passes_a_nonempty_model_and_drops_an_empty_one() {
+        let work = tempfile::tempdir().unwrap();
+        let bin_dir = tempfile::tempdir().unwrap();
+        stub_cli(bin_dir.path(), "codex", "exit 0");
+        let cli = stub_cli(
+            bin_dir.path(),
+            "tearoom",
+            "printf '%s\\n' \"$*\" > args.txt\necho '{\"name\":\"builder\",\"role\":{}}'",
+        );
+        save_role_json(
+            work.path(),
+            &cli,
+            &[bin_dir.path().to_path_buf()],
+            "builder",
+            "codex",
+            "",
+            " example-model ",
+        )
+        .unwrap();
+        let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();
+        assert!(args.contains("--model=example-model"), "{args}");
+        save_role_json(
+            work.path(),
+            &cli,
+            &[bin_dir.path().to_path_buf()],
+            "builder",
+            "codex",
+            "",
+            "  ",
+        )
+        .unwrap();
+        let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();
+        assert!(!args.contains("--model"), "{args}");
     }
 
     #[test]
@@ -336,6 +431,7 @@ mod tests {
             &[bin_dir.path().to_path_buf()],
             "builder",
             "claude",
+            "",
             "",
         )
         .unwrap_err();

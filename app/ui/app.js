@@ -1,12 +1,16 @@
 // Tearoom face controller: selection by workspace and Room, polling, and sending
 // for the local desktop and paired-Mac app.
 
-import { renderRoster, refreshRoster, MessageList } from "./ui.js";
+import { renderRoster, refreshRoster, initMenus } from "./ui.js";
+import { MessageList } from "./message-list.js";
 import { RoomList, rememberRoom, restoreRoom } from "./room-list.js";
 import { Composer } from "./composer.js";
-import { TerminalDrawer } from "./terminal.js";
+import { createTerminalDrawer } from "./terminal.js";
 import { initRoomDelete } from "./room-delete.js";
 import { initRoomCreate } from "./room-create.js";
+import { initBotSetup } from "./bot-setup.js";
+import { initRoomProgress } from "./room-progress.js";
+import { initTaskDirectory } from "./task-directory.js";
 import { transport } from "./transport.js";
 import { initGates } from "./gate.js";
 
@@ -21,19 +25,10 @@ const ui = {
   records: document.getElementById("records"),
 };
 
-const drawer = transport.capabilities.terminal
-  ? new TerminalDrawer({
-      drawer: document.getElementById("drawer"),
-      resize: document.getElementById("drawer-resize"),
-      avatar: document.getElementById("drawer-avatar"),
-      name: document.getElementById("drawer-name"),
-      status: document.getElementById("drawer-status"),
-      close: document.getElementById("drawer-close"),
-      feedback: document.getElementById("drawer-feedback"),
-      term: document.getElementById("drawer-term"),
-      onLayoutChange: chatScrollGuard,
-    })
-  : null;
+const drawer = transport.capabilities.terminal ? createTerminalDrawer(ui.records) : null;
+ui.app.classList.toggle("desktop-face", transport.kind === "desktop");
+if (transport.kind === "desktop") document.getElementById("rail-title").textContent = "Tasks";
+initMenus();
 
 const composer = new Composer({
   composer: document.getElementById("composer"),
@@ -46,7 +41,17 @@ const composer = new Composer({
 
 const state = { workspaces: [], workspacesKey: null, selected: null, request: 0, poll: 0, rolesKey: null, autoOpen: true };
 const messages = new MessageList(ui.records, ui.status, isRoleSender, openRolePanel);
-const roomList = new RoomList(document.getElementById("rooms"), document.getElementById("room-search"), selectRoom);
+const roomList = new RoomList(document.getElementById("rooms"), document.getElementById("room-search"), selectRoom, (root, room, role) => {
+  selectRoom(root, room);
+  // Without a role the marker reports a missing task directory: focus its control.
+  if (role) openRolePanel(role);
+  else document.getElementById("room-directory").focus({ preventScroll: true });
+});
+const refreshRoomProgress = initRoomProgress(transport, () => {
+  const room = selectedRoom();
+  return room && { ...room, root: state.selected.root };
+}, () => composer.author, async () => { await refreshState(); await loadHistory(); });
+const refreshTaskDirectory = initTaskDirectory(transport, state, selectedRoom, refreshState);
 const roomDelete = initRoomDelete(document.getElementById("room-delete"), transport, {
   status: (text) => messages.status(text),
   onDeleted: () => {
@@ -55,44 +60,25 @@ const roomDelete = initRoomDelete(document.getElementById("room-delete"), transp
     refreshState();
   },
 });
-/* Boot gates: the desktop workspace picker and the phone's connect screen. */
-const gateCard = document.getElementById("gate");
-const gates = initGates(
-  {
-    app: ui.app,
-    gate: gateCard,
-    gateHint: document.getElementById("gate-hint"),
-    gateError: document.getElementById("gate-error"),
-    pick: document.getElementById("pick"),
-    reconnect: document.getElementById("reconnect"),
-    connect: document.getElementById("connect"),
-    connectForm: document.getElementById("connect-form"),
-    connectAddress: document.getElementById("connect-address"),
-    connectCode: document.getElementById("connect-code"),
-    connectError: document.getElementById("connect-error"),
-    connectSubmit: document.getElementById("connect-submit"),
+const gates = initGates(transport, {
+  afterPick: async () => {
+    state.workspacesKey = null;
+    await refreshState();
   },
-  transport,
-  {
-    afterPick: async () => {
-      closeRoom();
-      state.workspacesKey = null;
-      gates.showApp();
-      await refreshState();
-    },
-    afterConnect: async () => {
-      closeRoom();
-      composer.clearDrafts();
-      rememberRoom(null);
-      state.autoOpen = true;
-      state.workspacesKey = null;
-      gates.showApp();
-      await refreshState();
-    },
+  pickError: (error) => messages.status(error),
+  afterConnect: async () => {
+    closeRoom();
+    composer.clearDrafts();
+    rememberRoom(null);
+    state.autoOpen = true;
+    state.workspacesKey = null;
+    gates.showApp();
+    await refreshState();
   },
-);
+});
+const botSetup = initBotSetup(transport, state, { changed: refreshState });
 initRoomCreate(transport, state, {
-  room: selectedRoom, changed: refreshState, created: openNewRoom,
+  room: selectedRoom, changed: refreshState, created: openNewRoom, author: () => composer.author, bots: botSetup,
 });
 function openNewRoom(workspace, { room, warning }) {
   const current = state.workspaces.find(({ root }) => root === workspace.root);
@@ -112,7 +98,12 @@ function selectedRoom(selection = state.selected) {
 
 function updateRoomChrome(room) {
   ui.roomName.textContent = room.name;
+  // The label span only: the button also carries the chip's inline icon.
+  document.querySelector("#room-people .chip-label").textContent =
+    state.selected.root === state.taskWorkspace?.root && !room.roles?.length
+      ? "Add participants" : "Participants";
   renderRoster(ui.roomRoles, room, drawer ? openRolePanel : null);
+  drawer?.updateRoles(room.roles ?? []);
   refreshSelectedRoster();
 }
 function isRoleSender(author) {
@@ -122,20 +113,7 @@ function isRoleSender(author) {
 }
 function openRolePanel(role) {
   if (!state.selected || !drawer) return;
-  drawer.show(state.selected.root, state.selected.id, role);
-}
-
-// Opening or closing the drawer rewraps the chat; keep the reader's place.
-function chatScrollGuard() {
-  const list = ui.records;
-  const anchor = {
-    atBottom: list.scrollHeight - list.scrollTop - list.clientHeight < 90,
-    top: list.scrollTop,
-  };
-  requestAnimationFrame(() => {
-    if (anchor.atBottom) list.scrollTop = list.scrollHeight;
-    else list.scrollTop = anchor.top;
-  });
+  drawer.show(state.selected.root, state.selected.id, role, selectedRoom()?.roles);
 }
 
 async function loadHistory() {
@@ -153,7 +131,7 @@ async function loadHistory() {
       messages.append(record, composer.author);
     }
     if (!messages.count) messages.showEmpty();
-    messages.status(`${messages.count} message${messages.count === 1 ? "" : "s"}`);
+    messages.status("");
     if (stick) ui.records.scrollTop = ui.records.scrollHeight;
   } catch (error) {
     if (request === state.request) messages.status("Read failed");
@@ -162,12 +140,14 @@ async function loadHistory() {
 
 function selectRoom(root, room) {
   state.autoOpen = false;
-  drawer?.close();
   if (state.selected?.root === root && state.selected?.id === room.id) {
     ui.app.classList.add("in-room");
     return;
   }
+  drawer?.close();
   state.selected = { root, id: room.id };
+  refreshRoomProgress();
+  refreshTaskDirectory();
   rememberRoom(state.selected);
   state.request += 1;
   state.rolesKey = JSON.stringify(room.roles || []);
@@ -187,6 +167,8 @@ function selectRoom(root, room) {
 function closeRoom() {
   drawer?.close();
   state.selected = null;
+  refreshRoomProgress();
+  refreshTaskDirectory();
   roomDelete.target(null);
   composer.setRoom(null);
   state.request += 1;
@@ -212,13 +194,25 @@ async function refreshState() {
     return false;
   }
   if (request !== state.poll) return false;
+  gates.setRecentProjects(data.recentProjects);
   composer.setAuthor(data.actor);
-  const workspaces = Array.isArray(data.workspaces) ? data.workspaces : [];
+  state.recentRepositories = data.recentRepositories || [];
+  state.taskWorkspace = data.taskWorkspace && { ...data.taskWorkspace, catalog: true };
+  const projects = Array.isArray(data.workspaces) ? data.workspaces : [];
+  const workspaces = state.taskWorkspace ? [state.taskWorkspace, ...projects] : projects;
+  ui.app.classList.toggle("task-face", Boolean(state.taskWorkspace));
+  const firstRun = Boolean(state.taskWorkspace) && state.taskWorkspace.rooms.length === 0;
+  document.getElementById("empty-new-task").hidden = !firstRun;
+  document.getElementById("empty-open-project").hidden = !firstRun || !transport.capabilities.pick;
+  ui.empty.querySelector(".empty-hint").textContent = state.taskWorkspace ?
+    state.taskWorkspace.rooms.length ? "Select a task" : "Create your first task" : "Select a room";
   const key = JSON.stringify(workspaces);
   if (key !== state.workspacesKey) {
     state.workspacesKey = key;
     state.workspaces = workspaces;
     const room = selectedRoom();
+    refreshRoomProgress();
+    refreshTaskDirectory();
     // The selected room may have vanished with its workspace.
     if (state.selected && !room) closeRoom();
     if (room) {
@@ -243,7 +237,7 @@ async function refreshState() {
       }
     }
   }
-  if (totalRooms()) gates.showApp();
+  if (state.taskWorkspace || totalRooms()) gates.showApp();
   else gates.showGate("", workspaces.length > 0);
   refreshSelectedRoster();
   return true;
@@ -271,9 +265,9 @@ document.getElementById("composer").addEventListener("tearoom:send", async () =>
   if (!selection) return;
   messages.status("Sending…");
   const outcome = await composer.send(selection, loadHistory);
+  if (outcome === "sent" || outcome === "warning") refreshState();
   if (state.selected !== selection) return;
   messages.status({
-    sent: `${messages.count} message${messages.count === 1 ? "" : "s"}`,
     warning: "Saved; collaboration did not start",
     failed: "Not sent",
   }[outcome] || "");

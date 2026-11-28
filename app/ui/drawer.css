@@ -4,7 +4,7 @@
 .drawer {
   position: relative;
   flex: none;
-  width: max(320px, var(--drawer-width, min(46vw, 720px)));
+  width: max(320px, var(--drawer-width, min(38vw, 660px)));
   max-width: calc(100% - var(--rail-width) - 400px);
   display: flex; flex-direction: column;
   min-height: 0;
@@ -52,6 +52,33 @@
 .drawer-head {
   display: flex; align-items: center; gap: 10px;
   padding: 12px 14px 8px;
+}
+
+.drawer-roles {
+  display: flex; gap: 4px; overflow-x: auto;
+  padding: 0 14px; border-bottom: 1px solid var(--line);
+}
+.drawer-role {
+  flex: none; padding: 6px 10px 7px; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
+}
+.drawer-role:hover, .drawer-role[aria-pressed="true"] { color: var(--ink); }
+.drawer-role[aria-pressed="true"] { border-bottom-color: var(--accent); }
+.drawer-role:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Context lines sit apart from the output: labels in the interface's
+   sans-serif muted style, values in the terminal's monospace at normal text
+   contrast, and the divider carrying the block's own spacing. terminal.js
+   renders the rows; the value may carry the full path in its title. */
+.drawer-context {
+  padding: 8px 16px 10px; border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.drawer-context-row { display: flex; align-items: baseline; gap: 10px; }
+.ctx-label { flex: none; min-width: 78px; color: var(--muted); font-size: 12px; }
+.ctx-value {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .drawer-avatar { width: 28px; height: 28px; font-size: 13px; }

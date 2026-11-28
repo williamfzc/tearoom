@@ -1,0 +1,50 @@
+/* Tearoom composer: the rounded input shell, the mention suggestion list, */
+/* the recipient chips, and the send button. app.css holds the tokens. */
+
+.composer { position: relative; padding: 10px 18px 14px; }
+
+.mention-options {
+  position: absolute; z-index: 2; left: 18px; bottom: calc(100% - 4px);
+  width: min(320px, calc(100% - 36px)); max-height: min(220px, 40vh);
+  overflow: auto; list-style: none; margin: 0; padding: 4px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  box-shadow: 0 6px 18px #0003;
+}
+.mention-option { padding: 8px 10px; border-radius: 9px; cursor: pointer; overflow-wrap: anywhere; }
+.mention-option:hover, .mention-option[aria-selected="true"] {
+  background: var(--accent); color: var(--accent-ink);
+}
+
+.selected-recipients { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 3px; }
+.address-chip {
+  max-width: 100%; overflow-wrap: anywhere; font: inherit; font-size: 12px;
+  padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px;
+  cursor: pointer; color: var(--ink); background: var(--bg);
+}
+.address-chip:hover { border-color: var(--accent); }
+
+.input-shell {
+  display: flex; align-items: flex-end; gap: 8px;
+  border: 1px solid var(--line); border-radius: 999px;
+  padding: 6px 6px 6px 14px;
+  background: var(--panel);
+}
+.input-shell:focus-within { border-color: var(--accent); }
+
+#text {
+  display: block; width: 100%; resize: none; border: none; background: transparent;
+  padding: 5px 0; font: inherit; max-height: 132px; color: var(--ink);
+}
+.draft { min-width: 0; flex: 1; }
+#text:focus { outline: none; }
+#text::placeholder { color: var(--faint); }
+
+.send {
+  width: 34px; height: 34px; border: none; border-radius: 50%; padding: 0;
+  background: var(--accent); color: var(--accent-ink);
+  cursor: pointer; flex: none;
+}
+.send:disabled { background: var(--hover); color: var(--faint); cursor: default; }
+.send svg { width: 16px; height: 16px; fill: currentColor; display: block; margin: auto; }
+
+#compose-error { padding: 6px 8px 0; }

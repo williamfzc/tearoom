@@ -5,6 +5,8 @@
 //! integration tests drive [`handler`] through the mock runtime.
 
 #[cfg(not(target_os = "ios"))]
+pub mod cli_runner;
+#[cfg(not(target_os = "ios"))]
 pub mod commands;
 #[cfg(not(target_os = "ios"))]
 pub mod dashboard;
@@ -14,6 +16,8 @@ pub mod role_setup;
 pub mod room_creation;
 #[cfg(not(target_os = "ios"))]
 pub mod room_roles;
+#[cfg(not(target_os = "ios"))]
+pub mod task_directory;
 #[cfg(not(target_os = "ios"))]
 pub mod terminal;
 #[cfg(not(target_os = "ios"))]
@@ -36,7 +40,7 @@ pub fn run() {
 
 #[cfg(not(target_os = "ios"))]
 mod desktop {
-    use super::{commands, role_setup, room_creation, room_roles, terminal};
+    use super::{commands, role_setup, room_creation, room_roles, task_directory, terminal};
     use commands::AppState;
     use std::sync::Arc;
     use tauri::Manager;
@@ -46,8 +50,15 @@ mod desktop {
         tauri::generate_handler![
             commands::workspaces,
             commands::workspace_pick,
+            commands::workspace_open,
             room_creation::create_chat,
+            room_creation::create_task,
             room_roles::update_room_roles,
+            task_directory::task_pick_directory,
+            task_directory::task_bind_directory,
+            task_directory::task_open_directory,
+            task_directory::task_worktrees,
+            task_directory::task_create_worktree,
             role_setup::available_agents,
             role_setup::save_project_role,
             commands::room_records,

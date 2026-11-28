@@ -1,32 +1,24 @@
-// The role-panel drawer: an inline terminal attached to a role's hc panel.
-// The stream is herdr-core's framed terminal.attach — first paint, then live
-// bytes; typing goes to the agent's PTY exactly as it would from a Herdr pane.
+// The role-panel drawer: one inline terminal attached to a role's hc panel.
+// The framed stream carries first paint and live PTY bytes; drawer-resize.js
+// owns the drag edge.
 
-import { avatarFill, roleStatus } from "./ui.js";
-
-// The Tauri core is resolved only when a panel is actually attached: the
-// phone face imports this module but has no terminal commands, so it must
-// not need window.__TAURI__ to boot.
-function core() {
-  const api = window.__TAURI__?.core;
-  if (!api) throw new Error("Terminal panels need the desktop app.");
-  return api;
-}
+import { element, roleActivity } from "./ui.js";
+import { wireDrawerResize, restoreDrawerWidth } from "./drawer-resize.js";
+import { transport } from "./transport.js";
 const encoder = new TextEncoder();
-
 const DARK = { background: "#0c0c0d", foreground: "#f5f5f7", cursor: "#f5f5f7" };
 const LIGHT = { background: "#ffffff", foreground: "#111111", cursor: "#111111" };
-
 function toBase64(text) {
   let string = "";
   for (const byte of encoder.encode(text)) string += String.fromCharCode(byte);
   return btoa(string);
 }
-
 export class TerminalDrawer {
   constructor(els) {
     this.els = els;
-    this.onLayoutChange = els.onLayoutChange || null;
+    // Opening, closing, or resizing the drawer rewraps the chat column; the
+    // drawer keeps the reader's place in the message list it is handed.
+    this.chat = els.chat || null;
     this.session = null;
     this.term = null;
     this.fit = null;
@@ -34,68 +26,34 @@ export class TerminalDrawer {
     this.timer = null;
     this.attaching = Promise.resolve();
     this.previousFocus = null;
+    this.context = null; this.contextText = null; this.roles = [];
     this.els.close.addEventListener("click", () => this.close());
     window.addEventListener("resize", () => this.#fit());
     window.addEventListener("focus", () => this.#refreshVisible());
     document.addEventListener("visibilitychange", () => this.#refreshVisible());
-    this.#wireResize();
+    wireDrawerResize(els.drawer, els.resize, () => {
+      this.#keepChatPlace();
+      this.#fit();
+    });
   }
 
-  // Drag the drawer's left edge to resize; the width is remembered.
-  #wireResize() {
-    const { drawer, resize: handle } = this.els;
-    let startX = 0;
-    let startWidth = 0;
-    let railWidth = 0;
-    let moved = false;
-    const onMove = (event) => {
-      if (!handle.offsetWidth || (!moved && event.clientX === startX)) return;
-      moved = true;
-      const requested = startWidth + startX - event.clientX;
-      const midpoint = (drawer.parentElement.clientWidth - railWidth) / 2;
-      const offset = requested - midpoint;
-      // Hold the equal split within 5px and ease back to direct tracking at 20px.
-      const release = Math.min(1, Math.max(0, (Math.abs(offset) - 5) / 15));
-      const width = `${Math.round(midpoint + offset * release)}px`;
-      if (drawer.style.getPropertyValue("--drawer-width") !== width) {
-        this.onLayoutChange?.();
-        drawer.style.setProperty("--drawer-width", width);
-        this.#fit();
-      }
-      // Only the indicator gives when the panes hit a layout limit.
-      const resisted = drawer.getBoundingClientRect().width - requested;
-      handle.style.setProperty("--resize-offset", `${5 * Math.tanh(resisted / 24)}px`);
+  // Without a role the anchor reports where the reader was in the messages.
+  #keepChatPlace() {
+    const list = this.chat;
+    if (!list) return;
+    const anchor = {
+      atBottom: list.scrollHeight - list.scrollTop - list.clientHeight < 90,
+      top: list.scrollTop,
     };
-    const onUp = () => {
-      handle.classList.remove("dragging");
-      handle.style.removeProperty("--resize-offset");
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-      if (!moved || !handle.offsetWidth) return;
-      const width = `${Math.round(drawer.getBoundingClientRect().width)}px`;
-      drawer.style.setProperty("--drawer-width", width);
-      try {
-        localStorage.setItem("tearoom.drawerWidth", width);
-      } catch {
-        /* Storage may be refused; the width just is not remembered. */
-      }
-    };
-    handle.addEventListener("mousedown", (event) => {
-      event.preventDefault();
-      moved = false;
-      startX = event.clientX;
-      startWidth = drawer.getBoundingClientRect().width;
-      railWidth = parseFloat(getComputedStyle(drawer).getPropertyValue("--rail-width"));
-      handle.classList.add("dragging");
-      document.addEventListener("mousemove", onMove);
-      document.addEventListener("mouseup", onUp);
+    requestAnimationFrame(() => {
+      if (anchor.atBottom) list.scrollTop = list.scrollHeight;
+      else list.scrollTop = anchor.top;
     });
   }
 
   get open() {
     return !this.els.drawer.hidden;
   }
-
   status(text) {
     this.els.status.textContent = text || "";
   }
@@ -106,29 +64,54 @@ export class TerminalDrawer {
     this.els.feedback.hidden = !text;
   }
 
-  async show(root, room, role) {
+  // The panel's context as label/value lines under the tabs. The directory
+  // keeps its full path in the value's title; the visible one shortens the
+  // home prefix the way a shell would.
+  #renderContext(info) {
+    const rows = [];
+    if (info.directory) rows.push(["Directory", this.#shortHome(info.directory), info.directory]);
+    if (info.branch) rows.push(["Branch", info.branch]);
+    if (info.model) rows.push(["Model", info.model]);
+    const text = rows.map(([label, value]) => `${label}\n${value}`).join("\n");
+    if (text === this.contextText) return;
+    this.contextText = text;
+    this.els.location.replaceChildren(...rows.map(([label, value, full]) => {
+      const row = element("div", "drawer-context-row");
+      row.append(element("span", "ctx-label", label));
+      const valueNode = element("span", "ctx-value", value);
+      if (full && full !== value) valueNode.title = full;
+      row.append(valueNode);
+      return row;
+    }));
+    this.els.location.hidden = !rows.length;
+  }
+
+  #shortHome(path) {
+    return path.replace(/^\/Users\/[^/]+/, "~");
+  }
+
+  async show(root, room, role, roles = this.roles) {
+    const switchingFocus = this.open && this.els.roles?.contains(document.activeElement) ? document.activeElement : null;
     this.close();
     const generation = this.generation;
-    this.previousFocus = document.activeElement;
-    this.onLayoutChange?.();
-    this.#renderChrome(role);
-    try {
-      const saved = localStorage.getItem("tearoom.drawerWidth");
-      if (/^\d+(\.\d+)?px$/.test(saved)) {
-        this.els.drawer.style.setProperty("--drawer-width", saved);
-      }
-    } catch {
-      /* Storage may be refused; the default width applies. */
-    }
+    this.previousFocus = switchingFocus || document.activeElement;
+    this.context = { root, room, role };
+    this.roles = [...new Set([...(Array.isArray(roles) ? roles : []), role])];
+    this.#keepChatPlace();
+    this.#renderChrome(role, this.roles);
+    this.els.location.hidden = true;
+    restoreDrawerWidth(this.els.drawer);
     this.els.drawer.hidden = false;
-    this.els.close.focus({ preventScroll: true });
-    this.status("connecting…");
+    const focusTarget = switchingFocus ? [...(this.els.roles?.children || [])].find((button) => button.dataset.role === role) : null;
+    (focusTarget || this.els.close).focus({ preventScroll: true });
+    this.status("Connecting…");
     this.#feedback("Checking for a live terminal…");
     const refresh = async () => {
       try {
-        const info = await core().invoke("panel_info", { root, room, role });
+        const info = await transport.panelInfo({ root, room, role, includeContext: true });
         if (generation !== this.generation) return;
-        this.status(roleStatus(info));
+        this.status(roleActivity(info));
+        this.#renderContext(info);
         if (info.live && !this.term) {
           this.#feedback("Waiting for terminal output…");
           const attaching = this.#start(root, room, role, generation);
@@ -137,7 +120,9 @@ export class TerminalDrawer {
           });
           await this.attaching;
         } else if (!info.live && !this.term) {
-          this.#feedback("Use @ in the Room to request work from this role.");
+          const starting = info.deliveryState === "pending" || info.deliveryState === "submitting";
+          this.#feedback(info.launchError || (starting
+            ? "Starting terminal for the queued assignment…" : "Use @ in the Room to request work from this role."));
         }
       } catch {
         if (generation === this.generation) {
@@ -149,7 +134,12 @@ export class TerminalDrawer {
     };
     await refresh();
   }
-
+  updateRoles(roles) {
+    const next = [...new Set(Array.isArray(roles) ? roles : [])];
+    if (this.open && this.context && !next.includes(this.context.role)) { this.close(); return; }
+    this.roles = next;
+    if (this.open && this.context) this.#renderChrome(this.context.role, this.roles);
+  }
   async #start(root, room, role, generation) {
     await this.attaching;
     if (generation !== this.generation) return;
@@ -172,32 +162,30 @@ export class TerminalDrawer {
     });
     this.fit.fit();
 
-    const channel = new (core().Channel)();
-    channel.onmessage = (message) => {
-      if (generation !== this.generation) return;
-      if (message.t === "data") {
-        const raw = atob(message.d);
-        const bytes = new Uint8Array(raw.length);
-        for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
-        this.term?.write(bytes);
-      } else if (message.t === "close") {
-        this.session = null;
-        this.term?.dispose();
-        this.term = null;
-        this.els.term.replaceChildren();
-        this.status(message.reason ? `panel ended: ${message.reason}` : "detached");
-        this.#feedback("The terminal disconnected.");
-      }
-    };
     let result;
     try {
-      result = await core().invoke("attach_panel", {
+      result = await transport.attachPanel({
         root,
         room,
         role,
         cols: this.term.cols,
         rows: this.term.rows,
-        on: channel,
+        onData: (message) => {
+          if (generation !== this.generation) return;
+          const raw = atob(message.d);
+          const bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+          this.term?.write(bytes);
+        },
+        onClose: (message) => {
+          if (generation !== this.generation) return;
+          this.session = null;
+          this.term?.dispose();
+          this.term = null;
+          this.els.term.replaceChildren();
+          this.status(message.reason ? `panel ended: ${message.reason}` : "detached");
+          this.#feedback("The terminal disconnected.");
+        },
       });
     } catch (error) {
       if (generation === this.generation) {
@@ -208,14 +196,14 @@ export class TerminalDrawer {
       throw error;
     }
     if (generation !== this.generation || !this.term) {
-      await core().invoke("detach_panel", { session: result.session }).catch(() => {});
+      await transport.detachPanel({ session: result.session }).catch(() => {});
       return;
     }
     this.session = result.session;
 
     this.term.onData((data) => {
       if (this.session == null) return;
-      core().invoke("terminal_write", { session: this.session, data: toBase64(data) }).catch(() => {});
+      transport.terminalWrite({ session: this.session, data: toBase64(data) }).catch(() => {});
     });
     this.#syncSize();
     if (document.activeElement === this.els.close) this.term.focus();
@@ -225,8 +213,6 @@ export class TerminalDrawer {
   #fit() {
     if (!this.open || !this.term || !this.fit) return;
     try {
-      // Resizing snaps xterm's viewport to the bottom; a reader who scrolled
-      // up gets their place back.
       const buffer = this.term.buffer.active;
       const viewportY = buffer.viewportY;
       const atBottom = viewportY >= buffer.length - this.term.rows;
@@ -239,7 +225,6 @@ export class TerminalDrawer {
         );
       }
     } catch {
-      /* the container can be briefly unmeasured mid-transition */
     }
   }
 
@@ -249,28 +234,40 @@ export class TerminalDrawer {
     this.term.refresh(0, this.term.rows - 1);
   }
 
-  // Forwards the viewer size to the core, which relayouts the panel's PTY.
   #syncSize() {
     if (this.session == null || !this.term) return;
-    core().invoke("terminal_resize", {
+    transport.terminalResize({
       session: this.session,
       cols: this.term.cols,
       rows: this.term.rows,
     }).catch(() => {});
   }
 
-  #renderChrome(role) {
-    this.els.name.textContent = `@${role}`;
-    avatarFill(this.els.avatar, role);
+  #renderChrome(role, roles = []) {
+    const tabs = this.els.roles;
+    if (!tabs) return;
+    const focusedRole = tabs.contains(document.activeElement) ? document.activeElement.dataset.role : null;
+    const makeTab = (candidate) => {
+      const button = document.createElement("button");
+      Object.assign(button, { type: "button", className: "drawer-role", textContent: `@${candidate}` });
+      button.dataset.role = candidate;
+      button.setAttribute("aria-label", `Show @${candidate}'s terminal`);
+      button.setAttribute("aria-pressed", String(candidate === role));
+      button.addEventListener("click", () => this.context && this.show(this.context.root, this.context.room, candidate, this.roles));
+      return button;
+    };
+    tabs.replaceChildren(...roles.map(makeTab));
+    tabs.hidden = !roles.length;
+    if (focusedRole) [...tabs.children].find((button) => button.dataset.role === focusedRole)?.focus();
   }
 
   close() {
     this.generation += 1;
     clearTimeout(this.timer);
-    if (this.open) this.onLayoutChange?.();
+    if (this.open) this.#keepChatPlace();
     const restoreFocus = this.els.drawer.contains(document.activeElement);
     if (this.session != null) {
-      const detached = core().invoke("detach_panel", { session: this.session }).catch(() => {});
+      const detached = transport.detachPanel({ session: this.session }).catch(() => {});
       this.attaching = Promise.all([this.attaching, detached]);
     }
     this.session = null;
@@ -278,7 +275,12 @@ export class TerminalDrawer {
     this.term = null;
     this.els.term.replaceChildren();
     this.els.drawer.hidden = true;
+    this.context = null;
     if (restoreFocus) this.previousFocus?.focus({ preventScroll: true });
     this.previousFocus = null;
   }
+}
+export function createTerminalDrawer(chat = null) {
+  const ids = ["drawer", "drawer-resize", "drawer-roles", "drawer-status", "drawer-close", "drawer-feedback", "drawer-term", "drawer-context"], [drawer, resize, roles, status, close, feedback, term, location] = ids.map((id) => document.getElementById(id));
+  return new TerminalDrawer({ drawer, resize, roles, status, close, feedback, term, location, chat });
 }
