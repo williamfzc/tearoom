@@ -36,7 +36,7 @@ export function initRoleSetup(transport, state, { changed }) {
 
   function setCreateMode() {
     editingRole = null;
-    summary.textContent = "Add role";
+    summary.textContent = "Role authoring";
     field("roleName").value = "";
     field("roleName").readOnly = false;
     field("model").value = "";
@@ -55,7 +55,7 @@ export function initRoleSetup(transport, state, { changed }) {
     field("roleName").value = role.name;
     field("roleName").readOnly = true;
     field("model").value = role.model || "";
-    field("model").placeholder = role.detectedModel ? `Runtime default (${role.detectedModel})` : "Runtime default";
+    field("model").placeholder = `${runtimeName(role.agentType) || "Runtime"} default${role.detectedModel ? ` (${role.detectedModel})` : ""}`;
     field("description").value = role.description || "";
     field("instructions").value = role.instructions || "";
     if (runtimeRow) runtimeRow.hidden = true;
