@@ -79,7 +79,7 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   sender name or uses `me`. On the Mac the composer shows **Shared note**,
   selected recipients, or queueing when a selected Role is working.
   A Room with one Role selects it by default. An unstaffed or multi-role
-  Room defaults to a shared note. Choose **Assign…** to select a saved
+  Room defaults to a shared note. Choose **Assign to role…** to select a saved
   Role or type `@` to find a Room participant. Sending an assignment to a
   saved Role adds it to the Room before sending. Until then, it remains a
   draft choice. Clearing recipients sends a shared note. Draft text and

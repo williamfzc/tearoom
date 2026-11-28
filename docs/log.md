@@ -23,7 +23,11 @@ holds **New task**, **Roles**, and the overflow menu in place of the old
 footer entry; role cards size to their content inside the scrolling library;
 the task list rebuilds only when poll content actually changes; **New task**
 stays hidden in a project-only session where the composer has no destination;
-and the task search stays hidden until the first task exists. Evidence is in
+and the task search stays hidden until the first task exists. An independent
+Codex review of the walkthrough frames judged the interface fit for a
+small-scale trial; its adopted points renamed the composer entry to
+**Assign to role…**, kept one authoring label in the library, and named the
+runtime in the edit-mode model placeholder. Evidence is in
 [evaluations.md](evaluations.md).
 
 ## 2026-11-28 — Auto-discover local agents and add an instant-dispatch desktop home
