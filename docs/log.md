@@ -8,6 +8,24 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-28 — Auto-discover local agents and add an instant-dispatch desktop home
+
+Opening Tearoom without a selected task (or clicking `+ New task` / `⌘N`) now
+lands directly on a centered instant-dispatch composer (`app/ui/home.js`,
+`app/ui/home.css`) rather than an empty screen behind four modal dialogs.
+On desktop startup, `bootstrap_agents` (`app/src/agent_discovery.rs`, sharing
+binary resolution in `app/src/cli_runner.rs`) probes `claude`, `codex`, and
+`pi`, reads non-secret local settings for readiness and default models, and
+bootstraps configured agents once into the task Store as ordinary reusable
+`Role`s (recorded in `workspace.json` so user deletions are never resurrected).
+Users can dispatch work in one step (`Enter` creates the task, binds an
+optional folder/worktree from `app/ui/task-directory.js`, adds selected Agents,
+and sends the assignment) or click `Agents & prompts` (`app/ui/bot-setup.js` +
+`update_project_role`) to edit instructions and model overrides in place.
+[product.md](product.md) and [the app contract](reference/app.md) were updated
+for this direct entry while preserving CLI `task add` unstaffed intake and the
+three-entity model.
+
 ## 2026-11-28 — Prefer newest Claude Code build and polish desktop task UX
 
 `app/src/cli_runner.rs` now appends existing `~/.nvm/versions/node/*/bin`

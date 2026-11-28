@@ -46,14 +46,19 @@ person to set direction, review progress, make decisions, and intervene.
 ## Everyday use
 
 The task list is the work queue. Each task opens its group discussion in the
-same Room. A task can begin with a title and a shared note, then grow as the
-person adds collaborators. Discussion, planning, and other work can start
-without a repository. Messages in an unstaffed Room are shared notes. The
-first addressed assignment starts Agent work.
+same Room. Ready local coding agents (`Claude Code`, `Codex`, `Pi`) are
+probed on startup and bootstrapped once as reusable Roles with their configured
+models, so desktop users can type a task and dispatch it immediately without
+filling out setup dialogs first. Discussion, planning, and other work can still
+start without a repository; messages in an unstaffed Room (or tasks created
+without selected Agents) remain shared notes, and the first addressed
+assignment starts Agent work.
 
-Reusable roles are configured in **Bots**. A Bot has its own home directory
-for instructions, local notes, and tool configuration. The task can acquire
-a separate execution directory as its work takes shape.
+Reusable roles are configured in **Agents & prompts**. A Bot has its own home
+directory for instructions, local notes, and tool configuration, and users can
+customize any Role's instructions or override its model in place or add
+specialized Roles. The task can acquire a separate execution directory as its
+work takes shape.
 
 Reopening the same Room shows the goal, discussion, execution context, and
 results. A directory binding is task context, not a new product entity. The
@@ -83,15 +88,19 @@ with no silent fallback.
 This section describes the design target. The [app reference](reference/app.md)
 describes the current desktop interface.
 
-The app opens to the task list, grouped by recorded progress. **New task**
-asks for a title and allows an optional first note. It opens the new task's
-group after saving, and an empty list offers the same action. Selecting an
-existing To do opens its group, including notes from CLI intake.
-**Add participants** in the group brings in reusable Bots; the person can
-start with one and invite others as needed. The goal and acceptance
-conditions can go in a note or the first assignment. The Room header shows
-**Bind directory** or the current binding. Selecting the binding opens the
-controls to open or change the [task directory](#task-directory).
+The app opens to the task list and a centered **New task** composer whenever no
+Room is selected (`+ New task` or `⌘N` returns to it at any time). Pick an
+optional execution directory or worktree, write the prompt (the first line
+becomes the Room title), toggle one or more ready Agents (remembering your last
+selection, defaulting to one configured Agent on first run, or leaving none
+selected for an unstaffed shared note), and press `Enter` to create the Room,
+apply the directory binding, add the Roles, and send the assignment in one
+step. Selecting an existing To do from the rail still opens its group,
+including notes from CLI intake. **Add participants** in an open group brings in
+or adjusts reusable Bots; the person can start with one and invite others as
+needed. The Room header shows **Bind directory** or the current binding.
+Selecting the binding opens the controls to open or change the
+[task directory](#task-directory).
 The right pane is an optional live terminal for a Bot in that Room. It starts
 closed. Open it from the Bot's avatar, switch between participants' terminals,
 or close it to give the conversation more space. Each terminal shows its

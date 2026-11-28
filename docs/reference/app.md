@@ -26,23 +26,37 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
 
 ## Behavior
 
-- **Bots** (desktop) opens the Bot editor — its own dialog beside the
-  participant editor — listing and creating reusable roles in the task list
-  Store through `role init`: a name, an Agent type, optional instructions,
-  and an optional `Model` (placeholder `Agent default`) that the launch
-  passes to the Agent's CLI; the flag mapping has one owner in the
-  [CLI contract](cli.md#room-lifecycle). The tool (`agentType`) and optional
-  model show as small muted text after the Bot's name in the Bot list and in
-  the participant editor rows, and `Model` appears as a line in the drawer —
-  never in the status strip. On
+- **Agents & prompts / auto-bootstrap** (desktop) — on desktop startup,
+  `bootstrap_agents` probes installed CLIs (`claude`, `codex`, `pi`) and reads
+  their non-secret local configuration and configured default models
+  (`~/.claude/settings.json` / `ANTHROPIC_MODEL`, `~/.codex/config.toml` +
+  `auth.json`, `~/.pi/agent/settings.json` + `models.json`). Ready tools are
+  bootstrapped once into the task list Store through `role init` without
+  overwriting edits or resurrecting deleted roles (`bootstrapped_agents` in
+  `workspace.json`). The **Agents & prompts** dialog (opened from the rail
+  footer or **Customize** in the composer) lists each Role's tool, readiness
+  (`Ready` / `Not configured`), detected default model, and model override;
+  clicking **Edit** updates a Role's instructions and optional model override
+  through `role update` (clearing `--model` when left blank), and **New Bot**
+  creates custom Roles through `role init`. The CLI remains the single owner
+  for agent-type flag mapping ([cli.md](cli.md#room-lifecycle)). On
   macOS setup prefers Codex bundled with ChatGPT when present, picks the
   highest versioned `claude` executable when multiple builds exist across
   `PATH` and nvm Node installations, and otherwise falls back to the first
   matching standalone CLI.
-- **New task** (desktop) creates a Room with a title and optional shared
-  note, then opens its conversation; `Cmd/Ctrl+Enter` submits dialog forms
-  (`New task` and `Mark delivered` / `Reopen`). Participants and a directory
-  can be added from the group. Canceling creates no Room.
+- **New task** (desktop) — in the task workspace, opening with no Room
+  selected (or clicking `+ New task` / pressing `Cmd/Ctrl+N`) displays the
+  centered instant-dispatch composer instead of a modal dialog: choose an
+  optional directory (`Task directory (auto)` by default, or pick a folder /
+  checkout / new worktree branch without creating the Room yet), type the task
+  prompt (whose first line names the Room), toggle one or more ready Agent
+  chips (remembered across runs via `tearoom.homeRoles`, defaulting on first run
+  to one configured Role; unselect all to create an unstaffed shared note), and
+  press `Enter` to create the task Room, bind the chosen directory, add the
+  selected Roles, and send the initial assignment in one step (`Shift+Enter`
+  inserts a newline). Legacy project-only workspaces keep the `#room-create`
+  modal, and `Cmd/Ctrl+Enter` submits dialog forms (`Mark delivered` / `Reopen`
+  and project modal creation).
 - **Participants** (desktop) edits the open Room's roster (`room roles --add/--remove`)
   and optional coordinator (`--mediator`) in place, so a direct chat can grow
   into a group in the same Room, and returns focus to the composer after
@@ -105,12 +119,11 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   projects** and checks a recent path only after selection. Selecting a
   project Room uses its existing Store for reads, sends, and panel attach.
 - **Room list** — the desktop rail is titled `Tasks` and holds a `⋯` menu
-  named `More rail actions` (`Open project…`, `Bots`, `Refresh`), `+ New task`,
-  and a search field. The search placeholder is
+  named `More rail actions` (`Open project…`), `+ New task` (with `⌘N`), a
+  search field, and a rail-footer **Agents & prompts** button (`#rail-bots`).
+  The search placeholder is
   `Search tasks` in the task workspace and `Search rooms` when only project
   workspaces are listed; on a first run with no tasks the field is hidden.
-  An empty task list shows `Create your first task` with `New task` and
-  `Open project…`.
   Collapse a workspace or a Room's child branch to focus the
   list. Rows show a coarse age label (`now`, `5m`, `3h`, `2d`, then the date)
   instead of a clock time. Search filters the list immediately and shows
@@ -213,9 +226,10 @@ inside the terminal can be inspected in the terminal output.
 
 ## What it refuses
 
-- No editing of records, moving of Rooms, or editing/deleting existing
-  reusable role definitions. Creating a child Room and updating or deleting
-  reusable role definitions stay with the CLI.
+- No editing of records, moving of Rooms, or deleting existing reusable role
+  definitions. Creating a child Room and deleting reusable role definitions
+  stay with the CLI (the desktop can update a Role's instructions and optional
+  model override through `role update`).
 - No network serving from the desktop window: it is a client of the local
   Store and CLI, never a server. The phone face is likewise a client only —
   its serving counterpart is the paired Mac's LAN face (see
