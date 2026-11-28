@@ -3,7 +3,7 @@ type: index
 title: Architecture
 description: Layer ownership, persistence, and the implementation status of the room-tree kernel.
 tags: [index, architecture]
-timestamp: 2026-11-07
+timestamp: 2026-11-28
 ---
 
 # Architecture
@@ -20,6 +20,8 @@ realized; it is not a second product fact source. For executable proof, use
 | [status.md](status.md) | Sole implementation-gap source: what the code implements and what remains |
 
 The short version: `core` defines Room, Record, and the Store seam;
-persistence holds the tree and streams in workspace files; the CLI is the
-automation interface, with an optional loopback browser view. The [collaboration integration](collaboration.md) connects
+persistence holds the tree and streams in workspace files, and the task
+catalog is a second local Store over the same model; the CLI is the
+automation interface, and the desktop app is the optional windowed view.
+The [collaboration integration](collaboration.md) connects
 Room records to hc.

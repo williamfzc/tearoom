@@ -3,7 +3,7 @@ type: reference
 title: Agent integration guide
 description: Configure Agent roles, hc panels, readiness, and safe handoffs in a Tearoom workspace.
 tags: [reference, agents, integration, cli, hc]
-timestamp: 2026-11-10
+timestamp: 2026-11-28
 ---
 
 # Agent integration guide
@@ -17,8 +17,10 @@ and behavior are owned by [cli.md](cli.md); validation evidence is in
 The everyday path is to define reusable roles, create a Room and select its
 roles, give the Room a goal, then let the worker and reviewer use its shared
 history. Roles can be assigned or changed later. Herdr shows the running
-panels when available. Each role may use its own Agent CLI and model, configured
-with the command and arguments supported by that CLI. The setup below is an
+panels when available. Each role may use its own Agent CLI, configured with
+the command and arguments supported by that CLI; model selection belongs in
+the Role's `--model` value, which the launch maps to that CLI's own model
+flag (see the [CLI contract](cli.md#room-lifecycle)). The setup below is an
 example, not a required choice of Agents; it includes readiness and recovery
 details for operators.
 
@@ -204,6 +206,30 @@ with `tearoom skill --pi-extension`. A Pi `done` event means its turn
 ended; it does not mean Tearoom's acceptance criteria passed. Probe results
 and remaining validation are recorded in [evaluations](../evaluations.md).
 
+The extension also reports what the Agent is doing: on each
+`tool_execution_start` it emits the same OSC 7501 record with
+`state=working` and a `msg` of `<toolName>: <one-line preview of the tool
+input>` — preferring the tool's command, then its path — with control
+characters and newlines stripped and the text bounded (64 characters for the
+preview, 80 for the whole message) so it stays a one-line label under the
+desktop's truncation. Pi 0.73.1 exposes no question, permission, or sign-in
+event, so the extension never reports a `kind`, and its `agent_error`
+handler does not fire in that version.
+
+The wire dialect is stricter than it looks, learned the hard way: herdr-core
+parses an OSC 7501 record as colon-separated `key=value` words, where `msg`
+and `title` values must be base64 while `state`, `kind`, and `progress` are
+plain. A plain-text `msg` silently voids the whole record — nothing from it
+is applied, not even the `state`.
+
+Observed terminal status support on this host's installed CLIs: Pi with the
+extension reports idle, working, and done plus the activity message. Codex
+builds that emit OSC 7501 report state only; that is unverified in Tearoom
+on the installed build. Claude Code reported nothing on the installed
+2.1.270; a version that reports terminal status natively was not tested
+here. See [evaluations](../evaluations.md#hand-run-evidence) for what was
+actually run.
+
 ## Startup and observed readiness
 
 Before sending a test task, read `tearoom hc --skill` and authenticate the
@@ -275,8 +301,10 @@ but does not enforce reviewer identity or prove reviewer independence.
 
 Room roles, hc panel routing, mention delivery, durable delivery status,
 resolution commands, Claude settings plumbing, and the Pi status extension
-have implementation or focused probe evidence. The complete unattended
-multi-Agent journey, first-run recovery, and different-tool independence
-remain unproven. See
+have implementation or focused probe evidence. One unattended task-first
+journey through the CLI passed with a real Agent (see
+[evaluations](../evaluations.md#hand-run-evidence)); the desktop window as
+the entry point, first-run recovery in freshly created directories, and
+different-tool independence remain open. See
 [implementation status](../architecture/status.md) and the hand-run records in
 [evaluations](../evaluations.md) before treating the integration as proven.

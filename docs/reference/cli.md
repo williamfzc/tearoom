@@ -4,7 +4,7 @@ title: CLI reference
 description: Authoritative command contract for the tearoom binary over the room tree.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-11-10
+timestamp: 2026-11-28
 ---
 
 # CLI reference
@@ -13,9 +13,17 @@ The CLI is Tearoom's top-level automation interface. This page is its only comma
 contract. Implementation gaps belong in [status.md](../architecture/status.md),
 and complete user journeys belong in [evaluations.md](../evaluations.md).
 
+Ordinary Room commands use the `.tearoom` Store found from the current
+directory. The [task list](#task-list) has its own Store and can be selected
+from any directory.
+
 ## Command contract
 
 ```text
+tearoom task add --title <text> [--note <text>] [--as <author>]
+tearoom task list
+tearoom task bind --room <room> (--directory <dir> | --managed)
+tearoom --task-list <room|role|send|read|tree|collab> [flags]
 tearoom room init --name <name> --role <role,...> [--parent <room>] [--description <text>]
 tearoom room update --room <room> [--name <new-name>] [--description <text>]
 tearoom room show --room <room>
@@ -24,8 +32,8 @@ tearoom room open --room <room>
 tearoom room move --room <room> [--parent <room>]
 tearoom room roles --room <room> [--add <role,...>] [--remove <role,...>] [--mediator <role>] [--observe]
 tearoom room herdr ensure --room <room>
-tearoom role init --name <name> --agent-type <type> --command <program> [--arg <arg>] [--cwd <dir>] [--description <text>] [--instructions <text>]
-tearoom role update --name <name> [--agent-type <type>] [--command <program> [--arg <arg>]] [--cwd <dir>] [--description <text>] [--instructions <text>]
+tearoom role init --name <name> --agent-type <type> --command <program> [--arg <arg>] [--cwd <dir>] [--description <text>] [--instructions <text>] [--model <value>]
+tearoom role update --name <name> [--agent-type <type>] [--command <program> [--arg <arg>]] [--cwd <dir>] [--description <text>] [--instructions <text>] [--model <value>]
 tearoom role delete --name <name>
 tearoom role list
 tearoom role show --name <name>
@@ -46,6 +54,36 @@ tearoom skill [--pi-extension]
 tearoom --version
 ```
 
+### Task list
+
+`task add` creates a To do in the local desktop task list and returns a JSON
+Room with its immutable `id`. The optional note is a shared record. Creation
+does not select a participant, bind a directory, or start an Agent.
+`task list` returns a JSON array of Rooms with `progress` and `directory`.
+
+`task bind` associates an existing directory, such as a primary checkout or
+a worktree, or allocates and binds the managed task directory. Relative paths
+are resolved from the caller's current directory.
+It returns `{ "id": ..., "directory": ... }` with a canonical absolute path.
+`--managed` allocates `work/<room>` under the task list root. Binding
+changes the directory for future launches only: it never touches Room
+history or running panels. The desktop also offers a Git worktree creation
+picker.
+
+Use `--task-list` before an ordinary command to address the task Store from
+any directory; every ordinary `room`, `role`, `send`, `read`, `tree`, and
+`collab` command accepts it. For example, `tearoom --task-list read --room
+<id>` reads the same discussion shown in the desktop. The location and
+environment overrides are in the
+[storage layout](storage-layout.md#task-list-store).
+
+An addressed send to a task whose bound directory is missing still saves and
+prints its record and exits 0 with nothing on stderr. The delivery stays
+`pending` in `tearoom --task-list collab deliveries` with the error
+`task directory is unavailable: <path>; bind it again before starting the
+Agent`, and the service retries the queue head on each 500 ms pass — so a
+later `task bind` resumes the assignment without a new message.
+
 ### Room lifecycle
 
 - `room init --name <name> --role <role,...>` creates a Room with at least one
@@ -65,7 +103,9 @@ tearoom --version
   is its id and stays reserved for as long as the Room lives.
 - `room show --room <room>` prints one Room's info card: its id, current
   name, parent's current name, description, creation time, bound roles, and
-  its effective mediator (null when the Room has none).
+  its effective mediator (null when the Room has none). `progress` reports
+  `todo`, `in_progress`, or `delivered` from Room records without starting
+  collaboration. See [task progress records](#task-progress-records).
 - `room delete --room <name>` removes a leaf Room: its directory and record
   stream, its roster binding, its dispatch intents and cursor, and its Herdr
   binding go with it, and its Herdr session is stopped best-effort. Role
@@ -83,9 +123,13 @@ tearoom --version
   the Room usable and is reported on stderr; `room herdr ensure` retries
   the association. See the
   [integration guide](agent-integration.md#herdr-session-per-room).
-- `room roles` lists configured roles or adds/removes bindings. A Room must
-  keep at least one reusable role; add a replacement before removing the final
-  role. `--observe` explicitly queries hc for each panel's observed
+- `room roles` lists configured roles or adds/removes bindings. Every Room
+  keeps at least one reusable role, with one exception: a task-list Room whose
+  derived progress is still `todo` may have an empty roster until its first
+  addressed assignment. Afterwards it keeps at least one too, and emptying a
+  roster also clears a stored mediator. The refusal names the rule:
+  `a Room must keep at least one reusable role; add a replacement before
+  removing the last role`. `--observe` explicitly queries hc for each panel's observed
   availability; failures are shown as unknown. The roster does not grant or
   restrict read/write access. Removing a binding does not stop its running
   process or cancel an existing delivery intent.
@@ -103,12 +147,22 @@ tearoom --version
   an executable with repeatable `--arg` values; it refuses to overwrite an
   existing name. Use `role update` with the same definition fields to change
   selected values; fields not supplied remain unchanged. Changing the agent
-  type, command, or working directory affects only newly started role
+  type, command, working directory, or model affects only newly started role
   processes. Running processes keep their
   current process and settings, and the CLI reports this on stderr. `--cwd`
   defaults to the workspace root; a relative directory is resolved from that
-  root when the panel starts. `--instructions` supplies role text. `role list`
-  and `role show` print one JSON object each (one per line for `role list`).
+  root when the panel starts. `--instructions` supplies role text.
+  `--model` stores an optional model name on the definition: the value is
+  trimmed and never validated against a model catalog, and `--model ""`
+  clears it. `role list` and `role show` print one JSON object each (one per
+  line for `role list`), carrying `model` when it is set. At launch the
+  agent type decides how the model is passed, with one owner
+  (`Role::model_args` in `src/collab.rs`): `claude` and `pi` append
+  `--model <value>`, `codex` appends `-m <value>`, any other agent type
+  appends nothing so the value stays display-only, and nothing is appended
+  when the command already carries that flag in bare or `=` form.
+  Task list Rooms use the [task directory](#task-list) for new processes,
+  and an unbound task gets its managed directory on launch.
 - `role delete` removes a definition only after every Room has removed its
   binding and all deliveries for that role are resolved, including messages
   the dispatcher has not yet scanned. It does not stop an already-running
@@ -166,6 +220,25 @@ belong to `room update` above.
 {"room":"implementation","seq":43,"author":"codex","at":"2026-11-07T10:01:00Z","content":{"plan":"review"}}
 ```
 
+### Task progress records
+
+A Room starts at `todo`. Its first addressed assignment moves it to
+`in_progress`. Runtime-authored wakes and ordinary notes do not advance it.
+Record acceptance or reopen the Room with an unaddressed JSON object:
+
+```sh
+tearoom send --room implementation --json '{"room_progress":"delivered","text":"Browser checks passed. Commit abc123."}'
+tearoom send --room implementation --json '{"room_progress":"reopened","text":"Cover the collapsed branch case."}'
+tearoom room show --room implementation
+```
+
+Use nonblank `text` for evidence or a reopening reason. These records are
+shared as ordinary history and wake nobody. An addressed follow-up alone
+does not reopen a delivered task. Reopening only changes delivered progress.
+`room show` and the desktop task list
+apply the same projection. Author labels remain unverified, as with other
+Room records.
+
 ### Room selection
 
 Every `--room <room>` value addresses a Room by its immutable id or by its
@@ -196,11 +269,15 @@ main-line
 
 ### Local desktop app
 
-The optional desktop app (`app/`) is a separate application. Its
-[contract](app.md) covers starting a chat, setting up project roles, adjusting
-Room participants, navigating the Room tree, reading history, sending messages,
-and the paired phone face. Desktop Room creation, role setup, roster updates,
-deletion, and sends use the CLI commands documented here.
+The optional desktop app (`app/`) is a separate application that opens on the
+task list: it creates a task with a title and optional note, adds
+participants, binds or inspects a task directory, navigates Rooms, reads
+history, appends messages, removes a leaf Room, and opens a role's live
+panel. Its [contract](app.md) covers that behavior. The desktop's roster,
+sends, and deletion run the CLI commands documented here, so refusal wording
+and composition keep one owner; task-catalog actions (creating a task,
+binding a directory) call the task API in-process and never start the
+collaboration service.
 
 ### Agent guide
 

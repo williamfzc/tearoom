@@ -8,6 +8,59 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-28 — Give each duplicated rule one owner
+
+The task list is a second local Store over the same Room and Record model,
+shared by the CLI and the desktop; the desktop keeps the two write paths
+[in layers.md](architecture/layers.md#outside-boundary) — CLI subprocesses
+for invariant-bearing mutations, `tearoom::tasks` in-process for the task
+catalog. A Role's optional `model` is a launch detail that replaces the
+invisible `--arg` convention; the agent-type-to-flag mapping has one owner
+in the [CLI contract](reference/cli.md#room-lifecycle). Rules that had been
+stated twice converged to one owner each: the roster minimum to the CLI,
+the hc status report projection to `tearoom::collab::terminal_report`, the
+record preview to `tearoom::collab::preview_text`, role-name validity to
+the addressing parser, and locating and running the CLI from the desktop to
+`app/src/cli_runner.rs`. The UI reaches every backend capability only
+through `app/ui/transport.js`, and the Bot editor is its own component
+beside the participant editor. The desktop renderer was read back against
+the approved mockups, and an independent UX review's suggestions were
+adopted except two refused on principle: a Bot that reported nothing is
+never shown as "Working", and `Finished` stays the Agent's-turn label —
+delivery is a separate record. The Pi status extension now reports the
+Agent's current tool call. A follow-up desktop usability pass added sibling
+`tearoom` CLI discovery next to `tearoom-app`, Bot tool (`agentType`) badges in
+Bots and Participants, `Delivered`/`Reopened` tags above progress records,
+unstaffed/unaddressed composer hints, `DispatchState`-backed
+`Starting…`/`Waiting for ready`/`Needs you` status labels (documented in
+[the app contract](reference/app.md)), and an explicit `Refresh` label in the
+rail menu. What was deferred is recorded in
+[open questions](domain/open-questions.md#task-first-v1-decisions-2026-11-28),
+not restated here.
+
+## 2026-11-28 — Ship a shared desktop and CLI task list
+
+[CLI task intake](reference/cli.md#task-list) and the
+[desktop task list](reference/app.md#behavior) now share a local Room Store.
+Task directories are applied when an Agent process launches. Project Rooms
+remain available under Projects.
+
+## 2026-11-28 — Start from the task and bind its directory later
+
+The [task workspace](product.md#desktop-task-workspace) starts from the Room
+list. A task may arrive as a CLI To do before anyone picks a Bot or repository.
+The task's group keeps its identity when the working directory changes. This
+supersedes the project-first opening and Bot setup flows below as the design
+target. At this point the implementation still used workspace-scoped storage
+and project opening; the same-day entry above records when the shared task
+list changed that.
+
+## 2026-11-28 — Open desktop projects explicitly
+
+Startup loads the [projects opened by the person](reference/app.md#behavior).
+This supersedes automatic discovery through Spotlight, the home-directory
+sweep, and the collaboration service registry.
+
 ## 2026-11-28 — Put task Rooms in a desktop task list
 
 The [desktop task workspace](product.md#desktop-task-workspace) makes tasks
@@ -382,9 +435,8 @@ This does not restore the retired hosted HTTP face or reopen the hosted
 control-plane refusal. The listener binds only `127.0.0.1`; requests with a
 non-loopback `Host` are refused, the page carries a per-process random token
 for API calls, and cross-origin writes are refused. The page has a restrictive
-Content Security Policy and no CORS header. The contract is in
-[reference/cli.md](reference/cli.md#local-browser-interface), and the black-box
-`cli_web` test in `make test` proves the room state, history, addressed append,
+Content Security Policy and no CORS header. At the time, the black-box
+`cli_web` test in `make test` covered the room state, history, addressed append,
 and rejected host/origin/token cases. The visual surface is deliberately
 plain: a neutral canvas, system UI type, a room rail, grouped messages, and a
 compact composer. Decorative variants were rejected; conversation remains the

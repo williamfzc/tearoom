@@ -3,7 +3,7 @@ type: architecture
 title: Room collaboration delivery
 description: Proposed local role configuration, hc panel routing, and recoverable handoff contract.
 tags: [architecture, collaboration, hc, delivery]
-timestamp: 2026-11-08
+timestamp: 2026-11-28
 ---
 
 # Room collaboration delivery
@@ -18,14 +18,20 @@ Agent context management and work decisions to the Agent and its tool.
 
 ## Roles and Room panels
 
-Define a reusable role with a stable name, description, agent command,
-working-directory setting, and role instructions. Role instructions are an
+The adapter defines a reusable role with a stable name, description,
+agent command, and role instructions. The
+[task-directory rules](../product.md#task-directory) govern new processes for
+task list Rooms. Existing project Rooms use the Role's working-directory
+setting. Role instructions are an
 initial message, not a guaranteed system prompt. Credentials
 remain with the agent environment; Room messages and role descriptions do not
 store secrets.
 
-Room creation selects at least one role definition; the roster can be changed later while keeping at least one role. The roster is discoverable
-through the CLI and is routing configuration, not permission to read or write.
+The current collaboration setup selects at least one role when configuring a
+Room roster. The [product policy](../product.md#conversation-and-runtime-policy)
+also allows an unstaffed To do to exist before assignment. The roster is
+discoverable through the CLI and controls routing, while Room reads and writes
+use the Store's trust boundary.
 One Room-role binding identifies one logical panel and at most one active hc
 terminal at a time. Different Rooms using the same definition have separate
 terminals and conversations. A panel may be created on demand; replacing a
@@ -34,6 +40,16 @@ show the role name, description, agent type and observed availability, including
 unknown or blocked; it must not claim that an absent or unready panel is ready.
 Configuration and commands are documented in the
 [Agent integration guide](../reference/agent-integration.md).
+
+One projection serves every reader of an hc terminal's status — the
+dispatcher's delivery decisions and the desktop's panel views alike:
+`tearoom::collab::terminal_report` in `src/collab.rs`. It reads the
+documented wire shape (`status.state`, or the same report as a bare string,
+plus `msg`, `kind`, `progress`, and hc's `reported` marker), and a
+bare-string status classifies in the runtime like a full object. Whether a
+remote refusal means "terminal does not exist" is owned by the single
+`HcError::is_not_found` check in `src/hc.rs`, not by per-caller string
+matching.
 
 ### Conversation continuity and replacement
 
@@ -160,6 +176,14 @@ For each directed message, resolve the configured role and its panel. A first
 missing panel is started with its configured command. Once ready, it receives
 the same [wake format](#message-and-addressing) as an existing panel.
 A busy panel leaves the message pending.
+
+A task-list Room resolves its execution directory at launch, under the
+[task-directory rules](../product.md#task-directory). When a bound directory
+is missing, that one delivery stays `pending` carrying the launch error —
+not a workspace-wide delay, and nothing is launched in another directory.
+Each service pass retries the queue head, so rebinding the directory
+resumes the work; no new message is needed. The user-facing contract is in
+the [CLI reference](../reference/cli.md#task-list).
 Never force input into a blocked or unready panel. hc readiness and reported
 status vary by agent; a tool without reliable status cannot be assumed idle or
 done. When readiness cannot be established, the delivery remains pending or is
@@ -199,8 +223,17 @@ is not promised.
 
 ## Local collaboration service
 
-Tearoom runs one background collaboration service for the local user and can
-register multiple workspaces with it. The service starts on demand: an
+The service runs one background collaboration process for the local
+user and registers by Store root. A task list registration requires a version
+of the service that supports task directory binding. A running service that
+predates it answers the `register-task` request with
+`unknown service request` — the constant `UNKNOWN_REQUEST` in
+`src/cli/service_actions.rs` is the producer, and the CLI's registration
+client matches that exact text — after which the command fails with a
+remediation naming `tearoom service stop`. The ignored service case
+`an_old_service_refusing_task_registration_names_the_remediation`
+(`tests/service.rs`) pins that pairing. The service starts on
+demand: an
 addressed CLI send — including one issued by the desktop app, which sends
 through the CLI — starts it only after the Room record has been
 saved, and `collab run` remains a short-lived way to register the current
@@ -216,6 +249,32 @@ does not change its hc session to match each later CLI command.
 The service process also keeps the environment established when its hc
 terminal starts. A later CLI's `PATH` or Agent credentials do not automatically
 refresh the running service, and no environment-refresh operation is defined.
+
+The service protocol is one Unix socket under the service state directory —
+`XDG_STATE_HOME`-derived by default, `TEAROOM_SERVICE_DIR` overrides it —
+where each request and its response are one line of JSON shaped by the
+`Request` struct in `src/cli/service.rs`. On the first activation, when the
+socket is absent, a short-lived CLI starts the service itself: the same
+executable running as a detached hc terminal named `tearoom-service`. The
+desktop app never speaks this protocol; its invariant-bearing mutations run
+the CLI process instead (see [layers.md](layers.md#outside-boundary)).
+
+The service and the desktop each resolve the hc socket from their own
+process environment, in the order `src/hc/socket.rs` implements: the
+`HC_SOCKET` variable, then the `socket` setting in herdr-core's
+`config.toml`, then the runtime or state directory chosen by `HC_SESSION`.
+The asymmetry matters in practice: the service pins its session at first
+registration and refuses activations from another session, while the desktop
+re-resolves hc for every panel lookup. When the two environments disagree,
+collaboration keeps running but the desktop sees no panels — every Bot reads
+"Not running" there.
+
+The per-Agent launch conventions: the runtime (`src/collab/runtime.rs`)
+refuses a Codex launch without `--no-daemon`, a Pi role carries its
+lifecycle extension through `--extension`
+(see the [Agent setup guide](../reference/agent-integration.md#pi-lifecycle-status)),
+and a Role's `--model` value is appended per the mapping in
+the [CLI reference](../reference/cli.md#room-lifecycle).
 
 Use `service status` to inspect the running service and registered workspaces.
 `service stop` asks it to stop its Tearoom-managed Agent terminals across the

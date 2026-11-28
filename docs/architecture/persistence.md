@@ -1,19 +1,24 @@
 ---
 type: architecture
 title: Persistence direction
-description: How one workspace stores the room tree and per-room record streams as JSONL files that travel with git.
+description: The local Store contract, current JSONL layout, and migration discipline.
 tags: [architecture, persistence, jsonl, git, migration]
 timestamp: 2026-11-07
 ---
 
 # Persistence direction
 
-The contract is the Store seam: a room tree where each Room owns one ordered
-immutable record stream. The storage is plain files — one JSONL stream per
-Room — chosen so the workspace can live inside git: appends are new lines,
-new Rooms are new directories, and the memory follows the checkout.
-Implementation status belongs in [status.md](status.md); this document
-defines the persistence shape and the migration discipline.
+The Store seam exposes a Room tree where each Room owns one ordered, immutable
+record stream. The current JSONL format allows a checkout to carry its own
+history. The [task workspace design](../product.md#desktop-task-workspace)
+separates Room identity and history from the task's execution directory. The
+remaining implementation work is tracked in [status.md](status.md). This
+document covers the current persistence shape and migration discipline.
+
+The [task list Store](../reference/storage-layout.md#task-list-store) serves
+the desktop task list and CLI intake regardless of the current working
+directory. Binding an execution directory leaves Room metadata and records
+in their owning Store. Existing workspace Stores stay independently readable.
 
 ## The shape
 

@@ -45,11 +45,19 @@ Create a room and write a few messages:
 
 ```sh
 mkdir tearoom-demo && cd tearoom-demo
-tearoom room init --name project
+tearoom role init --name team --agent-type pi --command pi \
+  --description 'Placeholder role; configure a real Agent before addressing it.'
+tearoom room init --name project --role team
 tearoom send --room project --as human --text "Implement the room list."
 tearoom send --room project --as dev --text "The room list is ready for review."
 tearoom read --room project
 ```
+
+Every Room starts with at least one reusable role; a role definition stores a
+launch command and runs nothing until an addressed message starts work. To
+start without configuring an Agent at all, `tearoom task add --title <text>`
+creates a To do in the local task list — see
+[task intake](docs/reference/cli.md#task-list).
 
 Each message is a permanent record in the room. `read` prints the shared
 history as JSONL. Rooms can form a tree when a project needs separate threads

@@ -1,14 +1,46 @@
 ---
 type: decision
 title: Open questions
-description: Runtime design questions left open after adopting shared Room conversation and hc-based collaboration.
+description: Runtime design questions left open after adopting shared Room conversation and hc-based collaboration, with dated decisions and their reopening conditions.
 tags: [domain, decision, open]
-timestamp: 2026-11-10
+timestamp: 2026-11-28
 ---
 
 # Open questions
 
 Each question needs usage evidence rather than a speculative abstraction.
+
+## Task-first v1 decisions (2026-11-28)
+
+Choices that shipped with the task list, each with what it refused and when
+to reopen it:
+
+- **No model catalog or validation.** A Role's `model` is an optional trimmed
+  string on the definition; the launch maps it to the Agent CLI's own flag.
+  Reopen when a person needs a fetched list of a provider's models.
+- **No usage or quota display.** No installed Agent CLI exposes usage in any
+  observable signal, so there is nothing to show. Reopen when a report
+  carries one.
+- **No version field for the service protocol.** Both sides ship in one
+  binary; a service that predates task binding gets the
+  `tearoom service stop` remediation, and an ignored test pins that pairing.
+  Reopen when the service can outlive a release by more than one stop.
+- **The desktop does not read the service's pinned hc session.** Each side
+  resolves hc from its own process environment, and a mismatch leaves every
+  Bot "Not running" in the desktop
+  ([collaboration.md](../architecture/collaboration.md#local-collaboration-service)).
+  Reopen on a second report of a silent desktop.
+- **No pre-trust for freshly created task directories, and no "Needs you"
+  for a panel that reports nothing.** A trust prompt in a directory created
+  seconds earlier stopped Claude Code, and the desktop cannot derive an
+  attention state from silence. Reopen when a CLI reports a trust or
+  sign-in condition, or when a hook channel exists.
+- **The progress projection stays in `src/collab/progress.rs`.** One owner
+  serves `room show`, `task list`, and the desktop. Reopen when a second
+  projection consumer appears outside collaboration.
+- **`--task-list` scopes by changing the process directory.** The CLI is a
+  single-use process, so the cwd change is the whole scope
+  (`src/cli/tasks.rs`). Reopen if an in-process caller appears.
 
 ## Retention
 

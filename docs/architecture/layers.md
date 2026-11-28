@@ -1,10 +1,10 @@
 ---
 type: architecture
 title: Layers and dependency direction
-description: The package boundaries of the room-tree kernel and its herdr-core collaboration integration.
+description: The package boundaries of the room-tree kernel, its task catalog, and its herdr-core collaboration integration.
 resource: src/
 tags: [architecture, boundaries, layering, clean-break]
-timestamp: 2026-11-07
+timestamp: 2026-11-28
 ---
 
 # Layers and dependency direction
@@ -15,9 +15,17 @@ The Rust implementation has these boundaries:
 |---|---|---|
 | Domain | `src/core.rs` | Room and Record data, content compaction, and idempotency fingerprints |
 | Persistence | `src/store.rs` and `store/` | The `.tearoom` JSONL layout, Store operations, recovery, and the cross-process lock |
+| Persistence | `src/store/catalog.rs` | Catalog Room metadata and `task-directory.json` for the task Store |
 | Application | `src/collab.rs` and `collab/` | Roles, delivery state, and Room-to-panel coordination |
+| Application | `src/collab/progress.rs` | The progress projection read by `room show`, `task list`, and the desktop |
+| Application | `src/tasks.rs` | Task-catalog use cases — intake, binding, managed and Bot directories — over the normal Store |
+| Application | `src/mentions.rs` | The addressing parser and the one owner of role-name validity |
 | Outside | `hc.rs`, `herdr/` | Embedded herdr-core runtime client and Herdr command adapters |
 | Outside | `src/cli.rs`, `cli/`, `app/`, `main.rs` | Command parsing, output, the optional desktop app face, and process entry |
+| Outside | `src/cli/tasks.rs` | The `task` commands and `--task-list` scoping |
+| Outside | `src/cli/room_roles.rs` | `room roles`; Role-definition commands remain in `src/cli/roles.rs` |
+| Outside | `app/src/cli_runner.rs` | The one place the desktop locates and runs the `tearoom` CLI and reads its output |
+| Outside | `app/src/task_directory.rs`, `app/src/room_creation.rs` | Desktop task-directory and task-intake commands over the shared task API |
 
 Dependencies point inward. `core` imports no project package. Persistence
 uses the domain types; the CLI translates commands. The kernel never imports a
@@ -67,10 +75,16 @@ the watch and HTTP faces with the notification concept (see
 client mode died with it. The desktop app (`app/`) is a new optional view,
 not a restoration of that remote-capable server: it opens only local
 workspaces, serves nothing over the network, and owns no product or storage
-invariant. It reads through the Store, sends through the CLI's `send`
-command, and shows a role's live panel through the framed viewer protocol
-the hc runtime already serves (`hc/attach.rs`, the stream Herdr panes use),
-so message composition and delivery activation keep one owner.
+invariant. It shows a role's live panel through the framed viewer protocol
+the hc runtime already serves (`hc/attach.rs`, the stream Herdr panes use).
+Its write paths are two by design, and that split is the rule for adding a
+new desktop mutation: invariant-bearing mutations — roster changes, sends,
+deletion — go through the CLI (`app/src/cli_runner.rs`) so composition,
+service activation, and refusal wording keep one owner, and the desktop
+surfaces the CLI's refusals verbatim; task-catalog mutations — creating a
+task, binding a directory — call `tearoom::tasks` in-process
+(`app/src/room_creation.rs`, `app/src/task_directory.rs`) so creation never
+starts the collaboration service and never allocates a Herdr session.
 The per-user local collaboration service is a new lifecycle boundary, not the
 removed hosted profile or HTTP face; its contract and limits are in
 [collaboration.md](collaboration.md#local-collaboration-service).
@@ -86,6 +100,14 @@ the user as well as any affected command or service behavior.
 | Set up Bots, open a chat, or edit participants | [`app/ui/room-create.js`](../../app/ui/room-create.js) owns the desktop dialog. The desktop commands translate its requests into the [CLI's Room and Role operations](../reference/cli.md). | [Desktop browser and command checks](../operations/building.md#focused-checks) |
 | Compose, address, or send a message | [`app/ui/composer.js`](../../app/ui/composer.js) owns drafts and explicit recipient selection. [`app/ui/transport.js`](../../app/ui/transport.js) adapts desktop and phone responses to the [app's send behavior](../reference/app.md#behavior). The CLI and Store own delivery activation and record persistence, respectively. | [Desktop, phone, and LAN send checks](../operations/building.md#focused-checks) |
 | Recover delivery after a service interruption | [`src/collab/dispatch.rs`](../../src/collab/dispatch.rs) coordinates dispatch state through the [runtime boundary](#collaboration-runtime-boundary). The [delivery contract](collaboration.md#delivery-and-recovery) defines what can be retried or reconciled. | [Dispatch and isolated recovery checks](../operations/building.md#focused-checks) |
+| Task intake (a new To do) | [`src/tasks.rs`](../../src/tasks.rs) owns creation over the task Store. The CLI path is [`src/cli/tasks.rs`](../../src/cli/tasks.rs) (`task add`); the desktop path is `create_task` in [`app/src/room_creation.rs`](../../app/src/room_creation.rs), which calls the same API in-process. | [Desktop browser and command checks](../operations/building.md#focused-checks), app tests |
+| Bind a task directory, or change its kind | [`src/tasks.rs`](../../src/tasks.rs) owns the binding; [`app/src/task_directory.rs`](../../app/src/task_directory.rs) owns the desktop picker, Git worktrees, and the managed/worktree/checkout/folder kind. The CLI path is `task bind`. | App tests and [desktop checks](../operations/building.md#focused-checks) |
+| Progress actions (delivered, reopened) | [`src/collab/progress.rs`](../../src/collab/progress.rs) owns the projection; the desktop writes a shared record through the CLI per [task progress records](../reference/cli.md#task-progress-records). | `make check` (projection tests) and the CLI round trip in the desktop checks |
+| Attention markers (a blocked panel) | [`src/collab/dispatch.rs`](../../src/collab/dispatch.rs) and the runtime's `blocked_panels` in [`src/collab/runtime.rs`](../../src/collab/runtime.rs) own the wake; the desktop reads the same reports in [`app/src/dashboard.rs`](../../app/src/dashboard.rs). | [Dispatch checks](../operations/building.md#focused-checks) |
+| A Bot's model | `Role::model_args` in [`src/collab.rs`](../../src/collab.rs) is the one owner of the agent-type-to-flag mapping; `--model` is a Role field ([CLI contract](../reference/cli.md#room-lifecycle)), and the desktop's role setup passes it through. | `make check` and `make app-test` |
+| Add an Agent type | The launch conventions in [`src/collab/runtime.rs`](../../src/collab/runtime.rs) and the model mapping in [`src/collab.rs`](../../src/collab.rs); document its readiness expectations in the [Agent integration guide](../reference/agent-integration.md). | `make check`; a real-Agent readiness probe recorded in [evaluations](../evaluations.md#hand-run-evidence) |
+| Add a Tauri command | Register it in the `generate_handler!` list in [`app/src/lib.rs`](../../app/src/lib.rs). [`app/ui/transport.js`](../../app/ui/transport.js) is the only UI module that may reference the Tauri global; [`scripts/desktop-chat.mjs`](../../scripts/desktop-chat.mjs) mocks the command for browser checks. | `cargo test --locked --manifest-path app/Cargo.toml` and `make check-browser` |
+| Add a CLI flag the desktop exposes | Add it to the owning command's option list under `src/cli/` ([CLI contract](../reference/cli.md)), then build it in the desktop caller in [`app/src/commands.rs`](../../app/src/commands.rs) or the command's own module. | The command's CLI test in `make test` plus `make app-test` |
 
 ## Collaboration runtime boundary
 

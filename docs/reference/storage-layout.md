@@ -1,13 +1,31 @@
 ---
 type: reference
 title: Storage layout
-description: Authoritative on-disk workspace representation — JSONL files that travel with git — and the format gate.
+description: Current on-disk workspace representation and JSONL format gate.
 resource: src/store.rs
 tags: [reference, storage, jsonl, git, migration]
-timestamp: 2026-11-07
+timestamp: 2026-11-28
 ---
 
 # Storage layout
+
+## Task list Store
+
+The desktop task list and `tearoom task` use
+`$XDG_STATE_HOME/tearoom/tasks`, with `$HOME/.local/state` as the default
+state base. `TEAROOM_TASK_HOME` may select another absolute path. A new task
+list is initialized on its first write. The existing format-4 `store.json`
+has `taskCatalog: true` for this Store. Task Room IDs are opaque and stable
+across renames and directory changes.
+
+An explicit binding is stored as an absolute JSON path in
+`.tearoom/rooms/<id>/task-directory.json`. Managed execution directories
+are `work/<id>`, Bot homes are `bots/<name>`, and the desktop's Git-worktree
+creation binds `worktrees/<room>` (app/src/task_directory.rs), all relative
+to the task list root. Removing a Room leaves its working files in place.
+Role definitions — including a Role's optional `model` — live with the rest
+of the collaboration configuration in this Store's `collaboration.json`.
+Opening a legacy project continues to use its own Store.
 
 ## Workspace state
 

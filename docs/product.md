@@ -45,29 +45,63 @@ person to set direction, review progress, make decisions, and intervene.
 
 ## Everyday use
 
-Set up reusable roles in the project's **Bots** view. Choose the Bots for
-the Room when creating it. A Room can start as a direct chat and grow into a
-group as more Agents are needed. The first addressed assignment
-starts work. Reopen the same Room to read the goal, discussion, and results.
+The task list is the work queue. Each task opens its group discussion in the
+same Room. A task can begin with a title and a shared note, then grow as the
+person adds collaborators. Discussion, planning, and other work can start
+without a repository. Messages in an unstaffed Room are shared notes. The
+first addressed assignment starts Agent work.
+
+Reusable roles are configured in **Bots**. A Bot has its own home directory
+for instructions, local notes, and tool configuration. The task can acquire
+a separate execution directory as its work takes shape.
+
+Reopening the same Room shows the goal, discussion, execution context, and
+results. A directory binding is task context, not a new product entity. The
+directory rules are defined in [Task directory](#task-directory).
 
 The product should make this path understandable without requiring users to
 learn delivery recovery, storage details, or every available tree operation.
 A shipped operation is not automatically a required part of the main journey.
+
+### Task directory
+
+The execution directory belongs to the task Room. From **Bind directory** in
+the task header, choose a folder, use a Tearoom-managed task directory, or pick
+a recent repository. Recents come from directories the person chose before.
+For a Git repository, the picker distinguishes the primary checkout from
+existing worktrees and offers to create a new worktree. With no binding, the
+first execution that needs a directory allocates a durable, Tearoom-managed
+directory for this task.
+
+Changing the binding does not move existing files or rewrite Room history. An
+active Agent keeps its original directory. Future runs use the selected
+binding. A missing directory is surfaced for repair before a new run starts,
+with no silent fallback.
 
 ### Desktop task workspace
 
 This section describes the design target. The [app reference](reference/app.md)
 describes the current desktop interface.
 
-The left pane lists the project's task Rooms. Selecting one opens its group
-conversation in the center. The goal and acceptance conditions can be saved
-in a shared note or included in the first assignment. The right pane is an
-optional live terminal for a Bot in that Room. It starts closed. Open it
-from the Bot's avatar, switch between participants' terminals, or close it
-to give the conversation more space. The [desktop design mockup](domain/task-workspace.png)
-shows the terminal open with illustrative output and a branch name. The
-[desktop task story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
-defines the interaction and how it will be accepted.
+The app opens to the task list, grouped by recorded progress. **New task**
+asks for a title and allows an optional first note. It opens the new task's
+group after saving, and an empty list offers the same action. Selecting an
+existing To do opens its group, including notes from CLI intake.
+**Add participants** in the group brings in reusable Bots; the person can
+start with one and invite others as needed. The goal and acceptance
+conditions can go in a note or the first assignment. The Room header shows
+**Bind directory** or the current binding. Selecting the binding opens the
+controls to open or change the [task directory](#task-directory).
+The right pane is an optional live terminal for a Bot in that Room. It starts
+closed. Open it from the Bot's avatar, switch between participants' terminals,
+or close it to give the conversation more space. Each terminal shows its
+actual directory and branch when available.
+
+The design shows [opening a CLI-created To do](domain/task-intake.png),
+[choosing a directory from the group](domain/task-directory.png), and
+[working in a bound worktree with a Bot terminal open](domain/task-workspace.png).
+[S10](domain/user-stories.md#s10-reuse-role-definitions-across-rooms) defines
+the acceptance criteria.
 
 The task list and group chat show the same Room. Group the list by recorded
 progress: **To do** before the first addressed assignment, **In progress**
@@ -113,10 +147,14 @@ cannot carry it. Launch details and integration state are fields, not peers.
   uncertain retry returns the original record instead of a duplicate.
 - **Durable by default.** Shared Room history lives in the workspace and does
   not depend on any session, process, or tool transcript. An Agent's own
-  conversation and context remain with its tool.
+  conversation and context remain with its tool. The history stays in the Room's
+  Store when execution uses a different directory.
 - **One conversation per Room.** Every collaborator role configured for a Room
   reads and writes the same ordered record stream; roles do not get private
   streams within that Room.
+- **Execution context is attached to the Room.** The optional directory and
+  rebinding rules are defined in [Task directory](#task-directory). It is a
+  view and runtime input, not a fourth entity.
 
 ## Conversation and runtime policy
 
@@ -124,11 +162,15 @@ These rules shape conversation and dispatch. Roles and role instances belong to
 the collaboration runtime; they do not add kernel concepts or an authorization
 boundary:
 
-- A Room has at least one collaborator role. Its roster can change as work
-  progresses and must retain at least one role. Each role has a reusable
-  definition (including its command, working directory, and role instructions)
-  and a Room-scoped runtime instance bound to an hc panel. Reusing a definition
-  in another Room creates a separate instance there.
+- A new To do Room may be unstaffed. Its roster must contain at least one role
+  before the first addressed assignment. Once collaboration has started, its
+  roster can change as work progresses but must retain at least one role. Each
+  role has a reusable definition with its command, Bot home, instructions,
+  and optional model.
+  Each Room gets a separate runtime instance bound to an hc panel. Task runs
+  resolve their working directory through the [task directory](#task-directory)
+  rules. The [CLI reference](reference/cli.md#room-lifecycle) describes how the
+  current command uses `--cwd`.
 - A Room-role instance continues its existing Agent conversation across wakes;
   the first wake creates one when none exists. A busy instance queues addressed
   messages. A panel is a view and transport for that conversation, not proof of
@@ -192,13 +234,19 @@ boundary:
 ## Command surface
 
 The CLI must support configuring and discovering collaborators, creating a
-Room, sending and reading messages, and seeing the Room structure. An
-optional local desktop app is a view over the same Store and message rules. It
-can set up project roles, start a chat with saved roles, adjust a
-Room's participants and coordinator, navigate Rooms, read history, append
-messages, remove a leaf Room, and open a role's live panel. Its Room and Role
-mutations and sends use the CLI's commands. It opens only local workspaces and
-adds no entity, identity, or remote-serving boundary. The
+Room, sending and reading messages, and seeing the Room structure. CLI intake
+lets an external tool add a To do from a title and optional shared note without
+a Bot or repository. It returns the stable Room ID and leaves the task ready to
+open in the desktop list. Work starts with the first addressed assignment.
+
+The local desktop app is a view over the same Store and message rules. It
+can set up Bot homes and role definitions, create a task with or without roles,
+bind or inspect a Room's execution directory, adjust a Room's participants and
+coordinator, navigate Rooms, read history, append messages, remove a leaf
+Room, and open a role's live panel. Its Room and Role mutations and sends use
+the CLI's commands. A local directory or repository may be execution context,
+but opening one is not required to create a Room. It adds no entity, identity,
+or remote-serving boundary. The
 [CLI reference](reference/cli.md) documents what ships, including lower-frequency
 operations; inclusion there does not make an operation essential to the main
 journey.
@@ -216,7 +264,11 @@ Room creation, addressed assignments, and terminal inspection.
 - No per-record visibility filtering. Addressed messages do not make Room
   records private.
 - No multi-parent Rooms, merges, sibling links, leaf cross-links, a global
-  index, or a child-list cache.
+  kernel index, or a child-list cache. The desktop task list is a second
+  local Store — a task catalog holding Rooms under the same Room and Record
+  model — at `$XDG_STATE_HOME/tearoom/tasks`; its file layout is in the
+  [storage layout](reference/storage-layout.md#task-list-store). It does not
+  change this storage boundary.
 - No status, closure, or handoff fields; no state machine.
 - No hosted control plane, owner tokens, or per-Actor bearer credentials.
   Serving beyond one trusted machine is a future need and would reuse the
