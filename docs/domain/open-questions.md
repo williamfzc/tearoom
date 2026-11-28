@@ -82,6 +82,32 @@ Room-role configuration and commands exist; see the
 [CLI reference](../reference/cli.md). How reliably availability is reported
 across real Agent runtimes remains to be validated.
 
+## Long-lived Roles
+
+Working proposal from the desktop review on 2026-11-28. Present a
+[Role](concepts.md#role) as a long-lived collaborator a person can address by
+name. Its standing instructions describe what it does across tasks. A Room
+message supplies the request for this task, and each Room has its own
+[conversation for that Role](../architecture/collaboration.md#conversation-continuity-and-replacement).
+
+In the task UI, show the Role name and responsibility when choosing whom to
+assign. In execution details, show the Agent runtime (for example, Pi or
+Codex CLI), the provider or gateway handling model calls when known, and the
+requested model or runtime default. Treat Bot as another name for Role while
+testing this wording. Changing the execution configuration should preserve
+the Role's address and Room history. The UI should make clear whether the next
+assignment continues an existing conversation or starts a fresh one.
+
+Explore using the existing [Role home](../product.md#conversation-and-runtime-policy)
+for reusable instructions, checklists, and memory files. The
+[task directory](../product.md#task-directory) remains the location for work
+on a particular task, and its Room records the handoff, evidence, and outcome.
+How the Role loads or updates its memory across projects remains open.
+
+Test the proposal with two differently instructed Roles using the same
+runtime, then with one Role switching runtimes between tasks. Check whether
+people can tell whom they are assigning and what context will carry forward.
+
 ## Seeing a shared Room conversation
 
 Role terminals in the same Room occupy separate Herdr tabs. They use one

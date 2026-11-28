@@ -26,44 +26,31 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
 
 ## Behavior
 
-- **Agents & prompts / auto-bootstrap** (desktop) — on desktop startup,
-  `bootstrap_agents` probes installed CLIs (`claude`, `codex`, `pi`) and reads
-  their non-secret local configuration and configured default models
-  (`~/.claude/settings.json` / `ANTHROPIC_MODEL`, `~/.codex/config.toml` +
-  `auth.json`, `~/.pi/agent/settings.json` + `models.json`). Ready tools are
-  bootstrapped once into the task list Store through `role init` without
-  overwriting edits or resurrecting deleted roles (`bootstrapped_agents` in
-  `workspace.json`). The **Agents & prompts** dialog (opened from the rail
-  footer or **Customize** in the composer) lists each Role's tool, readiness
-  (`Ready` / `Not configured`), detected default model, and model override;
-  clicking **Edit** updates a Role's instructions and optional model override
-  through `role update` (clearing `--model` when left blank), and **New Bot**
-  creates custom Roles through `role init`. The CLI remains the single owner
-  for agent-type flag mapping ([cli.md](cli.md#room-lifecycle)). On
-  macOS setup prefers Codex bundled with ChatGPT when present, picks the
-  highest versioned `claude` executable when multiple builds exist across
-  `PATH` and nvm Node installations, and otherwise falls back to the first
-  matching standalone CLI.
-- **New task** (desktop) — in the task workspace, opening with no Room
-  selected (or clicking `+ New task` / pressing `Cmd/Ctrl+N`) displays the
-  centered instant-dispatch composer instead of a modal dialog: choose an
-  optional directory (`Task directory (auto)` by default, or pick a folder /
-  checkout / new worktree branch without creating the Room yet), type the task
-  prompt (whose first line names the Room), toggle one or more ready Agent
-  chips (remembered across runs via `tearoom.homeRoles`, defaulting on first run
-  to one configured Role; unselect all to create an unstaffed shared note), and
-  press `Enter` to create the task Room, bind the chosen directory, add the
-  selected Roles, and send the initial assignment in one step (`Shift+Enter`
-  inserts a newline). Legacy project-only workspaces keep the `#room-create`
-  modal, and `Cmd/Ctrl+Enter` submits dialog forms (`Mark delivered` / `Reopen`
-  and project modal creation).
-- **Participants** (desktop) edits the open Room's roster (`room roles --add/--remove`)
-  and optional coordinator (`--mediator`) in place, so a direct chat can grow
-  into a group in the same Room, and returns focus to the composer after
-  saving. Adding a role preserves history and starts no
-  work until addressed. A To do may have no participants. The roster minimum
-  is the CLI's rule, not the app's: the app surfaces the CLI's refusal
-  verbatim ([cli.md](cli.md#room-lifecycle)).
+- **Roles** (desktop) — the rail opens the list of reusable Role definitions. A
+  Role has a name, purpose, and standing instructions. Execution details
+  show its runtime, the runtime's detected model or a Role model override,
+  and the Role home when available. The editor saves the purpose,
+  instructions, and model through the [role CLI](cli.md#room-lifecycle).
+  New Roles can choose a runtime. Provider configuration stays with the
+  runtime. On startup, `bootstrap_agents` probes
+  local Claude Code, Codex, and Pi configuration and saves a starter Role
+  once per configured tool. It preserves edits and respects deletion. On
+  macOS, runtime discovery prefers Codex bundled with ChatGPT and the
+  highest versioned Claude Code executable across PATH and nvm.
+- **New task** (desktop) — **New task** or `Cmd/Ctrl+N` opens the task
+  composer. Write the request, optionally pick a folder, checkout, or
+  worktree, and choose Roles. The main action shows whether it will
+  **Save as To do** or assign the request to the selected Roles. With Roles
+  selected, **Save as To do** is also available as a separate action and
+  keeps the selection for the next task.
+  `Enter` submits and `Shift+Enter` inserts a newline. The desktop creates
+  new tasks in the task list. Existing project Rooms open through
+  **Open project…**. If creation succeeds but assignment fails, the app
+  opens that Room and keeps the unsent assignment in its composer.
+- **Participants** (desktop) edits the open Room's roster through
+  `room roles`. **Automatic coordination** reveals the optional coordinator.
+  Roster edits alone leave the Room quiet. The composer can invite and
+  assign a Role in one action.
 - **Bind directory** — the header chip reads `Bind directory` while unbound,
   then names the binding: the folder's name, `Task directory` (managed by
   Tearoom), `Worktree · <branch>`, or `Repo · <branch>` (a repository's
@@ -89,22 +76,16 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   after a failed response in the same window reuses its idempotency key.
 - **Composer** — the Mac uses `TEAROOM_ACTOR` when set, then the macOS
   account name, with `me` as a fallback. The phone keeps a previously saved
-  sender name or uses `me`. An unstaffed task accepts shared notes (its
-  placeholder reads `Add a shared note · add participants to assign work`,
-  and clearing recipients in a staffed Room reads `Add a shared note · @ to
-  address a Bot`). Type `@`
-  to find a role in the current Room and
-  select it to address that Bot. On desktop, a fresh message goes to the first
-  Bot in the roster by default. Choosing a mention replaces that default
-  and further mentions add recipients. Clear the recipients to leave a
-  shared note. These choices become explicit delivery targets.
-  When an addressed role's live panel reports Working,
-  the placeholder announces queueing, because the runtime queues addressed
-  delivery to a busy instance. The app remembers draft text and recipients
-  together per workspace and Room while the window is open. Text left in the
-  message body follows the [ordinary addressing rule](cli.md#append-and-read).
-  If a participant is removed, the app drops that recipient from the draft
-  and asks the person to check the remaining recipients.
+  sender name or uses `me`. On the Mac the composer shows **Shared note**,
+  selected recipients, or queueing when a selected Role is working.
+  A Room with one Role selects it by default. An unstaffed or multi-role
+  Room defaults to a shared note. Choose **Assign…** to select a saved
+  Role or type `@` to find a Room participant. Sending an assignment to a
+  saved Role adds it to the Room before sending. Until then, it remains a
+  draft choice. Clearing recipients sends a shared note. Draft text and
+  recipients are kept together per Room while the window is open. A
+  removed participant is dropped from an existing draft. Text left in
+  the message follows the [ordinary addressing rule](cli.md#append-and-read).
 - **Room deletion** — the header's `More Room actions` menu holds Delete
   for the selected Room. The first click runs the CLI's guards unarmed and reads its
   confirmation sentence (the record count); the second click deletes. The
@@ -115,26 +96,21 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   face has no deletion; the LAN face carries no destructive endpoint.
 - **Open project** — select an existing Tearoom project from the file picker.
   The app remembers explicitly opened projects and folders initialized
-  during project Bot setup. The picker offers past paths under **Recent
+  during project Role setup. The picker offers past paths under **Recent
   projects** and checks a recent path only after selection. Selecting a
   project Room uses its existing Store for reads, sends, and panel attach.
-- **Room list** — the desktop rail is titled `Tasks` and holds a `⋯` menu
-  named `More rail actions` (`Open project…`), `+ New task` (with `⌘N`), a
-  search field, and a rail-footer **Agents & prompts** button (`#rail-bots`).
-  The search placeholder is
-  `Search tasks` in the task workspace and `Search rooms` when only project
-  workspaces are listed; on a first run with no tasks the field is hidden.
-  Collapse a workspace or a Room's child branch to focus the
-  list. Rows show a coarse age label (`now`, `5m`, `3h`, `2d`, then the date)
-  instead of a clock time. Search filters the list immediately and shows
-  matches inside collapsed branches. Clearing the search restores the prior
-  collapse state. On narrow
-  screens, Back leaves the Room list open through subsequent refreshes. On
-  reopening, the app restores the last selected workspace and Room if it finds
-  them and reads their saved history from the beginning.
-- **Tasks** (desktop) groups Rooms by [derived progress](cli.md#task-progress-records)
-  under `To do`, `In progress`, and `Delivered`, ordering newer tasks (by last
-  record or creation time) first within each group. The Room header carries the
+- **Room list** — the desktop rail holds **New task**, **Open project…**,
+  **Roles**, and search, hidden until the first task exists. **Active** shows
+  To do and In progress. **History** shows Delivered tasks with their
+  recorded evidence, newest delivery first.
+  Search covers the selected view, including delivery evidence in History.
+  Select a history result to open its original Room at the delivery
+  record. On narrow screens, Back returns to the list from an open Room or
+  the new-task composer. On reopening, the
+  app restores the last selected Room when available.
+- **Tasks** use the [derived progress](cli.md#task-progress-records).
+  The Room header carries the stage chip (`To do`, `In progress`, or
+  `Delivered`), the
   `Participants` chip (`Add participants` while a task Room has no Bots),
   the directory chip, and a `⋯` menu named `More Room actions` holding
   `Mark delivered` / `Reopen` and `Delete`; there is no message count.
@@ -247,7 +223,7 @@ it behaves like the desktop conversation with these differences:
 
 - One workspace (the paired one); discovery, the folder picker, and the
   workspace picker gate do not exist on the phone.
-- New task, Bot setup, and participant editing are desktop-only; the
+- New task, Role setup, and participant editing are desktop-only; the
   LAN face carries no Room or Role mutation endpoints.
 - The role-panel drawer does not exist: the LAN face carries no terminal
   stream, so Bot names render as static text without the attach affordance.

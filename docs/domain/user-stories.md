@@ -124,21 +124,20 @@ for layout, mockups, and progress rules.
 
 **Accept when:**
 
-- A person can save reusable Bots before opening a task. Each Bot has a home
-  directory for its instructions and local material. Its name and purpose are
-  visible when choosing participants.
-- A person can set a Bot's model when creating it. The model shows after the
-  Bot's name when choosing participants and as the `Model` line in that
-  Bot's terminal; the launch maps it to the Agent CLI's own flag
-  ([CLI contract](../reference/cli.md#room-lifecycle)).
+- A person can maintain reusable Roles before opening a task. The Role editor
+  shows its purpose and standing instructions separately from how it runs.
+  A Role home holds reusable material across tasks.
+- A person can set a model override for a Role. The execution details show
+  the model where known, and the launch passes the override using the
+  runtime's own flag ([CLI contract](../reference/cli.md#room-lifecycle)).
 - A person can add a To do from the task list. An external tool can add one
   using the CLI from outside a repository, supplying a title and an optional
   shared note. The CLI returns a stable Room ID. Opening that task in the
   desktop list shows the same Room and note. Neither entry point needs a
   participant or directory, and creating the task wakes no Agent.
-- An empty desktop task list reads `Create your first task` and offers
-  **New task** and **Open project…**. Saving a title opens the
-  new task's discussion. Canceling returns to the list without creating it.
+- The desktop has one task composer. Before submission it shows whether the
+  request will be saved as a To do or assigned to the selected Roles.
+  Saving or assigning opens the new task's discussion.
 - Messages written while the task is unstaffed are shared notes. They remain
   in the Room history and do not wake or start a Bot.
 - Selecting a task opens its group conversation. Reopen a task and find its
@@ -150,9 +149,11 @@ for layout, mockups, and progress rules.
 - Changing the task directory leaves Room history and existing files in place.
   An active Agent keeps its original directory. A missing directory is shown
   as a repairable task condition and never causes a silent fallback.
-- An ordinary desktop message reaches the first Bot in the roster. Selecting
-  an `@` mention directs the message to the selected Bot or Bots. Clearing
-  the recipient lets the person leave a shared note.
+- Before sending, the composer shows the audience. A one-Role Room may select
+  that Role by default. In a multi-role Room, a person can save a shared note
+  or choose recipients explicitly. A person can choose a saved Reviewer and
+  send a request from the composer. Sending adds the Reviewer to the Room and
+  makes the request available through the same conversation.
 - A person can add a Bot from the open group. Adding a Builder or Reviewer
   preserves the conversation and starts no work on its own.
   Once addressed, the reviewer can read the existing records and start
@@ -172,8 +173,9 @@ for layout, mockups, and progress rules.
 - Before the first addressed assignment, the task must have at least one
   selected Bot. That assignment moves the task into progress. A Bot finishing
   its turn leaves the task in progress. A recorded acceptance moves the task
-  to Delivered, where opening it shows the evidence in the same conversation.
-  A reopening record returns it to In progress. When Reviewer reports a need
+  to Delivered. A person browsing History can find the task by its name or
+  recorded outcome and open the exact acceptance record in the same
+  conversation, even if there are newer messages. A reopening record returns it to In progress. When Reviewer reports a need
   for human input, the list shows the amber `Needs you` marker alongside
   progress. Activating it opens the task and reaches that Bot's terminal —
   or the directory control when the task directory is the reason — in the

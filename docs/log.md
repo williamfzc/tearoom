@@ -8,6 +8,24 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-28 — Consolidate desktop task entry, roles, and history
+
+The desktop uses one [task composer](reference/app.md#behavior) for new work.
+It retains the roster editor for managing participants, and the composer can
+invite a saved Role when sending an assignment. The rail separates active
+work from delivered tasks. History opens the original delivery evidence in
+the Room. The role editor gives purpose and standing instructions their own
+fields. The earlier sketches remain linked from the
+[desktop workspace](product.md#desktop-task-workspace).
+
+An interaction pass over the real renderer closed the round: the rail head now
+holds **New task**, **Roles**, and the overflow menu in place of the old
+footer entry; role cards size to their content inside the scrolling library;
+the task list rebuilds only when poll content actually changes; **New task**
+stays hidden in a project-only session where the composer has no destination;
+and the task search stays hidden until the first task exists. Evidence is in
+[evaluations.md](evaluations.md).
+
 ## 2026-11-28 — Auto-discover local agents and add an instant-dispatch desktop home
 
 Opening Tearoom without a selected task (or clicking `+ New task` / `⌘N`) now

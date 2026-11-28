@@ -54,11 +54,10 @@ start without a repository; messages in an unstaffed Room (or tasks created
 without selected Agents) remain shared notes, and the first addressed
 assignment starts Agent work.
 
-Reusable roles are configured in **Agents & prompts**. A Bot has its own home
-directory for instructions, local notes, and tool configuration, and users can
-customize any Role's instructions or override its model in place or add
-specialized Roles. The task can acquire a separate execution directory as its
-work takes shape.
+A person can reuse a Role across tasks and define its purpose, standing
+instructions, and execution configuration in [Roles](reference/app.md#behavior).
+A Role can carry reusable material in its home directory. The task can acquire
+a separate execution directory as its work takes shape.
 
 Reopening the same Room shows the goal, discussion, execution context, and
 results. A directory binding is task context, not a new product entity. The
@@ -88,35 +87,28 @@ with no silent fallback.
 This section describes the design target. The [app reference](reference/app.md)
 describes the current desktop interface.
 
-The app opens to the task list and a centered **New task** composer whenever no
-Room is selected (`+ New task` or `⌘N` returns to it at any time). Pick an
-optional execution directory or worktree, write the prompt (the first line
-becomes the Room title), toggle one or more ready Agents (remembering your last
-selection, defaulting to one configured Agent on first run, or leaving none
-selected for an unstaffed shared note), and press `Enter` to create the Room,
-apply the directory binding, add the Roles, and send the assignment in one
-step. Selecting an existing To do from the rail still opens its group,
-including notes from CLI intake. **Add participants** in an open group brings in
-or adjusts reusable Bots; the person can start with one and invite others as
-needed. The Room header shows **Bind directory** or the current binding.
-Selecting the binding opens the controls to open or change the
-[task directory](#task-directory).
+The task list opens a [single task composer](reference/app.md#behavior).
+A person can capture an unstaffed To do or start work by choosing who will act
+and, when needed, where the work should run. From an open task, the composer can
+assign work to a saved Role while bringing it into the Room. The header keeps
+the [task directory](#task-directory) visible.
 The right pane is an optional live terminal for a Bot in that Room. It starts
 closed. Open it from the Bot's avatar, switch between participants' terminals,
 or close it to give the conversation more space. Each terminal shows its
 actual directory and branch when available.
 
-The design shows [opening a CLI-created To do](domain/task-intake.png),
+Earlier design sketches show [opening a CLI-created To do](domain/task-intake.png),
 [choosing a directory from the group](domain/task-directory.png), and
 [working in a bound worktree with a Bot terminal open](domain/task-workspace.png).
 [S10](domain/user-stories.md#s10-reuse-role-definitions-across-rooms) defines
 the acceptance criteria.
 
-The task list and group chat show the same Room. Group the list by recorded
-progress: **To do** before the first addressed assignment, **In progress**
+The task list and conversation show the same Room. Active work and history
+are views over recorded progress: **To do** before the first addressed assignment, **In progress**
 after it, and **Delivered** once a person or designated reviewer records
 explicit acceptance with evidence. An explicit reopening brings the task
-back to **In progress**. Delivery and reopening are shared Room records with
+back to **In progress**. In History, a person can find a delivered task and
+open the record that explains its outcome. Delivery and reopening are shared Room records with
 a readable reason and an explicit outcome in their content. The CLI and task
 list read the same history. **Needs you** is a separate indicator for a pending
 human decision or intervention. It leads to the Room message or Bot terminal

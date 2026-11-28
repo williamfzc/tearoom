@@ -20,6 +20,9 @@ The [desktop task list](../reference/app.md#behavior) and
 [CLI intake](../reference/cli.md#task-list) share a local task Store.
 Room history stays in that Store when a task's execution directory changes.
 [E5](../evaluations.md#the-acceptance-journeys) tracks real-Agent acceptance.
+The desktop reads historical delivery evidence from the same task Store and
+uses the roster command before sending an assignment to a newly invited Role.
+See the [desktop behavior contract](../reference/app.md#behavior).
 
 Proven on 2026-11-28 (see [evaluations](../evaluations.md#hand-run-evidence)):
 the E5 CLI path passed end to end with a real Agent — intake, the first
