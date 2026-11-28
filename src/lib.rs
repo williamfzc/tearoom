@@ -7,3 +7,4 @@ pub mod herdr;
 pub mod lan;
 pub mod mentions;
 pub mod store;
+pub mod tasks;

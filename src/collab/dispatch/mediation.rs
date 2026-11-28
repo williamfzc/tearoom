@@ -8,7 +8,7 @@ use crate::store::Store;
 use anyhow::Result;
 use std::collections::BTreeMap;
 
-pub const RUNTIME_AUTHOR: &str = "tearoom";
+pub const RUNTIME_AUTHOR: &str = super::super::RUNTIME_AUTHOR;
 const ATTENTION_PREFIX: &str = "Needs attention:";
 
 fn silence_wake_recipient(record: &Record) -> Option<String> {

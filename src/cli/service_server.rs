@@ -13,7 +13,7 @@ use std::os::unix::net::UnixListener;
 use std::time::Duration;
 
 #[path = "service_actions.rs"]
-mod actions;
+pub(super) mod actions;
 use actions::handle;
 #[path = "service_shutdown.rs"]
 mod shutdown;

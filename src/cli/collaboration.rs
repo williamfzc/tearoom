@@ -141,6 +141,7 @@ pub(super) fn restart<R: Runtime>(
     if !waiting.is_empty() && !confirm {
         bail!("delivery {} is submitted or uncertain; inspect it, then pass --confirm to replace the panel", waiting.join(", "));
     }
+    let directory = role.room_directory(&dispatcher.store, room)?;
     let mut state = DispatchState::load(root)?;
     state
         .fresh
@@ -153,7 +154,7 @@ pub(super) fn restart<R: Runtime>(
     }
     dispatcher
         .runtime
-        .launch(&panel, room, role_name, role, &role.directory(root)?)?;
+        .launch(&panel, room, role_name, role, &directory)?;
     println!(
         "restarted {panel} ({})",
         dispatcher.runtime.status(&panel)?.as_str()

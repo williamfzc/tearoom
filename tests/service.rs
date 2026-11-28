@@ -139,6 +139,94 @@ impl ServiceSandbox {
         panic!("timed out waiting for {description}");
     }
 
+    /// Intake one To do into the task list; neither this nor `staff` starts the service.
+    fn intake(&self, cwd: &Path, title: &str, note: &str) -> String {
+        let output = self.success(cwd, &["task", "add", "--title", title, "--note", note]);
+        let created: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        created["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Put one scripted builder on a task's roster.
+    fn staff(&self, cwd: &Path, room: &str, script: &Path) {
+        self.success(
+            cwd,
+            &[
+                "--task-list",
+                "role",
+                "init",
+                "--name",
+                "builder",
+                "--agent-type",
+                "probe",
+                "--command",
+                "sh",
+                "--arg",
+                script.to_str().unwrap(),
+            ],
+        );
+        self.success(
+            cwd,
+            &[
+                "--task-list",
+                "room",
+                "roles",
+                "--room",
+                room,
+                "--add",
+                "builder",
+            ],
+        );
+    }
+
+    /// A person addresses the task's builder; the command runs from any directory.
+    fn address(&self, cwd: &Path, room: &str, text: &str) -> Output {
+        self.output(
+            cwd,
+            &[
+                "--task-list",
+                "send",
+                "--room",
+                room,
+                "--as",
+                "human",
+                "--to",
+                "@builder",
+                "--text",
+                text,
+            ],
+        )
+    }
+
+    fn task_store(&self) -> PathBuf {
+        self._temp.path().join("state/tearoom/tasks/.tearoom")
+    }
+
+    fn catalog_panel(&self, cwd: &Path, room: &str) -> serde_json::Value {
+        let panel = tearoom::collab::panel_name(&self.task_store(), room, "builder").unwrap();
+        let output = self.success(cwd, &["hc", "get", &panel, "--json"]);
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    /// The builder's delivery of a task Room's first addressed record.
+    fn builder_delivery(&self, cwd: &Path, room: &str) -> serde_json::Value {
+        let output = self.success(cwd, &["--task-list", "collab", "deliveries"]);
+        let intents: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+        intents
+            .iter()
+            .find(|intent| intent["room"] == room)
+            .map_or(serde_json::Value::Null, |intent| {
+                intent["deliveries"][0].clone()
+            })
+    }
+
+    fn history(&self, cwd: &Path, room: &str) -> String {
+        String::from_utf8(
+            self.success(cwd, &["--task-list", "read", "--room", room])
+                .stdout,
+        )
+        .unwrap()
+    }
+
     fn live_terminals(&self) -> Vec<String> {
         let root = self._temp.path();
         let output = self.success(root, &["hc", "ls", "--json"]);
@@ -185,6 +273,264 @@ fn agent_script(path: &Path, marker: &Path) {
         ),
     )
     .unwrap();
+}
+
+/// A scripted builder that logs each line of its wake and answers through
+/// the Reply command the wake carries, so its reply lands in the same Room.
+fn replying_agent_script(path: &Path, marker: &Path, reply: &str) {
+    fs::write(
+        path,
+        format!(
+            r#"#!/bin/sh
+printf '\033]7501;state=idle\007'
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> '{marker}'
+    case "$line" in
+        'Reply: '*) ;;
+        *) continue ;;
+    esac
+    eval "$(printf '%s' "${{line#Reply: }}" | sed "s/'your reply'/'{reply}'/")" < /dev/null
+    printf '\033]7501;state=idle\007'
+done
+"#,
+            marker = marker.display(),
+            reply = reply,
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+#[ignore = "starts an isolated user service and hc server"]
+fn task_catalog_dispatches_from_bound_directory_and_replies_to_same_room() {
+    let sandbox = ServiceSandbox::new();
+    let outside = sandbox._temp.path();
+    let script = outside.join("agent.sh");
+    let marker = outside.join("prompt.txt");
+    agent_script(&script, &marker);
+    let id = sandbox.intake(outside, "Verify the task flow", "External intake");
+    assert_eq!(sandbox.status(outside)["running"], false);
+    assert!(!outside.join(".tearoom").exists());
+    sandbox.staff(outside, &id, &script);
+    assert_eq!(sandbox.status(outside)["running"], false);
+    let work = outside.join("checkout");
+    fs::create_dir(&work).unwrap();
+    let work = fs::canonicalize(work).unwrap();
+    sandbox.success(
+        outside,
+        &[
+            "task",
+            "bind",
+            "--room",
+            &id,
+            "--directory",
+            work.to_str().unwrap(),
+        ],
+    );
+    sandbox.address(outside, &id, "Check cwd");
+    sandbox.wait_for("the catalog prompt in a real hc terminal", || {
+        fs::read_to_string(&marker).is_ok_and(|text| text.contains("Check cwd"))
+    });
+    let prompt = fs::read_to_string(&marker).unwrap();
+    assert!(prompt.contains("TEAROOM_TASK_HOME="));
+    assert!(prompt.contains("--task-list read --room"));
+    let panel = sandbox.catalog_panel(outside, &id);
+    assert_eq!(panel["state"], "live");
+    assert_eq!(panel["cwd"].as_str(), work.to_str());
+    sandbox.success(
+        &work,
+        &[
+            "--task-list",
+            "send",
+            "--room",
+            &id,
+            "--as",
+            "builder",
+            "--text",
+            "Directory verified",
+        ],
+    );
+    let history = sandbox.history(outside, &id);
+    assert!(history.contains("External intake"));
+    assert!(history.contains("Directory verified"));
+}
+
+#[test]
+#[ignore = "starts an isolated user service and hc server"]
+fn rebinding_a_missing_task_directory_resumes_the_pending_assignment() {
+    let sandbox = ServiceSandbox::new();
+    let outside = sandbox._temp.path();
+    let script = outside.join("agent.sh");
+    let marker = outside.join("prompt.txt");
+    replying_agent_script(&script, &marker, "Repaired after rebinding");
+    let id = sandbox.intake(outside, "Repair the checkout", "External intake");
+    sandbox.staff(outside, &id, &script);
+    let gone = outside.join("checkout");
+    fs::create_dir(&gone).unwrap();
+    let gone = fs::canonicalize(&gone).unwrap();
+    sandbox.success(
+        outside,
+        &[
+            "task",
+            "bind",
+            "--room",
+            &id,
+            "--directory",
+            gone.to_str().unwrap(),
+        ],
+    );
+    fs::remove_dir(&gone).unwrap();
+
+    // The send itself succeeds and says nothing: exit 0, the Record on
+    // stdout, empty stderr. Only the delivery ledger shows that no Agent
+    // could start.
+    let sent = sandbox.address(outside, &id, "Check cwd");
+    assert!(sent.status.success());
+    assert!(sent.stderr.is_empty());
+    let assignment: serde_json::Value = serde_json::from_slice(&sent.stdout).unwrap();
+    assert_eq!(assignment["room"], id);
+    sandbox.wait_for("the assignment to wait for a directory", || {
+        sandbox.builder_delivery(outside, &id)["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("bind it again before starting the Agent"))
+    });
+    let waiting = sandbox.builder_delivery(outside, &id);
+    assert_eq!(waiting["state"], "pending");
+    assert_eq!(
+        waiting["error"],
+        format!(
+            "task directory is unavailable: {}; bind it again before starting the Agent",
+            gone.display()
+        )
+    );
+    let panel = tearoom::collab::panel_name(&sandbox.task_store(), &id, "builder").unwrap();
+    assert!(!sandbox.live_terminals().contains(&panel));
+    assert!(!marker.exists());
+
+    // No further message is needed: the rebind alone lets the waiting
+    // assignment reach an Agent in the new directory.
+    let rebound = sandbox.success(outside, &["task", "bind", "--room", &id, "--managed"]);
+    let managed = outside.join("state/tearoom/tasks/work").join(&id);
+    let rebound: serde_json::Value = serde_json::from_slice(&rebound.stdout).unwrap();
+    assert_eq!(
+        rebound,
+        serde_json::json!({ "id": id, "directory": managed.canonicalize().unwrap() })
+    );
+    sandbox.wait_for("the resumed wake in a real hc terminal", || {
+        fs::read_to_string(&marker).is_ok_and(|text| text.contains("Check cwd"))
+    });
+    let panel = sandbox.catalog_panel(outside, &id);
+    assert_eq!(panel["state"], "live");
+    assert_eq!(
+        panel["cwd"].as_str(),
+        managed.canonicalize().unwrap().to_str()
+    );
+    sandbox.wait_for("the scripted reply to close the assignment", || {
+        sandbox.builder_delivery(outside, &id)["state"] == "completed"
+    });
+    let history = sandbox.history(outside, &id);
+    assert!(history.contains("External intake"));
+    assert!(history.contains("Check cwd"));
+    assert!(history.contains("Repaired after rebinding"));
+    assert_eq!(history.lines().count(), 3);
+    assert!(!managed.join(".tearoom").exists());
+}
+
+#[test]
+#[ignore = "starts an isolated user service and hc server"]
+fn an_unbound_task_gets_the_managed_directory_at_its_first_launch() {
+    let sandbox = ServiceSandbox::new();
+    let outside = sandbox._temp.path();
+    let script = outside.join("agent.sh");
+    let marker = outside.join("prompt.txt");
+    replying_agent_script(&script, &marker, "Done in the managed directory");
+    let id = sandbox.intake(outside, "Try the managed directory", "External intake");
+    sandbox.staff(outside, &id, &script);
+    let work = outside.join("state/tearoom/tasks/work");
+    let listed = |sandbox: &ServiceSandbox| -> serde_json::Value {
+        let output = sandbox.success(outside, &["task", "list"]);
+        let tasks: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(tasks[0]["id"], id);
+        tasks[0]["directory"].clone()
+    };
+    assert_eq!(listed(&sandbox), serde_json::Value::Null);
+    assert!(!work.exists());
+
+    sandbox.address(outside, &id, "Check cwd");
+    sandbox.wait_for("the first wake in a real hc terminal", || {
+        fs::read_to_string(&marker).is_ok_and(|text| text.contains("Check cwd"))
+    });
+    let managed = work.join(&id).canonicalize().unwrap();
+    assert_eq!(listed(&sandbox), serde_json::json!(managed.to_str()));
+    let panel = sandbox.catalog_panel(outside, &id);
+    assert_eq!(panel["state"], "live");
+    assert_eq!(panel["cwd"].as_str(), managed.to_str());
+    sandbox.wait_for("the scripted reply to close the assignment", || {
+        sandbox.builder_delivery(outside, &id)["state"] == "completed"
+    });
+
+    // Room history stays in the task Store; the directory holds only what
+    // the Agent puts there.
+    let history = sandbox.history(outside, &id);
+    assert!(history.contains("External intake"));
+    assert!(history.contains("Check cwd"));
+    assert!(history.contains("Done in the managed directory"));
+    assert_eq!(history.lines().count(), 3);
+    assert!(!managed.join(".tearoom").exists());
+    assert_eq!(fs::read_dir(&managed).unwrap().count(), 0);
+}
+
+/// A service that predates task binding answers `register-task` with the old
+/// registry's refusal; a new CLI must turn that exact reply into remediation
+/// naming `tearoom service stop`.
+#[test]
+#[ignore = "runs a stub service socket"]
+fn an_old_service_refusing_task_registration_names_the_remediation() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let sandbox = ServiceSandbox::new();
+    let outside = sandbox._temp.path();
+    sandbox.intake(
+        outside,
+        "Register against the old service",
+        "External intake",
+    );
+
+    // A stub socket in place of the pre-task service. The connect-only probe
+    // from `ensure_running` closes without a request; the register request
+    // after it gets the refusal an old service would produce.
+    let listener = {
+        fs::create_dir_all(&sandbox.service_dir).unwrap();
+        UnixListener::bind(sandbox.service_dir.join("service.sock")).unwrap()
+    };
+    let responder = std::thread::spawn(move || loop {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        if BufReader::new(&stream).read_line(&mut line).unwrap_or(0) == 0 {
+            continue;
+        }
+        let request: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(request["action"], "register-task");
+        stream
+            .write_all(b"{\"ok\":false,\"error\":\"unknown service request\"}\n")
+            .unwrap();
+        break;
+    });
+
+    let output = sandbox
+        .command(outside)
+        .args(["--task-list", "collab", "run"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("the running Tearoom service predates task directory binding"),
+        "{error}"
+    );
+    assert!(error.contains("tearoom service stop"), "{error}");
+    responder.join().unwrap();
 }
 
 /// One HTTP request against a `collab pair` address; the face closes every

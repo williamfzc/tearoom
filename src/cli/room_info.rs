@@ -3,7 +3,7 @@
 //! stored references are untouchable from here.
 
 use super::{open, parse, print_json, resolve};
-use crate::collab::Config;
+use crate::collab::{progress::room_progress, Config};
 use crate::store::Store;
 use anyhow::{bail, Result};
 
@@ -64,6 +64,7 @@ pub(super) fn show_room_command(args: &[String]) -> Result<()> {
         .find(|room| room.id == id)
         .ok_or_else(|| anyhow::anyhow!("room {id:?}: not found"))?;
     let config = Config::load(store.root())?;
+    let progress = room_progress(&store.read(&room.id, 0)?);
     let parent = super::room_display(&store, &room.parent);
     let binding = config.rooms.get(&id);
     let mut roles = binding.map_or_else(Vec::new, |b| b.roles.clone());
@@ -77,5 +78,6 @@ pub(super) fn show_room_command(args: &[String]) -> Result<()> {
         "created": room.created,
         "roles": roles,
         "mediator": mediator,
+        "progress": progress,
     }))
 }

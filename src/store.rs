@@ -1,6 +1,7 @@
 //! Format-4 JSONL workspace and cross-process append serialization.
 //! Record append/read live here; Room lifecycle (create/move/delete/list)
 //! lives in the rooms submodule.
+mod catalog;
 mod encoding;
 mod recovery;
 mod rooms;
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub struct Store {
     root: PathBuf,
+    task_catalog: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 struct Ledger {
@@ -35,6 +37,12 @@ struct Pending {
 struct Marker {
     format: u32,
     backend: String,
+    #[serde(
+        default,
+        rename = "taskCatalog",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    task_catalog: bool,
 }
 
 impl Store {
@@ -69,10 +77,18 @@ impl Store {
         if !root.join("lock").is_file() {
             bail!("workspace lock is missing");
         }
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            task_catalog: marker.task_catalog,
+        })
     }
     pub fn init(dir: impl AsRef<Path>) -> Result<Self> {
-        let dir = dir.as_ref();
+        Self::init_with_kind(dir.as_ref(), false)
+    }
+    pub(crate) fn init_task_catalog(dir: &Path) -> Result<Self> {
+        Self::init_with_kind(dir, true)
+    }
+    fn init_with_kind(dir: &Path, task_catalog: bool) -> Result<Self> {
         fs::create_dir_all(dir)?;
         let root = dir.join(".tearoom");
         if root.exists() {
@@ -84,7 +100,8 @@ impl Store {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o755))?;
+            let mode = if task_catalog { 0o700 } else { 0o755 };
+            fs::set_permissions(temp.path(), fs::Permissions::from_mode(mode))?;
         }
         fs::create_dir(temp.path().join("rooms"))?;
         replace(
@@ -92,6 +109,7 @@ impl Store {
             &go_json_pretty(&Marker {
                 format: 4,
                 backend: "jsonl".into(),
+                task_catalog,
             })?,
         )?;
         File::create(temp.path().join("lock"))?.sync_all()?;
@@ -102,6 +120,9 @@ impl Store {
     }
     pub fn root(&self) -> &Path {
         &self.root
+    }
+    pub(crate) fn is_task_catalog(&self) -> bool {
+        self.task_catalog
     }
     fn lock(&self, exclusive: bool) -> Result<File> {
         if !cfg!(unix) {

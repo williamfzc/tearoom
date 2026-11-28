@@ -1,11 +1,47 @@
 //! Formats the addressed Record and Room commands for an Agent wake.
 
-use crate::collab::{runtime::quote, Message};
+use crate::collab::{runtime::quote, Message, Role};
 use crate::core::Record;
+use crate::store::Store;
 use anyhow::{Context, Result};
 use std::fmt::Write;
+use std::path::PathBuf;
 
-pub(super) fn compose(
+/// A Room command must resolve its Store without depending on Agent cwd.
+fn room_command(store: &Store, role: &Role) -> Result<String> {
+    let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("tearoom"));
+    let cli = quote(&executable.to_string_lossy());
+    let workspace = store.root().parent().context("workspace has no parent")?;
+    let path = quote(&workspace.to_string_lossy());
+    if crate::tasks::is_catalog(store) {
+        Ok(format!("env TEAROOM_TASK_HOME={path} {cli} --task-list"))
+    } else if role.directory(store.root())? == workspace {
+        Ok(cli)
+    } else {
+        Ok(format!("cd {path} && {cli}"))
+    }
+}
+
+pub(super) fn for_role(
+    store: &Store,
+    record: &Record,
+    role_name: &str,
+    role: &Role,
+    first: bool,
+) -> Result<String> {
+    let command = room_command(store, role)?;
+    let mut instructions = first.then(|| role.instructions.clone());
+    if let Some(instructions) = instructions
+        .as_mut()
+        .filter(|_| crate::tasks::is_catalog(store))
+    {
+        let home = crate::tasks::bot_home(store, role_name)?;
+        write!(instructions, "\n\nBot files are in {}.", home.display())?;
+    }
+    compose(record, role_name, &command, instructions.as_deref())
+}
+
+fn compose(
     record: &Record,
     role: &str,
     command: &str,

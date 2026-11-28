@@ -37,6 +37,11 @@ impl HcError {
             _ => false,
         }
     }
+
+    /// A remote refusal that means the requested terminal does not exist.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Remote(error) if error["data"]["kind"] == "not_found")
+    }
 }
 
 impl fmt::Display for HcError {

@@ -4,8 +4,10 @@ mod roles;
 mod room_delete;
 mod room_herdr;
 mod room_info;
+mod room_roles;
 mod rooms;
 mod service;
+mod tasks;
 
 use crate::collab::runtime::{workspace_label, HcRuntime};
 use crate::collab::{escape_json, Config, Message, RecordRef};
@@ -19,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
-const HELP: &str = "tearoom — a durable room tree for agents\n\nUsage: tearoom <command> [flags]\n\nEveryday work:\n  room      create or organize rooms and collaborators\n  send      write a message to a room\n  read      read a room or subtree\n  tree      see how rooms are organized\n\nSetup and recovery:\n  role      configure reusable collaborators\n  collab    run or inspect delivery\n  hc        inspect or manage embedded terminals\n  skill     print the agent guide\n\nOptions:\n  --version show build and store format information\n\nEnvironment:\n  TEAROOM_ACTOR   default signature for --as\n\nUse \"tearoom <command> --help\" for more information.\n";
+const HELP: &str = "tearoom — a durable room tree for agents\n\nUsage: tearoom <command> [flags]\n\nEveryday work:\n  task      add, list, or bind work in the local task list\n  room      create or organize rooms and collaborators\n  send      write a message to a room\n  read      read a room or subtree\n  tree      see how rooms are organized\n\nSetup and recovery:\n  role      configure reusable collaborators\n  collab    run or inspect delivery\n  hc        inspect or manage embedded terminals\n  skill     print the agent guide\n  service   inspect or stop the local collaboration service\n\nOptions:\n  --version             show build and store format information\n  --task-list <command> use the local task list workspace\n\nEnvironment:\n  TEAROOM_ACTOR       default signature for --as\n  TEAROOM_TASK_HOME   absolute task list workspace override\n\nUse \"tearoom <command> --help\" for more information.\n";
 
 pub fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,7 +40,6 @@ pub fn run() -> i32 {
 }
 fn print_help() {
     print!("{HELP}");
-    println!("  service   inspect or stop the local collaboration service");
 }
 fn execute(args: &[String]) -> Result<()> {
     let Some((command, rest)) = args.split_first() else {
@@ -71,6 +72,8 @@ fn execute(args: &[String]) -> Result<()> {
         return Ok(());
     }
     match command.as_str() {
+        "--task-list" => tasks::in_catalog(rest),
+        "task" => tasks::task_command(rest),
         "room" => rooms::room_command(rest),
         "role" => roles::role_command(rest),
         "collab" => collaboration::collab_command(rest),

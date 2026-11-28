@@ -6,14 +6,13 @@ mod routing;
 #[path = "dispatch/task.rs"]
 mod task;
 
-use super::runtime::{quote, PanelRequest, PanelStatus, Runtime};
+use super::runtime::{PanelRequest, PanelStatus, Runtime};
 use super::state::{dispatch_lock, DeliveryState, DispatchState, Intent};
 use super::{panel_name, Config};
 use crate::store::Store;
 use anyhow::{bail, Context, Result};
 use routing::head_of_queue;
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 /// Mark interrupted work uncertain after its workspace terminals have stopped.
 pub fn record_stopped_panels(root: &std::path::Path, stopped: &[String]) -> Result<()> {
@@ -202,8 +201,6 @@ impl<R: Runtime> Dispatcher<R> {
                 return Ok(());
             }
         };
-        let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("tearoom"));
-        let cli = quote(&executable.to_string_lossy());
         let previous = state.intents[..i]
             .iter()
             .filter(|prior| prior.room == room)
@@ -233,30 +230,29 @@ impl<R: Runtime> Dispatcher<R> {
             .next()
             .filter(|record| record.seq == seq)
             .context("addressed Room record is missing")?;
-        let dir = role.directory(root)?;
-        let workspace = root.parent().context("workspace has no parent")?;
-        let command = if dir == workspace {
-            cli
+        let directory = if status == PanelStatus::Missing {
+            match role.room_directory(&self.store, &room) {
+                Ok(path) => Some(path),
+                Err(error) => {
+                    state.intents[i].deliveries[j].error = format!("{error:#}");
+                    return Ok(());
+                }
+            }
         } else {
-            format!("cd {} && {cli}", quote(&workspace.to_string_lossy()))
+            None
         };
         let first = status == PanelStatus::Missing || fresh || previous == 0;
-        let task = task::compose(
-            &record,
-            &role_name,
-            &command,
-            first.then_some(role.instructions.as_str()),
-        )?;
+        let task = task::for_role(&self.store, &record, &role_name, role, first)?;
         state.intents[i].deliveries[j].state = DeliveryState::Submitting;
         state.intents[i].deliveries[j].error.clear();
         state.save(root)?; // Durable before any hc side effect.
-        let result = if status == PanelStatus::Missing {
+        let result = if let Some(directory) = &directory {
             self.runtime.ensure(&PanelRequest {
                 name: &panel,
                 room: &room,
                 role_name: &role_name,
                 role,
-                directory: &dir,
+                directory,
                 task: &task,
             })
         } else {
@@ -300,6 +296,7 @@ mod tests {
     use crate::core::AppendRequest;
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     struct Fake {
         root: PathBuf,

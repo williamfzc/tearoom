@@ -4,27 +4,44 @@ Tearoom is a durable, append-only conversation per Room. Rooms form a parent
 tree. People and Agents share the same Room history across tools and restarts.
 The CLI is the product's automation interface; the desktop app is an optional local view. Run tearoom <command> --help for exact flags.
 
-The Agent setting up a Room owns the setup below. Prefer a known, stable
-project directory so each Agent CLI can reuse its own trust decision.
-Before dispatch, authenticate each Agent CLI and check startup in the actual
-working directory; Tearoom starts its embedded hc runtime on demand. Trust
-only a directory whose contents are known and whose use is authorized; inspect
-first, then resolve the tool's trust prompt. For an unfamiliar directory or a
-decision requiring a person, stop and ask. Never bypass sandbox or permission
-controls to proceed.
+Work is task-first. tearoom task add --title <text> [--note <text>] creates
+a To do: a Room in the local task list (TEAROOM_TASK_HOME), listed with its
+progress and directory by tearoom task list. Its Agent runs in the task's
+directory: an unbound task gets a managed work/<task> directory at its first
+launch, and tearoom task bind --room <task> (--directory <dir> | --managed)
+chooses a managed directory or an existing folder, checkout, or worktree.
+
+For a task-list Room the wake gives each command in the form
+env TEAROOM_TASK_HOME=<path> tearoom --task-list read|send ...; run it as
+given. --task-list addresses the task Store from any directory.
+
+Do the work in the directory you were launched in; do not cd into another
+project to do the task. If a trust or login prompt stops your tool, say
+plainly in the Room that you are blocked and what the person needs to answer.
+The Agent setting up a Room owns the setup below. Before dispatch,
+authenticate each Agent CLI and check startup in the actual working
+directory; Tearoom starts its embedded hc runtime on demand. Trust only a
+directory whose contents are known and whose use is authorized; inspect
+first, then resolve the tool's trust prompt. Never bypass sandbox or
+permission controls to proceed.
 
 Prepare once, reuse in each Room:
 - Run tearoom role list and reuse suitable definitions. In a new project
   directory, init the first reusable role with tearoom role init --help and
   explicitly configured local Agent commands; this also initializes the
-  workspace. Each role may use a different Agent CLI and model: put that CLI's
-  model selection and other launch options in its repeated --arg values. Check
-  the installed CLI's supported flags and model availability; do not assume a
-  particular Agent, executable, model, or permission mode.
+  workspace. For a task-list Room, run the same init with the --task-list
+  prefix so the role lives in the task Store. Each role may use a different
+  Agent CLI: put that CLI's other launch options in its repeated --arg values,
+  while model selection belongs in the Role's --model value, which a launch
+  passes to the Agent CLI's own model flag for known agent types. Check the
+  installed CLI's supported flags and
+  model availability; do not assume a particular Agent, executable, model, or
+  permission mode.
 - Create each Room with at least one role using
   tearoom room init --name <name> [--parent <parent>] --role <roles>, and add
   or remove roles later with tearoom room roles --room <name> --add <roles>
-  (keeping at least one role on the roster).
+  --remove <roles>. Every Room keeps at least one role on the roster; a
+  task-list Room may have no Bot only until its first addressed assignment.
 - Give a Room its purpose at birth with tearoom room init --name <name>
   --role <roles> --description <text>. Edit its labels later with
   tearoom room update --room <room> [--name <new-name>] [--description <text>]
@@ -48,6 +65,10 @@ substituting the intended recipient's role name.
   the work, then addresses the reviewer with the change and evidence. An
   independent reviewer checks the result and reports a verdict with evidence;
   address the builder with actionable findings when revision is needed.
+  If authorized to accept the task, use `tearoom send --room project --json
+  '{"room_progress":"delivered","text":"<acceptance evidence>"}'` to record
+  delivery. An explicit reopening uses `room_progress` set to `reopened` and
+  reason text. `tearoom room show --room project` reports the derived progress.
 - Planner, generator, and evaluator: for a goal needing definition, the planner
   clarifies the goal, scope, and acceptance criteria without expanding the
   request, then addresses the generator. The generator implements and checks

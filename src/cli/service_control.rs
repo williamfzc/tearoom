@@ -40,7 +40,21 @@ fn register(root: &Path) -> Result<()> {
     let identity = identity(&root)?;
     let client = crate::hc::HcClient::from_env()?;
     let hc_socket = canonical_hc_socket(client.socket())?;
-    call(&json!({"action":"register","root":root,"identity":identity,"hc_socket":hc_socket}))?;
+    let store = crate::store::Store::open(root.parent().context("workspace has no parent")?)?;
+    let action = if crate::tasks::is_catalog(&store) {
+        "register-task"
+    } else {
+        "register"
+    };
+    match call(&json!({"action":action,"root":root,"identity":identity,"hc_socket":hc_socket})) {
+        Err(error)
+            if action == "register-task"
+                && error.to_string() == super::server::actions::UNKNOWN_REQUEST =>
+        {
+            bail!("the running Tearoom service predates task directory binding; stop it with 'tearoom service stop' after its current work finishes")
+        }
+        result => result?,
+    };
     Ok(())
 }
 

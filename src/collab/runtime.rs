@@ -1,5 +1,5 @@
 //! The hc boundary: status observations and conservative task submission.
-use super::Role;
+use super::{terminal_report, Role};
 use crate::hc::HcClient;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -34,7 +34,7 @@ pub enum PanelStatus {
 
 impl PanelStatus {
     fn reported(terminal: &Value) -> Self {
-        match terminal["status"]["state"].as_str() {
+        match terminal_report(terminal).state {
             Some("idle") => Self::Idle,
             Some("done") => Self::Done,
             Some("working") => Self::Working,
@@ -197,8 +197,8 @@ impl Runtime for HcRuntime {
                     terminal["created_ms"].as_u64()?,
                     terminal["status_ms"].as_u64()?
                 );
-                let status = &terminal["status"];
-                let reason = status["kind"].as_str().or(status["state"].as_str())?;
+                let report = terminal_report(terminal);
+                let reason = report.kind.or(report.state)?;
                 let blockage = BlockedPanel {
                     address: address.into(),
                     episode,
@@ -217,7 +217,7 @@ impl Runtime for HcRuntime {
         role: &Role,
         directory: &Path,
     ) -> Result<()> {
-        let argv = &role.command;
+        let argv = [role.command.as_slice(), &role.model_args()].concat();
         if argv.is_empty() {
             bail!("role has no command");
         }

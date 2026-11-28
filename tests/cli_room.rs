@@ -241,6 +241,57 @@ fn room_move_changes_tree_without_changing_room_history() {
 }
 
 #[test]
+fn role_model_round_trips_and_clears_through_the_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let output = command(dir.path()).args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    run(&[
+        "role",
+        "init",
+        "--name",
+        "builder",
+        "--agent-type",
+        "claude",
+        "--command",
+        "claude",
+        "--model",
+        "example-model",
+    ]);
+    let shown: serde_json::Value =
+        serde_json::from_slice(&run(&["role", "show", "--name", "builder"])).unwrap();
+    assert_eq!(shown["role"]["model"], "example-model");
+    let listed = String::from_utf8(run(&["role", "list"])).unwrap();
+    assert!(listed.contains("example-model"), "{listed}");
+    let updated: serde_json::Value = serde_json::from_slice(&run(&[
+        "role",
+        "update",
+        "--name",
+        "builder",
+        "--model",
+        "other-model",
+    ]))
+    .unwrap();
+    assert_eq!(updated["role"]["model"], "other-model");
+    let cleared: serde_json::Value = serde_json::from_slice(&run(&[
+        "role", "update", "--name", "builder", "--model", "",
+    ]))
+    .unwrap();
+    assert!(cleared["role"]["model"].is_null(), "{}", cleared);
+    let shown: serde_json::Value =
+        serde_json::from_slice(&run(&["role", "show", "--name", "builder"])).unwrap();
+    assert!(shown["role"]["model"].is_null(), "{}", shown);
+    let listed = String::from_utf8(run(&["role", "list"])).unwrap();
+    assert!(!listed.contains("model"), "{listed}");
+}
+
+#[test]
 fn roles_and_room_mentions_are_discoverable() {
     let dir = tempfile::tempdir().unwrap();
     let _cleanup = ServiceCleanup::new(dir.path());
@@ -976,6 +1027,72 @@ fn room_update_edits_labels_without_touching_identity() {
         .output()
         .unwrap();
     assert_eq!(unknown.status.code(), Some(1));
+}
+
+#[test]
+fn room_show_round_trips_record_derived_progress() {
+    let dir = tempfile::tempdir().unwrap();
+    let _cleanup = ServiceCleanup::new(dir.path());
+    let run = |args: &[&str]| {
+        let output = command(dir.path()).args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    room_init(dir.path(), &["--name", "project"]);
+
+    let show = |run: &dyn Fn(&[&str]) -> Vec<u8>| {
+        serde_json::from_slice::<serde_json::Value>(&run(&["room", "show", "--room", "project"]))
+            .unwrap()
+    };
+    assert_eq!(show(&run)["progress"], "todo");
+    run(&[
+        "send",
+        "--room",
+        "project",
+        "--text",
+        "start work",
+        "--to",
+        "worker",
+        "--as",
+        "person",
+    ]);
+    assert_eq!(show(&run)["progress"], "in_progress");
+    run(&[
+        "send",
+        "--room",
+        "project",
+        "--json",
+        r#"{"text":"tests passed","room_progress":"delivered"}"#,
+        "--as",
+        "person",
+    ]);
+    assert_eq!(show(&run)["progress"], "delivered");
+    run(&[
+        "send",
+        "--room",
+        "project",
+        "--text",
+        "follow up",
+        "--to",
+        "worker",
+        "--as",
+        "person",
+    ]);
+    assert_eq!(show(&run)["progress"], "delivered");
+    run(&[
+        "send",
+        "--room",
+        "project",
+        "--json",
+        r#"{"text":"new scope","room_progress":"reopened"}"#,
+        "--as",
+        "person",
+    ]);
+    assert_eq!(show(&run)["progress"], "in_progress");
 }
 
 #[test]

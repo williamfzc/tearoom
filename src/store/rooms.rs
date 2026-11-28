@@ -4,11 +4,13 @@
 //! A Room's id is its birth directory name and every stored reference anchors
 //! to it; the name and description are editable labels.
 
-use super::encoding::{go_json_pretty, replace, sync_dir};
+use super::encoding::{go_json_pretty, record_line, replace, sync_dir};
 use super::{now, validate_name, Store};
-use crate::core::Room;
+use crate::core::{Record, Room};
 use anyhow::{bail, Context, Result};
+use serde_json::value::RawValue;
 use std::fs;
+use std::path::Path;
 
 /// What deleting one Room would remove; children always refuse the removal.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -18,12 +20,21 @@ pub struct RoomRemoval {
 }
 
 impl Store {
-    /// Creates a Room whose id is its birth directory name: the name it is
-    /// created with stays reserved for as long as the Room lives.
+    /// Creates a Room with an immutable id matching its directory name.
     pub fn create_room(&self, name: &str, parent: &str) -> Result<Room> {
+        self.create_room_with_note(name, parent, None)
+    }
+
+    /// Publish a task and its optional first record as one Room directory.
+    pub(crate) fn create_room_with_note(
+        &self,
+        name: &str,
+        parent: &str,
+        note: Option<(&str, Box<RawValue>)>,
+    ) -> Result<Room> {
         let name = name.trim();
         let parent = parent.trim();
-        validate_name(name)?;
+        self.validate_display_name(name)?;
         if !parent.is_empty() {
             validate_name(parent)?;
         }
@@ -31,24 +42,33 @@ impl Store {
         if !parent.is_empty() {
             self.require_room(parent)?;
         }
-        let rooms = self.rooms_unlocked()?;
-        if rooms
+        let existing = self.rooms_unlocked()?;
+        if existing
             .iter()
             .any(|room| room.name == name || room.id == name)
         {
             bail!("room name {name:?} is already in use: conflict");
         }
-        if self.root.join("rooms").join(name).exists() {
-            bail!("room directory {name:?} exists without a Room; inspect it first");
+        let rooms = self.root.join("rooms");
+        let temp = tempfile::Builder::new()
+            .prefix(".")
+            .rand_bytes(12)
+            .tempdir_in(&rooms)?;
+        let id = self.room_birth_id(name, temp.path())?;
+        if existing.iter().any(|room| room.name == id) {
+            bail!("room id {id:?} is already in use: conflict");
+        }
+        if fs::symlink_metadata(rooms.join(&id)).is_ok() {
+            bail!("room directory {id:?} exists without a Room; inspect it first");
         }
         let room = Room {
             name: name.into(),
-            id: name.to_owned(),
+            id,
             parent: parent.into(),
             description: String::new(),
             created: now(),
         };
-        self.write_room_dir(&room)?;
+        self.write_room_dir(temp.path(), &room, note)?;
         Ok(room)
     }
 
@@ -70,7 +90,7 @@ impl Store {
             .with_context(|| format!("room {id:?}: not found"))?;
         if let Some(name) = name {
             let name = name.trim();
-            validate_name(name)?;
+            self.validate_display_name(name)?;
             if rooms
                 .iter()
                 .any(|other| other.id != id && (other.name == name || other.id == name))
@@ -218,18 +238,30 @@ impl Store {
         Ok(rooms)
     }
 
-    fn write_room_dir(&self, room: &Room) -> Result<()> {
+    fn write_room_dir(
+        &self,
+        temp: &Path,
+        room: &Room,
+        note: Option<(&str, Box<RawValue>)>,
+    ) -> Result<()> {
         let rooms = self.root.join("rooms");
-        let temp = tempfile::Builder::new()
-            .prefix(".tmp-")
-            .tempdir_in(&rooms)?;
-        replace(&temp.path().join("room.json"), &go_json_pretty(room)?)?;
+        replace(&temp.join("room.json"), &go_json_pretty(room)?)?;
+        if let Some((author, content)) = note {
+            let first = Record {
+                room: room.id.clone(),
+                seq: 1,
+                author: author.trim().into(),
+                at: room.created.clone(),
+                content,
+            };
+            replace(&temp.join("records.jsonl"), &record_line(&first)?)?;
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o755))?;
+            fs::set_permissions(temp, fs::Permissions::from_mode(0o755))?;
         }
-        fs::rename(temp.path(), rooms.join(&room.id))?;
+        fs::rename(temp, rooms.join(&room.id))?;
         sync_dir(&rooms)?;
         Ok(())
     }

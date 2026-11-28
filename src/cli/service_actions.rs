@@ -12,13 +12,18 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::fs;
 
+/// The refusal for a request action this service does not handle. The CLI's
+/// registration client matches this exact text to name the remediation for a
+/// service that predates task binding, so the two sides cannot drift apart.
+pub(in crate::cli) const UNKNOWN_REQUEST: &str = "unknown service request";
+
 pub(super) fn handle(
     request: Request,
     registry: &mut Registry,
     lan: &crate::lan::Shared,
 ) -> Result<Value> {
     match request.action.as_str() {
-        "register" => {
+        "register" | "register-task" => {
             if registry.stopping {
                 bail!("service is stopping after incomplete cleanup; retry 'tearoom service stop' first");
             }
@@ -33,8 +38,12 @@ pub(super) fn handle(
                     requested_socket.display()
                 );
             }
-            if Store::open(root.parent().context("workspace has no parent")?)?.root() != root {
+            let store = Store::open(root.parent().context("workspace has no parent")?)?;
+            if store.root() != root {
                 bail!("workspace marker mismatch");
+            }
+            if crate::tasks::is_catalog(&store) != (request.action == "register-task") {
+                bail!("workspace type does not match service registration request");
             }
             if identity(&root)? != requested {
                 bail!("workspace identity changed; activation refused");
@@ -198,6 +207,6 @@ pub(super) fn handle(
                 Ok(json!({"stopping":true,"stopped":false,"exited":false,"cleanup_errors":errors}))
             }
         }
-        _ => bail!("unknown service request"),
+        _ => bail!(UNKNOWN_REQUEST),
     }
 }
