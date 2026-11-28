@@ -8,6 +8,24 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-28 — Prefer newest Claude Code build and polish desktop task UX
+
+`app/src/cli_runner.rs` now appends existing `~/.nvm/versions/node/*/bin`
+directories (newest Node version first) so Finder-launched desktop processes
+discover nvm-installed Agents, and `app/src/role_setup.rs` selects the highest
+semver `claude` executable rather than stopping at an older `2.1.270` binary on
+`PATH`. Against real Claude Code `2.1.330`, desktop IPC verified native
+OSC 7501 `trust this folder` detection (`Needs you` / `blocked`), interactive
+approval over `terminal.attach`, transition to `idle`, and wake delivery into
+the panel before Claude's host-configured local gateway (`127.0.0.1:3425`)
+returned `502`. An everyday usability pass on `app/ui/` added newest-first
+ordering within each task progress group, inline and fenced code formatting,
+clickable `↩` reply jumps with target highlighting, explicit guidance on empty
+unstaffed tasks, tinted status labels in the terminal drawer header, focus
+return to the composer after saving participants, and `Cmd/Ctrl+Enter` form
+submission in task and progress dialogs (documented in
+[the app contract](reference/app.md) and [agent integration](reference/agent-integration.md)).
+
 ## 2026-11-28 — Give each duplicated rule one owner
 
 The task list is a second local Store over the same Room and Record model,

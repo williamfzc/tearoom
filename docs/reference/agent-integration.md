@@ -225,9 +225,12 @@ is applied, not even the `state`.
 Observed terminal status support on this host's installed CLIs: Pi with the
 extension reports idle, working, and done plus the activity message. Codex
 builds that emit OSC 7501 report state only; that is unverified in Tearoom
-on the installed build. Claude Code reported nothing on the installed
-2.1.270; a version that reports terminal status natively was not tested
-here. See [evaluations](../evaluations.md#hand-run-evidence) for what was
+on the installed build. Claude Code reported nothing on 2.1.270, whereas
+2.1.330 (installed under nvm and preferred automatically by desktop role
+setup over older `claude` builds) natively emits OSC 7501: `blocked` with
+`kind=permission` and `msg="trust this folder"` at an untrusted folder
+prompt, transitioning to `idle` once confirmed in the interactive drawer
+terminal. See [evaluations](../evaluations.md#hand-run-evidence) for what was
 actually run.
 
 ## Startup and observed readiness

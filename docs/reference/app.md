@@ -35,14 +35,18 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   model show as small muted text after the Bot's name in the Bot list and in
   the participant editor rows, and `Model` appears as a line in the drawer —
   never in the status strip. On
-  macOS setup prefers Codex bundled with ChatGPT when present, then looks
-  for the standalone CLI.
+  macOS setup prefers Codex bundled with ChatGPT when present, picks the
+  highest versioned `claude` executable when multiple builds exist across
+  `PATH` and nvm Node installations, and otherwise falls back to the first
+  matching standalone CLI.
 - **New task** (desktop) creates a Room with a title and optional shared
-  note, then opens its conversation. Participants and a directory can be
-  added from the group. Canceling creates no Room.
+  note, then opens its conversation; `Cmd/Ctrl+Enter` submits dialog forms
+  (`New task` and `Mark delivered` / `Reopen`). Participants and a directory
+  can be added from the group. Canceling creates no Room.
 - **Participants** (desktop) edits the open Room's roster (`room roles --add/--remove`)
   and optional coordinator (`--mediator`) in place, so a direct chat can grow
-  into a group in the same Room. Adding a role preserves history and starts no
+  into a group in the same Room, and returns focus to the composer after
+  saving. Adding a role preserves history and starts no
   work until addressed. A To do may have no participants. The roster minimum
   is the CLI's rule, not the app's: the app surfaces the CLI's refusal
   verbatim ([cli.md](cli.md#room-lifecycle)).
@@ -116,7 +120,8 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   reopening, the app restores the last selected workspace and Room if it finds
   them and reads their saved history from the beginning.
 - **Tasks** (desktop) groups Rooms by [derived progress](cli.md#task-progress-records)
-  under `To do`, `In progress`, and `Delivered`. The Room header carries the
+  under `To do`, `In progress`, and `Delivered`, ordering newer tasks (by last
+  record or creation time) first within each group. The Room header carries the
   `Participants` chip (`Add participants` while a task Room has no Bots),
   the directory chip, and a `⋯` menu named `More Room actions` holding
   `Mark delivered` / `Reopen` and `Delete`; there is no message count.
@@ -130,20 +135,24 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   directory is the reason.
 - **CLI discovery** — sends need the `tearoom` binary: `TEAROOM_CLI` if set,
   otherwise a sibling `tearoom` binary next to `tearoom-app`, then `tearoom`
-  on `PATH`, `~/.cargo/bin`, `~/.local/bin`,
-  `/opt/homebrew/bin`, or `/usr/local/bin`. The child gets an extended
-  `PATH` so the service and Agent terminals it starts later resolve tools
-  the way a person's shell would.
+  on `PATH`, `~/.cargo/bin`, `~/.local/bin`, `/opt/homebrew/bin`,
+  `/usr/local/bin`, or existing `~/.nvm/versions/node/*/bin` directories
+  (newest Node version first). The child gets an extended `PATH` so the
+  service and Agent terminals it starts later resolve tools the way a
+  person's shell would.
 - **Conversation view** — records render as group-chat clusters grouped by
   author, each run opening with a round avatar; a Bot's avatar opens its
   terminal, people keep a neutral one, and the person's own messages
   (matching the current sender) align right. Hovering or keyboard-focusing
   a message reveals a copy action for its text.
-  Mentions are highlighted, addressed messages show a
+  Inline code and fenced code blocks render as formatted code inside messages;
+  mentions are highlighted, addressed messages show a
   `→ @role` route line, a `Delivered` or `Reopened` progress record displays
   its status tag above the bubble, and a `reply_to` reference reads
   `↩ <author of the referenced record>` once that record is loaded in the
-  Room, otherwise `↩ room#seq`.
+  Room, otherwise `↩ room#seq` (clicking jumps to and highlights the
+  referenced record when loaded). Empty unstaffed tasks explain how to add
+  participants above or leave a shared note below.
   Content that is neither plain text nor a message object renders verbatim.
   New records arrive by polling with an explicit `after` boundary.
 
@@ -155,8 +164,9 @@ status strip — opens an inline terminal attached to that role's
 panel. The stream is herdr-core's framed `terminal.attach` over the hc
 socket (the same bytes Herdr's panes show), wrapped by `tearoom::hc::attach`;
 the webview renders it with the vendored xterm.js.
-The drawer's header reads `Terminal`, with the Bot's status at the right and
-one tab per Bot. Under the tabs it shows the panel's context as label/value
+The drawer's header reads `Terminal`, with the Bot's tinted lifecycle
+status at the right and one tab per Bot. Under the tabs it shows the panel's
+context as label/value
 lines: `Directory` (the full path with the home prefix shortened to `~`),
 `Branch` when Git resolves one for that checkout, and `Model` when the Bot
 has one. A command that changes directory
