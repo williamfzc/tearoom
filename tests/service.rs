@@ -789,7 +789,7 @@ fn a_new_addressed_message_restarts_a_stopped_service() {
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nprintf '\\033]7501;state=idle\\007'\nwhile IFS= read -r line; do printf '\\033]7501;state=working\\007'; printf '%s\\n' \"$line\" >> '{}'; sleep 1; case \"$line\" in *'record 3'*) reply_seq=3;; *) reply_seq=1;; esac; '{}' send --room project --as worker --reply-to \"project#$reply_seq\" --text received; printf '\\033]7501;state=done\\007'; done\n",
+            "#!/bin/sh\nprintf '\\033]7501;state=idle\\007'\nreply_seq=1\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> '{}'; case \"$line\" in *'record 3'*) reply_seq=3;; *'Message from '*) printf '\\033]7501;state=working\\007'; sleep 1; '{}' send --room project --as worker --reply-to \"project#$reply_seq\" --text received; printf '\\033]7501;state=done\\007';; esac; done\n",
             marker.display(),
             env!("CARGO_BIN_EXE_tearoom")
         ),
@@ -805,6 +805,11 @@ fn a_new_addressed_message_restarts_a_stopped_service() {
     });
     sandbox.wait_for("first delivery completion", || {
         sandbox.worker_delivery_state(&root, 1) == "completed"
+    });
+    sandbox.wait_for("first Room reply", || {
+        fs::read_to_string(root.join(".tearoom/rooms/project/records.jsonl"))
+            .unwrap_or_default()
+            .contains("received")
     });
     sandbox.success(&root, &["service", "stop"]);
     assert_eq!(sandbox.status(&root)["running"], false);
