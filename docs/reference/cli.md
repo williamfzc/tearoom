@@ -157,7 +157,7 @@ later `task bind` resumes the assignment without a new message.
   clears it. `role list` and `role show` print one JSON object each (one per
   line for `role list`), carrying `model` when it is set. At launch the
   agent type decides how the model is passed, with one owner
-  (`Role::model_args` in `src/collab.rs`): `claude` and `pi` append
+  (`Role::model_args` in `src/collab.rs`): `agy`, `claude`, and `pi` append
   `--model <value>`, `codex` appends `-m <value>`, any other agent type
   appends nothing so the value stays display-only, and nothing is appended
   when the command already carries that flag in bare or `=` form.

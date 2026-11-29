@@ -156,7 +156,7 @@ export function initRoleSetup(transport, state, { changed }) {
   }
 
   function runtimeName(id) {
-    return { claude: "Claude Code", codex: "Codex", pi: "Pi" }[id] || id;
+    return { agy: "Antigravity CLI", claude: "Claude Code", codex: "Codex", pi: "Pi" }[id] || id;
   }
 
   function renderWorkspaces(preferred) {

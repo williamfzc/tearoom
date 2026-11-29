@@ -311,3 +311,6 @@ the entry point, first-run recovery in freshly created directories, and
 different-tool independence remain open. See
 [implementation status](../architecture/status.md) and the hand-run records in
 [evaluations](../evaluations.md) before treating the integration as proven.
+Antigravity CLI 1.5.20 (`agy`) natively emits OSC 7501 (`app=antigravity`,
+including folder-trust `blocked` and turn `done` states) without a status
+extension and accepts `--model` via `Role::model_args`.

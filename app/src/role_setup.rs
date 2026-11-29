@@ -396,6 +396,9 @@ mod tests {
 
     #[test]
     fn save_role_in_the_task_list_creates_the_bot_home_and_keeps_the_description() {
+        let _guard = crate::TASK_HOME_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("TEAROOM_TASK_HOME", home.path());
         let bin_dir = tempfile::tempdir().unwrap();

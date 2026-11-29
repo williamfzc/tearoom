@@ -96,3 +96,6 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("tearoom app failed to run");
 }
+
+#[cfg(test)]
+pub(crate) static TASK_HOME_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

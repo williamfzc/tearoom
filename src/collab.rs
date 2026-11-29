@@ -91,7 +91,7 @@ impl Role {
             return Vec::new();
         }
         let flags: &[&str] = match self.agent_type.as_str() {
-            "claude" | "pi" => &["--model"],
+            "agy" | "claude" | "pi" => &["--model"],
             "codex" => &["-m", "--model"],
             _ => return Vec::new(),
         };
@@ -352,6 +352,10 @@ mod tests {
             ..Role::default()
         };
         assert_eq!(
+            role("agy", vec!["agy"], "gemini-3.8-flash-low").model_args(),
+            vec!["--model".to_owned(), "gemini-3.8-flash-low".to_owned()]
+        );
+        assert_eq!(
             role("claude", vec!["claude"], "m1").model_args(),
             vec!["--model".to_owned(), "m1".to_owned()]
         );
@@ -364,6 +368,11 @@ mod tests {
             vec!["-m".to_owned(), "m3".to_owned()]
         );
         // A command that already carries the flag is left alone.
+        assert!(
+            role("agy", vec!["agy", "--model", "x"], "gemini-3.8-flash-low")
+                .model_args()
+                .is_empty()
+        );
         assert!(role("claude", vec!["claude", "--model", "x"], "m1")
             .model_args()
             .is_empty());
