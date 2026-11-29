@@ -4,7 +4,6 @@
 import { element } from "./ui.js";
 
 const HOME_ROLES_KEY = "tearoom.homeRoles";
-const PREFERRED_AGENTS = ["claude", "codex", "pi"];
 
 function readSavedRoles() {
   try {
@@ -34,14 +33,6 @@ function deriveTitle(prompt) {
   return `${firstLine.slice(0, 61).trimEnd()}…`;
 }
 
-function defaultRoleName(options) {
-  for (const id of PREFERRED_AGENTS) {
-    const ready = options.find((r) => (r.name === id || r.agentType === id) && r.configured !== false);
-    if (ready) return ready.name;
-  }
-  return options.find((r) => r.configured !== false)?.name || null;
-}
-
 export function initHome(transport, state, { onCreated, openDirectoryDraft, author }) {
   const section = document.getElementById("home-composer");
   const form = document.getElementById("home-form");
@@ -61,16 +52,13 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
   const roleOptions = () => state.taskWorkspace?.roleOptions ?? [];
 
   function resolveSelection() {
-    const options = roleOptions();
-    const names = new Set(options.map((r) => r.name));
-    if (selected !== null) {
-      const filtered = new Set([...selected].filter((n) => names.has(n)));
-      if (filtered.size || !options.length || readSavedRoles() !== null) return filtered;
-    }
+    const names = new Set(roleOptions().map((r) => r.name));
+    if (selected !== null) return new Set([...selected].filter((n) => names.has(n)));
     const saved = readSavedRoles();
     if (saved !== null) return new Set(saved.filter((n) => names.has(n)));
-    const first = defaultRoleName(options);
-    return first ? new Set([first]) : new Set();
+    // No remembered choice and nothing saved: start empty rather than silently
+    // preselecting an agent the user did not choose.
+    return new Set();
   }
 
   function showError(message = "") {
@@ -104,12 +92,10 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
       chip.type = "button";
       const active = selected.has(role.name);
       chip.setAttribute("aria-pressed", String(active));
+      chip.append(element("span", "home-agent-name", role.name));
       if (role.description && role.description !== role.name) {
-        chip.title = role.description;
-        chip.setAttribute("aria-description", role.description);
+        chip.append(element("span", "home-agent-purpose", role.description));
       }
-      const name = element("span", "home-agent-name", role.name);
-      chip.append(name);
       chip.addEventListener("click", () => {
         if (busy) return;
         if (selected.has(role.name)) selected.delete(role.name);

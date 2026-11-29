@@ -20,6 +20,10 @@
 #recipient-context { color: var(--rail-muted); font-size: 12px; }
 /* The same disclosure menu used in the toolbar opens upward at the draft. */
 .role-picker > summary { width: auto; padding-inline: 7px; height: 26px; font-size: 12px; }
+.role-picker-group { padding: 4px 0 2px; }
+.role-picker-group + .role-picker-group { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.role-picker-heading { margin: 0 2px 3px; color: var(--rail-muted); font-size: 10px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
+.role-picker-caption { margin: 0 2px 3px; color: var(--rail-muted); font-size: 11px; }
 .role-picker .overflow-items {
   top: auto; bottom: calc(100% + 6px); left: 0; right: auto;
   width: clamp(190px, 36vw, 305px); max-height: 44vh; overflow: auto;

@@ -23,50 +23,40 @@
 }
 :is(#room-create, #bot-setup, .room-dialog)::backdrop { background: #0008; }
 :is(#room-create-title, #bot-setup-title, #room-progress-title, #task-directory-title) { margin: 0 0 18px; font-size: 22px; letter-spacing: -0.025em; }
-/* The Role editor's two-line header: what this is, and what a Role is. */
+/* The Role dialog header: which view is showing, and the one-line contract. */
 #bot-setup-title { margin: 0; }
+.bot-setup-head { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.bot-setup-heading { min-width: 0; }
 .bot-setup-sub { margin: 4px 0 18px; color: var(--rail-muted); font-size: 13px; }
 #bot-setup.role-dialog {
-  width: min(720px, calc(100% - 28px)); max-height: calc(100% - 28px); padding: 0; overflow: auto;
-  background: var(--panel); border-color: color-mix(in srgb, var(--accent) 22%, var(--card-edge));
+  width: min(640px, calc(100% - 28px)); max-height: calc(100% - 28px); padding: 0; overflow: auto;
+  background: var(--panel); border-color: var(--card-edge);
 }
 #bot-setup.role-dialog form { padding: 28px; }
-.role-dialog #bot-setup-title { font-size: 30px; letter-spacing: -.04em; }
-.role-dialog .bot-setup-sub { max-width: 44rem; margin-bottom: 24px; font-size: 14px; line-height: 1.55; }
-.role-dialog #bot-setup-controls { gap: 20px; }
+.role-dialog #bot-setup-title { font-size: 26px; letter-spacing: -.03em; }
+.role-dialog .bot-setup-sub { max-width: 44rem; margin-bottom: 24px; font-size: 13px; line-height: 1.5; }
+.role-dialog #bot-setup-controls { gap: 18px; }
 .role-dialog .chat-setup-location {
   padding: 12px 14px; border: 1px solid var(--card-edge); border-radius: 11px;
   background: color-mix(in srgb, var(--bg) 60%, transparent);
 }
 .role-project-label { display: block; color: var(--rail-muted); font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
-.role-library { display: grid; gap: 10px; }
-.role-library-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; }
-.role-library-head h3 { margin: 0; font-size: 16px; letter-spacing: -.01em; }
-.role-library-count { min-height: 18px; margin: 2px 0 0; color: var(--rail-muted); font-size: 12px; }
-.role-library-head .primary { flex: none; min-height: 34px; padding-inline: 14px; }
-.role-dialog .chat-role-options { max-height: min(320px, 40vh); display: grid; gap: 8px; overflow-y: auto; border: 0; border-radius: 0; }
-/* The height-constrained dialog compresses this grid's rows, so each card's
-   minimum must track its content: a fixed floor lets content paint outside. */
-.role-dialog .chat-role-option { min-height: auto; padding: 13px 14px; border: 1px solid var(--card-edge); border-radius: 12px; background: color-mix(in srgb, var(--bg) 66%, transparent); }
-.role-dialog .chat-role-option:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--card-edge)); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); }
-.role-card-top { display: flex; align-items: flex-start; gap: 11px; }
-.role-card-avatar { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 10px; color: #fff; background: linear-gradient(145deg, var(--accent), color-mix(in srgb, var(--accent) 52%, #8c42d8)); font-size: 12px; font-weight: 750; letter-spacing: .04em; }
-.role-card .chat-role-label { display: grid; gap: 2px; }
-.role-card-name { font-size: 14px; line-height: 1.3; }
-.role-card-actions { margin-left: auto; }
-.role-card-actions .role-edit-btn { min-height: 28px; padding: 3px 9px; font-size: 12px; }
-.role-card .chat-role-purpose { color: var(--ink); font-size: 12px; line-height: 1.4; }
-.role-card .chat-role-execution, .role-card .chat-role-home { margin-top: 6px; padding-left: 45px; color: var(--rail-muted); font-size: 11px; }
-.role-empty { display: grid; justify-items: center; padding: 28px 26px 30px; border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--card-edge)); border-radius: 14px; background: color-mix(in srgb, var(--accent) 5%, transparent); text-align: center; }
-.role-empty-mark { display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 8px; border-radius: 11px; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); font-size: 19px; }
-.role-empty h3 { margin: 0; font-size: 15px; }
-.role-empty p { max-width: 31rem; margin: 5px 0 0; color: var(--rail-muted); font-size: 12px; line-height: 1.5; }
-.role-dialog .chat-role-setup { padding: 16px 0 0; border-block: 1px solid var(--line); }
-.role-dialog .chat-role-setup summary { color: var(--ink); font-weight: 650; }
-.role-dialog .role-authoring-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 13px 14px; padding-top: 10px; }
+.bot-setup-head .primary { flex: none; min-height: 34px; padding-inline: 14px; }
+.role-list { display: grid; gap: 2px; }
+.role-row { display: flex; align-items: baseline; gap: 10px; padding: 10px 10px 10px 12px; border-radius: 9px; }
+.role-row:hover { background: var(--hover); }
+.role-row-name { font-weight: 650; font-size: 14px; }
+.role-row-purpose { min-width: 0; overflow: hidden; color: var(--rail-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.role-row .role-edit-btn { margin-left: auto; flex: none; min-height: 28px; padding: 3px 9px; font-size: 12px; }
+.role-empty { display: grid; justify-items: start; padding: 18px 4px 4px; }
+.role-empty h3 { margin: 0; font-size: 14px; }
+.role-empty p { max-width: 34rem; margin: 4px 0 0; color: var(--rail-muted); font-size: 12px; line-height: 1.5; }
+.role-editor { display: grid; gap: 14px; padding-top: 2px; }
+.role-runtime-static { margin: 0; padding: 6px 0; color: var(--ink); font-size: 13px; }
+.role-runtime-static strong { font-weight: 650; }
+.role-dialog .chat-role-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 13px 14px; }
 .role-dialog .role-instructions-field { grid-column: 1 / -1; }
 .role-execution-grid { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 14px; padding-top: 3px; border-top: 1px solid var(--line); }
-.role-dialog .role-authoring-fields > .primary { grid-column: 1 / -1; justify-self: start; }
 .role-dialog .chat-setup-actions { margin-top: 2px; padding-top: 16px; border-top: 1px solid var(--line); }
 #room-progress-form .chat-setup-actions { margin-top: 12px; }
 .recent-projects { margin: 16px 0; text-align: left; }

@@ -144,7 +144,7 @@ fn bootstrap_agents_in(
                 &role_setup::RoleDefinition {
                     name: agent.id,
                     agent: agent.id,
-                    description: "",
+                    description: &format!("General-purpose tasks with {}", agent.name),
                     instructions: "",
                     model: "",
                 },

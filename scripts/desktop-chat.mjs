@@ -149,8 +149,8 @@ async function scenario(name, body) {
         data.bootstrapCalls += 1;
         if (withCatalog && data.bootstrapCalls === 1) {
           taskWorkspace.roleOptions.push(
-            { name: "claude", agentType: "claude", description: "", configured: true, detectedModel: "codex/gpt-6.2-sol" },
-            { name: "codex", agentType: "codex", description: "", configured: true, detectedModel: "gpt-6.2-sol" },
+            { name: "claude", agentType: "claude", description: "General-purpose tasks with Claude Code", configured: true, detectedModel: "codex/gpt-6.2-sol" },
+            { name: "codex", agentType: "codex", description: "General-purpose tasks with Codex", configured: true, detectedModel: "gpt-6.2-sol" },
           );
         }
         return { created: withCatalog ? ["claude", "codex"] : [], agents: [] };
@@ -325,6 +325,7 @@ await scenario("definite send rejection", async ({ page, state, armSend }) => {
 await scenario("task progress and role terminals", async ({ page, dialog, state, armSend }) => {
   const home = page.locator("#home-composer");
   await home.getByRole("button", { name: /^codex\b/ }).click();
+  await home.getByRole("button", { name: /^claude\b/ }).click();
   await page.getByRole("textbox", { name: "Task prompt" }).fill("Fix Room search");
   await home.getByRole("button", { name: "Assign to 2 roles" }).click();
   await page.locator("#rooms").getByText("In progress", { exact: true }).waitFor();
@@ -419,6 +420,7 @@ await scenario("task progress and role terminals", async ({ page, dialog, state,
 await scenario("task groups retain collapsed subrooms", async ({ page }) => {
   const home = page.locator("#home-composer");
   await page.getByRole("textbox", { name: "Task prompt" }).fill("Parent task");
+  await home.getByRole("button", { name: /^claude\b/ }).click();
   await home.getByRole("button", { name: /Assign to / }).click();
   await page.getByRole("heading", { name: "Parent task" }).waitFor();
   await page.evaluate(() => {
@@ -439,6 +441,7 @@ await scenario("task groups retain collapsed subrooms", async ({ page }) => {
 await scenario("explicit project picker", async ({ page, dialog, state }) => {
   const home = page.locator("#home-composer");
   await page.getByRole("textbox", { name: "Task prompt" }).fill("Current task");
+  await home.getByRole("button", { name: /^claude\b/ }).click();
   await home.getByRole("button", { name: /Assign to / }).click();
   await page.getByRole("heading", { name: "Current task" }).waitFor();
   const draft = page.getByRole("textbox", { name: "Message" });
@@ -494,11 +497,11 @@ await scenario("history navigation", async ({ page }) => {
 
 await scenario("bot setup from the rail", async ({ page, state }) => {
   await page.getByRole("button", { name: "Roles" }).click();
-  const bots = page.getByRole("dialog", { name: "Roles" });
-  await bots.getByText(/codex\/gpt-6\.2-sol/).first().waitFor();
+  const bots = page.locator("#bot-setup");
+  await bots.getByRole("button", { name: "Edit claude" }).waitFor();
   await bots.getByRole("button", { name: "Edit claude" }).click();
   await bots.getByRole("textbox", { name: "Standing instructions" }).fill("Reply concisely in Chinese.");
-  await bots.getByRole("textbox", { name: "Model" }).fill("opus");
+  await bots.getByRole("textbox", { name: "Model override" }).fill("opus");
   await bots.getByRole("button", { name: "Save changes" }).click();
   await bots.getByText("claude updated.").waitFor();
   const updates = (await state()).updateBotCalls;
@@ -507,12 +510,12 @@ await scenario("bot setup from the rail", async ({ page, state }) => {
 
   await bots.getByRole("button", { name: "New role", exact: true }).click();
   await bots.getByRole("textbox", { name: "Name", exact: true }).fill("reviewer");
-  await bots.getByRole("textbox", { name: "Purpose" }).fill("Verify the result");
-  await bots.getByRole("combobox", { name: "Runtime" }).selectOption("codex");
-  await bots.getByRole("textbox", { name: "Model" }).fill("sonnet");
-  await bots.getByRole("button", { name: "Save role" }).click();
+  await bots.getByRole("textbox", { name: "Purpose (optional)" }).fill("Verify the result");
+  await bots.getByRole("combobox", { name: "Run with" }).selectOption("codex");
+  await bots.getByRole("textbox", { name: "Model override" }).fill("sonnet");
+  await bots.getByRole("button", { name: "Create role" }).click();
   await bots.getByText("reviewer saved.").waitFor();
-  await bots.locator(".chat-role-execution", { hasText: "sonnet" }).waitFor();
+  await bots.getByRole("button", { name: "Edit reviewer" }).waitFor();
   const { botCalls } = await state();
   check("the Roles entry saves a reusable purpose and separate runtime and model",
     botCalls.length === 1 && botCalls[0].name === "reviewer" && botCalls[0].description === "Verify the result" &&
@@ -531,9 +534,10 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   check("the first run hides the task search until a task exists", await page.locator("#room-search").isHidden());
   const claudeChip = home.getByRole("button", { name: /^claude\b/ });
   const codexChip = home.getByRole("button", { name: /^codex\b/ });
-  check("home defaults to one ready Role",
-    (await claudeChip.getAttribute("aria-pressed")) === "true" &&
-    (await codexChip.getAttribute("aria-pressed")) === "false");
+  check("home starts without a preselected Role and shows each Role's purpose",
+    (await claudeChip.getAttribute("aria-pressed")) === "false" &&
+    (await codexChip.getAttribute("aria-pressed")) === "false" &&
+    await claudeChip.getByText("General-purpose tasks with Claude Code").isVisible());
 
   await home.getByRole("button", { name: "Task directory (auto)" }).click();
   await dialog.getByRole("button", { name: "Tearoom", exact: true }).click();
@@ -544,6 +548,10 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
     (await state()).createCalls.length === 0);
 
   await codexChip.click();
+  check("clicking a chip selects just that Role",
+    (await codexChip.getAttribute("aria-pressed")) === "true" &&
+    (await claudeChip.getAttribute("aria-pressed")) === "false");
+  await claudeChip.click();
   check("clicking another agent chip enables multi-agent assignment",
     (await claudeChip.getAttribute("aria-pressed")) === "true" &&
     (await codexChip.getAttribute("aria-pressed")) === "true");
@@ -558,7 +566,7 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
     (await state()).bindCalls.length === 1 &&
     (await state()).roleCalls.length === 1 &&
     (await state()).sendCalls.length === 1 &&
-    (await state()).sendCalls[0].to.join(",") === "claude,codex" &&
+    [...(await state()).sendCalls[0].to].sort().join(",") === "claude,codex" &&
     await page.getByRole("button", { name: "Repo · main", exact: true }).isVisible());
   check("the rail names and shows the task search once tasks exist",
     await page.getByRole("searchbox", { name: "Search tasks" }).isVisible());
@@ -574,7 +582,7 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   await claudeChip.click();
   await codexChip.click();
   await homePrompt.fill("Empty unstaffed task\nJust a shared note for later.");
-  await home.getByRole("button", { name: "Save as To do" }).click();
+  await home.locator("#home-send").click();
   await page.getByRole("heading", { name: "Empty unstaffed task" }).waitFor();
   await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Empty unstaffed task" }).waitFor();
   const message = page.getByRole("textbox", { name: "Message", exact: true });
@@ -583,7 +591,7 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
       await page.getByRole("button", { name: "Save shared note" }).isVisible());
 
   const roleCallsBeforeInvite = (await state()).roleCalls.length;
-  await page.getByRole("button", { name: "Assign to role" }).click();
+  await page.getByRole("button", { name: "Choose recipients" }).click();
   await page.locator("#assign-role").getByRole("button", { name: /^claude/ }).click();
   check("the normal composer offers saved Roles for assignment",
     await page.getByRole("button", { name: "Send to @claude" }).isVisible());
@@ -641,7 +649,7 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
 
   await newChat.click();
   await homePrompt.fill("Blank unstaffed follow-up");
-  await home.getByRole("button", { name: "Save as To do" }).click();
+  await home.locator("#home-send").click();
   await page.getByRole("heading", { name: "Blank unstaffed follow-up" }).waitFor();
   await page.getByRole("button", { name: "More Room actions" }).click();
   await page.getByRole("button", { name: "Delete this room and its history" }).isVisible();
@@ -654,15 +662,17 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
 
 await scenario("save a task without dispatching", async ({ page, state, newChat }) => {
   const home = page.locator("#home-composer");
-  const role = home.getByRole("button", { name: "claude", exact: true });
+  const role = home.locator("#home-agents").getByRole("button", { name: /^claude/ });
+  await role.click();
   await page.getByRole("textbox", { name: "Task prompt" }).fill("Plan release review");
-  await home.getByRole("button", { name: "Save as To do", exact: true }).click();
+  await home.locator("#home-save").click();
   await page.getByRole("heading", { name: "Plan release review" }).waitFor();
   const data = await state();
   check("saving a To do does not start a selected Role",
     data.taskRooms[0].progress === "todo" && !data.sendCalls.length && !data.roleCalls.length);
   await newChat.click();
-  check("saving a To do keeps the next task's role preference", await role.getAttribute("aria-pressed") === "true");
+  check("saving a To do keeps the next task's remembered role preference",
+    await role.getAttribute("aria-pressed") === "true");
 });
 
 await scenario("compact desktop navigation", async ({ page, newChat }) => {
@@ -676,6 +686,7 @@ await scenario("compact desktop navigation", async ({ page, newChat }) => {
 await scenario("retry first assignment", async ({ page, state, armSend }) => {
   await armSend([{ reject: "Initial assignment refused" }]);
   await page.getByRole("textbox", { name: "Task prompt" }).fill("Retry this task");
+  await page.locator("#home-composer").getByRole("button", { name: /^claude\b/ }).click();
   await page.getByRole("button", { name: "Assign to claude" }).click();
   await page.getByRole("heading", { name: "Retry this task" }).waitFor();
   await page.getByRole("alert").filter({ hasText: "Initial assignment refused" }).waitFor();

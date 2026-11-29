@@ -1,4 +1,5 @@
-// Desktop Role management: purpose, standing instructions, and execution defaults.
+// Desktop Role management: the library, the authoring view, and the
+// execution details a Role runs with.
 
 import { element } from "./ui.js";
 
@@ -11,57 +12,110 @@ export function initRoleSetup(transport, state, { changed }) {
   const controls = get("bot-setup-controls");
   const list = get("bot-setup-list");
   const empty = get("bot-setup-empty");
-  const count = get("bot-setup-count");
+  const title = get("bot-setup-title");
+  const sub = get("bot-setup-sub");
   const createTrigger = get("role-create");
   const projectRow = get("bot-setup-project");
-  const setup = get("bot-setup-new");
+  const editor = get("bot-setup-editor");
+  const detail = get("role-editor-detail");
+  const runtimeField = get("role-runtime-field");
+  const runtimeStatic = get("role-runtime-static");
   const note = get("bot-setup-note");
   const error = get("bot-setup-error");
   const field = (name) => form.elements.namedItem(name);
   const location = field("workspace");
-  const summary = setup.querySelector("summary");
-  const runtimeRow = field("agent").closest("label");
-  const submitBtn = field("addRole");
+  const doneBtn = form.elements.done;
+  const cancelBtn = form.elements.cancelRole;
+  const submitBtn = form.elements.addRole;
   // The select options come from the open-time snapshot; the saved Role list
   // always reads the live store, so concurrent refreshes cannot go stale.
-  let workspaces = [];
+  let candidates = [];
   let editingRole = null;
+  let view = "library";
 
-  const workspace = () => state.workspaces.find(({ root }) => root === location.value);
+  const workspace = () =>
+    state.workspaces.find(({ root }) => root === location.value) ??
+    candidates.find(({ root }) => root === location.value);
 
   function feedback(node, message = "") {
     node.textContent = message;
     node.hidden = !message;
   }
 
+  // Views: the library, creating a Role, and editing one — the dialog title
+  // and footer name which one is showing so the list never hides the form.
+  function setView(next) {
+    view = next;
+    const authoring = view !== "library";
+    projectRow.hidden = authoring;
+    list.hidden = authoring;
+    empty.hidden = authoring || Boolean((workspace()?.roleOptions ?? []).length);
+    editor.hidden = !authoring;
+    createTrigger.hidden = authoring;
+    doneBtn.hidden = authoring;
+    cancelBtn.hidden = !authoring;
+    submitBtn.hidden = !authoring;
+    if (view === "library") {
+      editingRole = null;
+      renderList();
+      feedback(error);
+      feedback(note);
+      (workspace() ? createTrigger : field("folder")).focus();
+    } else if (view === "create") {
+      setCreateMode();
+    }
+    renderHead();
+    dialog.scrollTop = 0;
+  }
+
+  function renderHead() {
+    const project = workspace();
+    title.textContent = view === "edit" ? `Edit @${editingRole}`
+      : view === "create" ? "New role"
+      : project?.name ? `Roles for ${project.name}` : "Roles";
+    sub.textContent = view === "library" ? "Roles you can assign across tasks."
+      : "The collaborator is the promise; execution details stay editable.";
+  }
+
   function setCreateMode() {
     editingRole = null;
-    summary.textContent = "Role authoring";
     field("roleName").value = "";
     field("roleName").readOnly = false;
     field("model").value = "";
     field("model").placeholder = "Runtime default";
     field("description").value = "";
     field("instructions").value = "";
-    if (runtimeRow) runtimeRow.hidden = false;
-    submitBtn.textContent = "Save role";
+    runtimeField.hidden = false;
+    runtimeStatic.hidden = true;
+    detail.hidden = true;
+    submitBtn.textContent = "Create role";
+    feedback(error);
+    feedback(note);
+    field("roleName").focus();
   }
 
   function startEdit(role) {
     editingRole = role.name;
     feedback(error);
     feedback(note);
-    summary.textContent = `Edit ${role.name}`;
     field("roleName").value = role.name;
     field("roleName").readOnly = true;
     field("model").value = role.model || "";
-    field("model").placeholder = `${runtimeName(role.agentType) || "Runtime"} default${role.detectedModel ? ` (${role.detectedModel})` : ""}`;
+    field("model").placeholder = "Runtime default";
     field("description").value = role.description || "";
     field("instructions").value = role.instructions || "";
-    if (runtimeRow) runtimeRow.hidden = true;
+    runtimeField.hidden = true;
+    runtimeStatic.hidden = false;
+    runtimeStatic.textContent = "";
+    runtimeStatic.append("Runs with ", element("strong", "", runtimeName(role.agentType)));
+    detail.hidden = true;
+    const detected = role.detectedModel ? `Detected default: ${role.detectedModel}. ` : "";
+    if (detected || role.home) {
+      detail.textContent = `${detected}${role.home ? `Role home: ${role.home}` : ""}`.trim();
+      detail.hidden = false;
+    }
     submitBtn.textContent = "Save changes";
-    setup.hidden = false;
-    setup.open = true;
+    setView("edit");
     field("instructions").focus();
   }
 
@@ -83,37 +137,22 @@ export function initRoleSetup(transport, state, { changed }) {
     const project = workspace();
     const roles = project?.roleOptions ?? [];
     const rows = roles.map((role) => {
-      const { name, agentType, description, model, detectedModel, home } = role;
-      const row = element("article", "chat-role-option role-card");
-      const top = element("div", "role-card-top");
-      const avatar = element("span", "role-card-avatar", name.slice(0, 2).toUpperCase());
-      avatar.setAttribute("aria-hidden", "true");
-      const label = element("span", "chat-role-label");
-      label.append(element("strong", "role-card-name", name));
-      label.append(element("small", "chat-role-purpose", description || "Purpose not set"));
-      top.append(avatar, label);
-      const actions = element("div", "role-card-actions");
+      const row = element("div", "role-row");
+      const label = element("span", "role-row-name", role.name);
+      row.append(label);
+      if (role.description && role.description !== role.name) {
+        row.append(element("span", "role-row-purpose", role.description));
+      }
       const edit = element("button", "chat-setup-secondary role-edit-btn", "Edit");
       edit.type = "button";
-      edit.setAttribute("aria-label", `Edit ${name}`);
+      edit.setAttribute("aria-label", `Edit ${role.name}`);
       edit.addEventListener("click", () => startEdit(role));
-      actions.append(edit);
-      top.append(actions);
-      row.append(top);
-      const execution = [];
-      if (agentType) execution.push(`Runtime: ${runtimeName(agentType)}`);
-      const modelLabel = model || detectedModel;
-      if (modelLabel) execution.push(`Model: ${modelLabel}`);
-      if (execution.length) label.append(element("small", "chat-role-execution", execution.join(" · ")));
-      if (home) label.append(element("small", "chat-role-home", `Home: ${home}`));
+      row.append(edit);
       return row;
     });
     list.replaceChildren(...rows);
-    list.hidden = !project || !roles.length;
-    empty.hidden = !project || Boolean(roles.length);
-    count.textContent = project ? `${roles.length} ${roles.length === 1 ? "role" : "roles"}` : "";
-    setup.hidden = !project;
-    setup.open = Boolean(project) && (!roles.length || Boolean(editingRole));
+    list.hidden = view !== "library" || !roles.length;
+    empty.hidden = view !== "library" || Boolean(roles.length);
   }
 
   function runtimeName(id) {
@@ -121,10 +160,15 @@ export function initRoleSetup(transport, state, { changed }) {
   }
 
   function renderWorkspaces(preferred) {
+    const registered = state.workspaces;
+    const known = [...registered, ...candidates.filter(
+      (candidate) => !registered.some(({ root }) => root === candidate.root),
+    )];
     location.replaceChildren(new Option("Select a project", ""),
-      ...workspaces.map(({ root, name }) => new Option(name || root, root)));
-    location.value = preferred || workspaces[0]?.root || "";
-    projectRow.hidden = workspace()?.root === state.taskWorkspace?.root && workspaces.length === 1;
+      ...known.map(({ root, name }) => new Option(name || root, root)));
+    location.value = preferred || state.taskWorkspace?.root || registered[0]?.root || "";
+    projectRow.hidden = view !== "library" || (workspace()?.root === state.taskWorkspace?.root && known.length === 1);
+    renderHead();
     renderList();
   }
 
@@ -134,8 +178,9 @@ export function initRoleSetup(transport, state, { changed }) {
     try {
       const agents = await transport.availableAgents();
       if (!dialog.open) return;
-      select.replaceChildren(...agents.map(({ id, name, detectedModel }) => new Option(
-        detectedModel ? `${name} (${detectedModel})` : name, id,
+      select.replaceChildren(...agents.map(({ id, name, detectedModel, configured }) => new Option(
+        `${name}${detectedModel ? ` (${detectedModel})` : ""}${configured === false ? " — installed, setup may be required" : ""}`,
+        id,
       )));
       if (!agents.length) select.add(new Option("No supported tools found", ""));
     } catch (failure) {
@@ -144,14 +189,13 @@ export function initRoleSetup(transport, state, { changed }) {
   }
 
   function open(preferred) {
-    workspaces = [...state.workspaces];
+    candidates = [];
     form.reset();
-    setCreateMode();
     feedback(error);
     feedback(note);
     renderWorkspaces(preferred ?? state.taskWorkspace?.root ?? state.selected?.root);
+    setView("library");
     if (!dialog.open) dialog.showModal();
-    (workspace() ? (setup.open ? field("roleName") : createTrigger) : field("folder"))?.focus();
     dialog.scrollTop = 0;
     loadAgents();
   }
@@ -161,30 +205,26 @@ export function initRoleSetup(transport, state, { changed }) {
       field("folder").focus();
       return;
     }
-    setCreateMode();
-    setup.hidden = false;
-    setup.open = true;
-    feedback(error);
-    feedback(note);
-    field("roleName").focus();
+    setView("create");
   }
 
   async function saveRole() {
     if (controls.disabled) return;
     const project = workspace();
+    const purpose = field("description").value.trim();
     if (editingRole) {
       const result = await run(() => transport.updateProjectRole({
         root: project.root,
         name: editingRole,
-        description: field("description").value.trim(),
+        description: purpose,
         instructions: field("instructions").value.trim(),
         model: field("model").value.trim(),
       }));
       if (!result) return;
       project.roleOptions = result.roleOptions;
-      setCreateMode();
-      renderList();
-      feedback(note, result.warning || `${result.role.name} updated.`);
+      setView("library");
+      const parts = [`${result.role.name} updated.`, result.notice, result.warning].filter(Boolean);
+      feedback(note, parts.join(" "));
       changed();
       return;
     }
@@ -194,12 +234,16 @@ export function initRoleSetup(transport, state, { changed }) {
       feedback(error, "Enter a role name and choose a runtime.");
       return;
     }
+    if (purpose.length > 120) {
+      feedback(error, "Purpose needs to be 120 characters or fewer to fit assignment menus.");
+      return;
+    }
     // The model rides along only when set; the CLI keeps its own default otherwise.
     const request = {
       root: project.root,
       name,
       agent,
-      description: field("description").value.trim(),
+      description: purpose,
       instructions: field("instructions").value.trim(),
     };
     const model = field("model").value.trim();
@@ -208,38 +252,32 @@ export function initRoleSetup(transport, state, { changed }) {
     if (!result) return;
     project.roleOptions = result.roleOptions;
     if (result.name) project.name = result.name;
-    setCreateMode();
-    renderList();
-    feedback(note, result.warning || `${result.role.name} saved.`);
-    summary.focus();
+    setView("library");
+    const parts = [`${result.role.name} saved.`, result.warning].filter(Boolean);
+    feedback(note, parts.join(" "));
     changed();
   }
 
   location.addEventListener("change", () => {
-    setCreateMode();
+    editingRole = null;
     feedback(error);
     feedback(note);
+    renderHead();
     renderList();
   });
-  summary.addEventListener("click", () => {
-    if (editingRole) {
-      setCreateMode();
-      renderList();
-    }
-  });
   createTrigger.addEventListener("click", beginCreate);
+  cancelBtn.addEventListener("click", () => setView("library"));
   field("folder").addEventListener("click", async () => {
     const picked = await run(() => transport.pickWorkspace(true));
     if (!picked?.root || picked.root === location.value) return;
-    if (!workspaces.some(({ root }) => root === picked.root)) workspaces.push(picked);
+    if (!candidates.some(({ root }) => root === picked.root)) candidates.push(picked);
     renderWorkspaces(picked.root);
-    if (setup.open) field("roleName").focus();
   });
   submitBtn.addEventListener("click", saveRole);
-  field("done").addEventListener("click", () => dialog.close());
+  doneBtn.addEventListener("click", () => dialog.close());
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (setup.open && !controls.disabled) await saveRole();
+    if (view !== "library" && !controls.disabled) await saveRole();
   });
   dialog.addEventListener("cancel", (event) => {
     if (controls.disabled) event.preventDefault();

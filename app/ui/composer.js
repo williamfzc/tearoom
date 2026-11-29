@@ -62,15 +62,28 @@ export class Composer {
     const names = [...new Set([...this.roles, ...purposes.keys()])];
     assign.hidden = transport.kind !== "desktop" || !names.length;
     const choices = assign.querySelector(".overflow-items");
-    const identity = JSON.stringify(names.map((name) => [name, purposes.get(name)]));
-    if (choices.dataset.identity !== identity) choices.replaceChildren(...names.map((name) => {
-      const button = element("button", "", name);
-      button.type = "button";
-      button.value = name;
-      const purpose = purposes.get(name);
-      if (purpose && purpose !== name) button.append(element("small", "role-picker-purpose", purpose));
-      return button;
-    }));
+    const identity = JSON.stringify(names.map((name) => [name, this.roles.includes(name), purposes.get(name)]));
+    if (choices.dataset.identity !== identity) {
+      // Recipients split by membership so an assignment never reads like a
+      // roster edit: saved roles outside the Room join it on send.
+      const group = (heading, roleNames, caption) => {
+        const section = element("div", "role-picker-group");
+        section.append(element("p", "role-picker-heading", heading));
+        if (caption) section.append(element("p", "role-picker-caption", caption));
+        for (const name of roleNames) {
+          const button = element("button", "", name);
+          button.type = "button"; button.value = name;
+          const purpose = purposes.get(name);
+          if (purpose && purpose !== name) button.append(element("small", "role-picker-purpose", purpose));
+          section.append(button);
+        }
+        return section;
+      };
+      const inRoom = names.filter((name) => this.roles.includes(name));
+      const others = names.filter((name) => !this.roles.includes(name));
+      choices.replaceChildren(...(inRoom.length ? [group("In this Room", inRoom)] : []),
+        ...(others.length ? [group("Other roles", others, "Joins this Room when you send")] : []));
+    }
     choices.dataset.identity = identity;
     this.#updateSuggestions();
     this.#renderRecipients();
@@ -141,31 +154,26 @@ export class Composer {
     this.els.bar.hidden = !roles.length && transport.kind !== "desktop";
     this.els.context.textContent = roles.length ? (queued ? "Queue for" : "To") : "Shared note";
     selected.replaceChildren(...roles.map((role) => {
-      const chip = element("button", "address-chip");
-      chip.type = "button";
+      const chip = element("button", "address-chip"); chip.type = "button";
       chip.textContent = `@${role}${!queued && this.roleStates?.get(role) === "working" ? " · working" : ""} ×`;
       chip.setAttribute("aria-label", `Remove @${role}`);
       chip.addEventListener("click", () => {
         (this.recipients ??= new Set(roles)).delete(role);
-        this.#renderRecipients();
-        this.focus();
-        this.#updateSuggestions();
+        this.#renderRecipients(); this.focus(); this.#updateSuggestions();
       });
       return chip;
     }));
     this.els.text.placeholder = roles.length ? "Write to the selected roles…" : "Write a shared note…";
     if (transport.kind === "desktop") {
       const label = roles.length ? `${queued ? "Queue for" : "Send to"} ${roles.map((role) => `@${role}`).join(", ")}` : "Save shared note";
-      this.els.send.setAttribute("aria-label", label);
-      this.els.send.title = label;
+      this.els.send.setAttribute("aria-label", label); this.els.send.title = label;
     }
   }
   #closeSuggestions() {
     this.mention = null;
     this.options = [];
     const { suggestions, text } = this.els;
-    suggestions.hidden = true;
-    suggestions.replaceChildren();
+    suggestions.hidden = true; suggestions.replaceChildren();
     text.removeAttribute("aria-activedescendant");
   }
   #updateSuggestions() {
@@ -175,8 +183,7 @@ export class Composer {
       /(?:^|[\s\p{Script=Han}，。；：、！？])[@＠]([\p{L}\p{Nd}][\p{L}\p{Nd}_-]*|)$/u,
     );
     if (this.composing || document.activeElement !== text || caret !== text.selectionEnd || !match) {
-      this.#closeSuggestions();
-      return;
+      this.#closeSuggestions(); return;
     }
     const start = caret - match[1].length - 1;
     const key = `${start}:${match[1]}`;
@@ -185,8 +192,7 @@ export class Composer {
       !this.recipients?.has(role) && role.toLowerCase().startsWith(prefix),
     );
     if (key === this.dismissed || !options.length) {
-      this.#closeSuggestions();
-      return;
+      this.#closeSuggestions(); return;
     }
     if (key === this.mention?.key && options.length === this.options.length &&
         options.every((role, index) => role === this.options[index])) return;
@@ -194,10 +200,8 @@ export class Composer {
     this.options = options;
     this.active = 0;
     suggestions.replaceChildren(...options.map((role, index) => {
-      const option = document.createElement("li");
-      option.id = `${suggestions.id}-${index}`;
-      option.className = "mention-option";
-      option.setAttribute("role", "option");
+      const option = document.createElement("li"); option.id = `${suggestions.id}-${index}`;
+      option.className = "mention-option"; option.setAttribute("role", "option");
       option.textContent = `@${role}`;
       option.addEventListener("pointerdown", (event) => event.preventDefault());
       option.addEventListener("click", () => this.#choose(role));
@@ -221,9 +225,7 @@ export class Composer {
     (this.recipients ??= new Set()).add(role);
     text.setRangeText("", start, end, "end");
     this.#closeSuggestions();
-    this.#renderRecipients();
-    this.#resize();
-    this.#updateSendState();
+    this.#renderRecipients(); this.#resize(); this.#updateSendState();
     this.focus();
   }
   #updateSendState() { this.els.send.disabled = this.sending || !this.els.text.value.trim(); }
@@ -238,8 +240,7 @@ export class Composer {
       const role = event.target.closest("button")?.value;
       if (!role) return;
       (this.recipients ??= new Set()).add(role);
-      this.#renderRecipients();
-      this.focus();
+      this.#renderRecipients(); this.focus();
     });
     composer.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -247,18 +248,11 @@ export class Composer {
     });
     text.addEventListener("input", (event) => {
       this.dismissed = null;
-      this.#resize();
-      this.#updateSendState();
+      this.#resize(); this.#updateSendState();
       if (!event.isComposing) this.#updateSuggestions();
     });
-    text.addEventListener("compositionstart", () => {
-      this.composing = true;
-      this.#closeSuggestions();
-    });
-    text.addEventListener("compositionend", () => {
-      this.composing = false;
-      this.#updateSuggestions();
-    });
+    text.addEventListener("compositionstart", () => { this.composing = true; this.#closeSuggestions(); });
+    text.addEventListener("compositionend", () => { this.composing = false; this.#updateSuggestions(); });
     text.addEventListener("blur", () => this.#closeSuggestions());
     text.addEventListener("click", () => this.#updateSuggestions());
     text.addEventListener("selectionchange", () => this.#updateSuggestions());

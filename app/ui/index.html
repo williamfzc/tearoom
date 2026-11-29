@@ -109,7 +109,10 @@
             <label class="sr-only" for="home-prompt">Task prompt</label>
             <textarea id="home-prompt" rows="3" placeholder="Describe the task, the result you want, or what to check…"></textarea>
             <div class="home-card-bottom">
-              <div id="home-agents" class="home-agents" role="group" aria-label="Assign roles"></div>
+              <div class="home-agents-wrap">
+                <span id="home-agents-label" class="home-agents-label">Assign to</span>
+                <div id="home-agents" class="home-agents" role="group" aria-label="Assign roles" aria-labelledby="home-agents-label"></div>
+              </div>
               <div class="home-card-top">
                 <button id="home-dir" class="home-dir-chip" type="button"><svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg><span class="chip-label">Task directory (auto)</span></button>
                 <button id="home-dir-clear" class="home-dir-clear" type="button" aria-label="Reset to auto directory" hidden>×</button>
@@ -166,7 +169,7 @@
                 <span id="recipient-context"></span>
                 <div id="selected-recipients" role="group" aria-label="Selected recipients"></div>
                 <details id="assign-role" class="overflow role-picker" hidden>
-                  <summary role="button" aria-label="Assign to role">Assign to role…</summary>
+                  <summary role="button" aria-label="Choose recipients">Choose recipients…</summary>
                   <div class="overflow-items"></div>
                 </details>
               </div>
@@ -214,45 +217,42 @@
   <dialog id="bot-setup" class="role-dialog" aria-labelledby="bot-setup-title">
     <form id="bot-setup-form" autocomplete="off">
       <header class="bot-setup-head">
-        <h2 id="bot-setup-title">Roles</h2>
-        <p class="bot-setup-sub">Reusable launch definitions for your projects. Give every Role a clear purpose, then tune how it runs.</p>
+        <div class="bot-setup-heading">
+          <h2 id="bot-setup-title">Roles</h2>
+          <p id="bot-setup-sub" class="bot-setup-sub">Roles you can assign across tasks.</p>
+        </div>
+        <button id="role-create" name="newRole" type="button" class="primary">New role</button>
       </header>
       <fieldset id="bot-setup-controls">
         <div id="bot-setup-project" class="chat-setup-location">
           <label class="chat-setup-field"><span class="role-project-label">Project</span><select name="workspace"></select></label>
-          <button name="folder" type="button" class="chat-setup-secondary">Choose directory…</button>
+          <button name="folder" type="button" class="chat-setup-secondary">Choose project folder…</button>
         </div>
-        <section class="role-library" aria-labelledby="role-library-title">
-          <div class="role-library-head">
-            <div>
-              <h3 id="role-library-title">Saved roles</h3>
-              <p id="bot-setup-count" class="role-library-count" aria-live="polite"></p>
-            </div>
-            <button id="role-create" name="newRole" type="button" class="primary">New role</button>
-          </div>
-          <div id="bot-setup-list" class="chat-role-options" aria-label="Saved roles"></div>
-          <div id="bot-setup-empty" class="role-empty" hidden>
-            <span class="role-empty-mark" aria-hidden="true">✦</span>
-            <h3>No roles in this project yet</h3>
-            <p>Create a reusable brief for work you hand off. It will be ready to assign from the task composer.</p>
-          </div>
-        </section>
-        <details id="bot-setup-new" class="chat-role-setup" hidden>
-          <summary>Role authoring</summary>
-          <div class="chat-role-fields role-authoring-fields">
+        <div id="bot-setup-list" class="role-list" aria-label="Saved roles"></div>
+        <div id="bot-setup-empty" class="role-empty" hidden>
+          <h3>No roles in this project yet</h3>
+          <p>Create one and assign work to it from a new task or an open Room.</p>
+        </div>
+        <section id="bot-setup-editor" class="role-editor" hidden>
+          <div class="chat-role-fields">
             <label class="chat-setup-field">Name<input name="roleName" placeholder="reviewer"></label>
-            <label class="chat-setup-field">Purpose<input name="description" placeholder="Reviews changes for correctness"></label>
+            <label class="chat-setup-field">Purpose (optional)<input name="description" placeholder="Reviews changes for correctness"><small class="chat-setup-hint">Shown beside the name in assignment menus.</small></label>
             <label class="chat-setup-field role-instructions-field">Standing instructions<textarea name="instructions" rows="3" placeholder="What should this Role focus on?"></textarea></label>
             <div class="role-execution-grid">
-              <label class="chat-setup-field">Runtime<select name="agent"></select></label>
-              <label class="chat-setup-field">Model<input name="model" placeholder="Runtime default"><small class="chat-setup-hint">Optional execution detail.</small></label>
+              <label class="chat-setup-field" id="role-runtime-field">Run with<select name="agent"></select></label>
+              <p id="role-runtime-static" class="role-runtime-static" hidden></p>
+              <label class="chat-setup-field" id="role-model-field">Model override<input name="model" placeholder="Runtime default"><small class="chat-setup-hint">Leave blank to use the runtime default.</small></label>
             </div>
-            <button name="addRole" type="button" class="primary">Save role</button>
           </div>
-        </details>
+          <p id="role-editor-detail" class="chat-setup-hint" hidden></p>
+        </section>
         <p id="bot-setup-note" class="chat-setup-hint" role="status" hidden></p>
         <p id="bot-setup-error" class="error" role="alert" hidden></p>
-        <div class="chat-setup-actions"><button name="done" type="button" class="chat-setup-secondary">Done</button></div>
+        <div class="chat-setup-actions">
+          <button name="done" type="button" class="chat-setup-secondary">Done</button>
+          <button name="cancelRole" type="button" class="chat-setup-secondary" hidden>Cancel</button>
+          <button name="addRole" type="button" class="primary" hidden>Create role</button>
+        </div>
       </fieldset>
     </form>
   </dialog>
@@ -266,6 +266,7 @@
           <summary>Automatic coordination</summary>
           <label class="chat-setup-field">Coordinator<select name="coordinator"></select></label>
         </details>
+        <p class="chat-setup-hint">Updates the Room roster without sending a message.</p>
         <p id="room-create-error" class="error" role="alert" hidden></p>
         <div class="chat-setup-actions"><button name="cancel" type="button" class="chat-setup-secondary">Cancel</button><button name="create" type="submit" class="primary">Save participants</button></div>
       </fieldset>

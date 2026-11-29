@@ -19,15 +19,15 @@ export function senderHue(name) {
   return hash % 360;
 }
 
-// A soft per-name gradient for the initial avatar, in the spirit of the
-// contact avatars in the native Messages list. No name means neutral gray.
+// A flat per-name hue for the initial avatar, in the spirit of the contact
+// avatars in the native Messages list. No name means neutral gray.
 // `vivid` marks a Bot: its hue stays strong where people stay muted, so the
 // Bots in a group read apart at a glance.
 export function avatarFill(node, name, vivid = false) {
   const hue = senderHue(name || "?");
   node.textContent = (name || "?").slice(0, 1).toUpperCase();
   node.style.background = name
-    ? `linear-gradient(160deg, hsl(${hue} ${vivid ? 62 : 28}% 52%), hsl(${(hue + 40) % 360} ${vivid ? 58 : 30}% 38%))`
+    ? `hsl(${hue} ${vivid ? 62 : 28}% ${vivid ? 48 : 40}%)`
     : "#8e8e93";
   node.classList.toggle("vivid", Boolean(vivid && name));
 }

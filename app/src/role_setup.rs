@@ -149,7 +149,7 @@ pub(crate) fn save_role_json(
         _ => {}
     }
     let instructions = instructions.trim();
-    let description = role_description(description, instructions);
+    let description = role_description(description);
     let model = model.trim();
     let mut argv: Vec<String> = vec![
         "role".into(),
@@ -219,7 +219,7 @@ fn update_role_json_with_description(
         workspace::validate_candidate(root)?
     };
     let instructions = instructions.trim();
-    let description = role_description(description, instructions);
+    let description = role_description(description);
     let model = model.trim();
     let argv: Vec<String> = vec![
         "role".into(),
@@ -236,14 +236,24 @@ fn update_role_json_with_description(
             last_stderr_line(&output.stderr, "the tearoom CLI refused the Role update")
         );
     }
+    // The CLI owns the effectiveness contract; pass its notice through so the
+    // desktop says what changed instead of a bare "updated".
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let notice = stderr.contains("launch settings changed").then_some(
+        "Running sessions keep their current settings; new work uses this configuration.",
+    );
     let ws = dashboard::workspace_json(&root)?;
-    Ok(json!({
+    let mut result = json!({
         "root": root.display().to_string(),
         "name": ws["name"],
         "role": { "name": name, "description": description, "instructions": instructions, "model": model },
         "roleOptions": ws["roleOptions"],
         "warning": Value::Null,
-    }))
+    });
+    if let Some(notice) = notice {
+        result["notice"] = json!(notice);
+    }
+    Ok(result)
 }
 
 fn task_root(path: &Path) -> bool {
@@ -275,18 +285,8 @@ fn ensure_pi_extension(root: &Path, cli: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn role_description(description: &str, instructions: &str) -> String {
-    let description = description.trim();
-    let text = if description.is_empty() {
-        instructions
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("")
-    } else {
-        description
-    };
-    text.chars().take(120).collect()
+fn role_description(description: &str) -> String {
+    description.trim().to_owned()
 }
 
 fn append_warning(result: &mut Value, warning: String) {
@@ -350,7 +350,9 @@ mod tests {
         let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();
         assert!(args.contains("role update"), "{args}");
         assert!(args.contains("--name=claude"), "{args}");
-        assert!(args.contains("--description=Verify tests first."), "{args}");
+        // The typed purpose passes through; an empty one clears rather than
+        // being backfilled from the instructions.
+        assert!(args.contains("--description="), "{args}");
         assert!(
             args.contains("--instructions=Verify tests first."),
             "{args}"
@@ -382,16 +384,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(value["role"]["name"], "builder");
-        assert_eq!(value["role"]["description"], "Implement the agreed change.");
+        // An empty purpose stays empty: no first-line backfill from instructions.
+        assert_eq!(value["role"]["description"], "");
         assert!(work.path().join(".tearoom/store.json").is_file());
         let args = std::fs::read_to_string(work.path().join("args.txt")).unwrap();
         assert!(args.contains("--name=builder"), "{args}");
         assert!(args.contains("--agent-type=codex"), "{args}");
         assert!(args.contains("--arg=--no-daemon"), "{args}");
-        assert!(
-            args.contains("--description=Implement the agreed change."),
-            "{args}"
-        );
+        assert!(!args.contains("--description"), "{args}");
     }
 
     #[test]
@@ -419,15 +419,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(value["name"], "Tasks");
-        assert_eq!(value["role"]["description"], "Implement the agreed change.");
+        // An empty purpose stays empty; the Role home is still created.
+        assert_eq!(value["role"]["description"], "");
         let expected = home.path().canonicalize().unwrap().join("bots/builder");
         assert_eq!(value["role"]["home"], json!(expected));
         assert!(expected.is_dir());
         let args = std::fs::read_to_string(home.path().join("args.txt")).unwrap();
-        assert!(
-            args.contains("--description=Implement the agreed change."),
-            "{args}"
-        );
+        assert!(!args.contains("--description"), "{args}");
         assert!(
             args.contains("--instructions=Implement the agreed change."),
             "{args}"
