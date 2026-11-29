@@ -28,6 +28,13 @@ are flat single hues, and the decorative gradients and star marks are gone.
 The composer now treats `@` as the only recipient mechanism — suggestions
 cover Room members and saved Roles, and choosing a Role outside the Room
 notes and performs the join on send; the recipients button is gone. The
+new-task composer dropped its Role chips for the same `@` mechanism through
+a shared mention module: choosing toggles the remembered selection, a line
+under the prompt names the exact assignment, and the main action always
+reads the same list the submit uses. An independent Codex pass over the
+@-only round caught two real bugs — a stale selection that made the button
+say Save while the submit assigned, and Enter submitting the raw @ query —
+plus two visibility gaps, all fixed. The
 `More Room actions` menu gains **Copy room link**, a CLI recipe that hands a
 Room to an agent outside Tearoom, recorded as
 [S13](domain/user-stories.md#s13-an-external-assistant-takes-over-a-room-from-the-cli)
