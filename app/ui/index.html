@@ -150,6 +150,7 @@
             <details class="overflow">
               <summary role="button" aria-label="More Room actions" title="More Room actions">⋯</summary>
               <div class="overflow-items">
+                <button id="room-link" type="button" hidden>Copy room link</button>
                 <button id="room-progress-action" type="button" hidden></button>
                 <button id="room-delete" class="head-danger" type="button" hidden>Delete</button>
               </div>
@@ -168,10 +169,6 @@
               <div id="recipient-bar" class="selected-recipients" hidden>
                 <span id="recipient-context"></span>
                 <div id="selected-recipients" role="group" aria-label="Selected recipients"></div>
-                <details id="assign-role" class="overflow role-picker" hidden>
-                  <summary role="button" aria-label="Choose recipients">Choose recipients…</summary>
-                  <div class="overflow-items"></div>
-                </details>
               </div>
               <label class="sr-only" for="text">Message</label>
               <textarea id="text" name="text" rows="1" required

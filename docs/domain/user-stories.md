@@ -191,6 +191,30 @@ Agent type that will run it, and a missing or unavailable implementation is
 reported clearly rather than silently substituted. Role discovery and choosing
 a collaborator are covered by [S5](#s5-an-agent-discovers-who-can-help).
 
+### S13: An external assistant takes over a Room from the CLI
+
+**When** a person has arranged work with an agent or assistant that runs
+outside Tearoom, **they can** copy one join recipe from the Room and hand it
+to that assistant. The assistant enters the same Room from the CLI — reads
+the history, adds itself and the worker Roles to the roster (building the
+house), and then drives the work by addressing those Roles — while the
+person watches the same conversation in the desktop.
+
+**Accept when:**
+
+- The desktop exposes one copy action per Room whose pasted output works in
+  a terminal with the tearoom CLI and addresses exactly this Room with no
+  further context: task Rooms carry their Store location through
+  `--task-list` and `TEAROOM_TASK_HOME`; project Rooms carry the workspace
+  directory.
+- With only that link, an external Agent can read the Room history, add
+  roster entries for itself and for worker Roles, and send shared and
+  addressed records; an addressed send wakes the named Role exactly like a
+  desktop assignment, including the invite-on-first-send rule.
+- Everything the assistant appends lands in the same ordered history the
+  desktop shows, and reply references, progress records, and delivery
+  states keep working over its records.
+
 ## Delivery and recovery
 
 ### S8: Pending work survives runtime interruption

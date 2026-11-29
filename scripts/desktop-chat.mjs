@@ -22,6 +22,7 @@ function check(name, condition, detail = "") {
 async function scenario(name, body) {
   const browser = await chromium.launch({ ...browserLaunch, headless: true });
   const context = await browser.newContext({ viewport: { width: 1180, height: 760 }, colorScheme: "light" });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const errors = [];
   // Project-only scenarios exercise existing Rooms. Creation is task-catalog
   // only now; keep the project fixture useful for read/send regressions.
@@ -570,6 +571,14 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
     await page.getByRole("button", { name: "Repo · main", exact: true }).isVisible());
   check("the rail names and shows the task search once tasks exist",
     await page.getByRole("searchbox", { name: "Search tasks" }).isVisible());
+  await page.getByRole("button", { name: "More Room actions" }).click();
+  await page.getByRole("button", { name: "Copy room link" }).click();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  check("copy room link yields the CLI join recipe for this Room",
+    link.includes("TEAROOM_TASK_HOME=") && link.includes("--task-list room roles") &&
+    link.includes(`--room '${(await state()).taskRooms.at(-1).id}'`) && link.includes("--to @<role>"));
+  await page.keyboard.press("Escape");
+
   const tasks = page.getByRole("region", { name: "Task list" });
   await tasks.getByRole("region", { name: "In progress" }).getByRole("button", { name: "Review onboarding" }).waitFor();
 
@@ -586,14 +595,18 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   await page.getByRole("heading", { name: "Empty unstaffed task" }).waitFor();
   await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Empty unstaffed task" }).waitFor();
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  check("unstaffed task composer defaults to a shared note",
-    (await message.getAttribute("placeholder")) === "Write a shared note…" &&
+  check("unstaffed task composer defaults to a shared note and teaches @",
+    (await message.getAttribute("placeholder")) === "Write a shared note, or @ a Role to assign…" &&
       await page.getByRole("button", { name: "Save shared note" }).isVisible());
 
   const roleCallsBeforeInvite = (await state()).roleCalls.length;
-  await page.getByRole("button", { name: "Choose recipients" }).click();
-  await page.locator("#assign-role").getByRole("button", { name: /^claude/ }).click();
-  check("the normal composer offers saved Roles for assignment",
+  await message.fill("Assign this existing task to @cla");
+  const suggestion = page.getByRole("option", { name: /@claude/ });
+  await suggestion.waitFor();
+  check("typing @ offers saved Roles outside the Room with their join cost",
+    await suggestion.getByText("Joins this Room when you send").isVisible());
+  await suggestion.click();
+  check("choosing an @ suggestion addresses the draft without a roster step",
     await page.getByRole("button", { name: "Send to @claude" }).isVisible());
   await message.fill("Assign this existing task to Claude.");
   await page.getByRole("button", { name: "Send to @claude" }).click();

@@ -11,6 +11,7 @@
   box-shadow: 0 6px 18px #0003;
 }
 .mention-option { padding: 8px 10px; border-radius: 9px; cursor: pointer; overflow-wrap: anywhere; }
+.mention-purpose { display: block; color: var(--rail-muted); font-size: 11px; font-weight: 400; }
 .mention-option:hover, .mention-option[aria-selected="true"] {
   background: var(--accent); color: var(--accent-ink);
 }
@@ -19,17 +20,9 @@
 .selected-recipients { padding-top: 3px; }
 #recipient-context { color: var(--rail-muted); font-size: 12px; }
 /* The same disclosure menu used in the toolbar opens upward at the draft. */
-.role-picker > summary { width: auto; padding-inline: 7px; height: 26px; font-size: 12px; }
-.role-picker-group { padding: 4px 0 2px; }
-.role-picker-group + .role-picker-group { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
-.role-picker-heading { margin: 0 2px 3px; color: var(--rail-muted); font-size: 10px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
-.role-picker-caption { margin: 0 2px 3px; color: var(--rail-muted); font-size: 11px; }
-.role-picker .overflow-items {
   top: auto; bottom: calc(100% + 6px); left: 0; right: auto;
   width: clamp(190px, 36vw, 305px); max-height: 44vh; overflow: auto;
 }
-.role-picker .overflow-items button { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
-.role-picker-purpose { display: block; color: var(--rail-muted); font-size: 11px; font-weight: 400; }
 .desktop-face .composer { width: min(100%, 812px); margin-inline: auto; padding: 8px 26px 15px; }
 .desktop-face .input-shell { border-radius: 12px; padding: 8px 8px 8px 12px; }
 .desktop-face .send { border-radius: 8px; }

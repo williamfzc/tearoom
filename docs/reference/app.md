@@ -63,9 +63,9 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
 - **Participants** (desktop) edits the open Room's roster through
   `room roles`. **Automatic coordination** reveals the optional
   coordinator; saving updates the roster without sending a message. The
-  composer's **Choose recipients…** menu splits **In this Room** from
-  **Other roles** (which join the Room when you send), so choosing a
-  recipient never reads like a roster edit.
+  composer's `@` suggestions separate Room members from saved Roles (the
+  latter join on send), so choosing a recipient never reads like a roster
+  edit.
 - **Bind directory** — the header chip reads `Bind directory` while unbound,
   then names the binding: the folder's name, `Task directory` (managed by
   Tearoom), `Worktree · <branch>`, or `Repo · <branch>` (a repository's
@@ -94,13 +94,23 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   sender name or uses `me`. On the Mac the composer shows **Shared note**,
   selected recipients, or queueing when a selected Role is working.
   A Room with one Role selects it by default. An unstaffed or multi-role
-  Room defaults to a shared note. Choose **Assign to role…** to select a saved
-  Role or type `@` to find a Room participant. Sending an assignment to a
-  saved Role adds it to the Room before sending. Until then, it remains a
-  draft choice. Clearing recipients sends a shared note. Draft text and
+  Room defaults to a shared note. Typing `@` in the draft offers Room
+  members and saved Roles — each with its purpose; a Role outside the Room
+  notes `Joins this Room when you send`. Choosing one addresses the draft,
+  and sending to a Role outside the Room adds it to the roster first;
+  until then it remains a draft choice. Clearing recipients sends a shared
+  note. Draft text and
   recipients are kept together per Room while the window is open. A
   removed participant is dropped from an existing draft. Text left in
   the message follows the [ordinary addressing rule](cli.md#append-and-read).
+- **Room link** (desktop) — the header's `More Room actions` menu holds
+  **Copy room link**, which copies a CLI recipe that addresses exactly this
+  Room: task Rooms carry their Store location
+  (`TEAROOM_TASK_HOME=<root> tearoom --task-list …`), project Rooms carry
+  the workspace directory (`cd <root> && tearoom …`). The pasted recipe
+  joins the roster, catches up on the history, and sends addressed work,
+  which is how an assistant outside Tearoom
+  [takes over a Room](../domain/user-stories.md#s13-an-external-assistant-takes-over-a-room-from-the-cli).
 - **Room deletion** — the header's `More Room actions` menu holds Delete
   for the selected Room. The first click runs the CLI's guards unarmed and reads its
   confirmation sentence (the record count); the second click deletes. The

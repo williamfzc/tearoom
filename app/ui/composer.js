@@ -14,6 +14,7 @@ export class Composer {
     this.active = 0;
     this.composing = false;
     this.options = [];
+    this.library = [];
     this.setAuthor();
     this.#wire();
   }
@@ -57,34 +58,10 @@ export class Composer {
       this.recipients.delete(role);
       if (field.value) this.error("A recipient left. Review who should receive this draft.");
     }
-    const { assign } = this.els;
-    const purposes = new Map(options.map(({ name, description }) => [name, description]));
-    const names = [...new Set([...this.roles, ...purposes.keys()])];
-    assign.hidden = transport.kind !== "desktop" || !names.length;
-    const choices = assign.querySelector(".overflow-items");
-    const identity = JSON.stringify(names.map((name) => [name, this.roles.includes(name), purposes.get(name)]));
-    if (choices.dataset.identity !== identity) {
-      // Recipients split by membership so an assignment never reads like a
-      // roster edit: saved roles outside the Room join it on send.
-      const group = (heading, roleNames, caption) => {
-        const section = element("div", "role-picker-group");
-        section.append(element("p", "role-picker-heading", heading));
-        if (caption) section.append(element("p", "role-picker-caption", caption));
-        for (const name of roleNames) {
-          const button = element("button", "", name);
-          button.type = "button"; button.value = name;
-          const purpose = purposes.get(name);
-          if (purpose && purpose !== name) button.append(element("small", "role-picker-purpose", purpose));
-          section.append(button);
-        }
-        return section;
-      };
-      const inRoom = names.filter((name) => this.roles.includes(name));
-      const others = names.filter((name) => !this.roles.includes(name));
-      choices.replaceChildren(...(inRoom.length ? [group("In this Room", inRoom)] : []),
-        ...(others.length ? [group("Other roles", others, "Joins this Room when you send")] : []));
-    }
-    choices.dataset.identity = identity;
+    // Saved Roles outside the Room stay addressable: an @ mention adds them
+    // to the draft and the send invites them, so assignment never needs a
+    // separate roster step.
+    this.library = options.filter(({ name }) => !this.roles.includes(name));
     this.#updateSuggestions();
     this.#renderRecipients();
     this.#resize();
@@ -163,7 +140,8 @@ export class Composer {
       });
       return chip;
     }));
-    this.els.text.placeholder = roles.length ? "Write to the selected roles…" : "Write a shared note…";
+    this.els.text.placeholder = roles.length ? "Write to the selected roles…"
+      : this.library.length ? "Write a shared note, or @ a Role to assign…" : "Write a shared note…";
     if (transport.kind === "desktop") {
       const label = roles.length ? `${queued ? "Queue for" : "Send to"} ${roles.map((role) => `@${role}`).join(", ")}` : "Save shared note";
       this.els.send.setAttribute("aria-label", label); this.els.send.title = label;
@@ -188,7 +166,9 @@ export class Composer {
     const start = caret - match[1].length - 1;
     const key = `${start}:${match[1]}`;
     const prefix = match[1].toLowerCase();
-    const options = this.roles.filter((role) =>
+    // Room members first, then saved Roles from the library — choosing one
+    // that is not in the Room yet joins it on send.
+    const options = [...this.roles, ...this.library.map(({ name }) => name)].filter((role) =>
       !this.recipients?.has(role) && role.toLowerCase().startsWith(prefix),
     );
     if (key === this.dismissed || !options.length) {
@@ -199,10 +179,14 @@ export class Composer {
     this.mention = { start, end: caret, key };
     this.options = options;
     this.active = 0;
+    const purposeOf = new Map(this.library.map(({ name, description }) => [name, description]));
     suggestions.replaceChildren(...options.map((role, index) => {
       const option = document.createElement("li"); option.id = `${suggestions.id}-${index}`;
       option.className = "mention-option"; option.setAttribute("role", "option");
-      option.textContent = `@${role}`;
+      option.append(element("span", "", `@${role}`));
+      const note = [purposeOf.get(role),
+        this.roles.includes(role) ? "" : "Joins this Room when you send"].filter(Boolean).join(" · ");
+      if (note) option.append(element("small", "mention-purpose", note));
       option.addEventListener("pointerdown", (event) => event.preventDefault());
       option.addEventListener("click", () => this.#choose(role));
       return option;
@@ -235,13 +219,7 @@ export class Composer {
     text.style.height = `${Math.min(text.scrollHeight, 132)}px`;
   }
   #wire() {
-    const { composer, text, assign } = this.els;
-    assign.addEventListener("click", (event) => {
-      const role = event.target.closest("button")?.value;
-      if (!role) return;
-      (this.recipients ??= new Set()).add(role);
-      this.#renderRecipients(); this.focus();
-    });
+    const { composer, text } = this.els;
     composer.addEventListener("submit", (event) => {
       event.preventDefault();
       composer.dispatchEvent(new CustomEvent("tearoom:send", { bubbles: true }));

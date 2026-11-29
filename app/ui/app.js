@@ -7,6 +7,7 @@ import { RoomList, rememberRoom, restoreRoom } from "./room-list.js";
 import { Composer } from "./composer.js";
 import { createTerminalDrawer } from "./terminal.js";
 import { initRoomDelete } from "./room-delete.js";
+import { initRoomLink } from "./room-link.js";
 import { initRoomRoster } from "./room-roster.js";
 import { initRoleSetup } from "./bot-setup.js";
 import { initRoomProgress } from "./room-progress.js";
@@ -33,7 +34,6 @@ const composer = new Composer({
   suggestions: document.getElementById("mention-options"),
   selected: document.getElementById("selected-recipients"),
   bar: document.getElementById("recipient-bar"),
-  assign: document.getElementById("assign-role"),
   context: document.getElementById("recipient-context"),
   text: document.getElementById("text"),
   error: document.getElementById("compose-error"),
@@ -56,15 +56,16 @@ const roomDelete = initRoomDelete(document.getElementById("room-delete"), transp
   status: (text) => messages.status(text),
   onDeleted: () => { rememberRoom(null); closeRoom(); refreshState(); },
 });
+const roomLink = initRoomLink(document.getElementById("room-link"), transport, {
+  status: (text) => messages.status(text),
+});
 const gates = initGates(transport, {
   afterPick: async () => { state.workspacesKey = null; await refreshState(); },
   pickError: (error) => messages.status(error),
   afterConnect: async () => {
     closeRoom();
-    composer.clearDrafts();
-    rememberRoom(null);
-    state.autoOpen = true;
-    state.workspacesKey = null;
+    composer.clearDrafts(); rememberRoom(null);
+    state.autoOpen = true; state.workspacesKey = null;
     gates.showApp();
     await refreshState();
   },
@@ -80,8 +81,7 @@ const newTaskBtn = document.getElementById("new-chat");
 if (transport.capabilities.create && newTaskBtn) newTaskBtn.addEventListener("click", openHome);
 document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && transport.capabilities.create && state.taskWorkspace) {
-    event.preventDefault();
-    openHome();
+    event.preventDefault(); openHome();
   }
 });
 function updateIdleSurface() {
@@ -101,8 +101,7 @@ function openHome() {
   ui.app.classList.add("new-task-open");
   rememberRoom(null);
   roomList.render(state.workspaces, state.selected);
-  roomList.setTaskView("active");
-  home.focus();
+  roomList.setTaskView("active"); home.focus();
 }
 function openNewRoom(workspace, { room, warning, draft }) {
   const current = state.workspaces.find(({ root }) => root === workspace.root);
@@ -112,8 +111,7 @@ function openNewRoom(workspace, { room, warning, draft }) {
   gates.showApp();
   roomList.clearSearch();
   selectRoom(workspace.root, room);
-  if (draft) composer.restoreAssignment(draft);
-  if (warning) composer.error(warning, true);
+  if (draft) composer.restoreAssignment(draft); if (warning) composer.error(warning, true);
 }
 const totalRooms = () => state.workspaces.reduce((sum, workspace) => sum + (workspace.rooms?.length || 0), 0);
 function selectedRoom(selection = state.selected) {
@@ -183,6 +181,7 @@ function selectRoom(root, room, evidence = null) {
   updateRoomChrome(room);
   updateComposer(room);
   roomDelete.target({ root, id: room.id, name: room.name });
+  roomLink.target({ root, id: room.id, name: room.name, catalog: root === state.taskWorkspace?.root });
   roomList.render(state.workspaces, state.selected);
   messages.status("Reading…");
   loadHistory();
@@ -197,6 +196,7 @@ function closeRoom() {
   refreshRoomProgress();
   taskDirectory.refresh();
   roomDelete.target(null);
+  roomLink.target(null);
   composer.setRoom(null);
   state.request += 1;
   messages.reset();

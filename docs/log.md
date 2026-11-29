@@ -25,7 +25,14 @@ and silent truncation are gone — and bootstrapped agents get purposes like
 `General-purpose tasks with Claude Code`. A picked project folder now
 becomes the save target before it is an opened workspace. The avatar fills
 are flat single hues, and the decorative gradients and star marks are gone.
-Evidence is in [evaluations.md](evaluations.md).
+The composer now treats `@` as the only recipient mechanism — suggestions
+cover Room members and saved Roles, and choosing a Role outside the Room
+notes and performs the join on send; the recipients button is gone. The
+`More Room actions` menu gains **Copy room link**, a CLI recipe that hands a
+Room to an agent outside Tearoom, recorded as
+[S13](domain/user-stories.md#s13-an-external-assistant-takes-over-a-room-from-the-cli)
+with its first real-Agent step already evidenced in
+[evaluations.md](evaluations.md).
 
 ## 2026-11-28 — Consolidate desktop task entry, roles, and history
 
