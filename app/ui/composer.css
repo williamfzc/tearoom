@@ -3,17 +3,9 @@
 
 .composer { position: relative; padding: 10px 18px 14px; }
 
-.mention-options {
+.composer .mention-options {
   position: absolute; z-index: 2; left: 18px; bottom: calc(100% - 4px);
   width: min(320px, calc(100% - 36px)); max-height: min(220px, 40vh);
-  overflow: auto; list-style: none; margin: 0; padding: 4px;
-  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
-  box-shadow: 0 6px 18px #0003;
-}
-.mention-option { padding: 8px 10px; border-radius: 9px; cursor: pointer; overflow-wrap: anywhere; }
-.mention-purpose { display: block; color: var(--rail-muted); font-size: 11px; font-weight: 400; }
-.mention-option:hover, .mention-option[aria-selected="true"] {
-  background: var(--accent); color: var(--accent-ink);
 }
 
 .selected-recipients, #selected-recipients { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }

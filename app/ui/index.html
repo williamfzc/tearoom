@@ -106,13 +106,13 @@
             <h1 class="home-heading">New task</h1>
           </header>
           <form id="home-form" class="home-card" autocomplete="off">
-            <label class="sr-only" for="home-prompt">Task prompt</label>
-            <textarea id="home-prompt" rows="3" placeholder="Describe the task, the result you want, or what to check…"></textarea>
+            <div class="home-prompt-wrap">
+              <label class="sr-only" for="home-prompt">Task prompt</label>
+              <textarea id="home-prompt" rows="3" aria-controls="home-mentions" placeholder="Describe the task, the result you want, or what to check…"></textarea>
+              <ul id="home-mentions" class="mention-options" role="listbox" aria-label="Role suggestions" hidden></ul>
+              <p id="home-selection" class="home-selection" hidden></p>
+            </div>
             <div class="home-card-bottom">
-              <div class="home-agents-wrap">
-                <span id="home-agents-label" class="home-agents-label">Assign to</span>
-                <div id="home-agents" class="home-agents" role="group" aria-label="Assign roles" aria-labelledby="home-agents-label"></div>
-              </div>
               <div class="home-card-top">
                 <button id="home-dir" class="home-dir-chip" type="button"><svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg><span class="chip-label">Task directory (auto)</span></button>
                 <button id="home-dir-clear" class="home-dir-clear" type="button" aria-label="Reset to auto directory" hidden>×</button>

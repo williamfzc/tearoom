@@ -1,6 +1,7 @@
 // The composer owns draft text and Room-role selection for desktop and LAN.
 import { transport } from "./transport.js";
 import { element } from "./ui.js";
+import { initMentionInput } from "./mention.js";
 export class Composer {
   constructor(els) {
     this.els = els;
@@ -9,12 +10,27 @@ export class Composer {
     this.recipients = null;
     this.drafts = new Map();
     this.draftKey = null;
-    this.mention = null;
-    this.dismissed = null;
-    this.active = 0;
-    this.composing = false;
-    this.options = [];
     this.library = [];
+    this.mentions = initMentionInput({
+      input: els.text,
+      list: els.suggestions,
+      // Room members first, then saved Roles from the library — choosing one
+      // that is not in the Room yet joins it on send.
+      candidates: () => {
+        const purposeOf = new Map(this.library.map(({ name, description }) => [name, description]));
+        return [...this.roles, ...this.library.map(({ name }) => name)]
+          .filter((name) => !this.recipients?.has(name))
+          .map((name) => ({
+            name,
+            note: [purposeOf.get(name),
+              this.roles.includes(name) ? "" : "Joins this Room when you send"].filter(Boolean).join(" · "),
+          }));
+      },
+      onChoose: (name) => {
+        (this.recipients ??= new Set()).add(name);
+        this.#renderRecipients(); this.#resize(); this.#updateSendState();
+      },
+    });
     this.setAuthor();
     this.#wire();
   }
@@ -47,8 +63,7 @@ export class Composer {
       const draft = this.drafts.get(key);
       field.value = draft?.text ?? "";
       this.recipients = draft?.to ?? null;
-      this.dismissed = null;
-      this.#closeSuggestions();
+      this.mentions.close();
       this.error("");
     } else if (field.value && !this.recipients && previous[0] !== this.#addressed()[0]) {
       this.recipients = new Set(previous);
@@ -62,7 +77,7 @@ export class Composer {
     // to the draft and the send invites them, so assignment never needs a
     // separate roster step.
     this.library = options.filter(({ name }) => !this.roles.includes(name));
-    this.#updateSuggestions();
+    this.mentions.update();
     this.#renderRecipients();
     this.#resize();
     this.#updateSendState();
@@ -89,12 +104,14 @@ export class Composer {
     const { draftKey, drafts } = this;
     const stillInRoom = () => this.drafts === drafts && this.draftKey === draftKey;
     this.sending = true;
+    let invited = false;
     this.#updateSendState();
-    this.#closeSuggestions();
+    this.mentions.close();
     this.error("");
     try {
       const add = to.filter((role) => !this.roles.includes(role));
       if (add.length) await transport.updateRoomRoles({ root: target.root, room: target.id, add, remove: [] });
+      invited = add.length > 0;
       const result = await transport.send({ root: target.root, room: target.id, text, to, author: this.author });
       const draft = stillInRoom()
         ? { text: this.els.text.value, to: this.recipients }
@@ -117,7 +134,9 @@ export class Composer {
       }
       return result.warning ? "warning" : "sent";
     } catch (error) {
-      if (stillInRoom()) this.error(String(error));
+      if (stillInRoom()) {
+        this.error(invited ? `The Role joined this Room, but the message could not be sent. ${error}` : String(error));
+      }
       return "failed";
     } finally {
       this.sending = false;
@@ -132,11 +151,11 @@ export class Composer {
     this.els.context.textContent = roles.length ? (queued ? "Queue for" : "To") : "Shared note";
     selected.replaceChildren(...roles.map((role) => {
       const chip = element("button", "address-chip"); chip.type = "button";
-      chip.textContent = `@${role}${!queued && this.roleStates?.get(role) === "working" ? " · working" : ""} ×`;
+      chip.textContent = `@${role}${!queued && this.roleStates?.get(role) === "working" ? " · working" : ""}${this.roles.includes(role) ? "" : " · joins on send"} ×`;
       chip.setAttribute("aria-label", `Remove @${role}`);
       chip.addEventListener("click", () => {
         (this.recipients ??= new Set(roles)).delete(role);
-        this.#renderRecipients(); this.focus(); this.#updateSuggestions();
+        this.#renderRecipients(); this.focus(); this.mentions.update();
       });
       return chip;
     }));
@@ -147,71 +166,7 @@ export class Composer {
       this.els.send.setAttribute("aria-label", label); this.els.send.title = label;
     }
   }
-  #closeSuggestions() {
-    this.mention = null;
-    this.options = [];
-    const { suggestions, text } = this.els;
-    suggestions.hidden = true; suggestions.replaceChildren();
-    text.removeAttribute("aria-activedescendant");
-  }
-  #updateSuggestions() {
-    const { text, suggestions } = this.els;
-    const caret = text.selectionStart;
-    const match = text.value.slice(0, caret).match(
-      /(?:^|[\s\p{Script=Han}，。；：、！？])[@＠]([\p{L}\p{Nd}][\p{L}\p{Nd}_-]*|)$/u,
-    );
-    if (this.composing || document.activeElement !== text || caret !== text.selectionEnd || !match) {
-      this.#closeSuggestions(); return;
-    }
-    const start = caret - match[1].length - 1;
-    const key = `${start}:${match[1]}`;
-    const prefix = match[1].toLowerCase();
-    // Room members first, then saved Roles from the library — choosing one
-    // that is not in the Room yet joins it on send.
-    const options = [...this.roles, ...this.library.map(({ name }) => name)].filter((role) =>
-      !this.recipients?.has(role) && role.toLowerCase().startsWith(prefix),
-    );
-    if (key === this.dismissed || !options.length) {
-      this.#closeSuggestions(); return;
-    }
-    if (key === this.mention?.key && options.length === this.options.length &&
-        options.every((role, index) => role === this.options[index])) return;
-    this.mention = { start, end: caret, key };
-    this.options = options;
-    this.active = 0;
-    const purposeOf = new Map(this.library.map(({ name, description }) => [name, description]));
-    suggestions.replaceChildren(...options.map((role, index) => {
-      const option = document.createElement("li"); option.id = `${suggestions.id}-${index}`;
-      option.className = "mention-option"; option.setAttribute("role", "option");
-      option.append(element("span", "", `@${role}`));
-      const note = [purposeOf.get(role),
-        this.roles.includes(role) ? "" : "Joins this Room when you send"].filter(Boolean).join(" · ");
-      if (note) option.append(element("small", "mention-purpose", note));
-      option.addEventListener("pointerdown", (event) => event.preventDefault());
-      option.addEventListener("click", () => this.#choose(role));
-      return option;
-    }));
-    suggestions.hidden = false;
-    this.#highlight();
-  }
-  #highlight() {
-    const { suggestions, text } = this.els;
-    for (const [index, option] of [...suggestions.children].entries()) {
-      option.setAttribute("aria-selected", String(index === this.active));
-    }
-    const current = suggestions.children[this.active];
-    text.setAttribute("aria-activedescendant", current.id);
-    current.scrollIntoView({ block: "nearest" });
-  }
-  #choose(role) {
-    const { text } = this.els;
-    const { start, end } = this.mention;
-    (this.recipients ??= new Set()).add(role);
-    text.setRangeText("", start, end, "end");
-    this.#closeSuggestions();
-    this.#renderRecipients(); this.#resize(); this.#updateSendState();
-    this.focus();
-  }
+  #renderSuggestions() { this.mentions.update(); }
   #updateSendState() { this.els.send.disabled = this.sending || !this.els.text.value.trim(); }
   #resize() {
     const { text } = this.els;
@@ -224,44 +179,9 @@ export class Composer {
       event.preventDefault();
       composer.dispatchEvent(new CustomEvent("tearoom:send", { bubbles: true }));
     });
-    text.addEventListener("input", (event) => {
-      this.dismissed = null;
-      this.#resize(); this.#updateSendState();
-      if (!event.isComposing) this.#updateSuggestions();
-    });
-    text.addEventListener("compositionstart", () => { this.composing = true; this.#closeSuggestions(); });
-    text.addEventListener("compositionend", () => { this.composing = false; this.#updateSuggestions(); });
-    text.addEventListener("blur", () => this.#closeSuggestions());
-    text.addEventListener("click", () => this.#updateSuggestions());
-    text.addEventListener("selectionchange", () => this.#updateSuggestions());
+    text.addEventListener("input", () => { this.#resize(); this.#updateSendState(); });
     text.addEventListener("keydown", (event) => {
-      if (this.composing || event.isComposing || event.keyCode === 229) return;
-      if (["ArrowUp", "ArrowDown", "Escape", "Enter", "Tab"].includes(event.key)) {
-        this.#updateSuggestions();
-      }
-      if (this.mention) {
-        switch (event.key) {
-          case "ArrowUp":
-          case "ArrowDown": {
-            event.preventDefault();
-            const step = event.key === "ArrowUp" ? -1 : 1;
-            this.active = (this.active + step + this.options.length) % this.options.length;
-            this.#highlight();
-            return;
-          }
-          case "Escape":
-            event.preventDefault();
-            this.dismissed = this.mention.key;
-            this.#closeSuggestions();
-            return;
-          case "Tab":
-          case "Enter":
-            if (event.shiftKey) break;
-            event.preventDefault();
-            this.#choose(this.options[this.active]);
-            return;
-        }
-      }
+      if (this.mentions.keydown(event)) return;
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         if (!this.els.send.disabled) composer.requestSubmit();

@@ -14,16 +14,13 @@
   --faint: #636366;
   --line: #26262a;
   --bubble-in: #3a3a3c;
-  --bubble-out: #0a84ff;
-  --bubble-out-ink: #ffffff;
-  --accent: #0a84ff;
-  --accent-ink: #ffffff;
+  --bubble-out: #0a84ff; --bubble-out-ink: #ffffff;
+  --accent: #0a84ff; --accent-ink: #ffffff;
   --hover: #26262b;
   --rail-muted: #b0b0b7;
   --room-active: #1767c5;
-  /* The one attention amber: the rail's Needs-you marker, a Bot status that */
-  /* needs the person, and any control that says a directory needs relocating */
-  /* read from it. */
+  /* The one attention amber: the rail's Needs-you marker, a Bot status that
+     needs the person, and any control that says a directory needs relocating. */
   --warn: #f5b82e;
 }
 @media (prefers-color-scheme: light) {
@@ -49,18 +46,24 @@
 html, body { height: 100%; }
 
 body {
-  margin: 0;
+  margin: 0; color: var(--ink); background: var(--bg);
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: var(--ink);
-  background: var(--bg);
   -webkit-font-smoothing: antialiased;
 }
-.sr-only {
-  position: absolute; width: 1px; height: 1px;
-  clip: rect(0 0 0 0); overflow: hidden;
-}
+.sr-only { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); overflow: hidden; }
 
 .app { --rail-width: 300px; display: flex; height: 100vh; background: var(--panel); }
+/* Shared @mention suggestion list: both the Room composer and the new-task
+   composer open it above their input; each surface owns its positioning. */
+.mention-options {
+  list-style: none; margin: 0; padding: 4px; overflow: auto;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  box-shadow: 0 6px 18px #0003;
+}
+.mention-option { padding: 8px 10px; border-radius: 9px; cursor: pointer; overflow-wrap: anywhere; }
+.mention-purpose { display: block; color: var(--rail-muted); font-size: 11px; font-weight: 400; }
+.mention-option:hover, .mention-option[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); }
+
 /* Conversation list -------------------------------------------------------- */
 .rail {
   width: var(--rail-width); min-width: var(--rail-width);
@@ -90,8 +93,7 @@ body {
 
 .desktop-face .rail { background: color-mix(in srgb, var(--bg) 97%, var(--ink)); border-right: 1px solid var(--line); }
 .desktop-face .rail-head { padding: 18px 16px 12px; }
-.desktop-face .rail-brand-mark { width: 30px; height: 30px; }
-.desktop-face .rail-brand-mark svg { width: 27px; height: 27px; }
+.desktop-face .rail-brand-mark { width: 30px; height: 30px; } .desktop-face .rail-brand-mark svg { width: 27px; height: 27px; }
 .desktop-face .rail-section { color: var(--ink); font-size: 20px; font-weight: 650; letter-spacing: -0.02em; text-transform: none; }
 
 /* One <details> overflow menu serves the chat head and the rail head. */

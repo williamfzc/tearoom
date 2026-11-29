@@ -51,8 +51,11 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   with ChatGPT and the highest versioned Claude Code executable across
   PATH and nvm.
 - **New task** (desktop) — **New task** or `Cmd/Ctrl+N` opens the task
-  composer. **Assign to** lists the saved Roles with their purposes, and
-  no Role is preselected: the main action starts as **Save as To do** and
+  composer. Roles are assigned by typing `@` in the prompt: suggestions
+  list each saved Role with its purpose, choosing one toggles it into the
+  remembered selection (choose again to remove), and a line under the
+  prompt names the exact assignment (`Assigning to @codex, @claude`). No
+  Role is preselected: the main action starts as **Save as To do** and
   becomes **Assign to <Role>** once Roles are chosen. With Roles selected,
   **Save as To do** is also available as a separate action and keeps the
   remembered selection for the next task.

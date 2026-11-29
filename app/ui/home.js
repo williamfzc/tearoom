@@ -2,6 +2,7 @@
 // Agent Roles, write the task, then save it as a To do or dispatch in one step.
 
 import { element } from "./ui.js";
+import { initMentionInput } from "./mention.js";
 
 const HOME_ROLES_KEY = "tearoom.homeRoles";
 
@@ -40,14 +41,36 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
   const dirBtn = document.getElementById("home-dir");
   const dirLabel = dirBtn?.querySelector(".chip-label");
   const dirClear = document.getElementById("home-dir-clear");
-  const agentsBox = document.getElementById("home-agents");
   const errorNode = document.getElementById("home-error");
+  const selectionLine = document.getElementById("home-selection");
   const sendBtn = document.getElementById("home-send");
   const saveBtn = document.getElementById("home-save");
   let draftDir = null;
   let busy = false;
   let selected = null;
   let lastOptionsKey = "";
+  // Typing @ is the way Roles are assigned here. Choosing a Role adds it to
+  // the remembered selection; choosing a selected Role removes it. The main
+  // action names the outcome either way.
+  const mentions = initMentionInput({
+    input: prompt,
+    list: document.getElementById("home-mentions"),
+    candidates: () => roleOptions().map((role) => {
+      const chosen = Boolean(selected?.has(role.name));
+      const purpose = role.description && role.description !== role.name ? role.description : "";
+      return {
+        name: role.name,
+        note: [purpose, chosen ? "Selected — choose again to remove" : ""].filter(Boolean).join(" · "),
+      };
+    }),
+    onChoose: (name) => {
+      const chosen = effectiveSelection();
+      if (chosen.has(name)) chosen.delete(name);
+      else chosen.add(name);
+      saveHomeRoles(chosen);
+      updateSendState();
+    },
+  });
 
   const roleOptions = () => state.taskWorkspace?.roleOptions ?? [];
 
@@ -80,44 +103,24 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
     prompt.style.height = `${Math.min(Math.max(prompt.scrollHeight, 76), 220)}px`;
   }
 
-  function renderAgents(force = false) {
-    if (!agentsBox) return;
-    const options = roleOptions();
-    const key = JSON.stringify(options);
-    if (!force && key === lastOptionsKey) return;
-    lastOptionsKey = key;
-    selected = resolveSelection();
-    const nodes = options.map((role) => {
-      const chip = element("button", "home-agent-chip");
-      chip.type = "button";
-      const active = selected.has(role.name);
-      chip.setAttribute("aria-pressed", String(active));
-      chip.append(element("span", "home-agent-name", role.name));
-      if (role.description && role.description !== role.name) {
-        chip.append(element("span", "home-agent-purpose", role.description));
-      }
-      chip.addEventListener("click", () => {
-        if (busy) return;
-        if (selected.has(role.name)) selected.delete(role.name);
-        else selected.add(role.name);
-        saveHomeRoles(selected);
-        renderAgents(true);
-        updateSendState();
-        prompt?.focus();
-      });
-      return chip;
-    });
-    if (!options.length) {
-      nodes.push(element("span", "home-agents-empty", "Set up a role before assigning work"));
-    }
-    agentsBox.replaceChildren(...nodes);
-  }
 
+  // One canonical selection: remembered choices materialize here, Roles that
+  // left the library drop out, and the action's label reads the same list the
+  // submit will use.
+  function effectiveSelection() {
+    if (selected === null) selected = resolveSelection();
+    const names = new Set(roleOptions().map((r) => r.name));
+    for (const name of [...selected]) if (!names.has(name)) selected.delete(name);
+    return selected;
+  }
   function updateSendState() {
+    const chosen = effectiveSelection();
     sendBtn.disabled = saveBtn.disabled = busy || !prompt.value.trim();
-    saveBtn.hidden = !selected?.size;
-    sendBtn.textContent = selected?.size === 1 ? `Assign to ${[...selected][0]}`
-      : selected?.size > 1 ? `Assign to ${selected.size} roles` : "Save as To do";
+    saveBtn.hidden = !chosen.size;
+    sendBtn.textContent = chosen.size === 1 ? `Assign to ${[...chosen][0]}`
+      : chosen.size > 1 ? `Assign to ${chosen.size} roles` : "Save as To do";
+    selectionLine.textContent = chosen.size ? `Assigning to ${[...chosen].map((n) => `@${n}`).join(", ")}` : "";
+    selectionLine.hidden = !chosen.size;
   }
 
   dirBtn?.addEventListener("click", () => {
@@ -143,6 +146,7 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
   });
 
   prompt?.addEventListener("keydown", (event) => {
+    if (mentions.keydown(event)) return;
     if (event.key !== "Enter" || event.isComposing || event.shiftKey) return;
     event.preventDefault();
     form?.requestSubmit(sendBtn);
@@ -157,7 +161,7 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
     showError("");
     updateSendState();
     const saveOnly = event.submitter === saveBtn;
-    const roles = saveOnly ? [] : [...(selected ?? resolveSelection())].filter((n) => roleOptions().some((r) => r.name === n));
+    const roles = saveOnly ? [] : [...effectiveSelection()];
     let createdRoom = null;
     try {
       const title = deriveTitle(text);
@@ -206,7 +210,6 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
   return {
     render() {
       renderDirectory();
-      renderAgents();
       resizePrompt();
       updateSendState();
     },
