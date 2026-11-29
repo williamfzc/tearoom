@@ -99,11 +99,20 @@
 .drawer-close:hover { color: var(--ink); }
 
 .drawer-feedback {
-  position: absolute; z-index: 1; inset: 48px 12px 12px;
-  display: grid; place-content: center; text-align: center;
-  padding: 20px; pointer-events: none;
-  color: color-mix(in srgb, var(--ink) 72%, var(--bg)); font-size: 13px;
+  flex: none; margin: 0 12px 4px; padding: 7px 10px;
+  border: 1px solid var(--line); border-radius: 8px;
+  overflow-wrap: anywhere; color: color-mix(in srgb, var(--ink) 72%, var(--bg));
+  font-size: 12px; line-height: 1.4;
 }
+.drawer-feedback p { margin: 0; }
+.drawer-copy {
+  margin-top: 6px; padding: 3px 8px;
+  border: 1px solid var(--card-edge); border-radius: 6px;
+  background: var(--panel); color: var(--ink);
+  font: inherit; font-size: 11px; cursor: pointer;
+}
+.drawer-copy:hover { background: var(--hover); }
+.drawer-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .drawer-term { flex: 1; min-height: 0; padding: 4px 8px 8px; }
 .drawer-term .xterm { height: 100%; }

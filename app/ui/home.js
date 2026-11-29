@@ -38,6 +38,7 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
   const section = document.getElementById("home-composer");
   const form = document.getElementById("home-form");
   const prompt = document.getElementById("home-prompt");
+  const assignBtn = document.getElementById("home-assign");
   const dirBtn = document.getElementById("home-dir");
   const dirLabel = dirBtn?.querySelector(".chip-label");
   const dirClear = document.getElementById("home-dir-clear");
@@ -48,7 +49,7 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
   let draftDir = null;
   let busy = false;
   let selected = null;
-  let lastOptionsKey = "";
+  let lastSelectionKey = "";
   // Typing @ is the way Roles are assigned here. Choosing a Role adds it to
   // the remembered selection; choosing a selected Role removes it. The main
   // action names the outcome either way.
@@ -71,6 +72,8 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
       updateSendState();
     },
   });
+  assignBtn.addEventListener("pointerdown", (event) => event.preventDefault());
+  assignBtn.addEventListener("click", () => mentions.open());
 
   const roleOptions = () => state.taskWorkspace?.roleOptions ?? [];
 
@@ -119,8 +122,34 @@ export function initHome(transport, state, { onCreated, openDirectoryDraft, auth
     saveBtn.hidden = !chosen.size;
     sendBtn.textContent = chosen.size === 1 ? `Assign to ${[...chosen][0]}`
       : chosen.size > 1 ? `Assign to ${chosen.size} roles` : "Save as To do";
-    selectionLine.textContent = chosen.size ? `Assigning to ${[...chosen].map((n) => `@${n}`).join(", ")}` : "";
-    selectionLine.hidden = !chosen.size;
+    assignBtn.hidden = !roleOptions().length;
+    assignBtn.disabled = busy;
+    prompt.readOnly = busy;
+    const list = [...chosen];
+    const key = JSON.stringify(list);
+    selectionLine.hidden = !list.length;
+    if (key === lastSelectionKey) return;
+    lastSelectionKey = key;
+    if (!list.length) {
+      selectionLine.replaceChildren();
+      return;
+    }
+    selectionLine.replaceChildren(
+      element("span", "home-selection-label", "Assigning to"),
+      ...list.map((name) => {
+        const chip = element("button", "address-chip", `@${name} ×`);
+        chip.type = "button";
+        chip.setAttribute("aria-label", `Remove @${name}`);
+        chip.addEventListener("click", () => {
+          const current = effectiveSelection();
+          current.delete(name);
+          saveHomeRoles(current);
+          updateSendState();
+          prompt?.focus();
+        });
+        return chip;
+      }),
+    );
   }
 
   dirBtn?.addEventListener("click", () => {

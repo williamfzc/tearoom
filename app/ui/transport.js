@@ -6,6 +6,7 @@
 // window.__TAURI__; the phone face never calls the panel methods.
 
 const REMOTE_KEY = "tearoom.remote";
+const REQUEST_TIMEOUT_MS = 10_000;
 const newKey = () => crypto.randomUUID?.() ?? Array.from(
   crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0"),
 ).join("");
@@ -93,32 +94,60 @@ function remote() {
     }
   };
 
+  async function request(url, options, networkMessage) {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      let body = null;
+      if (response.status !== 204) {
+        try {
+          body = await response.json();
+        } catch (error) {
+          if (timedOut || error?.name === "AbortError") throw error;
+        }
+      }
+      return { response, body };
+    } catch (error) {
+      const message = timedOut || error?.name === "AbortError"
+        ? "The Mac did not respond in time. Check that both devices are on the same network and the service is running."
+        : networkMessage;
+      const failure = new Error(message);
+      // A timeout or network failure may hide a saved record or a failed response write.
+      failure.uncertain = true;
+      throw failure;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function call(path, options = {}) {
     const state = saved();
     if (!state) throw new Error("Not paired to a Mac yet.");
-    let response;
-    try {
-      response = await fetch(`${state.baseUrl}${path}`, {
-        ...options,
-        headers: {
-          ...(options.body ? { "content-type": "application/json" } : {}),
-          ...(state.token ? { authorization: `Bearer ${state.token}` } : {}),
-        },
-      });
-    } catch {
-      const error = new Error(
-        "Cannot reach the Mac. Check that both devices are on the same network and the service is running.",
-      );
-      // The request left the device; it may or may not have landed.
-      error.uncertain = true;
-      throw error;
-    }
-    const body = response.status === 204 ? {} : await response.json().catch(() => ({}));
+    const { response, body } = await request(`${state.baseUrl}${path}`, {
+      ...options,
+      headers: {
+        ...(options.body ? { "content-type": "application/json" } : {}),
+        ...(state.token ? { authorization: `Bearer ${state.token}` } : {}),
+      },
+    }, "Cannot reach the Mac. Check that both devices are on the same network and the service is running.");
     if (!response.ok) {
-      const error = new Error(body.error || `Request failed (${response.status})`);
+      const error = new Error(body?.error || `Request failed (${response.status})`);
       // A 5xx may hide a saved record or a failed response write. Refusals
       // (4xx) are definite, so their key can be forgotten.
       error.uncertain = response.status >= 500;
+      throw error;
+    }
+    const valid = path === "/v1/rooms" ? Array.isArray(body?.rooms)
+      : path.startsWith("/v1/records?") ? Array.isArray(body?.records)
+        : path === "/v1/send" && body?.record && typeof body.record === "object";
+    if (!valid) {
+      const error = new Error("The Mac returned an incomplete response.");
+      error.uncertain = true;
       throw error;
     }
     return body;
@@ -197,15 +226,17 @@ function remote() {
         .trim()
         .replace(/\/+$/, "")
         .replace(/\/v1$/, "");
-      const response = await fetch(`${baseUrl}/v1/pair`, {
+      const { response, body } = await request(`${baseUrl}/v1/pair`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ code: code.trim() }),
-      }).catch(() => {
-        throw new Error("Cannot reach that address. Check the network and the printed URL.");
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `Pairing failed (${response.status})`);
+      }, "Cannot reach that address. Check the network and the printed URL.");
+      if (!response.ok) throw new Error(body?.error || `Pairing failed (${response.status})`);
+      if (typeof body?.token !== "string" || typeof body?.workspace !== "string") {
+        const error = new Error("The Mac returned an incomplete pairing response.");
+        error.uncertain = true;
+        throw error;
+      }
       localStorage.setItem(
         REMOTE_KEY,
         JSON.stringify({ baseUrl, token: body.token, workspace: body.workspace }),

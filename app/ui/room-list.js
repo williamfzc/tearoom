@@ -257,14 +257,15 @@ export class RoomList {
   }
   attentionButton(root, room, role, key) {
     const missing = Boolean(room.directoryMissing);
-    if ((!role && !missing) || !this.onAttention) return null;
+    const unavailable = Boolean(room.directoryError) && !missing;
+    if ((!role && !missing && !unavailable) || !this.onAttention) return null;
+    const directory = missing ? "missing task directory" : "unavailable task directory";
     const button = element("button", "room-attention", "Needs you");
     button.type = "button";
     button.dataset.railKey = `${key}:attention`;
-    button.title = role ? `Needs you — @${role}${missing ? ", and the task directory is missing" : ""}`
-      : "Needs you — the task directory is missing";
+    button.title = role ? `Needs you — @${role}` : `Needs you — ${directory}`;
     button.setAttribute("aria-label", role ? `Needs you: open @${role}'s terminal in ${room.name}`
-      : `Needs you: locate the missing task directory in ${room.name}`);
+      : `Needs you: locate the ${directory} in ${room.name}`);
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       this.onAttention(root, room, role || null);

@@ -24,8 +24,11 @@ export function senderHue(name) {
 // `vivid` marks a Bot: its hue stays strong where people stay muted, so the
 // Bots in a group read apart at a glance.
 export function avatarFill(node, name, vivid = false) {
+  const clean = String(name || "?").trim();
   const hue = senderHue(name || "?");
-  node.textContent = (name || "?").slice(0, 1).toUpperCase();
+  node.textContent = vivid && clean.length > 1
+    ? clean[0].toUpperCase() + clean[1].toLowerCase()
+    : clean.slice(0, 1).toUpperCase();
   node.style.background = name
     ? `hsl(${hue} ${vivid ? 62 : 28}% ${vivid ? 48 : 40}%)`
     : "#8e8e93";
@@ -62,8 +65,9 @@ export function renderRoster(node, room, onRole) {
 // never Working.
 export function roleStatus(info) {
   if (!info) return "Status unavailable";
+  if (info.deliveryState === "unknown") return "Needs you";
   if (!info.live) {
-    if (info.deliveryState === "unknown" || info.launchError) return "Needs you";
+    if (info.launchError) return "Needs you";
     if (info.deliveryState === "pending" || info.deliveryState === "submitting") return "Starting…";
     return "Not running";
   }
@@ -79,9 +83,58 @@ function shortActivity(value) {
   const text = String(value).replace(/\s+/g, " ").trim();
   return text.length > 72 ? `${text.slice(0, 69)}…` : text;
 }
+const shellQuote = (value) => `'${String(value).replaceAll("'", `'\\''`)}'`;
+function deliveryResolveCommands({ root, room, role, catalog }, seq) {
+  const at = (line) => catalog
+    ? `TEAROOM_TASK_HOME=${shellQuote(root)} tearoom --task-list ${line}`
+    : `cd ${shellQuote(root)} && tearoom ${line}`;
+  const resolve = at(`collab resolve --room ${shellQuote(room)} --seq ${seq} --role ${shellQuote(role)} --outcome`);
+  return [
+    "# Inspect uncertain deliveries for this workspace:",
+    at("collab deliveries"),
+    "# After checking the Room and terminal, resolve the outcome:",
+    `# ${resolve} delivered`,
+    `# ${resolve} skip`,
+    `# ${resolve} retry --confirm`,
+  ].join("\n");
+}
+export function deliveryGuidance(info) {
+  if (info?.deliveryState !== "unknown") return "";
+  const reason = shortActivity(info.deliveryError || info.launchError || "No delivery outcome was recorded.");
+  const punctuation = /[.!?]$/.test(reason) ? "" : ".";
+  return `Delivery outcome is uncertain. ${reason}${punctuation} Inspect the Room and terminal before resolving. Tearoom will not retry automatically.`;
+}
+export function renderDeliveryGuidance(node, info, context) {
+  const text = deliveryGuidance(info);
+  if (!text) return false;
+  const guidance = `${info.deliverySeq}:${text}`;
+  if (node.dataset.guidance === guidance && !node.hidden) return true;
+  node.dataset.guidance = guidance;
+  node.hidden = false;
+  const copy = element("button", "drawer-copy", "Copy resolve commands");
+  copy.type = "button";
+  copy.addEventListener("click", async () => {
+    const commands = deliveryResolveCommands(context, info.deliverySeq);
+    try {
+      await navigator.clipboard.writeText(commands);
+    } catch {
+      const area = Object.assign(document.createElement("textarea"), { value: commands, readOnly: true });
+      area.style.cssText = "position:fixed;opacity:0";
+      document.body.append(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    copy.textContent = "Copied";
+    setTimeout(() => { if (copy.isConnected) copy.textContent = "Copy resolve commands"; }, 1500);
+  });
+  node.replaceChildren(element("p", "", text), copy);
+  return true;
+}
 // Only hc's explicit message/reason is activity; PTY text and titles are not.
 export function roleActivity(info) {
   if (!info || !info.live) return roleStatus(info);
+  if (info.deliveryState === "unknown") return "Needs you · Delivery uncertain";
   const explicit = shortActivity(info.activity || info.message || "");
   if (explicit) return explicit;
   const reason = activityReasons[info.reason || info.kind];
@@ -130,6 +183,7 @@ export function refreshRoster(node, { root, id }, isCurrent, onStates = null) {
       status.closest("button").setAttribute("aria-label", `Open @${status.dataset.role}'s terminal. ${label}.`);
     }
     status.dataset.state = state;
+    status.toggleAttribute("data-uncertain", info?.deliveryState === "unknown");
     return [status.dataset.role, state];
   };
   Promise.all(statuses.map(observe)).then((entries) => {
@@ -155,9 +209,10 @@ export function initMenus() {
     new MutationObserver(() => sync(menu))
       .observe(menu, { childList: true, subtree: true, attributeFilter: ["hidden"] });
   }
-  document.addEventListener("click", ({ target }) => {
+  document.addEventListener("click", (event) => {
+    const { target } = event;
     for (const menu of document.querySelectorAll("details.overflow")) {
-      if (menu.open && (!menu.contains(target) || target.closest("button"))) menu.open = false;
+      if (menu.open && (!menu.contains(target) || (!event.keepMenu && target.closest("button")))) menu.open = false;
     }
   });
   document.addEventListener("keydown", ({ key, target }) => {

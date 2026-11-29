@@ -10,6 +10,10 @@
 .messages .empty-line {
   color: var(--muted); text-align: center; margin: 40px 0 6px; font-size: 13px;
 }
+.messages .empty-guide {
+  max-width: 34rem; margin: 0 auto; color: var(--rail-muted);
+  text-align: center; font-size: 12px; line-height: 1.45;
+}
 
 .msg { max-width: min(84%, 720px); margin-top: 12px; --sender-h: 260; }
 
@@ -110,8 +114,8 @@ button.reply-ref:hover { opacity: 1; color: var(--accent); }
 }
 .panel-jump { margin: 4px 4px 0; }
 .msg-copy { position: absolute; top: 2px; opacity: 0; }
-.msg:not(.mine) .msg-copy { right: 2px; }
-.msg.mine .msg-copy { left: 2px; }
+.msg:not(.mine) .msg-copy { left: calc(100% + 3px); }
+.msg.mine .msg-copy { right: calc(100% + 3px); }
 .panel-jump:hover, .msg-copy:hover { color: var(--accent); border-color: var(--accent); }
 .msg:hover .msg-copy, .msg:focus-within .msg-copy, .msg-copy:focus-visible { opacity: 1; }
 .msg-copy:disabled { cursor: default; }
@@ -122,15 +126,15 @@ button.reply-ref:hover { opacity: 1; color: var(--accent); }
 .roster { margin: 0 16px; padding: 5px 0; border-block: 1px solid var(--line); }
 .roster-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .roster-card {
-  display: flex; min-width: 0; max-width: 100%; align-items: center;
+  display: flex; min-width: 0; max-width: 100%; align-items: center; gap: 7px;
   padding: 4px 8px; border: 1px solid transparent; border-radius: 6px;
   background: transparent; color: var(--ink); font: inherit; text-align: left;
 }
 button.roster-card { cursor: pointer; }
 button.roster-card:hover, button.roster-card:focus-visible { background: var(--panel); }
 button.roster-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-button.roster-card:not(:focus-visible) .role-name { display: none; }
-.role-avatar { width: 27px; height: 27px; font-size: 12px; }
+.role-avatar { width: 27px; height: 27px; font-size: 11px; letter-spacing: -0.02em; }
+.msg-avatar.vivid { font-size: 12px; letter-spacing: -0.02em; }
 .roster-card:has(.role-status[data-state="working"]) .role-avatar { animation: role-pulse 1.8s ease-in-out infinite; }
 @keyframes role-pulse {
   0%, 100% { box-shadow: 0 0 0 2px transparent; }
@@ -140,20 +144,15 @@ button.roster-card:not(:focus-visible) .role-name { display: none; }
   .roster-card:has(.role-status[data-state="working"]) .role-avatar { animation: none; }
 }
 .role-detail { display: grid; gap: 2px; }
-.role-name { overflow-wrap: anywhere; font-size: 12px; font-weight: 650; }
-/* Desktop pill: avatar, role name, then the status — the name is what says
-   which Agent "Needs you" is about. Narrow screens keep avatar + status. */
-@media (width > 768px) {
-  button.roster-card:not(:focus-visible) .role-name { display: block; color: var(--muted); font-weight: 500; }
-  button.roster-card .role-detail { display: flex; align-items: baseline; gap: 7px; }
-}
+.role-name { overflow-wrap: anywhere; font-size: 12px; font-weight: 500; color: var(--muted); }
+button.roster-card .role-detail { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
 .role-status { display: flex; gap: 5px; align-items: center; color: var(--rail-muted); font-size: 11px; }
 .role-status[data-state]::before {
   content: ""; width: 6px; height: 6px; flex: none;
   border-radius: 50%; background: currentColor;
 }
 .role-status:is([data-state="working"], [data-state="starting"]) { color: color-mix(in srgb, var(--accent) 70%, var(--ink)); }
-.role-status:is([data-state="blocked"], [data-state="error"]) { color: var(--warn); }
+.role-status:is([data-state="blocked"], [data-state="error"], [data-uncertain]) { color: var(--warn); }
 
 
 /* A desktop task uses one reading column aligned with its draft. */
@@ -167,9 +166,12 @@ button.roster-card:not(:focus-visible) .role-name { display: none; }
 .desktop-face .msg:focus-visible .bubble { outline: 2px solid var(--accent); outline-offset: 2px; }
 .room-stage {
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px;
-  border-radius: 6px; background: var(--hover); color: var(--rail-muted);
-  font-size: 11px; font-weight: 600; align-self: center; white-space: nowrap;
+  border: 0; border-radius: 6px; background: var(--hover); color: var(--rail-muted);
+  font: inherit; font-size: 11px; font-weight: 600; align-self: center; white-space: nowrap;
 }
+button.room-stage:not(:disabled) { cursor: pointer; }
+button.room-stage:not(:disabled):hover { filter: brightness(0.95); }
+button.room-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .room-stage::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .room-stage[data-stage="in_progress"] { color: color-mix(in srgb, var(--accent) 70%, var(--ink)); }
 .room-stage[data-stage="delivered"] { color: #34c759; }

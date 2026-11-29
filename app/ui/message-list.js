@@ -88,10 +88,12 @@ export class MessageList {
   // a name label; own messages sit right. `isRole`/`onRole` wire the click
   // that opens a role sender's panel.
   constructor(list, statusNode, isRole = null, onRole = null) {
-    Object.assign(this, { list, statusNode, isRole, onRole, count: 0, lastSeq: 0, lastKey: null });
+    Object.assign(this, { list, statusNode, isRole, onRole, count: 0, lastSeq: 0, lastKey: null, holdUntil: 0 });
     // Authors of the records loaded in this Room, keyed `room#seq`, so a
     // reply reference can name the person instead of the internal id.
     this.authors = new Map();
+    this.handoffButton = document.getElementById("room-handoff");
+    this.handoffButton.addEventListener("click", () => this.jumpTo(this.handoffSeq, true));
   }
 
   reset() {
@@ -99,15 +101,29 @@ export class MessageList {
     this.count = 0;
     this.lastSeq = 0;
     this.lastKey = null;
+    this.holdUntil = 0;
     this.authors.clear();
+    this.setHandoff(null);
   }
 
-  status(text) {
+  setHandoff(seq) {
+    this.handoffSeq = seq;
+    this.handoffButton.hidden = !seq || seq > this.lastSeq;
+  }
+
+  status(text, error = false, holdMs = 0) {
+    if (!text && Date.now() < this.holdUntil) return;
+    this.holdUntil = holdMs > 0 ? Date.now() + holdMs : 0;
     this.statusNode.textContent = text;
+    this.statusNode.dataset.state = error ? "error" : holdMs > 0 ? "notice" : "";
   }
 
-  showEmpty() {
-    this.list.replaceChildren(element("p", "empty-line", "No messages yet."));
+  showEmpty(unstaffed = false) {
+    const nodes = [element("p", "empty-line", "No messages yet.")];
+    if (unstaffed) {
+      nodes.push(element("p", "empty-guide", "Use Add participants above, @ a Role below to assign work, or leave a shared note."));
+    }
+    this.list.replaceChildren(...nodes);
   }
 
   jumpTo(seq, focus = false) {
@@ -209,5 +225,6 @@ export class MessageList {
     this.list.append(node);
     this.count += 1;
     this.lastSeq = Math.max(this.lastSeq, record.seq);
+    if (record.seq === this.handoffSeq) this.handoffButton.hidden = false;
   }
 }

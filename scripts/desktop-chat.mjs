@@ -48,7 +48,7 @@ async function scenario(name, body) {
         id: "done-task", name: "Completed task", parent: "", roles: ["claude"],
         coordinator: null, progress: "delivered", directory: null,
         last: { text: "Follow-up filed", author: "Casey", at: "2026-11-28T00:00:05.000Z" },
-        outcome: { text: "Accepted after browser checks", author: "Casey", seq: 4, at: "2026-11-28T00:00:04.000Z" },
+        handoffSeq: 3, outcome: { text: "Accepted after browser checks", author: "Casey", seq: 4, at: "2026-11-28T00:00:04.000Z" },
       }] : [],
       roleOptions: [],
     };
@@ -215,6 +215,14 @@ async function scenario(name, body) {
       if (name === "attach_panel") {
         data.attachCalls.push(request.role);
         return { session: data.attachCalls.length };
+      }
+      if (name === "delete_room") {
+        const count = (records.get(request.room) || []).length;
+        if (!request.confirm) throw new Error(`deleting room '${request.room}' removes its ${count} record${count === 1 ? "" : "s"}; pass --confirm`);
+        data.taskRooms = taskWorkspace.rooms = taskWorkspace.rooms.filter(({ id }) => id !== request.room);
+        records.delete(request.room);
+        refreshRecords();
+        return { deleted: true };
       }
       if (["terminal_resize", "detach_panel"].includes(name)) return {};
       throw new Error(`Unexpected desktop command: ${name}`);
@@ -390,6 +398,32 @@ await scenario("task progress and role terminals", async ({ page, dialog, state,
   await page.getByRole("button", { name: "Close panel view" }).click();
   check("role terminal switching preserves the group draft", (await message.inputValue()) === "Draft stays in the group.");
 
+  await page.evaluate(() => window.__desktopTest.panels.set("codex", {
+    live: true, status: "idle", deliveryState: "unknown", deliverySeq: 42, deliveryError: "The service stopped after submission",
+  }));
+  await page.locator("#room-roles").getByText(/Delivery uncertain/).waitFor();
+  await page.getByRole("button", { name: /Needs you: open @codex/ }).click();
+  const recovery = page.locator("#drawer-feedback");
+  await recovery.filter({ hasText: /The service stopped after submission\. Inspect/ }).waitFor();
+  await recovery.getByRole("button", { name: "Copy resolve commands" }).click();
+  const resolveCmds = await page.evaluate(() => navigator.clipboard.readText());
+  check("a live ready panel still explains the uncertain handoff and copies resolve commands",
+    resolveCmds.includes("collab deliveries") && resolveCmds.includes("collab resolve --room") &&
+      resolveCmds.includes("--seq 42 --role 'codex' --outcome retry --confirm") &&
+      resolveCmds.includes("--seq 42 --role 'codex' --outcome skip") && await page.locator("#drawer-term").isVisible());
+  await page.evaluate(() => window.__desktopTest.panels.set("codex", { live: true, status: "idle" }));
+  await page.locator("#drawer-status").getByText("Ready", { exact: true }).waitFor();
+  check("reconciliation clears the previous delivery guidance", await recovery.isHidden());
+  await page.getByRole("button", { name: "Close panel view" }).click();
+
+  await page.getByRole("button", { name: "Stage: In progress" }).click();
+  await dialog.getByRole("heading", { name: "Mark delivered" }).waitFor();
+  check("Mark delivered starts at the evidence field",
+    await dialog.getByRole("textbox", { name: "Delivery evidence" }).evaluate((node) => document.activeElement === node));
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  check("clicking the header stage chip opens Mark delivered",
+    await page.getByRole("button", { name: "Stage: In progress" }).isVisible());
+
   await page.getByRole("button", { name: "More Room actions" }).click();
   check("the header shows no message count", !(await page.locator("#stream-status").textContent()).includes("message"));
   check("both header actions stay reachable from the overflow menu",
@@ -492,6 +526,13 @@ await scenario("history navigation", async ({ page }) => {
   check("opening a historical task focuses its evidence despite a newer message",
     await page.locator('#records li[data-seq="4"]').evaluate((node) => node === document.activeElement) &&
       await page.locator('#records li[data-seq="5"]').isVisible());
+  await page.getByRole("button", { name: "More Room actions" }).click();
+  await page.getByRole("button", { name: "Latest handoff" }).click();
+  check("Latest handoff reaches the exact addressed record beneath newer notes",
+    await page.locator('#records li[data-seq="3"]').evaluate((node) => node === document.activeElement));
+  check("the copy control beside a focused handoff leaves the message readable",
+    await page.locator('#records li[data-seq="3"]').evaluate((node) =>
+      node.querySelector(".msg-copy").getBoundingClientRect().right <= node.querySelector(".bubble").getBoundingClientRect().left));
   const activeTab = page.getByRole("button", { name: "Active", exact: true });
   await activeTab.click();
   check("Active remains selectable with a delivered Room open", await activeTab.getAttribute("aria-pressed") === "true");
@@ -537,9 +578,10 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   check("the first run hides the task search until a task exists", await page.locator("#room-search").isHidden());
   const homePrompt = page.getByRole("textbox", { name: "Task prompt" });
   check("the new task starts unassigned and the action names that outcome",
-    (await home.locator("#home-send").textContent()) === "Save as To do");
+    (await home.locator("#home-send").textContent()) === "Save as To do" &&
+    await home.getByRole("button", { name: "Choose assignees" }).isVisible());
 
-  await home.getByRole("button", { name: "Task directory (auto)" }).click();
+  await home.getByRole("button", { name: "Choose task directory" }).click();
   await dialog.getByRole("button", { name: "Tearoom", exact: true }).click();
   await dialog.getByRole("button", { name: /Primary checkout/ }).waitFor();
   await dialog.getByRole("button", { name: /Primary checkout/ }).click();
@@ -547,19 +589,32 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
     (await home.locator("#home-dir").textContent()).includes("Repo · main") &&
     (await state()).createCalls.length === 0);
 
-  await homePrompt.fill("Review onboarding\nCheck the first-run screens. @cod");
+  await homePrompt.fill("Review onboarding\nCheck the first-run screens.");
+  const assignToggle = home.getByRole("button", { name: "Choose assignees" });
+  await assignToggle.click();
   const codexSuggestion = page.getByRole("option", { name: /@codex/ });
   await codexSuggestion.waitFor();
-  check("the @ suggestion shows the saved Role's purpose",
+  await assignToggle.click();
+  await codexSuggestion.waitFor({ state: "hidden" });
+  await assignToggle.click();
+  await codexSuggestion.waitFor();
+  check("clicking Assign again toggles the suggestion list and shows the saved Role's purpose",
     await codexSuggestion.getByText("General-purpose tasks with Codex").isVisible());
   await codexSuggestion.click();
   check("choosing an @ suggestion names the assignment on the action",
-    (await home.locator("#home-send").textContent()) === "Assign to codex");
+    (await home.locator("#home-send").textContent()) === "Assign to codex" &&
+    (await homePrompt.inputValue()) === "Review onboarding\nCheck the first-run screens.");
   await homePrompt.fill("Review onboarding\nCheck the first-run screens. @cla");
   await page.keyboard.press("Enter");
   check("Enter picks the @ suggestion instead of submitting the draft",
     (await home.locator("#home-send").textContent()) === "Assign to 2 roles" &&
-    (await page.locator("#home-selection").textContent()).includes("@codex, @claude"));
+    await page.locator("#home-selection").getByRole("button", { name: "Remove @codex" }).isVisible() &&
+    await page.locator("#home-selection").getByRole("button", { name: "Remove @claude" }).isVisible());
+  await page.locator("#home-selection").getByRole("button", { name: "Remove @codex" }).click();
+  check("clicking a New task assignee chip removes it in one click",
+    (await home.locator("#home-send").textContent()) === "Assign to claude");
+  await homePrompt.fill("Review onboarding\nCheck the first-run screens. @cod");
+  await page.keyboard.press("Enter");
   await home.getByRole("button", { name: "Assign to 2 roles" }).click();
   await page.getByRole("heading", { name: "Review onboarding" }).waitFor();
   await page.locator("#records").getByText("Check the first-run screens.").waitFor();
@@ -577,7 +632,8 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   const link = await page.evaluate(() => navigator.clipboard.readText());
   check("copy room link yields the CLI join recipe for this Room",
     link.includes("TEAROOM_TASK_HOME=") && link.includes("--task-list room roles") &&
-    link.includes(`--room '${(await state()).taskRooms.at(-1).id}'`) && link.includes("--to @<role>"));
+    link.includes(`read --room '${(await state()).taskRooms.at(-1).id}'`) && link.includes("--to '@<worker-role>'") &&
+    link.split("\n").filter((line) => !line.startsWith("#")).every((line) => !/[<>]/.test(line)));
   await page.keyboard.press("Escape");
 
   const tasks = page.getByRole("region", { name: "Task list" });
@@ -600,20 +656,21 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   await page.getByRole("heading", { name: "Empty unstaffed task" }).waitFor();
   await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Empty unstaffed task" }).waitFor();
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  check("unstaffed task composer defaults to a shared note and teaches @",
-    (await message.getAttribute("placeholder")) === "Write a shared note, or @ a Role to assign…" &&
+  check("unstaffed task composer offers role selection and defaults to a shared note",
+    await page.getByRole("button", { name: "Choose recipients" }).isVisible() &&
       await page.getByRole("button", { name: "Save shared note" }).isVisible());
 
   const roleCallsBeforeInvite = (await state()).roleCalls.length;
-  await message.fill("Assign this existing task to @cla");
+  await message.fill("Assign this existing task to Claude.");
+  await page.getByRole("button", { name: "Choose recipients" }).click();
   const suggestion = page.getByRole("option", { name: /@claude/ });
   await suggestion.waitFor();
   check("typing @ offers saved Roles outside the Room with their join cost",
-    await suggestion.getByText("Joins this Room when you send").isVisible());
+    await suggestion.getByText("Joins on send").isVisible());
   await suggestion.click();
   check("choosing an @ suggestion addresses the draft without a roster step",
     await page.getByRole("button", { name: "Send to @claude" }).isVisible());
-  await message.fill("Assign this existing task to Claude.");
+  assert.equal(await message.inputValue(), "Assign this existing task to Claude.");
   await page.getByRole("button", { name: "Send to @claude" }).click();
   await page.getByText("Assign this existing task to Claude.", { exact: true }).waitFor();
   const afterInvite = await state();
@@ -624,6 +681,8 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
 
   await page.getByRole("button", { name: "Participants" }).click();
   const editor = page.getByRole("dialog", { name: "Participants" });
+  check("Participants starts at the first role",
+    await editor.getByRole("checkbox").first().evaluate((node) => document.activeElement === node));
   const roleCallsBeforeEditor = (await state()).roleCalls.length;
   await editor.getByRole("checkbox", { name: "codex" }).check();
   await editor.getByRole("button", { name: "Save participants" }).click();
@@ -631,8 +690,23 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   check("adding a participant later changes only the roster, not wake count",
     (await state()).roleCalls.length === roleCallsBeforeEditor + 1 && (await state()).sendCalls.length === 2);
 
+  await message.fill("Check the changes @cod");
+  const currentRole = page.getByRole("option", { name: /@codex/ });
+  check("the composer also shows a current participant's purpose",
+    await currentRole.getByText("General-purpose tasks with Codex").isVisible());
+  await currentRole.click();
+  const recipient = page.getByRole("button", { name: "Remove @codex" });
+  await recipient.focus();
+  await page.evaluate(() => window.__desktopTest.panels.set("codex", { live: true, status: "working" }));
+  await page.getByRole("button", { name: "Queue for @codex" }).waitFor();
+  check("background status updates keep focus on the draft recipient", await recipient.evaluate((node) => node === document.activeElement));
+  await recipient.press("Enter");
+  await message.fill("");
+
   await page.getByRole("button", { name: "Repo · main" }).isVisible().catch(() => false);
   await page.getByRole("button", { name: "Bind directory" }).click();
+  check("the directory picker starts at its first available choice",
+    await dialog.getByRole("button", { name: "Choose directory…" }).evaluate((node) => document.activeElement === node));
   await dialog.getByRole("button", { name: "Tearoom", exact: true }).click();
   await dialog.getByRole("button", { name: /Worktree · fix\/existing/ }).click();
   await page.getByRole("button", { name: "Worktree · fix/existing", exact: true }).waitFor();
@@ -659,23 +733,41 @@ await scenario("task-first desktop", async ({ page, dialog, newChat, state }) =>
   await tasks.getByRole("region", { name: "To do" }).getByRole("button", { name: "Lost checkout", exact: true }).waitFor();
   await tasks.getByRole("button", { name: "Needs you: locate the missing task directory in Lost checkout" }).click();
   await page.getByRole("button", { name: "Directory missing · Locate…", exact: true }).waitFor();
+  check("an empty unstaffed task shows setup guidance",
+    await page.locator("#records").getByText(/Use Add participants above/).isVisible());
   check("the Needs-you marker selects the task and focuses its directory control",
     await page.evaluate(() => document.activeElement?.id) === "room-directory");
   check("the missing directory reads in the attention amber",
     await page.getByRole("button", { name: "Directory missing · Locate…", exact: true }).evaluate((node) =>
-      getComputedStyle(node).color) === "rgb(245, 184, 46)");
+      getComputedStyle(node).color) === "rgb(133, 85, 0)");
+  await page.evaluate(() => window.__desktopTest.unavailableTask());
+  await tasks.getByRole("button", { name: "Needs you: locate the unavailable task directory in Unreadable binding" }).click();
+  check("an unreadable directory binding also offers repair from the task list",
+    await page.getByRole("button", { name: "Directory unavailable · Locate…", exact: true })
+      .evaluate((node) => node === document.activeElement));
 
   await newChat.click();
   await homePrompt.fill("Blank unstaffed follow-up");
   await home.locator("#home-send").click();
   await page.getByRole("heading", { name: "Blank unstaffed follow-up" }).waitFor();
-  await page.getByRole("button", { name: "More Room actions" }).click();
-  await page.getByRole("button", { name: "Delete this room and its history" }).isVisible();
   const todoNames = await tasks.getByRole("region", { name: "To do" }).locator(".row-name").allTextContents();
   check("newer tasks appear first within each progress group",
     todoNames[0] === "Blank unstaffed follow-up");
   check("light theme keeps the home prompt placeholder readable",
     await message.evaluate((node) => getComputedStyle(node, "::placeholder").color) === "rgb(109, 109, 116)");
+  await page.getByRole("button", { name: "More Room actions" }).click();
+  await page.getByRole("button", { name: "Delete this room and its history" }).click();
+  const confirmDelete = page.getByRole("button", { name: "Confirm deleting this room and its history" });
+  await confirmDelete.waitFor();
+  check("first Delete click keeps the menu open with record count",
+    await page.locator(".room-actions details.overflow").evaluate((node) => node.open) &&
+    (await confirmDelete.textContent()) === "Confirm — 1 record");
+  await confirmDelete.click();
+  await page.getByRole("heading", { name: "New task" }).waitFor();
+  check("confirming Delete removes the Room and leaves no dangling selection",
+    !(await state()).taskRooms.some(({ name }) => name === "Blank unstaffed follow-up"));
+  check("light theme error color keeps readable contrast",
+    await page.locator("#home-error").evaluate((node) => getComputedStyle(node).color) === "rgb(198, 40, 40)");
 });
 
 await scenario("save a task without dispatching", async ({ page, state, newChat }) => {
@@ -697,7 +789,14 @@ await scenario("save a task without dispatching", async ({ page, state, newChat 
 await scenario("compact desktop navigation", async ({ page, newChat }) => {
   await page.setViewportSize({ width: 760, height: 570 });
   await newChat.click();
-  await page.getByRole("textbox", { name: "Task prompt" }).waitFor();
+  const prompt = page.getByRole("textbox", { name: "Task prompt" });
+  await prompt.fill("Check the narrow layout @");
+  const menu = page.getByRole("listbox", { name: "Role suggestions" });
+  await menu.waitFor();
+  const card = await page.locator("#home-form").boundingBox();
+  check("the compact new-task suggestion list fits below the form controls",
+    (await menu.boundingBox()).y >= card.y + card.height);
+  await prompt.press("Escape");
   await page.getByRole("button", { name: "Back to tasks" }).click();
   check("a compact desktop can return from a new task to the rail", await newChat.isVisible());
 });

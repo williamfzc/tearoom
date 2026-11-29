@@ -38,12 +38,12 @@ const composer = new Composer({
   text: document.getElementById("text"),
   error: document.getElementById("compose-error"),
   send: document.getElementById("send"),
+  assign: document.getElementById("compose-assign"),
 });
 const state = { workspaces: [], workspacesKey: null, selected: null, request: 0, poll: 0, rolesKey: null, evidence: null, autoOpen: true };
 const messages = new MessageList(ui.records, ui.status, isRoleSender, openRolePanel);
 const roomList = new RoomList(document.getElementById("rooms"), document.getElementById("room-search"), selectRoom, (root, room, role) => {
   selectRoom(root, room);
-  // Without a role the marker reports a missing task directory: focus its control.
   if (role) openRolePanel(role);
   else document.getElementById("room-directory").focus({ preventScroll: true });
 });
@@ -57,7 +57,7 @@ const roomDelete = initRoomDelete(document.getElementById("room-delete"), transp
   onDeleted: () => { rememberRoom(null); closeRoom(); refreshState(); },
 });
 const roomLink = initRoomLink(document.getElementById("room-link"), transport, {
-  status: (text) => messages.status(text),
+  status: (text) => messages.status(text, false, 3500),
 });
 const gates = initGates(transport, {
   afterPick: async () => { state.workspacesKey = null; await refreshState(); },
@@ -87,7 +87,6 @@ document.addEventListener("keydown", (event) => {
 function updateIdleSurface() {
   const inRoom = Boolean(state.selected);
   const showHome = !inRoom && Boolean(state.taskWorkspace);
-  // New task opens only the task composer; hide it when there is no destination.
   if (newTaskBtn) newTaskBtn.hidden = !transport.capabilities.create || !state.taskWorkspace;
   if (!showHome) ui.app.classList.remove("new-task-open");
   ui.panel.hidden = !inRoom;
@@ -122,6 +121,7 @@ function selectedRoom(selection = state.selected) {
 function updateComposer(room) {
   const options = state.workspaces.find(({ root }) => root === state.selected.root)?.roleOptions ?? [];
   composer.setRoom(state.selected, room, options);
+  messages.setHandoff(room.handoffSeq);
 }
 function updateRoomChrome(room) {
   ui.roomName.textContent = room.name;
@@ -140,7 +140,7 @@ function isRoleSender(author) {
 }
 function openRolePanel(role) {
   if (!state.selected || !drawer) return;
-  drawer.show(state.selected.root, state.selected.id, role, selectedRoom()?.roles);
+  drawer.show(state.selected.root, state.selected.id, role, selectedRoom()?.roles, state.selected.root === state.taskWorkspace?.root);
 }
 async function loadHistory() {
   if (!state.selected) return;
@@ -152,12 +152,12 @@ async function loadHistory() {
     const data = await transport.records(root, id, messages.lastSeq);
     if (state.selected?.id !== id || state.selected?.root !== root || request !== state.request) return;
     for (const record of data.records || []) messages.append(record, composer.author);
-    if (!messages.count) messages.showEmpty();
+    if (!messages.count) messages.showEmpty(state.selected.root === state.taskWorkspace?.root && !selectedRoom()?.roles?.length);
     messages.status("");
     if (state.evidence !== null && messages.jumpTo(state.evidence, true)) state.evidence = null;
     else if (stick) ui.records.scrollTop = ui.records.scrollHeight;
   } catch {
-    if (request === state.request) messages.status("Read failed");
+    if (request === state.request) messages.status("Read failed. Retrying…", true);
   }
 }
 
@@ -177,16 +177,15 @@ function selectRoom(root, room, evidence = null) {
   state.request += 1;
   state.rolesKey = JSON.stringify(room.roles || []);
   messages.reset();
+  ui.app.classList.add("in-room");
   updateIdleSurface();
   updateRoomChrome(room);
   updateComposer(room);
   roomDelete.target({ root, id: room.id, name: room.name });
-  roomLink.target({ root, id: room.id, name: room.name, catalog: root === state.taskWorkspace?.root });
+  roomLink.target({ root, id: room.id, catalog: root === state.taskWorkspace?.root });
   roomList.render(state.workspaces, state.selected);
   messages.status("Reading…");
   loadHistory();
-  ui.app.classList.remove("new-task-open");
-  ui.app.classList.add("in-room");
   if (evidence === null) composer.focus();
 }
 function closeRoom() {
@@ -206,8 +205,6 @@ function closeRoom() {
 
 async function refreshState() {
   const request = ++state.poll;
-  // The poll and visibility handler run before pairing too; keep the
-  // connect screen up until a token exists.
   if (transport.kind === "remote" && !transport.connected()) {
     gates.showConnect();
     return false;
@@ -227,7 +224,6 @@ async function refreshState() {
   const projects = Array.isArray(data.workspaces) ? data.workspaces : [];
   const workspaces = state.taskWorkspace ? [state.taskWorkspace, ...projects] : projects;
   ui.app.classList.toggle("task-face", Boolean(state.taskWorkspace));
-  ui.empty.querySelector(".empty-hint").textContent = "Select a room";
   const key = JSON.stringify(workspaces);
   if (key !== state.workspacesKey) {
     state.workspacesKey = key;
@@ -290,7 +286,11 @@ document.getElementById("composer").addEventListener("tearoom:send", async () =>
   messages.status({ warning: "Saved; collaboration did not start", failed: "Not sent" }[outcome] || "");
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshState().then(() => loadHistory()); });
-setInterval(() => { if (!document.hidden) refreshState().then(() => loadHistory()); }, 2500);
+let backgroundPoll;
+setInterval(() => {
+  if (document.hidden || backgroundPoll) return;
+  backgroundPoll = refreshState().then(loadHistory).finally(() => { backgroundPoll = null; });
+}, 2500);
 (async () => {
   if (transport.kind === "remote" && !transport.connected()) { gates.showConnect(); return; }
   gates.showApp();

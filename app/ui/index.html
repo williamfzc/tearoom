@@ -108,13 +108,14 @@
           <form id="home-form" class="home-card" autocomplete="off">
             <div class="home-prompt-wrap">
               <label class="sr-only" for="home-prompt">Task prompt</label>
-              <textarea id="home-prompt" rows="3" aria-controls="home-mentions" placeholder="Describe the task, the result you want, or what to check…"></textarea>
+              <textarea id="home-prompt" rows="3" aria-autocomplete="list" aria-controls="home-mentions" aria-describedby="home-selection" placeholder="What should get done?"></textarea>
               <ul id="home-mentions" class="mention-options" role="listbox" aria-label="Role suggestions" hidden></ul>
-              <p id="home-selection" class="home-selection" hidden></p>
+              <div id="home-selection" class="home-selection" role="group" aria-label="Selected assignees" hidden></div>
             </div>
             <div class="home-card-bottom">
               <div class="home-card-top">
-                <button id="home-dir" class="home-dir-chip" type="button"><svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg><span class="chip-label">Task directory (auto)</span></button>
+                <button id="home-assign" class="home-dir-chip" type="button" aria-label="Choose assignees" aria-haspopup="listbox" aria-controls="home-mentions"><span aria-hidden="true">@</span> Assign</button>
+                <button id="home-dir" class="home-dir-chip" type="button" aria-label="Choose task directory"><svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg><span class="chip-label">Task directory (auto)</span></button>
                 <button id="home-dir-clear" class="home-dir-clear" type="button" aria-label="Reset to auto directory" hidden>×</button>
               </div>
               <div class="home-actions">
@@ -138,8 +139,8 @@
           <h2 id="room-name" class="chat-title"></h2>
           <p id="stream-status" class="stream-status" role="status" aria-live="polite"></p>
           <div class="room-actions">
-            <span id="room-stage" class="room-stage" hidden></span>
-            <button id="room-people" class="chat-setup-secondary" type="button" hidden>
+            <button id="room-stage" class="room-stage" type="button" hidden></button>
+            <button id="room-people" class="chat-setup-secondary" type="button" title="Manage participants" hidden>
               <svg class="chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11c1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 3-1.34 3-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
               <span class="chip-label">Participants</span>
             </button>
@@ -150,6 +151,7 @@
             <details class="overflow">
               <summary role="button" aria-label="More Room actions" title="More Room actions">⋯</summary>
               <div class="overflow-items">
+                <button id="room-handoff" type="button" hidden>Latest handoff</button>
                 <button id="room-link" type="button" hidden>Copy room link</button>
                 <button id="room-progress-action" type="button" hidden></button>
                 <button id="room-delete" class="head-danger" type="button" hidden>Delete</button>
@@ -175,6 +177,7 @@
                         aria-autocomplete="list" aria-controls="mention-options"
                         placeholder="Message"></textarea>
             </div>
+            <button id="compose-assign" class="send-assign" type="button" aria-label="Choose recipients" title="Choose recipients" aria-haspopup="listbox" aria-controls="mention-options" hidden>@</button>
             <button id="send" class="send" type="submit" aria-label="Send message">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
             </button>
@@ -206,7 +209,7 @@
   <dialog id="room-progress" class="room-dialog" aria-labelledby="room-progress-title">
     <form id="room-progress-form" autocomplete="off">
       <h2 id="room-progress-title"></h2>
-      <label class="chat-setup-field"><span id="room-progress-label"></span><textarea name="note" required rows="3"></textarea></label>
+      <label class="chat-setup-field"><span id="room-progress-label"></span><textarea name="note" required rows="3" autofocus></textarea></label>
       <p class="error" role="alert" hidden></p>
       <div class="chat-setup-actions"><button name="cancel" type="button" class="chat-setup-secondary">Cancel</button><button name="save" type="submit" class="primary">Save</button></div>
     </form>

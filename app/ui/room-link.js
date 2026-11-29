@@ -20,10 +20,12 @@ export function initRoomLink(button, transport, { status }) {
       ? `TEAROOM_TASK_HOME=${shellQuote(target.root)} tearoom --task-list ${line}`
       : `cd ${shellQuote(target.root)} && tearoom ${line}`;
     const recipe = [
-      `# Tearoom Room "${target.name}" — join from the CLI, then drive work with @mentions:`,
-      `${at(`room roles --room ${room} --add <assistant-name>`)}  # join the roster`,
+      "# Read the Tearoom Room and inspect the available Roles:",
       `${at(`read --room ${room}`)}  # catch up on the history`,
-      `${at(`send --room ${room} --as <assistant-name> --to @<role> --text "..."`)}  # assign work`,
+      at("role list"),
+      `# Reuse an existing Role or see ${at("role init --help")} before adding one.`,
+      `# ${at(`room roles --room ${room} --add '<assistant-name>,<worker-role>'`)}`,
+      `# ${at(`send --room ${room} --as '<assistant-name>' --to '@<worker-role>' --text '<assignment>'`)}`,
     ].join("\n");
     try {
       await navigator.clipboard.writeText(recipe);

@@ -2,7 +2,7 @@
 // The framed stream carries first paint and live PTY bytes; drawer-resize.js
 // owns the drag edge.
 
-import { element, roleActivity } from "./ui.js";
+import { element, renderDeliveryGuidance, roleActivity } from "./ui.js";
 import { wireDrawerResize, restoreDrawerWidth } from "./drawer-resize.js";
 import { transport } from "./transport.js";
 const encoder = new TextEncoder();
@@ -26,8 +26,10 @@ export class TerminalDrawer {
     this.timer = null;
     this.attaching = Promise.resolve();
     this.previousFocus = null;
+    this.deliveryUncertain = false;
     this.context = null; this.contextText = null; this.roles = [];
     this.els.close.addEventListener("click", () => this.close());
+    this.els.drawer.addEventListener("keydown", (e) => { if (e.key === "Escape" && !this.els.term.contains(e.target)) this.close(); });
     window.addEventListener("resize", () => this.#fit());
     window.addEventListener("focus", () => this.#refreshVisible());
     document.addEventListener("visibilitychange", () => this.#refreshVisible());
@@ -61,7 +63,8 @@ export class TerminalDrawer {
   }
 
   #feedback(text) {
-    if (this.els.feedback.textContent === text) return;
+    delete this.els.feedback.dataset.guidance;
+    if (this.els.feedback.textContent === text && this.els.feedback.hidden === !text) return;
     this.els.feedback.textContent = text;
     this.els.feedback.hidden = !text;
   }
@@ -92,12 +95,12 @@ export class TerminalDrawer {
     return path.replace(/^\/Users\/[^/]+/, "~");
   }
 
-  async show(root, room, role, roles = this.roles) {
+  async show(root, room, role, roles = this.roles, catalog = false) {
     const switchingFocus = this.open && this.els.roles?.contains(document.activeElement) ? document.activeElement : null;
     this.close();
     const generation = this.generation;
     this.previousFocus = switchingFocus || document.activeElement;
-    this.context = { root, room, role };
+    this.context = { root, room, role, catalog };
     this.roles = [...new Set([...(Array.isArray(roles) ? roles : []), role])];
     this.#keepChatPlace();
     this.#renderChrome(role, this.roles);
@@ -115,16 +118,20 @@ export class TerminalDrawer {
         const state = info.live ? (typeof info.status === "string" ? info.status : info.status?.state)
           : (info.deliveryState === "unknown" || info.launchError ? "blocked"
             : (info.deliveryState === "pending" || info.deliveryState === "submitting" ? "starting" : ""));
-        this.status(roleActivity(info), state || "");
+        this.status(roleActivity(info), info.deliveryState === "unknown" ? "blocked" : state || "");
         this.#renderContext(info);
+        const uncertain = renderDeliveryGuidance(this.els.feedback, info, this.context);
+        const wasUncertain = this.deliveryUncertain;
+        this.deliveryUncertain = uncertain;
+        if (!uncertain && wasUncertain) this.#feedback("");
         if (info.live && !this.term) {
-          this.#feedback("Waiting for terminal output…");
+          if (!uncertain) this.#feedback("Waiting for terminal output…");
           const attaching = this.#start(root, room, role, generation);
           this.attaching = attaching.catch(() => {
-            if (generation === this.generation) this.#feedback("Could not connect to the terminal.");
+            if (generation === this.generation && !this.deliveryUncertain) this.#feedback("Could not connect to the terminal.");
           });
           await this.attaching;
-        } else if (!info.live && !this.term) {
+        } else if (!info.live && !this.term && !uncertain) {
           const starting = info.deliveryState === "pending" || info.deliveryState === "submitting";
           this.#feedback(info.launchError || (starting
             ? "Starting terminal for the queued assignment…" : "Use @ in the Room to request work from this role."));
@@ -156,7 +163,7 @@ export class TerminalDrawer {
     this.term.loadAddon(this.fit);
     this.term.open(this.els.term);
     this.term.onRender(() => {
-      if (generation !== this.generation || this.els.feedback.hidden) return;
+      if (generation !== this.generation || this.deliveryUncertain || this.els.feedback.hidden) return;
       const view = this.term.buffer.active;
       for (let row = 0; row < this.term.rows; row += 1) {
         if (view.getLine(view.viewportY + row)?.translateToString(true).trim()) {
@@ -258,7 +265,7 @@ export class TerminalDrawer {
       button.dataset.role = candidate;
       button.setAttribute("aria-label", `Show @${candidate}'s terminal`);
       button.setAttribute("aria-pressed", String(candidate === role));
-      button.addEventListener("click", () => this.context && this.show(this.context.root, this.context.room, candidate, this.roles));
+      button.addEventListener("click", () => this.context && this.show(this.context.root, this.context.room, candidate, this.roles, this.context.catalog));
       return button;
     };
     tabs.replaceChildren(...roles.map(makeTab));
@@ -281,7 +288,8 @@ export class TerminalDrawer {
     this.els.term.replaceChildren();
     this.els.drawer.hidden = true;
     this.context = null;
-    if (restoreFocus) this.previousFocus?.focus({ preventScroll: true });
+    this.deliveryUncertain = false;
+    if (restoreFocus && this.previousFocus?.isConnected) this.previousFocus.focus({ preventScroll: true });
     this.previousFocus = null;
   }
 }

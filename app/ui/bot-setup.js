@@ -73,8 +73,8 @@ export function initRoleSetup(transport, state, { changed }) {
     title.textContent = view === "edit" ? `Edit @${editingRole}`
       : view === "create" ? "New role"
       : project?.name ? `Roles for ${project.name}` : "Roles";
-    sub.textContent = view === "library" ? "Roles you can assign across tasks."
-      : "The collaborator is the promise; execution details stay editable.";
+    sub.textContent = view === "library" ? "Roles you can assign across tasks." : "";
+    sub.hidden = view !== "library";
   }
 
   function setCreateMode() {
@@ -182,6 +182,7 @@ export function initRoleSetup(transport, state, { changed }) {
         `${name}${detectedModel ? ` (${detectedModel})` : ""}${configured === false ? " — installed, setup may be required" : ""}`,
         id,
       )));
+      if (!select.value && agents[0]) select.value = agents[0].id;
       if (!agents.length) select.add(new Option("No supported tools found", ""));
     } catch (failure) {
       if (dialog.open) feedback(error, String(failure));
@@ -230,8 +231,12 @@ export function initRoleSetup(transport, state, { changed }) {
     }
     const name = field("roleName").value.trim();
     const agent = field("agent").value;
-    if (!project || !name || !agent) {
-      feedback(error, "Enter a role name and choose a runtime.");
+    if (!project || !name) {
+      feedback(error, "Enter a role name.");
+      return;
+    }
+    if (!agent) {
+      feedback(error, "Choose a runtime.");
       return;
     }
     if (purpose.length > 120) {

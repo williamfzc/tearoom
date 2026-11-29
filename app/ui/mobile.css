@@ -41,6 +41,17 @@
     display: none;
   }
 
+  /* Keep transient Reading/Sending text quiet, but expose a real history
+     failure or held copy confirmation. */
+  .stream-status:is([data-state="error"], [data-state="notice"]) {
+    display: block;
+    max-width: 42%;
+    overflow: hidden;
+    color: var(--rail-muted);
+    text-overflow: ellipsis;
+  }
+  .stream-status[data-state="error"] { color: var(--warn); }
+
   .composer {
     padding-bottom: max(10px, env(safe-area-inset-bottom));
   }

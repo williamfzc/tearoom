@@ -11,9 +11,11 @@ export function initMentionInput({ input, list, candidates, onChoose }) {
   let active = 0;
   let dismissed = null;
   let composing = false;
+  let openedFromButton = false;
 
   const close = () => {
     mention = null;
+    openedFromButton = false;
     options = [];
     list.hidden = true;
     list.replaceChildren();
@@ -42,13 +44,14 @@ export function initMentionInput({ input, list, candidates, onChoose }) {
     const match = input.value.slice(0, caret).match(
       /(?:^|[\s\p{Script=Han}，。；：、！？])[@＠]([\p{L}\p{Nd}][\p{L}\p{Nd}_-]*|)$/u,
     );
-    if (composing || document.activeElement !== input || caret !== input.selectionEnd || !match) {
+    if (composing || document.activeElement !== input || (!openedFromButton && (!match || caret !== input.selectionEnd))) {
       close();
       return;
     }
-    const start = caret - match[1].length - 1;
-    const key = `${start}:${match[1]}`;
-    const prefix = match[1].toLowerCase();
+    const query = openedFromButton ? "" : match[1];
+    const start = openedFromButton ? caret : caret - query.length - 1;
+    const key = openedFromButton ? "button" : `${start}:${query}`;
+    const prefix = query.toLowerCase();
     const found = candidates().filter((candidate) =>
       candidate.name.toLowerCase().startsWith(prefix),
     );
@@ -57,7 +60,7 @@ export function initMentionInput({ input, list, candidates, onChoose }) {
       return;
     }
     const same = found.length === options.length &&
-      found.every((candidate, index) => candidate.name === options[index].name);
+      found.every(({ name, note }, index) => name === options[index].name && note === options[index].note);
     if (key === mention?.key && same) return;
     mention = { start, end: caret, key };
     options = found;
@@ -78,12 +81,22 @@ export function initMentionInput({ input, list, candidates, onChoose }) {
   input.addEventListener("compositionstart", () => { composing = true; close(); });
   input.addEventListener("compositionend", () => { composing = false; update(); });
   input.addEventListener("blur", () => close());
-  input.addEventListener("click", update);
+  input.addEventListener("click", () => { openedFromButton = false; update(); });
   input.addEventListener("selectionchange", update);
-  input.addEventListener("input", () => { dismissed = null; update(); });
+  input.addEventListener("input", () => { openedFromButton = false; dismissed = null; update(); });
   return {
     update,
     close,
+    open() {
+      if (openedFromButton && mention) {
+        close();
+        return;
+      }
+      input.focus();
+      openedFromButton = true;
+      dismissed = null;
+      update();
+    },
     // Consumes the keys the suggestion list owns; returns true when handled,
     // so the surface's own Enter/Escape behavior steps aside.
     keydown(event) {

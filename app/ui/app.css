@@ -14,14 +14,15 @@
   --faint: #636366;
   --line: #26262a;
   --bubble-in: #3a3a3c;
-  --bubble-out: #0a84ff; --bubble-out-ink: #ffffff;
-  --accent: #0a84ff; --accent-ink: #ffffff;
+  --accent: #0a84ff; --accent-fill: #0068d6; --accent-ink: #ffffff;
+  --bubble-out: var(--accent-fill); --bubble-out-ink: var(--accent-ink);
   --hover: #26262b;
   --rail-muted: #b0b0b7;
   --room-active: #1767c5;
   /* The one attention amber: the rail's Needs-you marker, a Bot status that
      needs the person, and any control that says a directory needs relocating. */
   --warn: #f5b82e;
+  --danger: #ff6b57;
 }
 @media (prefers-color-scheme: light) {
   :root {
@@ -29,18 +30,17 @@
     --panel: #e3e3e9;
     --card-edge: rgba(0, 0, 0, 0.08);
     --ink: #111111;
-    --muted: #8e8e93;
+    --muted: #595960;
     /* Deeper grays than the dark theme so placeholders, the disabled send
        button, and muted labels keep their contrast on white. */
     --faint: #6d6d74;
     --line: #e5e5ea;
     --bubble-in: #e9e9eb;
-    --bubble-out: #007aff;
-    --bubble-out-ink: #ffffff;
-    --accent: #007aff;
-    --accent-ink: #ffffff;
+    --accent: #0064d0;
     --hover: #dcdce2;
     --rail-muted: #48484f;
+    --warn: #855500;
+    --danger: #c62828;
   }
 }
 html, body { height: 100%; }
@@ -53,8 +53,7 @@ body {
 .sr-only { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); overflow: hidden; }
 
 .app { --rail-width: 300px; display: flex; height: 100vh; background: var(--panel); }
-/* Shared @mention suggestion list: both the Room composer and the new-task
-   composer open it above their input; each surface owns its positioning. */
+/* Both composers share the suggestion styling and position it locally. */
 .mention-options {
   list-style: none; margin: 0; padding: 4px; overflow: auto;
   border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
@@ -62,7 +61,7 @@ body {
 }
 .mention-option { padding: 8px 10px; border-radius: 9px; cursor: pointer; overflow-wrap: anywhere; }
 .mention-purpose { display: block; color: var(--rail-muted); font-size: 11px; font-weight: 400; }
-.mention-option:hover, .mention-option[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); }
+.mention-option:hover, .mention-option[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); color: var(--ink); }
 
 /* Conversation list -------------------------------------------------------- */
 .rail {
@@ -210,7 +209,6 @@ body {
 .desktop-face .progress-rooms .room-item { width: 100%; gap: 0; min-height: 33px; padding: 5px 8px; border-radius: 7px; align-items: center; }
 .desktop-face .progress-rooms .row-text { padding: 0; }
 .desktop-face .progress-rooms .row-name { font-size: 14px; font-weight: 400; }
-.desktop-face .progress-rooms .row-time { display: none; }
 .desktop-face .progress-rooms .row-preview { margin-top: 1px; color: var(--rail-muted); font-size: 11px; line-height: 1.25; }
 
 /* Workspace sections on the dashboard rail --------------------------------- */
@@ -273,12 +271,12 @@ button.ws-head:hover { color: var(--ink); background: var(--hover); }
 .stream-status { margin: 0 4px 0 0; color: var(--rail-muted); font-size: 11px; white-space: nowrap; }
 
 /* Room deletion stays quiet until armed; the overflow menu styles the rest. */
-.head-danger:hover, .head-danger.armed { color: #ff6b57; }
-.head-danger.armed { background: color-mix(in srgb, #ff6b57 14%, transparent); }
+.head-danger:hover, .head-danger.armed { color: var(--danger); }
+.head-danger.armed { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 
 /* Composer: see composer.css. */
 
-.error { color: #ff6b57; margin: 0; font-size: 12px; }
+.error { color: var(--danger); margin: 0; font-size: 12px; }
 .error.warn { color: var(--muted); }
 
 /* Workspace gate ----------------------------------------------------------- */
@@ -293,7 +291,7 @@ button.ws-head:hover { color: var(--ink); background: var(--hover); }
 .gate-card p { color: var(--muted); margin: 0 0 20px; }
 
 .primary {
-  border: none; border-radius: 999px; background: var(--accent);
+  border: none; border-radius: 999px; background: var(--accent-fill);
   color: var(--accent-ink); font: inherit; font-size: 13px;
   padding: 8px 18px; cursor: pointer;
 }

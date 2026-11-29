@@ -30,10 +30,6 @@ struct Saved {
     /// selection and can therefore be migrated into `explicit` on save.
     #[serde(default)]
     root: Option<PathBuf>,
-    /// Coding agent ids already auto-bootstrapped into the task Store so user
-    /// deletions are never resurrected on the next launch.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    bootstrapped_agents: Vec<String>,
 }
 
 fn read_saved(config_path: &Path) -> Saved {
@@ -126,28 +122,6 @@ pub fn recent_repositories(config_path: &Path) -> Vec<RecentProject> {
             root,
         })
         .collect()
-}
-
-/// Agent ids previously auto-created in the task Store.
-pub fn load_bootstrapped_agents(config_path: &Path) -> Vec<String> {
-    read_saved(config_path).bootstrapped_agents
-}
-
-/// Record newly auto-bootstrapped agent ids without creating them twice later.
-pub fn record_bootstrapped_agents(config_path: &Path, ids: &[String]) -> Result<()> {
-    let _guard = WORKSPACE_HISTORY.lock().unwrap();
-    let mut saved = read_saved(config_path);
-    let mut changed = false;
-    for id in ids {
-        if !saved.bootstrapped_agents.iter().any(|known| known == id) {
-            saved.bootstrapped_agents.push(id.clone());
-            changed = true;
-        }
-    }
-    if changed {
-        write_saved(config_path, &saved)?;
-    }
-    Ok(())
 }
 
 /// Legacy discovery history offered as a lexical-only chooser. These paths

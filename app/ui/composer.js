@@ -10,20 +10,20 @@ export class Composer {
     this.recipients = null;
     this.drafts = new Map();
     this.draftKey = null;
-    this.library = [];
+    this.roleOptions = [];
     this.mentions = initMentionInput({
       input: els.text,
       list: els.suggestions,
       // Room members first, then saved Roles from the library — choosing one
       // that is not in the Room yet joins it on send.
       candidates: () => {
-        const purposeOf = new Map(this.library.map(({ name, description }) => [name, description]));
-        return [...this.roles, ...this.library.map(({ name }) => name)]
+        const purposeOf = new Map(this.roleOptions.map(({ name, description }) => [name, description]));
+        return [...new Set([...this.roles, ...purposeOf.keys()])]
           .filter((name) => !this.recipients?.has(name))
           .map((name) => ({
             name,
             note: [purposeOf.get(name),
-              this.roles.includes(name) ? "" : "Joins this Room when you send"].filter(Boolean).join(" · "),
+              this.roles.includes(name) ? "" : "Joins on send"].filter(Boolean).join(" · "),
           }));
       },
       onChoose: (name) => {
@@ -32,6 +32,8 @@ export class Composer {
       },
     });
     this.setAuthor();
+    els.assign.addEventListener("pointerdown", (event) => event.preventDefault());
+    els.assign.addEventListener("click", () => this.mentions.open());
     this.#wire();
   }
   setAuthor(value) {
@@ -76,7 +78,7 @@ export class Composer {
     // Saved Roles outside the Room stay addressable: an @ mention adds them
     // to the draft and the send invites them, so assignment never needs a
     // separate roster step.
-    this.library = options.filter(({ name }) => !this.roles.includes(name));
+    this.roleOptions = options;
     this.mentions.update();
     this.#renderRecipients();
     this.#resize();
@@ -149,24 +151,35 @@ export class Composer {
     const queued = roles.length > 0 && roles.every((role) => this.roleStates?.get(role) === "working");
     this.els.bar.hidden = !roles.length && transport.kind !== "desktop";
     this.els.context.textContent = roles.length ? (queued ? "Queue for" : "To") : "Shared note";
-    selected.replaceChildren(...roles.map((role) => {
-      const chip = element("button", "address-chip"); chip.type = "button";
-      chip.textContent = `@${role}${!queued && this.roleStates?.get(role) === "working" ? " · working" : ""}${this.roles.includes(role) ? "" : " · joins on send"} ×`;
-      chip.setAttribute("aria-label", `Remove @${role}`);
-      chip.addEventListener("click", () => {
-        (this.recipients ??= new Set(roles)).delete(role);
-        this.#renderRecipients(); this.focus(); this.mentions.update();
-      });
-      return chip;
-    }));
+    if (roles.length !== selected.children.length || roles.some((role, index) => role !== selected.children[index].dataset.role)) {
+      selected.replaceChildren(...roles.map((role) => {
+        const chip = element("button", "address-chip"); chip.type = "button";
+        chip.dataset.role = role;
+        chip.setAttribute("aria-label", `Remove @${role}`);
+        chip.addEventListener("click", () => {
+          (this.recipients ??= new Set(this.#addressed())).delete(role);
+          this.#renderRecipients(); this.focus(); this.mentions.update();
+        });
+        return chip;
+      }));
+    }
+    roles.forEach((role, index) => {
+      const chip = selected.children[index];
+      const activity = !queued && this.roleStates?.get(role) === "working" ? " · working" : "";
+      const join = this.roles.includes(role) ? "" : " · joins on send";
+      const label = `@${role}${activity}${join} ×`;
+      if (chip.textContent !== label) chip.textContent = label;
+    });
+    const hasAssignable = [...this.roles, ...this.roleOptions.map(({ name }) => name)]
+      .some((name) => !roles.includes(name));
+    this.els.assign.hidden = !hasAssignable;
     this.els.text.placeholder = roles.length ? "Write to the selected roles…"
-      : this.library.length ? "Write a shared note, or @ a Role to assign…" : "Write a shared note…";
+      : hasAssignable ? "Write a shared note, or @ a Role to assign…" : "Write a shared note…";
     if (transport.kind === "desktop") {
       const label = roles.length ? `${queued ? "Queue for" : "Send to"} ${roles.map((role) => `@${role}`).join(", ")}` : "Save shared note";
       this.els.send.setAttribute("aria-label", label); this.els.send.title = label;
     }
   }
-  #renderSuggestions() { this.mentions.update(); }
   #updateSendState() { this.els.send.disabled = this.sending || !this.els.text.value.trim(); }
   #resize() {
     const { text } = this.els;

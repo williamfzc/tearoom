@@ -11,18 +11,13 @@ use tearoom::tasks;
 
 use crate::task_directory;
 use crate::workspace::{load_known, open_exact, recent_projects, recent_repositories};
-/// The dashboard payload: every workspace with its rooms, most recently
-/// active first. Roots come only from explicit folder selection or an in-app
-/// project creation action; no service, Spotlight, or home-directory scan is
-/// performed here.
+/// The task catalog and explicitly registered workspaces, ordered by activity.
 pub fn workspaces_json(config_path: &Path) -> Result<Value> {
     let roots = load_known(config_path);
     let recent = recent_projects(config_path, &roots);
     let task_root = tasks::root()?;
     let catalog = tasks::open()?;
-    // The rail needs one best-effort runtime observation for all workspaces.
-    // `call_existing` never starts hc, so a closed runtime cannot make a
-    // dashboard refresh fail or turn a missing status into an alert.
+    // One best-effort runtime observation for the whole rail, without starting hc.
     let attention_panels = if roots.is_empty() && catalog.is_none() {
         HashSet::new()
     } else {
@@ -107,8 +102,6 @@ fn workspace_value(
             )
         })
         .collect();
-    // Nested workspaces read as their project: show the parent directory
-    // too ("cartridge/tacticsfront"), unless it is the home directory.
     let name = if catalog {
         "Tasks".to_owned()
     } else {
@@ -180,16 +173,12 @@ fn room_value(
     attention_panels: &HashSet<String>,
     catalog: bool,
 ) -> Value {
-    let roles = config
-        .rooms
-        .get(&room.id)
+    let binding = config.rooms.get(&room.id);
+    let roles = binding
         .map(|binding| binding.roles.clone())
         .unwrap_or_default();
-    let coordinator = config
-        .rooms
-        .get(&room.id)
-        .and_then(|binding| binding.effective_mediator());
-    let (last, outcome, progress) = match store.read(&room.id, 0) {
+    let coordinator = binding.and_then(|binding| binding.effective_mediator());
+    let (last, outcome, progress, handoff) = match store.read(&room.id, 0) {
         Ok(records) => {
             let last = records.last().map_or(Value::Null, |record| {
                 json!({
@@ -204,9 +193,19 @@ fn room_value(
                     let content = serde_json::from_str::<Value>(record.content.get()).unwrap_or_default();
                     json!({ "author": record.author, "seq": record.seq, "text": content["text"], "at": record.at })
                 });
-            (last, outcome, json!(progress))
+            let handoff = records.iter().rev().find(|record| {
+                record.author != tearoom::collab::RUNTIME_AUTHOR
+                    && serde_json::from_str::<tearoom::collab::Message>(record.content.get())
+                        .is_ok_and(|message| !message.mentions.is_empty())
+            });
+            (
+                last,
+                outcome,
+                json!(progress),
+                handoff.map(|record| record.seq),
+            )
         }
-        Err(_) => (Value::Null, Value::Null, Value::Null),
+        Err(_) => (Value::Null, Value::Null, Value::Null, None),
     };
     let attention_role = roles
         .iter()
@@ -239,6 +238,7 @@ fn room_value(
         "coordinator": coordinator,
         "last": last,
         "outcome": outcome,
+        "handoffSeq": handoff,
         "progress": progress,
     });
     if let Some(role) = attention_role {
@@ -311,6 +311,32 @@ mod tests {
         store.create_room("matches", "").unwrap();
         let value = workspace_json(&nested).unwrap();
         assert_eq!(value["name"], "cartridge/tacticsfront");
+    }
+
+    #[test]
+    fn dashboard_points_to_the_latest_handoff_under_newer_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::init(dir.path()).unwrap();
+        let room = store.create_room("task", "").unwrap();
+        let addressed = r#"{"text":"Review the change","mentions":["reviewer"]}"#;
+        for (author, content) in [
+            ("builder", addressed),
+            (tearoom::collab::RUNTIME_AUTHOR, addressed),
+            ("operator", r#""Later note for @reviewer""#),
+        ] {
+            store
+                .append(
+                    &room.id,
+                    author,
+                    tearoom::core::AppendRequest {
+                        content,
+                        idempotency_key: "",
+                    },
+                )
+                .unwrap();
+        }
+        let value = room_json(dir.path(), &room.id).unwrap();
+        assert_eq!(value["handoffSeq"], 1);
     }
 
     #[test]

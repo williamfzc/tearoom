@@ -62,11 +62,13 @@ pub async fn panel_info(
     include_context: Option<bool>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let client = hc::HcClient::from_env().map_err(|error| error.to_string())?;
         panel_info_json(
             Path::new(&root),
             &room,
             &role,
             include_context.unwrap_or(false),
+            &client,
         )
         .map_err(|e| format!("{e:#}"))
     })
@@ -74,11 +76,16 @@ pub async fn panel_info(
     .map_err(|e| format!("panel lookup failed: {e}"))?
 }
 
-fn panel_info_json(root: &Path, room: &str, role: &str, include_context: bool) -> Result<Value> {
+fn panel_info_json(
+    root: &Path,
+    room: &str,
+    role: &str,
+    include_context: bool,
+    client: &hc::HcClient,
+) -> Result<Value> {
     let store = Store::open(root)?;
     let id = store.resolve_room(room)?;
     let panel = panel_name(store.root(), &id, role)?;
-    let client = hc::HcClient::from_env()?;
     let details = match client.call_existing(
         "terminal.get",
         json!({ "terminal": panel }),
@@ -87,6 +94,14 @@ fn panel_info_json(root: &Path, room: &str, role: &str, include_context: bool) -
         Ok(terminal) if terminal["state"] == "live" => Some(terminal),
         Ok(_) => None,
         Err(error) if error.is_not_found() => None,
+        Err(hc::HcError::Connect(error))
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            None
+        }
         Err(error) => return Err(error.into()),
     };
     let definition = tearoom::collab::Config::load(store.root())?
@@ -94,7 +109,8 @@ fn panel_info_json(root: &Path, room: &str, role: &str, include_context: bool) -
         .get(role)
         .map(|role| role.model.clone())
         .unwrap_or_default();
-    Ok(match details {
+    let delivery = unresolved_delivery(store.root(), &id, role);
+    let mut value = match details {
         Some(terminal) => {
             let report = tearoom::collab::terminal_report(&terminal);
             let cwd = terminal["cwd"].as_str().filter(|path| !path.is_empty());
@@ -103,7 +119,7 @@ fn panel_info_json(root: &Path, room: &str, role: &str, include_context: bool) -
             } else {
                 "unreported"
             });
-            let mut value = json!({
+            json!({
                 "panel": panel,
                 "live": true,
                 "status": status,
@@ -113,51 +129,50 @@ fn panel_info_json(root: &Path, room: &str, role: &str, include_context: bool) -
                 "title": terminal["title"],
                 "directory": cwd,
                 "branch": cwd.filter(|_| include_context).and_then(|path| branch_at(Path::new(path))),
-            });
-            if status == "unreported" {
-                if let Some((delivery_state, _)) = unresolved_delivery(store.root(), &id, role) {
-                    value["deliveryState"] = json!(delivery_state);
-                }
-            }
-            if !definition.is_empty() {
-                value["model"] = json!(definition);
-            }
-            value
+            })
         }
         None => {
-            let delivery = unresolved_delivery(store.root(), &id, role);
             let binding_error = (include_context && tearoom::tasks::is_catalog(&store))
                 .then(|| tearoom::tasks::launch_binding(&store, &id).err())
                 .flatten()
                 .map(|error| format!("{error:#}"));
             let delivery_error = delivery
                 .as_ref()
-                .filter(|(kind, error)| {
+                .filter(|(kind, _, error)| {
                     !error.trim().is_empty()
                         && (*kind == "unknown" || !error.trim().ends_with("remains queued"))
                 })
-                .map(|(_, error)| error.trim().to_owned());
+                .map(|(_, _, error)| error.trim().to_owned());
             let launch_error = binding_error.or(delivery_error);
-            let mut value = json!({ "panel": panel, "live": false, "launchError": launch_error });
-            if let Some((delivery_state, _)) = delivery {
-                value["deliveryState"] = json!(delivery_state);
-            }
-            if !definition.is_empty() {
-                value["model"] = json!(definition);
-            }
-            value
+            json!({ "panel": panel, "live": false, "launchError": launch_error })
         }
-    })
+    };
+    if let Some((kind, seq, error)) = delivery {
+        value["deliveryState"] = json!(kind);
+        value["deliverySeq"] = json!(seq);
+        if !error.trim().is_empty() {
+            value["deliveryError"] = json!(error);
+        }
+    }
+    if !definition.is_empty() {
+        value["model"] = json!(definition);
+    }
+    Ok(value)
 }
 
-fn unresolved_delivery(root: &Path, room: &str, role: &str) -> Option<(&'static str, String)> {
+fn unresolved_delivery(root: &Path, room: &str, role: &str) -> Option<(&'static str, u64, String)> {
     let state = tearoom::collab::state::DispatchState::load(root).ok()?;
     state
         .intents
         .iter()
         .filter(|intent| intent.room == room)
-        .flat_map(|intent| &intent.deliveries)
-        .find_map(|delivery| {
+        .flat_map(|intent| {
+            intent
+                .deliveries
+                .iter()
+                .map(|delivery| (intent.seq, delivery))
+        })
+        .find_map(|(seq, delivery)| {
             if delivery.role != role {
                 return None;
             }
@@ -169,7 +184,7 @@ fn unresolved_delivery(root: &Path, room: &str, role: &str) -> Option<(&'static 
                 | tearoom::collab::state::DeliveryState::Completed
                 | tearoom::collab::state::DeliveryState::Skipped => return None,
             };
-            Some((kind, delivery.error.clone()))
+            Some((kind, seq, delivery.error.clone()))
         })
 }
 
@@ -280,8 +295,7 @@ mod tests {
 
     /// A stub hc socket that refuses every request the way a core without
     /// that terminal does, so the not-live branch is exercised.
-    fn stub_hc_without_terminals(socket: &Path) {
-        std::env::set_var("HC_SOCKET", socket);
+    fn stub_hc_without_terminals(socket: &Path) -> hc::HcClient {
         let listener = UnixListener::bind(socket).unwrap();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -297,6 +311,7 @@ mod tests {
                 }
             }
         });
+        hc::HcClient::new(socket)
     }
 
     #[test]
@@ -332,13 +347,12 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        stub_hc_without_terminals(&dir.path().join("hc.sock"));
-        // The panel is not live, yet the Role definition still answers the
-        // model question for each side.
-        let builder = panel_info_json(dir.path(), &room.id, "builder", false).unwrap();
+        let client = hc::HcClient::new(dir.path().join("absent.sock"));
+        // A fresh Store without a running hc core can still report the model.
+        let builder = panel_info_json(dir.path(), &room.id, "builder", false, &client).unwrap();
         assert_eq!(builder["live"], false);
         assert_eq!(builder["model"], "example-model");
-        let reviewer = panel_info_json(dir.path(), &room.id, "reviewer", false).unwrap();
+        let reviewer = panel_info_json(dir.path(), &room.id, "reviewer", false, &client).unwrap();
         assert!(reviewer.get("model").is_none(), "{reviewer}");
     }
 
@@ -392,11 +406,11 @@ mod tests {
         }
         .save(store.root())
         .unwrap();
-        stub_hc_without_terminals(&dir.path().join("hc.sock"));
-        let builder = panel_info_json(dir.path(), &room.id, "builder", false).unwrap();
+        let client = stub_hc_without_terminals(&dir.path().join("hc.sock"));
+        let builder = panel_info_json(dir.path(), &room.id, "builder", false, &client).unwrap();
         assert_eq!(builder["deliveryState"], "pending");
         assert!(builder["launchError"].is_null(), "{builder}");
-        let reviewer = panel_info_json(dir.path(), &room.id, "reviewer", false).unwrap();
+        let reviewer = panel_info_json(dir.path(), &room.id, "reviewer", false, &client).unwrap();
         assert_eq!(reviewer["deliveryState"], "unknown");
         assert_eq!(
             reviewer["launchError"],
@@ -405,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn panel_info_surfaces_delivery_state_for_live_unreported_panel() {
+    fn panel_info_keeps_unknown_delivery_visible_for_a_reported_live_panel() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::init(dir.path()).unwrap();
         let room = store.create_room("solo", "").unwrap();
@@ -437,8 +451,8 @@ mod tests {
                 deliveries: vec![tearoom::collab::state::Delivery {
                     role: "builder".into(),
                     panel: panel.clone(),
-                    state: tearoom::collab::state::DeliveryState::Pending,
-                    error: "panel has not reported idle; task remains queued".into(),
+                    state: tearoom::collab::state::DeliveryState::Unknown,
+                    error: "hc did not confirm that the task started".into(),
                 }],
             }],
             ..Default::default()
@@ -447,7 +461,6 @@ mod tests {
         .unwrap();
 
         let socket = dir.path().join("hc-live.sock");
-        std::env::set_var("HC_SOCKET", &socket);
         let listener = UnixListener::bind(&socket).unwrap();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -457,16 +470,29 @@ mod tests {
                     let reply = json!({
                         "jsonrpc": "2.0",
                         "id": request["id"],
-                        "result": { "name": panel, "state": "live", "reported": false, "cwd": "/tmp" },
+                        "result": {
+                            "name": panel,
+                            "state": "live",
+                            "reported": true,
+                            "status": { "state": "idle", "kind": "ready", "msg": "ready" },
+                            "cwd": "/tmp"
+                        },
                     });
                     let _ = writeln!(writer, "{reply}");
                 }
             }
         });
 
-        let info = panel_info_json(dir.path(), &room.id, "builder", false).unwrap();
+        let client = hc::HcClient::new(socket);
+        let info = panel_info_json(dir.path(), &room.id, "builder", false, &client).unwrap();
         assert_eq!(info["live"], true);
-        assert_eq!(info["status"], "unreported");
-        assert_eq!(info["deliveryState"], "pending");
+        assert_eq!(info["status"], "idle");
+        assert_eq!(info["reason"], "ready");
+        assert_eq!(info["deliveryState"], "unknown");
+        assert_eq!(info["deliverySeq"], 1);
+        assert_eq!(
+            info["deliveryError"],
+            "hc did not confirm that the task started"
+        );
     }
 }

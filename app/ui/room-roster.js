@@ -31,9 +31,9 @@ export function initRoomRoster(transport, state, { room, changed }) {
     if (!state.selected || !current) return;
     editing = { root: state.selected.root, room: current };
     const roles = state.workspaces.find(({ root }) => root === editing.root)?.roleOptions ?? [];
-    options.replaceChildren(...roles.map(({ name, description }) => {
+    options.replaceChildren(...roles.map(({ name, description }, index) => {
       const checkbox = Object.assign(document.createElement("input"), {
-        type: "checkbox", value: name, checked: current.roles?.includes(name),
+        type: "checkbox", value: name, checked: current.roles?.includes(name), autofocus: index === 0,
       });
       const label = element("span", "chat-role-label", name);
       if (description && description !== name) label.append(element("small", "chat-role-description", description));
@@ -47,7 +47,6 @@ export function initRoomRoster(transport, state, { room, changed }) {
     dialog.querySelector("details").open = Boolean(current.coordinator);
     updateChoices(current.coordinator);
     dialog.showModal();
-    (options.querySelector("input") || cancel).focus();
   });
 
   options.addEventListener("change", () => updateChoices());

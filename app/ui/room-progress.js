@@ -15,24 +15,32 @@ export function initRoomProgress(transport, current, author, onSaved) {
   function refresh() {
     const progress = current()?.progress;
     const label = { todo: "To do", in_progress: "In progress", delivered: "Delivered" }[progress];
+    const actionable = ["in_progress", "delivered"].includes(progress);
     stage.hidden = !label;
     stage.textContent = label || "";
     stage.dataset.stage = progress || "";
-    button.hidden = !["in_progress", "delivered"].includes(progress);
+    stage.disabled = !actionable;
+    stage.title = progress === "delivered" ? "Reopen" : progress === "in_progress" ? "Mark delivered" : "";
+    stage.setAttribute("aria-label", label ? `Stage: ${label}` : "");
+    button.hidden = !actionable;
     button.textContent = progress === "delivered" ? "Reopen" : "Mark delivered";
   }
 
-  button.addEventListener("click", () => {
+  function openDialog() {
     const room = current();
     if (!room || button.hidden) return;
     target = { root: room.root, room: room.id, roomProgress: room.progress === "delivered" ? "reopened" : "delivered" };
     document.getElementById("room-progress-title").textContent = button.textContent;
     document.getElementById("room-progress-label").textContent = room.progress === "delivered" ? "Reason" : "Delivery evidence";
     form.reset();
+    note.placeholder = room.progress === "delivered"
+      ? "What still needs to be done or checked?"
+      : "What proved the work is done? (e.g., checks passed, commit, summary)";
     error.hidden = true;
     dialog.showModal();
-    note.focus();
-  });
+  }
+  button.addEventListener("click", openDialog);
+  stage.addEventListener("click", openDialog);
 
   cancel.addEventListener("click", () => dialog.close());
   note.addEventListener("keydown", (event) => {

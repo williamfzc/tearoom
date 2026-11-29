@@ -14,6 +14,7 @@ export function initRoomDelete(button, transport, { status, onDeleted }) {
   }
   let target = null;
   let armed = null;
+  let busy = false;
   const render = () => {
     button.hidden = !target;
     button.textContent = armed
@@ -31,6 +32,8 @@ export function initRoomDelete(button, transport, { status, onDeleted }) {
     render();
   };
   const remove = async () => {
+    if (busy || !target) return;
+    busy = true;
     const { root, id } = target;
     try {
       await transport.deleteRoom({ root, room: id, confirm: Boolean(armed) });
@@ -40,6 +43,7 @@ export function initRoomDelete(button, transport, { status, onDeleted }) {
       const match = String(error).match(/removes its (\d+) record/);
       if (armed || !match) {
         disarm();
+        button.closest("details.overflow")?.removeAttribute("open");
         status(String(error));
         return;
       }
@@ -50,15 +54,22 @@ export function initRoomDelete(button, transport, { status, onDeleted }) {
         timer: setTimeout(disarm, DISARM_AFTER_MS),
       };
       render();
+      button.focus();
+    } finally {
+      busy = false;
     }
   };
-  button.addEventListener("click", () => {
-    if (target) remove();
+  button.addEventListener("click", (event) => {
+    if (!target || busy) return;
+    if (!armed) event.keepMenu = true;
+    remove();
   });
-  button.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") disarm();
+  document.addEventListener("keydown", (event) => {
+    if (armed && event.key === "Escape") disarm();
   });
-  button.addEventListener("blur", disarm);
+  button.closest("details.overflow")?.addEventListener("toggle", (event) => {
+    if (!event.currentTarget.open) disarm();
+  });
   render();
   return {
     target(next) {

@@ -44,17 +44,20 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   current settings; new work uses this configuration.`) when launch
   settings changed. A freshly picked project folder becomes the save
   target even before it is an opened workspace. On startup,
-  `bootstrap_agents` probes local Claude Code, Codex, and Pi configuration
-  and saves a starter Role once per configured tool with a purpose like
-  `General-purpose tasks with Claude Code`; it preserves edits and
-  respects deletion. On macOS, runtime discovery prefers Codex bundled
+  `bootstrap_agents` probes local Antigravity CLI, Claude Code, Codex, and Pi configuration
+  and saves a starter Role once per configured tool (recorded in the task
+  Store so fresh task Stores bootstrap once while deletions are respected)
+  with a purpose like `General-purpose tasks with Claude Code`; it preserves
+  edits. On macOS, runtime discovery prefers Codex bundled
   with ChatGPT and the highest versioned Claude Code executable across
   PATH and nvm.
 - **New task** (desktop) — **New task** or `Cmd/Ctrl+N` opens the task
-  composer. Roles are assigned by typing `@` in the prompt: suggestions
+  composer. Roles are assigned by typing `@` in the prompt or using the
+  **@ Assign** button: suggestions
   list each saved Role with its purpose, choosing one toggles it into the
-  remembered selection (choose again to remove), and a line under the
-  prompt names the exact assignment (`Assigning to @codex, @claude`). No
+  remembered selection (choose again to remove). A row under the prompt
+  renders removable `@role` chips (`Assigning to @codex × @claude ×`) once
+  Roles are chosen. No
   Role is preselected: the main action starts as **Save as To do** and
   becomes **Assign to <Role>** once Roles are chosen. With Roles selected,
   **Save as To do** is also available as a separate action and keeps the
@@ -93,13 +96,15 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   "record saved" warning instead of a failure. Retrying the same payload
   after a failed response in the same window reuses its idempotency key.
 - **Composer** — the Mac uses `TEAROOM_ACTOR` when set, then the macOS
-  account name, with `me` as a fallback. The phone keeps a previously saved
-  sender name or uses `me`. On the Mac the composer shows **Shared note**,
+  account name, with `me` as a fallback. The phone uses `me` on a fresh
+  install and honors a sender already present in local storage.
+  On the Mac the composer shows **Shared note**,
   selected recipients, or queueing when a selected Role is working.
   A Room with one Role selects it by default. An unstaffed or multi-role
-  Room defaults to a shared note. Typing `@` in the draft offers Room
+  Room defaults to a shared note. Typing `@` in the draft (or clicking `@`)
+  offers Room
   members and saved Roles — each with its purpose; a Role outside the Room
-  notes `Joins this Room when you send`. Choosing one addresses the draft,
+  notes `Joins on send`. Choosing one addresses the draft,
   and sending to a Role outside the Room adds it to the roster first;
   until then it remains a draft choice. Clearing recipients sends a shared
   note. Draft text and
@@ -108,15 +113,18 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   the message follows the [ordinary addressing rule](cli.md#append-and-read).
 - **Room link** (desktop) — the header's `More Room actions` menu holds
   **Copy room link**, which copies a CLI recipe that addresses exactly this
-  Room: task Rooms carry their Store location
+  Room and holds a brief status notice in the header so polling does not
+  clear it prematurely: task Rooms carry their Store location
   (`TEAROOM_TASK_HOME=<root> tearoom --task-list …`), project Rooms carry
   the workspace directory (`cd <root> && tearoom …`). The pasted recipe
-  joins the roster, catches up on the history, and sends addressed work,
+  reads the history and lists available Roles, with commented examples
+  for adding Roles to the roster and assigning work,
   which is how an assistant outside Tearoom
   [takes over a Room](../domain/user-stories.md#s13-an-external-assistant-takes-over-a-room-from-the-cli).
 - **Room deletion** — the header's `More Room actions` menu holds Delete
-  for the selected Room. The first click runs the CLI's guards unarmed and reads its
-  confirmation sentence (the record count); the second click deletes. The
+  for the selected Room. The first click keeps the menu open, runs the CLI's
+  guards unarmed, and reads its confirmation sentence (the record count);
+  the second click deletes and closes the menu. The
   webview confirm replaces the CLI's `--confirm` repeat, never its guards:
   leaf checks, unresolved deliveries, and confirmation all run on both
   clicks, and the CLI stays the single owner of the refusal wording. A
@@ -129,27 +137,35 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   project Room uses its existing Store for reads, sends, and panel attach.
 - **Room list** — the desktop rail holds **New task**, **Open project…**,
   **Roles**, and search, hidden until the first task exists. **Active** shows
-  To do and In progress. **History** shows Delivered tasks with their
-  recorded evidence, newest delivery first.
+  To do and In progress (showing relative activity time). **History** shows
+  Delivered tasks with their recorded evidence, newest delivery first.
   Search covers the selected view, including delivery evidence in History.
   Select a history result to open its original Room at the delivery
   record. On narrow screens, Back returns to the list from an open Room or
   the new-task composer. On reopening, the
-  app restores the last selected Room when available.
+  app restores the last selected Room when available. **Latest handoff** in
+  its actions jumps to the most recent addressed record from a person or
+  Agent. Automatic runtime wakes and shared notes leave that link in place.
 - **Tasks** use the [derived progress](cli.md#task-progress-records).
   The Room header carries the stage chip (`To do`, `In progress`, or
-  `Delivered`), the
+  `Delivered`; clicking `In progress` opens **Mark delivered** and clicking
+  `Delivered` opens **Reopen**), the
   `Participants` chip (`Add participants` while a task Room has no Bots),
   the directory chip, and a `⋯` menu named `More Room actions` holding
-  `Mark delivered` / `Reopen` and `Delete`; there is no message count.
+  `Latest handoff` (when an addressed record is loaded), `Copy room link`,
+  `Mark delivered` / `Reopen`, and `Delete`; there is no message count.
   Use **Mark delivered** to record evidence or **Reopen** to record a reason.
   The action writes a shared note through the CLI. A task that needs the
   person shows an amber `Needs you` marker at the row's end on desktop
   widths (a dot on narrow screens) for a live `blocked`/`error` panel, an
-  unresolved `unknown` delivery, or a missing task directory; activating it
-  selects the task and
+  unresolved `unknown` delivery, or a missing or unreadable task directory.
+  Activating it selects the task and
   opens the Bot's terminal, or focuses the directory control when the task
-  directory is the reason.
+  directory is the reason. The drawer keeps uncertain delivery visible even
+  after the panel has reported a lifecycle state and offers **Copy resolve
+  commands** with the workspace's `collab deliveries` and `collab resolve`
+  commands with the uncertain record's sequence and explicit outcomes
+  ([CLI reconciliation](cli.md#delivery-boundary)).
 - **CLI discovery** — sends need the `tearoom` binary: `TEAROOM_CLI` if set,
   otherwise a sibling `tearoom` binary next to `tearoom-app`, then `tearoom`
   on `PATH`, `~/.cargo/bin`, `~/.local/bin`, `/opt/homebrew/bin`,
@@ -158,8 +174,9 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
   service and Agent terminals it starts later resolve tools the way a
   person's shell would.
 - **Conversation view** — records render as group-chat clusters grouped by
-  author, each run opening with a round avatar; a Bot's avatar opens its
-  terminal, people keep a neutral one, and the person's own messages
+  author, each run opening with a round avatar; a Bot's avatar carries a
+  two-letter monogram and opens its terminal, people keep a single-letter
+  neutral one, and the person's own messages
   (matching the current sender) align right. Hovering or keyboard-focusing
   a message reveals a copy action for its text.
   Inline code and fenced code blocks render as formatted code inside messages;
@@ -203,7 +220,8 @@ inside the terminal can be inspected in the terminal output.
   the width limits. Reduced Motion removes the indicator movement. The
   terminal relayouts live and both scroll positions are preserved.
 - The Bot status strip under the Room's title shows one pill per Bot: its
-  avatar, then — on desktop widths — its role name, then the status.
+  avatar, its role name, and the status (keeping the role name visible on
+  narrow desktop widths too).
   Clicking a pill opens that Bot's terminal. A specific activity is shown
   only when the Agent reported one (for example `Running browser checks`);
   a reported reason shows as `Needs your reply`, `Needs approval`, or
@@ -266,16 +284,18 @@ it behaves like the desktop conversation with these differences:
   saved record, while changing any of those fields gets a fresh key and
   cannot turn an edit into an idempotency conflict. A confirmed send forgets
   its key, so sending the same message again appends a new record. A network
-  failure and a 5xx response are uncertain; a 4xx refusal is definite. A
-  saved record whose wake failed returns as a 200 warning carrying the
-  record, and the face shows the same saved-with-warning message as the
+  failure, response timeout, incomplete success response, and a 5xx
+  response are uncertain. A 4xx refusal is definite. A saved record whose
+  wake failed returns as a 200 warning carrying the record. The face shows
+  the same saved-with-warning message as the
   desktop; a genuinely refused send shows the face's error.
-- A failed poll shows a reconnect hint without discarding the selected Room;
+- A failed workspace poll shows a reconnect hint without discarding the selected Room;
   a later successful poll restores the conversation and reads from its
   in-memory boundary. A poll that fails immediately after pairing keeps its
   network error instead of being replaced by the empty-workspace hint. Only
   the newest poll applies: a slow older response cannot hide a newer success
-  or clear a newer failure gate.
+  or clear a newer failure gate. A failed history read keeps the conversation
+  visible and shows an inline retry status, including at phone widths.
 - A revoked token (or a Mac you no longer trust) offers Pair again on the
   gate; it forgets the stored endpoint and token and returns to the connect
   screen. The selected Room and history are left for the next pairing.

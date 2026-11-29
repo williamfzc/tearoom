@@ -109,6 +109,9 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
       const name = branch.value.trim();
       if (name) run(() => selectDraftOrBind("worktree", directory, `Worktree · ${name}`, name));
     });
+    const back = choice("‹ Back", "", showLocations);
+    back.classList.add("back-option");
+    back.setAttribute("aria-label", "Back");
     content.replaceChildren(
       choice("Primary checkout", primary, () => run(() => selectDraftOrBind("existing", primary, `Repo · ${primaryBranch}`))),
       ...existing.map(({ path, branch: name }) => choice(
@@ -118,7 +121,7 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
       ...(pickedFolder && directory !== current ? [choice("Use selected directory", directory,
         () => run(() => selectDraftOrBind("existing", directory, baseName(directory))), "picked")] : []),
       form,
-      choice("Back", "", showLocations),
+      back,
     );
     const currentIndex = existing.findIndex(({ path }) => path === current);
     content.children[currentIndex + 1].focus();
@@ -159,7 +162,9 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
       }
     }
     content.replaceChildren(...options);
-    content.querySelector("button")?.focus();
+    const firstOption = content.querySelector("button");
+    if (dialog.open) firstOption.focus();
+    else firstOption.autofocus = true;
   }
 
   button.addEventListener("click", () => {
@@ -167,8 +172,8 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
     if (!target) return;
     draftMode = null;
     showError(target.directoryMissing ? MISSING : target.directoryError);
-    dialog.showModal();
     showLocations();
+    dialog.showModal();
   });
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
@@ -197,8 +202,8 @@ export function initTaskDirectory(transport, state, selectedRoom, refresh) {
       target = null;
       draftMode = { current, onSelect };
       showError();
-      dialog.showModal();
       showLocations();
+      dialog.showModal();
     },
   };
 }

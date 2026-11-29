@@ -24,14 +24,14 @@ const check = (name, ok, detail = "") => {
 };
 
 // Each scenario gets a fresh page so its call plan and interval are isolated.
-async function scenario(name, { keepInterval, savedAuthor }, body) {
+async function scenario(name, { keepInterval, savedAuthor, hangSend = false, hangRecords = false }, body) {
   const browser = await chromium.launch({ ...browserLaunch, headless: true });
   const context = await browser.newContext({
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
     viewport: { width: 390, height: 844 },
     hasTouch: true,
   });
-  await context.addInitScript(({ base, keep, author }) => {
+  await context.addInitScript(({ base, keep, author, hangPaths, hangAlwaysPaths }) => {
     localStorage.setItem("tearoom.remote", JSON.stringify({ baseUrl: base, token: "tok", workspace: "demo" }));
     localStorage.setItem("tearoom.pendingSends", "{}");
     if (author) localStorage.setItem("tearoom.author", author);
@@ -39,7 +39,30 @@ async function scenario(name, { keepInterval, savedAuthor }, body) {
       const native = window.setInterval;
       window.setInterval = (fn, ms, ...args) => (ms === 2500 ? 0 : native(fn, ms, ...args));
     }
-  }, { base: BASE, keep: keepInterval, author: savedAuthor });
+    if (hangPaths.length || hangAlwaysPaths.length) {
+      const nativeFetch = window.fetch.bind(window);
+      const remaining = new Set(hangPaths);
+      const always = new Set(hangAlwaysPaths);
+      window.fetch = async (input, options) => {
+        const response = await nativeFetch(input, options);
+        const path = new URL(input, window.location.href).pathname;
+        if (!always.has(path) && !remaining.delete(path)) return response;
+        return new Response(new ReadableStream({
+          start(controller) {
+            options?.signal?.addEventListener("abort", () => {
+              controller.error(new DOMException("Aborted", "AbortError"));
+            }, { once: true });
+          },
+        }), { status: response.status, headers: response.headers });
+      };
+    }
+  }, {
+    base: BASE,
+    keep: keepInterval,
+    author: savedAuthor,
+    hangPaths: [hangSend && "/v1/send"].filter(Boolean),
+    hangAlwaysPaths: [hangRecords && "/v1/records"].filter(Boolean),
+  });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -47,6 +70,7 @@ async function scenario(name, { keepInterval, savedAuthor }, body) {
   const sends = [];
   const savedRecords = [];
   let plan = [];
+  let recordsPlan = [];
   let sendPlan = [];
   await page.route("**/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -59,10 +83,13 @@ async function scenario(name, { keepInterval, savedAuthor }, body) {
     }
     if (path === "/v1/records") {
       const after = Number(new URL(route.request().url()).searchParams.get("after") || 0);
+      const step = recordsPlan.shift() || {};
+      if (step.delay) await sleep(step.delay);
+      if (step.fail) return route.abort("failed");
       return route.fulfill({
-        status: 200,
+        status: step.status || 200,
         contentType: "application/json",
-        body: JSON.stringify({ records: savedRecords.filter(({ seq }) => seq > after) }),
+        body: JSON.stringify(step.body || { records: savedRecords.filter(({ seq }) => seq > after) }),
       });
     }
     if (path === "/v1/send" && route.request().method() === "POST") {
@@ -97,9 +124,19 @@ async function scenario(name, { keepInterval, savedAuthor }, body) {
     await page.locator("#app").waitFor({ state: "visible", timeout: 5000 });
     await page.waitForTimeout(350);
     check(`${name}: baseline`, (await visible("#app")) && (await page.textContent("#room-name")) === "Main");
+    const composerHeight = await page.locator("#text").evaluate((node) => ({
+      height: node.getBoundingClientRect().height,
+      lineHeight: Number.parseFloat(getComputedStyle(node).lineHeight),
+    }));
+    check(
+      `${name}: baseline composer has a visible line`,
+      composerHeight.height >= composerHeight.lineHeight,
+      JSON.stringify(composerHeight),
+    );
     await body({
       page, calls, sends, savedRecords, visible, fire,
       arm: (steps) => { plan = steps; },
+      armRecords: (steps) => { recordsPlan = steps; },
       armSend: (steps) => { sendPlan = steps; },
     });
     check(`${name}: no page errors`, errors.length === 0, errors.join(" | "));
@@ -154,6 +191,33 @@ await scenario("visibility poll plus production interval", { keepInterval: true 
   );
 });
 
+await scenario("records failure stays in the Room", { keepInterval: false }, async ({ page, visible, fire, armRecords }) => {
+  armRecords([{ status: 500, body: { error: "records unavailable" } }]);
+  await fire(1);
+  await page.locator("#stream-status[data-state=error]").waitFor({ state: "visible", timeout: 5000 });
+  check(
+    "records failure: the narrow Room remains visible with an error status",
+    (await visible("#app")) && (await visible("#room-panel")) &&
+      /Read failed/.test(await page.textContent("#stream-status")),
+  );
+  armRecords([{}]);
+  await fire(1);
+  await page.locator("#stream-status[data-state=error]").waitFor({ state: "hidden", timeout: 5000 });
+  check(
+    "records recovery: the error status clears without leaving the Room",
+    (await visible("#app")) && (await visible("#room-panel")) && !(await visible("#stream-status")),
+  );
+});
+
+await scenario("persistent records hang times out", { keepInterval: true, hangRecords: true }, async ({ page, visible }) => {
+  await page.locator("#stream-status[data-state=error]").waitFor({ state: "visible", timeout: 16000 });
+  check(
+    "persistent records hang: timeout eventually exposes a retry status",
+    (await visible("#app")) && (await visible("#room-panel")) &&
+      /Read failed/.test(await page.textContent("#stream-status")),
+  );
+});
+
 // A request can save before its response is lost. The LAN transport keeps the
 // exact payload key, and the service deduplicates the retry to one record.
 await scenario("lost response retry", {}, async ({ page, sends, savedRecords, armSend }) => {
@@ -180,6 +244,33 @@ await scenario("lost response retry", {}, async ({ page, sends, savedRecords, ar
     "lost response: retry reuses the key and renders one saved record",
     sends.length === 2 && typeof sends[1].key === "string" && sends[1].key.length > 0 &&
       sends[1].key === firstKey && savedRecords.length === 1 &&
+      (await message.inputValue()) === "",
+    JSON.stringify({ sends, savedRecords }),
+  );
+});
+
+await scenario("hung response retry", { keepInterval: false, hangSend: true }, async ({ page, sends, savedRecords }) => {
+  const text = "Retry after the response body hangs.";
+  const message = page.getByRole("textbox", { name: "Message" });
+  const send = page.getByRole("button", { name: "Send message" });
+  await message.fill(text);
+  await send.tap();
+  await page.locator("#compose-error").waitFor({ state: "visible", timeout: 15000 });
+  const firstKey = sends[0]?.key;
+  check(
+    "hung response: timeout keeps the draft and idempotency key",
+    sends.length === 1 && typeof firstKey === "string" && firstKey.length > 0 &&
+      (await message.inputValue()) === text,
+    JSON.stringify(sends),
+  );
+  await Promise.all([
+    page.waitForResponse((response) => response.url() === `${BASE}/v1/send`),
+    send.tap(),
+  ]);
+  await page.getByText(text, { exact: true }).waitFor({ timeout: 5000 });
+  check(
+    "hung response: retry reuses the key and renders one saved record",
+    sends.length === 2 && sends[1].key === firstKey && savedRecords.length === 1 &&
       (await message.inputValue()) === "",
     JSON.stringify({ sends, savedRecords }),
   );
