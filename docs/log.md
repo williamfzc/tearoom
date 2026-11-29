@@ -8,6 +8,25 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-29 — Make the Role library answer who does what
+
+An independent Codex review of the Role configuration area found the root of
+the awkwardness: the interface cast a Role simultaneously as collaborator,
+launch configuration, and assignment target. The [Role
+library](reference/app.md#behavior) now leads with the collaborator — rows
+carry only a name, purpose, and **Edit**; **New role** and **Edit** switch to
+a full-height authoring view with **Run with**, **Model override** (blank
+means the runtime default, with the detected default named), and the Role
+home in the editor details. The composer shows an **Assign to** group with
+each Role's purpose visible, starts with no preselected Role, and its
+**Choose recipients…** menu splits **In this Room** from **Other roles**
+(which join on send). Purposes are stored as typed — the first-line backfill
+and silent truncation are gone — and bootstrapped agents get purposes like
+`General-purpose tasks with Claude Code`. A picked project folder now
+becomes the save target before it is an opened workspace. The avatar fills
+are flat single hues, and the decorative gradients and star marks are gone.
+Evidence is in [evaluations.md](evaluations.md).
+
 ## 2026-11-28 — Consolidate desktop task entry, roles, and history
 
 The desktop uses one [task composer](reference/app.md#behavior) for new work.

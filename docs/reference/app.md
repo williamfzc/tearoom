@@ -26,31 +26,46 @@ talks to the paired Mac's [LAN face](lan-face.md) over fetch.
 
 ## Behavior
 
-- **Roles** (desktop) — the rail opens the list of reusable Role definitions. A
-  Role has a name, purpose, and standing instructions. Execution details
-  show its runtime, the runtime's detected model or a Role model override,
-  and the Role home when available. The editor saves the purpose,
-  instructions, and model through the [role CLI](cli.md#room-lifecycle).
-  New Roles can choose a runtime. Provider configuration stays with the
-  runtime. On startup, `bootstrap_agents` probes
-  local Claude Code, Codex, and Pi configuration and saves a starter Role
-  once per configured tool. It preserves edits and respects deletion. On
-  macOS, runtime discovery prefers Codex bundled with ChatGPT and the
-  highest versioned Claude Code executable across PATH and nvm.
+- **Roles** (desktop) — the rail opens the Role library, titled
+  `Roles for <project>`, listing each Role's name, purpose, and an
+  **Edit** action. **New role** and **Edit** switch the same dialog to a
+  full-height authoring view (`New role` / `Edit @name`) with
+  **Cancel** and **Create role** / **Save changes**. A Role has a name, an
+  optional purpose (validated to 120 characters in the form, stored as
+  typed), and standing instructions; its purpose text is what assignment
+  menus show. **Run with** selects the runtime when creating; editing
+  shows a read-only `Runs with <runtime>` instead, and a runtime listed as
+  installed without configuration reads `installed, setup may be
+  required`. **Model override** stays blank to use the runtime default;
+  a detected default is shown as `Detected default: …`, and the Role home
+  appears in the editor details. Saving passes the purpose, instructions,
+  and model through the [role CLI](cli.md#room-lifecycle) unchanged and
+  reports the CLI's effectiveness notice (`Running sessions keep their
+  current settings; new work uses this configuration.`) when launch
+  settings changed. A freshly picked project folder becomes the save
+  target even before it is an opened workspace. On startup,
+  `bootstrap_agents` probes local Claude Code, Codex, and Pi configuration
+  and saves a starter Role once per configured tool with a purpose like
+  `General-purpose tasks with Claude Code`; it preserves edits and
+  respects deletion. On macOS, runtime discovery prefers Codex bundled
+  with ChatGPT and the highest versioned Claude Code executable across
+  PATH and nvm.
 - **New task** (desktop) — **New task** or `Cmd/Ctrl+N` opens the task
-  composer. Write the request, optionally pick a folder, checkout, or
-  worktree, and choose Roles. The main action shows whether it will
-  **Save as To do** or assign the request to the selected Roles. With Roles
-  selected, **Save as To do** is also available as a separate action and
-  keeps the selection for the next task.
+  composer. **Assign to** lists the saved Roles with their purposes, and
+  no Role is preselected: the main action starts as **Save as To do** and
+  becomes **Assign to <Role>** once Roles are chosen. With Roles selected,
+  **Save as To do** is also available as a separate action and keeps the
+  remembered selection for the next task.
   `Enter` submits and `Shift+Enter` inserts a newline. The desktop creates
   new tasks in the task list. Existing project Rooms open through
   **Open project…**. If creation succeeds but assignment fails, the app
   opens that Room and keeps the unsent assignment in its composer.
 - **Participants** (desktop) edits the open Room's roster through
-  `room roles`. **Automatic coordination** reveals the optional coordinator.
-  Roster edits alone leave the Room quiet. The composer can invite and
-  assign a Role in one action.
+  `room roles`. **Automatic coordination** reveals the optional
+  coordinator; saving updates the roster without sending a message. The
+  composer's **Choose recipients…** menu splits **In this Room** from
+  **Other roles** (which join the Room when you send), so choosing a
+  recipient never reads like a roster edit.
 - **Bind directory** — the header chip reads `Bind directory` while unbound,
   then names the binding: the folder's name, `Task directory` (managed by
   Tearoom), `Worktree · <branch>`, or `Repo · <branch>` (a repository's
