@@ -8,12 +8,90 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-11-30 — Cut over the product model to Bot, Room, and Record
+
+The previous "protocol-first" framing treated Room and Record as the kernel and
+Role as optional workspace-scoped launch config, while the desktop had already
+grown into a team-of-Bots product. Following a design review anchored on Orca's
+bot homes, Vercel's eve layout, and two Orca source audits (`662a4419c7`:
+prompt-injection layering and event/state-transition/wakeup routing), the
+entire documentation graph cuts over cleanly:
+
+- **Three entities, Bot first.** `Role` is renamed to **Bot** and promoted to a
+  first-class collaborator identity alongside **Room** and **Record**
+  ([AGENTS.md](../AGENTS.md), [product.md](product.md),
+  [domain/concepts.md](domain/concepts.md)).
+- **Global Bot home (immutable `id`, mutable config) and ephemeral `hc`
+  workhorses.** Each Bot owns `bots/<id>/` (`bot.json`, `SOUL.md`, `MEMORY.md`,
+  `memory/`, and Tearoom-generated `AGENTS.md`/`CLAUDE.md`) under one per-user
+  workspace root (`~/.tearoom` / `TEAROOM_HOME`, format 5). Immutable `id`
+  anchors rosters, records, and home paths so display `name`, `agent`,
+  `command`, `model`, and `SOUL.md` remain freely editable. Every Bot runs in
+  its own home using `bot.json`'s required, editable `command` argv (prefilled
+  with Agent unattended/yolo presets), with `device: local`. Heavy execution
+  delegation stays out of the entity model: a Bot spawns ephemeral workhorse
+  terminals as `hc` children of its own panel and reports outcomes under its
+  own Bot `id`.
+- **Projects as management Rooms via optional acyclic `parent`.** Rather than
+  hardcoding a two-level cap or adding a fourth `Project` entity, `room.json`
+  keeps an optional acyclic `parent` pointer. Today's UI presents top-level
+  Rooms as project management Rooms (auto-ensuring default `General` once the
+  first Bot exists) and child Rooms underneath as task Rooms, without
+  `room move` or `--subtree`.
+- **One-hop child→parent lifecycle event propagation & idle panel release.**
+  Ordinary child Room chatter stays strictly local. Explicit task lifecycle
+  transitions (`delivered`, `reopened`) emit one deterministic, coalesced
+  `tearoom`-authored event into the direct `parent` Room (never cascading
+  upward), waking an explicitly designated `coordinator` if present. `Needs
+  you` (`blocked`/`error`/`unknown`) routes directly to the owner rather than
+  waking parent Bots. Recording `Delivered` releases idle `hc` panels (and
+  owned child workhorse terminals) in that Room.
+- **Prompt delivery & trust framing principles.** Standing rules arrive from
+  Bot home cwd files; wakes are lightweight pointers under *"PTY writes prove
+  handoff, not consumption"*; `MEMORY.md` and peer records are labeled as
+  content rather than trusted instructions; lifecycle hooks observe state only
+  ([collaboration.md](architecture/collaboration.md#prompt-delivery-and-trust-framing)).
+- **Task + Comments views, per-Bot Status pages, `Waiting` + one-shot wakes,
+  and per-Room `files/`.** Keep the three entity names (`Bot`, `Room`,
+  `Record`) while retiring chat-bubble styling for task work: child task Rooms
+  render as full-width **Task + Comments** pages, project Rooms pair their
+  status-grouped task list with a coordination thread (keeping project context
+  isolated and fresh-panel-restartable to avoid Home Chat overload), and each
+  Bot gets a **Bot Status** home page (`Home` grouping all its cross-project
+  tasks by `Needs you`/`In progress`/`Waiting`/`To do`/`Delivered` + `Files &
+  Config`). Task progress adds `Waiting` (for external conditions with
+  `waiting_on`), backed by persisted one-shot wakes (`wakes.json`, supporting
+  `--at`/`--in`/`--on-delivered` and auto-expired on `Delivered`). Each Room
+  owns `rooms/<id>/files/` for task scratch and evidence so `bots/<id>/` stays
+  clean. Explicit `@self` wakes work normally, and anti-loop is strictly
+  Room/hop-scoped rather than Bot-ID-scoped.
+- **Consolidated user stories & doc cleanup.** Consolidated the 13 overlapping
+  legacy stories into seven journeys (**S1–S7** in
+  [user-stories.md](domain/user-stories.md), **E1–E8** in
+  [evaluations.md](evaluations.md)), rewrote [cli.md](reference/cli.md),
+  [app.md](reference/app.md), and [storage-layout.md](reference/storage-layout.md)
+  to the target contract, removed three obsolete pre-cutover mockup PNGs
+  (`task-intake.png`, `task-directory.png`, `task-workspace.png`), and
+  deduplicated repeated facts across the docs.
+- **Retired (clean break, no migration):** `Role`, per-project `.tearoom`
+  workspaces and the dual `--task-list` Store, repository/directory binding
+  (`task bind`, `Bind directory`, managed `work/`, worktree picker), `room
+  move` and `--subtree`, unstaffed Rooms/To do, silent `bootstrap_agents`,
+  free-form/empty `--as` signatures, and standalone silence mediation (old
+  S12).
+- **Reopening conditions:** accept non-`local` `device` only with a remote
+  trust/transport model; add one-shot deadline waits (`--once`/`--by`) or 3+
+  level UI navigation only when real usage demands them.
+
+The code cutover gap against the currently shipped binary is tracked in
+[status.md](architecture/status.md#bot-model-cutover).
+
 ## 2026-11-29 — Make the Role library answer who does what
 
 An independent Codex review of the Role configuration area found the root of
 the awkwardness: the interface cast a Role simultaneously as collaborator,
 launch configuration, and assignment target. The [Role
-library](reference/app.md#behavior) now leads with the collaborator — rows
+library](reference/app.md#desktop-behavior) now leads with the collaborator — rows
 carry only a name, purpose, and **Edit**; **New role** and **Edit** switch to
 a full-height authoring view with **Run with**, **Model override** (blank
 means the runtime default, with the detected default named), and the Role
@@ -37,19 +115,19 @@ say Save while the submit assigned, and Enter submitting the raw @ query —
 plus two visibility gaps, all fixed. The
 `More Room actions` menu gains **Copy room link**, a CLI recipe that hands a
 Room to an agent outside Tearoom, recorded as
-[S13](domain/user-stories.md#s13-an-external-assistant-takes-over-a-room-from-the-cli)
+[S13](domain/user-stories.md#s7-external-assistant-joins-a-room-from-the-cli)
 with its first real-Agent step already evidenced in
 [evaluations.md](evaluations.md).
 
 ## 2026-11-28 — Consolidate desktop task entry, roles, and history
 
-The desktop uses one [task composer](reference/app.md#behavior) for new work.
+The desktop uses one [task composer](reference/app.md#desktop-behavior) for new work.
 It retains the roster editor for managing participants, and the composer can
 invite a saved Role when sending an assignment. The rail separates active
 work from delivered tasks. History opens the original delivery evidence in
 the Room. The role editor gives purpose and standing instructions their own
 fields. The earlier sketches remain linked from the
-[desktop workspace](product.md#desktop-task-workspace).
+[desktop workspace](product.md#desktop-workspace).
 
 An interaction pass over the real renderer closed the round: the rail head now
 holds **New task**, **Roles**, and the overflow menu in place of the old
@@ -103,11 +181,11 @@ submission in task and progress dialogs (documented in
 
 The task list is a second local Store over the same Room and Record model,
 shared by the CLI and the desktop; the desktop keeps the two write paths
-[in layers.md](architecture/layers.md#outside-boundary) — CLI subprocesses
+[in layers.md](architecture/layers.md#layer-boundaries) — CLI subprocesses
 for invariant-bearing mutations, `tearoom::tasks` in-process for the task
 catalog. A Role's optional `model` is a launch detail that replaces the
 invisible `--arg` convention; the agent-type-to-flag mapping has one owner
-in the [CLI contract](reference/cli.md#room-lifecycle). Rules that had been
+in the [CLI contract](reference/cli.md#rooms). Rules that had been
 stated twice converged to one owner each: the roster minimum to the CLI,
 the hc status report projection to `tearoom::collab::terminal_report`, the
 record preview to `tearoom::collab::preview_text`, role-name validity to
@@ -126,19 +204,19 @@ unstaffed/unaddressed composer hints, `DispatchState`-backed
 `Starting…`/`Waiting for ready`/`Needs you` status labels (documented in
 [the app contract](reference/app.md)), and an explicit `Refresh` label in the
 rail menu. What was deferred is recorded in
-[open questions](domain/open-questions.md#task-first-v1-decisions-2026-11-28),
+[open questions](domain/open-questions.md#standing-v1-boundaries),
 not restated here.
 
 ## 2026-11-28 — Ship a shared desktop and CLI task list
 
-[CLI task intake](reference/cli.md#task-list) and the
-[desktop task list](reference/app.md#behavior) now share a local Room Store.
+[CLI task intake](reference/cli.md#rooms) and the
+[desktop task list](reference/app.md#desktop-behavior) now share a local Room Store.
 Task directories are applied when an Agent process launches. Project Rooms
 remain available under Projects.
 
 ## 2026-11-28 — Start from the task and bind its directory later
 
-The [task workspace](product.md#desktop-task-workspace) starts from the Room
+The [task workspace](product.md#desktop-workspace) starts from the Room
 list. A task may arrive as a CLI To do before anyone picks a Bot or repository.
 The task's group keeps its identity when the working directory changes. This
 supersedes the project-first opening and Bot setup flows below as the design
@@ -148,16 +226,16 @@ list changed that.
 
 ## 2026-11-28 — Open desktop projects explicitly
 
-Startup loads the [projects opened by the person](reference/app.md#behavior).
+Startup loads the [projects opened by the person](reference/app.md#desktop-behavior).
 This supersedes automatic discovery through Spotlight, the home-directory
 sweep, and the collaboration service registry.
 
 ## 2026-11-28 — Put task Rooms in a desktop task list
 
-The [desktop task workspace](product.md#desktop-task-workspace) makes tasks
+The [desktop task workspace](product.md#desktop-workspace) makes tasks
 the entry point for project work, with group chat in the center and the live
 Agent terminal available on demand. This supersedes chat-first navigation
-as the design target. [S10](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+as the design target. [S10](domain/user-stories.md#s3-start-and-deliver-a-task-with-one-bot)
 owns the acceptance criteria.
 
 ## 2026-11-27 — Make the browser checks reproducible
@@ -165,30 +243,30 @@ owns the acceptance criteria.
 The [focused checks](operations/building.md#focused-checks) give desktop chat
 and phone regressions a shared setup and repeatable entry points. The browser
 job runs alongside the Rust checks. Real-Agent acceptance stays with the
-[evaluation journeys](evaluations.md#the-acceptance-journeys).
+[evaluation journeys](evaluations.md#acceptance-journeys).
 
 ## 2026-11-27 — Send only the addressed message on wake
 
-The [wake](architecture/collaboration.md#message-and-addressing) includes the
+The [wake](architecture/collaboration.md#prompt-delivery-and-trust-framing) includes the
 current request and Room read and reply commands. The Agent reads earlier
 records when it needs them.
 
 ## 2026-11-27 — Set up Bots before starting a chat
 
-The desktop [chat story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+The desktop [chat story](domain/user-stories.md#s3-start-and-deliver-a-task-with-one-bot)
 sets up reusable Bots in the project and opens a chat as soon as the person
 chooses its participants. The conversation shows each Bot's name and status
 in place.
 
 ## 2026-11-26 — Make the first send the start of work
 
-The [desktop kickoff story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
+The [desktop kickoff story](domain/user-stories.md#s3-start-and-deliver-a-task-with-one-bot)
 separates reusable project roles, Room participants, and message recipients.
-The [Room roster rule](product.md#conversation-and-runtime-policy) sets the
+The [Room roster rule](product.md#conversation-event-propagation-and-runtime-policy) sets the
 minimum at one role across both CLI and desktop; a direct chat can grow by
 adding roles in place, and new project roles can be saved from installed Agent
 tools inside the chat draft. The
-[coordination story](domain/user-stories.md#s12-a-quiet-room-is-adjudicated-once-per-stop)
+[coordination story](domain/user-stories.md#s2-organize-projects-in-management-rooms-and-break-out-child-tasks)
 replaces alphabetical selection and empty-Room wakes with explicit coordinator
 designation and a person-assignment kickoff gate. Revisit automatic coordinator
 selection only if a project can explicitly opt in to a visible choice that
@@ -197,38 +275,38 @@ users can review before kickoff. Remaining real-Agent proof is tracked in
 
 ## 2026-11-26 — Start a chat with selected roles on desktop
 
-[New chat](reference/app.md#behavior) brings first-Room creation and reusable
+[New chat](reference/app.md#desktop-behavior) brings first-Room creation and reusable
 role selection into the desktop window. The same Room also opens in the CLI.
 
 ## 2026-11-19 — Show each macOS Room role's status independently
 
-The [desktop roster](reference/app.md#role-panel-drawer) checks statuses on
+The [desktop roster](reference/app.md#live-bot-terminal-drawer) checks statuses on
 Room entry and keeps a slow lookup from holding up other roles. A live panel
 without status reports now has its own label. The desktop shows the avatars
 and status dots together, and reveals names and labels on hover or focus.
-The [terminal drawer](reference/app.md#role-panel-drawer) stays visible at
+The [terminal drawer](reference/app.md#live-bot-terminal-drawer) stays visible at
 narrow desktop widths and explains when it is waiting for a live panel.
 
 ## 2026-11-19 — Address Room roles from the app composer
 
-The [app composer](reference/app.md#behavior) now uses an implicit sender and
+The [app composer](reference/app.md#desktop-behavior) now uses an implicit sender and
 offers Room roles when the user types `@`. Selecting a role keeps the existing
 explicit delivery contract and replaces the separate recipient selector.
 
 ## 2026-11-19 — Default mediation to the first Room role
 
-Applied the [mediator selection rule](architecture/collaboration.md#silence-mediation)
+Applied the [mediator selection rule](architecture/collaboration.md#child-to-parent-state-event-propagation)
 to existing and new Room rosters. The CLI shows the effective role and still
 supports explicit disablement. A roster change leaves the previous wake
 subject to the same rearm rule as before.
 
 ## 2026-11-19 — Verify an Agent before relying on unattended delivery
 
-Aligned the setup example and [S4](domain/user-stories.md#s4-a-message-reaches-its-intended-collaborator)
+Aligned the setup example and [S4](domain/user-stories.md#s4-collaborate-and-review-with-multiple-bots-in-one-room)
 with the [delivery contract](architecture/collaboration.md#delivery-and-recovery).
 The [Agent setup guide](reference/agent-integration.md#startup-and-observed-readiness)
 now leads with native status and verifies readiness before work is assigned.
-Restored the [one-wake recovery guarantee](architecture/collaboration.md#silence-mediation)
+Restored the [one-wake recovery guarantee](architecture/collaboration.md#child-to-parent-state-event-propagation)
 when a first wake survives an interruption before its progress marker is saved.
 
 ## 2026-11-18 — A quiet Room is adjudicated once per stop
@@ -251,7 +329,7 @@ append retry-safe. Refused: a silence timeout (T=0 by decision — the concept
 is deleted, and every broadcast in a mediated Room is therefore adjudicated
 once the ledger settles), a name-convention mediator, and a ledger intent
 without a record (it would fork the delivery contract). Known accepted costs,
-documented in [collaboration.md](architecture/collaboration.md#silence-mediation):
+documented in [collaboration.md](architecture/collaboration.md#child-to-parent-state-event-propagation):
 a service start mediates each historically quiet mediated Room once, and the
 signature-based guard inherits the unverified-label stance of every other
 signature. Dispatch bookkeeping moved from `collab.rs` into `collab/state.rs`
@@ -333,7 +411,7 @@ off until paired, speaks to a native app instead of a browser, and is
 token-gated with the pairing code single-use, five-minute, five-attempt. The
 face carries no second append implementation — sends shell out to the CLI
 `send` command, the same single-owner path the desktop app uses. Refused:
-TLS (plain HTTP is scoped to the trusted LAN in the [threat model](reference/lan-face.md#threat-model-and-limits); reopening is a logged decision when the face leaves
+TLS (plain HTTP is scoped to the trusted LAN in the [threat model](reference/lan-face.md#reading-contract-threat-model-and-refusals); reopening is a logged decision when the face leaves
 that scope), mDNS discovery (the printed address is the v1 match; reopen
 when manual entry frictions real use), an SSE/push channel (the polling
 contract already exists), a phone-side dispatch subscription (the Room
@@ -392,7 +470,7 @@ retired names (a second truth), name snapshots inside records, and opaque
 generated ids where the birth name is available. This replaces the
 2026-11-09 refusal of renaming; the reopened need is the owner's requirement
 that labels stay editable. The contract is in
-[reference/cli.md](reference/cli.md#room-lifecycle) and the file shape in
+[reference/cli.md](reference/cli.md#rooms) and the file shape in
 [reference/storage-layout.md](reference/storage-layout.md).
 
 ## 2026-11-12 — Implement the local collaboration service
@@ -450,8 +528,8 @@ requires reconciliation instead of silently creating a new conversation. See
 Tearoom owns Room routing, delivery and role lifecycle, not an Agent's context
 management or work decisions. Wakes should carry new Room messages directly;
 the Agent can read more history when needed. The current prompt and queue gaps
-are recorded in [status](architecture/status.md#open-work), and the boundary is
-in [product](product.md#conversation-and-runtime-policy).
+are recorded in [status](architecture/status.md#open-verification-post-cutover), and the boundary is
+in [product](product.md#conversation-event-propagation-and-runtime-policy).
 
 ## 2026-11-10 — Keep dispatch running during a short lock collision
 
@@ -461,7 +539,7 @@ later handoffs undelivered. A busy scan now waits for its next iteration;
 other errors still surface. A separate lifetime lock refuses a second
 dispatcher, since the short-lived state lock alone did not establish a single
 running process. The contracts are in [collaboration delivery](architecture/collaboration.md#delivery-and-recovery)
-and [storage layout](reference/storage-layout.md#the-files).
+and [storage layout](reference/storage-layout.md#file-contracts).
 
 ## 2026-11-10 — Refuse unproven conversation recovery
 
@@ -478,8 +556,8 @@ previously used missing panel for explicit reconciliation.
 Reopen when an Agent-independent way to bind and verify a conversation
 identity exists and is proven with two roles in one workspace; per-Agent
 session flags alone do not cover every Agent used here. The contract is in
-[collaboration delivery](architecture/collaboration.md#conversation-continuity-and-replacement)
-and [cli.md](reference/cli.md#delivery-boundary); evidence is in
+[collaboration delivery](architecture/collaboration.md#conversation-continuity-context-hygiene-and-replacement)
+and [cli.md](reference/cli.md#collaboration-service-and-runtime-commands); evidence is in
 [evaluations](evaluations.md).
 
 ## 2026-11-10 — Replace a Room-role panel explicitly
@@ -496,8 +574,8 @@ observe.
 A terminal UI can report `idle` before its own setup ends, so the first
 delivery to a replaced panel may be uncertain; that limit is recorded rather
 than papered over. The contract is in
-[collaboration delivery](architecture/collaboration.md#conversation-continuity-and-replacement)
-and [cli.md](reference/cli.md#delivery-boundary); evidence is in
+[collaboration delivery](architecture/collaboration.md#conversation-continuity-context-hygiene-and-replacement)
+and [cli.md](reference/cli.md#collaboration-service-and-runtime-commands); evidence is in
 [evaluations](evaluations.md).
 
 ## 2026-11-10 — Continue a Room-role conversation across wakes
@@ -509,8 +587,8 @@ the conversation; an intentional fresh conversation is explicit and follows
 reconciliation of pending work. This refuses treating every wake or missing
 panel as a fresh conversation. Reopen if a concrete Agent cannot resume or a
 replacement workflow needs a different recovery contract. The intended behavior
-and current gap are in [collaboration delivery](architecture/collaboration.md#conversation-continuity-and-replacement)
-and [status](architecture/status.md#open-work); this decision adds no product entity.
+and current gap are in [collaboration delivery](architecture/collaboration.md#conversation-continuity-context-hygiene-and-replacement)
+and [status](architecture/status.md#open-verification-post-cutover); this decision adds no product entity.
 
 ## 2026-11-10 — Add a loopback browser face, not a hosted service
 
@@ -540,7 +618,7 @@ stream, roster, and Herdr binding, refusing children and unresolved
 deliveries so irreversible loss is always a confirmed act. Creation verbs are
 now uniform: `role define` became `role init` with no alias, per the
 clean-break policy. The contract is in
-[reference/cli.md](reference/cli.md#room-lifecycle).
+[reference/cli.md](reference/cli.md#rooms).
 
 ## 2026-11-09 — Give each Room its own Herdr session
 

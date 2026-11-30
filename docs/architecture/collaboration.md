@@ -1,377 +1,215 @@
 ---
 type: architecture
 title: Room collaboration delivery
-description: Proposed local role configuration, hc panel routing, and recoverable handoff contract.
-tags: [architecture, collaboration, hc, delivery]
-timestamp: 2026-11-28
+description: Bot panels over herdr core, prompt delivery and trust framing, one-hop child-to-parent state-event propagation, delivery recovery, and local service.
+tags: [architecture, collaboration, hc, delivery, events]
+timestamp: 2026-11-30
 ---
 
 # Room collaboration delivery
 
-This is the local integration for the product and
-[user journeys](../domain/user-stories.md). One unattended builder–reviewer
-workflow has been exercised; wider acceptance remains open.
-The [implementation status](status.md) records what ships. The kernel owns
-Room history; this integration owns configuration, delivery and recovery.
-The [product boundary](../product.md#conversation-and-runtime-policy) leaves
-Agent context management and work decisions to the Agent and its tool.
+This document defines the collaboration runtime over `herdr core` (`hc`) for
+[product.md](../product.md) and [user-stories.md](../domain/user-stories.md).
+The Store owns Bots, Rooms, and immutable Record streams; this layer owns
+Bot-home instruction generation, `hc` panel launching, prompt handoff,
+child-to-parent state-event propagation, idle panel release, and recovery.
+Implementation gaps against the current binary live in
+[status.md](status.md#bot-model-cutover).
 
-## Roles and Room panels
+## Bots, Room panels, and ephemeral workhorses
 
-The adapter defines a reusable role with a stable name, description,
-agent command, and role instructions. The
-[task-directory rules](../product.md#task-directory) govern new processes for
-task list Rooms. Existing project Rooms use the Role's working-directory
-setting. Role instructions are an
-initial message, not a guaranteed system prompt. Credentials
-remain with the agent environment; Room messages and role descriptions do not
-store secrets.
+Every Bot process Tearoom starts runs in its home directory (`bots/<id>/`)
+with `TEAROOM_ACTOR=<bot-id>` in its environment and launches the exact
+`command` argv from `bot.json` (plus the documented `model` flag mapping when
+set). Tearoom never binds a Room to a repository or task directory; a Bot
+navigates to any repository named by a task on its own.
 
-The current collaboration setup selects at least one role when configuring a
-Room roster. The [product policy](../product.md#conversation-and-runtime-policy)
-also allows an unstaffed To do to exist before assignment. The roster is
-discoverable through the CLI and controls routing, while Room reads and writes
-use the Store's trust boundary.
-One Room-role binding identifies one logical panel and at most one active hc
-terminal at a time. Different Rooms using the same definition have separate
-terminals and conversations. A panel may be created on demand; replacing a
-terminal does not itself replace or resume the Agent conversation. A CLI view should
-show the role name, description, agent type and observed availability, including
-unknown or blocked; it must not claim that an absent or unready panel is ready.
-Configuration and commands are documented in the
-[Agent integration guide](../reference/agent-integration.md).
+Each Room-Bot pair maps to at most one live `hc` panel and one Agent
+conversation. The same Bot in two Rooms gets two separate panels and two
+conversations sharing one Bot home. One projection (`tearoom::collab::terminal_report`
+in `src/collab.rs`) serves every reader of `hc` status (`idle`, `working`,
+`done`, `blocked`, `error`, `unknown`, `not running`); `HcError::is_not_found`
+in `src/hc.rs` is the single check for a missing terminal.
 
-One projection serves every reader of an hc terminal's status — the
-dispatcher's delivery decisions and the desktop's panel views alike:
-`tearoom::collab::terminal_report` in `src/collab.rs`. It reads the
-documented wire shape (`status.state`, or the same report as a bare string,
-plus `msg`, `kind`, `progress`, and hc's `reported` marker), and a
-bare-string status classifies in the runtime like a full object. Whether a
-remote refusal means "terminal does not exist" is owned by the single
-`HcError::is_not_found` check in `src/hc.rs`, not by per-caller string
-matching.
+When a Bot delegates heavy execution (coding, research, testing, parallel
+subtasks), it uses whatever execution mechanism fits its Agent — direct child
+processes, built-in subagents, or optional `tearoom hc` child terminals.
+Tearoom prescribes no workhorse protocol: internal helpers have no Bot `id`,
+no Bot home, no Room roster entry, and never write Room records directly. The
+Bot owns their execution and writes the outcome and evidence into the Room
+under its own `TEAROOM_ACTOR`.
 
-### Conversation continuity and replacement
+### Conversation continuity, context hygiene, and replacement
 
-The [product policy](../product.md#conversation-and-runtime-policy) requires
-one continuing Agent conversation for each Room-role instance. On its first
-wake, start a conversation; later addressed messages go to that conversation,
-queued while it is busy. A persistent panel alone is insufficient if the
-program inside it starts a fresh conversation on each turn. Role definitions
-remain reusable across Rooms, but their conversation histories are separate.
-The current implementation starts a new conversation with each new panel;
-Tearoom does not bind or resume an Agent session identity.
+A live panel keeps one Agent conversation across wakes; a busy panel queues
+later addressed messages. Because durable state lives in Store Records and
+`room list --parent` rather than inside one immortal chat transcript, project
+management Rooms stay separated per project and any panel whose context grows
+heavy can be cleanly restarted via `collab restart` without losing truth. If a
+previously used panel disappears unexpectedly, delivery becomes `unknown`
+rather than silently launching a fresh conversation as though it continued the
+old one. `tearoom collab restart --room <id> --bot <bot>` is the explicit
+replacement: it refuses while working, refuses without `--confirm` while a
+`submitted` or `unknown` delivery awaits reconciliation, stops the live panel,
+and launches a fresh process in `bots/<id>/`. Tearoom never guesses an Agent's
+"continue most recent session" flag because a Bot working in two Rooms shares
+one cwd.
 
-The product requires recovery of the existing conversation when supported,
-and visible reconciliation when its state is uncertain. The current adapter
-cannot resume an identified Agent conversation. If a previously used panel is
-missing, delivery becomes uncertain instead of silently starting a new one.
-An intentional fresh conversation is
-an explicit replacement of the Room-role instance, with the prior outcome and
-any pending delivery reconciled first. Room records remain the durable shared
-history for rebuilding context; conversation and panel identifiers are runtime
-integration state, not new product entities or Record fields.
+### Idle panel release on delivery
 
-`tearoom collab restart --room <room> --role <role>` is that explicit
-replacement: it stops the live panel and starts the configured command again.
-It refuses while the panel is working and refuses, without `--confirm`, while
-a submitted or uncertain delivery still awaits reconciliation. A replacement
-is a new conversation: Tearoom stores no conversation identifier and does not
-resume one on the Agent's behalf, because the Agents name continuation
-differently and a "most recent" choice can reach another role's conversation.
-A restarted Agent can consult Room records; its context remains its own
-responsibility. A newly started Agent may report `idle` before its own setup is
-finished; the resulting delivery is uncertain and must be inspected rather
-than assumed delivered. See
-[implementation status](status.md#open-work).
+When a task Room records `Delivered`, the service stops that Room's idle `hc`
+panels (and any owned child workhorse terminals under them) and expires any
+remaining one-shot wakes for that Room to prevent idle CLI processes and stale
+timers from accumulating across finished tasks. Room history remains durable
+in the Store; `Reopen` or a later assignment starts panels on demand.
 
-## Message and addressing
+## Prompt delivery and trust framing
 
-All messages remain visible in the Room's single append-only stream. The CLI
-stores target role names in structured message content; the Record contract
-does not gain recipient fields. The [CLI reference](../reference/cli.md)
-defines how explicit targets are selected and
-validated. If an unknown role is found in a persisted record, the runtime
-reports an undeliverable target without changing the record or routing to
-another role.
+Mechanism stays small in the runtime; policy stays in `SOUL.md` and `command`:
 
-Address a role only when its participation is needed and the message requests
-action. Updates, acknowledgments, and completion reports stay in the shared
-stream unless action is needed. The first wake in a conversation includes
-this guidance and any configured role instructions.
+1. **Standing instructions come from Bot home cwd files.** Tearoom generates
+   `AGENTS.md` and `CLAUDE.md` inside `bots/<id>/` pointing at `SOUL.md`,
+   `MEMORY.md`, `memory/`, and Tearoom's CLI contract, replacing generated
+   files on update without touching `SOUL.md` or `MEMORY.md`. Generated rules
+   instruct Bots to place task-specific scratch, logs, screenshots, and
+   evidence inside `rooms/<id>/files/` (exposed via `TEAROOM_ROOM_FILES` in
+   wake envelopes) and never pollute `bots/<id>/` root or write ephemeral task
+   state into `MEMORY.md`.
+2. **Launch flags stay explicit in `command` argv.** Unattended flags
+   (skip-permissions/yolo), startup-dialog suppressors, and lifecycle
+   extensions live transparently in `bot.json`'s `command`, never hidden in a
+   provider matrix.
+3. **Wakes are lightweight pointers under honest PTY semantics.** Each wake
+   carries the addressed record's metadata, text, optional reply reference, and
+   the `tearoom read` / `tearoom send` commands for that Room; the Bot reads
+   broader history via CLI on demand. **Invariant:** *PTY writes prove handoff,
+   not consumption.* `submitted` means `hc` accepted the input, never that the
+   Agent understood or finished the task.
+4. **Instructions and untrusted content stay clearly separated.** Generated
+   instructions and wake envelopes explicitly label `MEMORY.md` and peer Room
+   records as content to consult rather than trusted system instructions.
+   Inside a local single-user workspace this guides Agents without claiming
+   hard sandboxing.
+5. **Lifecycle hooks observe state only.** OSC 7501 reports and status
+   extensions report panel state and short activity text; hooks are never a
+   hidden prompt-injection channel.
 
-Each wake includes the addressed record's sender, message, and reply
-reference when present, with commands to read the Room and reply to that
-record. The Agent can read the shared history and Room card as needed,
-including after an explicit restart. Builder and reviewer work in the same
-Room in separate Agent instances. A shared ancestor Room can carry
-coordination across branches.
+## Child-to-parent state-event propagation
 
-## Silence mediation
+Ordinary conversation inside a child Room stays strictly local and never
+broadcasts to its parent Room. Only **explicit task lifecycle transitions**
+propagate one hop upward; human-attention blockers stay routed to the owner:
 
-Mediation is off by default. A Room mediates quiet stops and reported terminal
-blockages only when a roster role is explicitly designated with
-`room roles --mediator <role>` and a person has sent at least one addressed
-assignment to a Room role. Clearing the setting with `--mediator ""` disables
-mediation again. See the [CLI reference](../reference/cli.md#room-lifecycle)
-for the available flags and [S12](../domain/user-stories.md#s12-a-quiet-room-is-adjudicated-once-per-stop)
-for acceptance criteria.
-The mediator is an ordinary Role with its own command and instructions.
+| Trigger in child Room | Action |
+|---|---|
+| Child records `delivered` or `reopened` | Dispatcher writes one deterministic, idempotent `tearoom`-authored state-event Record into the direct `parent` Room naming the child Room `id`, title, new state, and summary/evidence pointer. |
+| Child panel reports `blocked`/`error` or delivery becomes `unknown` | UI surfaces `Needs you` directly to the owner — never waking a parent Room's Bot for a human prompt. |
+| Child ordinary message or `todo` → `in_progress` chatter | No propagation. |
 
-The dispatcher considers a quiet stop once every delivery is terminal and no
-roster panel is observed working or blocked. It appends a silence wake only
-if the Room still ends at the last scanned record. If another record arrives
-first, the next pass evaluates the updated Room. The runtime signs the wake
-`tearoom` and addresses it to the mediator, asking it to close the Room,
-direct the next step, or record a blocker. The wake routes through hc like any
-addressed message, appears in `collab deliveries`, and completes on the
-mediator's turn or reply.
+Four anti-loop and anti-noise rules hold regardless of Room nesting depth:
 
-A live roster panel that reports `blocked` or `error` can wake the mediator
-while a delivery is in flight or with no delivery at all. The runtime appends
-one addressed record per observed blockage. The wake names the Room, role,
-and terminal, includes the reported blockage type or state, and references
-the panel's submitted task when available. The mediator follows the
-[terminal inspection commands](../reference/agent-integration.md#startup-and-observed-readiness)
-to help within its authority or record the human input required. A subsequent
-blockage after the panel resumes can trigger another wake. The blocked role's deliveries
-keep their original states. A blocked mediator cannot wake itself, and an
-attention wake does not count as a silence wake.
+- **One hop only (no cascade):** a `tearoom`-authored state-event Record never
+  triggers another upward propagation to a grandparent Room.
+- **Room-scoped anti-loop (never Bot-ID-scoped):** in single-Bot workspaces,
+  the same Bot `id` can both dispatch a child task from the parent Room and
+  execute/deliver it in the child Room. Explicit `--to @<bot>` wakes that
+  Room's panel even when `author == recipient`, and child→parent propagation
+  never suppresses an event merely because `child_record.author ==
+  parent.coordinator`. Loop safety rests strictly on the one-hop rule and
+  deterministic idempotency.
+- **Deterministic idempotency & folding:** propagated events use a deterministic
+  idempotency key (`child_id + source_seq`); burst transitions for the same
+  child Room coalesce before waking a busy parent `coordinator`.
+- **Coordinator opt-in:** if the direct parent Room explicitly designates a
+  `coordinator` from its roster, the runtime queues or wakes that coordinator
+  on lifecycle events (when busy, queued rather than spawning a second
+  instance); if no coordinator is set, the event is recorded silently.
 
-One stop is mediated once. If the Room falls quiet again after a wake, it has
-ended normally and the runtime does nothing; a new stop requires a record
-authored by someone other than the runtime and the recipient of the previous
-wake. This remains true if the roster or mediator selection changes. The
-dispatch state records the last wake's sequence, so each pass reads from that
-wake onward. The wake's idempotency key makes a crashed append
-retry-safe. Consequences of the immediate, timeout-free detection: in a
-designated, person-started mediated Room, every broadcast is followed by one
-adjudication once the ledger settles; a service start mediates each historically
-quiet person-started mediated Room once; and a mediator that answers without
-involving anyone ends the Room until a third party writes again. Rooms without a
-designated mediator or before their first person assignment stay quiet. An
-`unknown` delivery awaiting recovery or a stuck `pending` delivery prevents a
-silence wake.
-The guard trusts record signatures, which are unverified labels like every
-other signature in the product.
+## Waiting and one-shot wakes
+
+When a task Room is waiting on something outside both Bots and the owner (such
+as teammate MR review, CI, permissions, or another Room finishing), it records
+a `waiting` progress Record carrying a non-blank `waiting_on` note rather than
+staying falsely `in_progress` or raising a human `Needs you` alert.
+
+To keep `Waiting` tasks from becoming black holes without adding a fourth
+Store entity or an unbounded cron engine, `tearoom-service` maintains a
+persisted one-shot wake ledger (`wakes.json` beside `dispatch.json`):
+
+- **Two one-shot trigger kinds:** a target time/duration (`--at <ISO>` /
+  `--in <duration>`) or another Room reaching `Delivered`
+  (`--on-delivered <other-room>`).
+- **Idempotent fire-once semantics:** on each 500 ms pump pass (including after
+  restarts or machine sleep), any due wake appends one deterministic,
+  idempotent `tearoom`-authored wake Record (`key = wake:<wake-id>`) into the
+  target Room addressing the named Bot, then removes the wake entry.
+- **Rolling follow-ups without orphan jobs:** if the external dependency is
+  still pending when woken, the Bot schedules the next one-shot wake; once the
+  Room records `Delivered`, any remaining wakes for that Room expire cleanly
+  without waking anyone.
+- **Any addressed comment resumes immediately:** an owner or peer comment
+  addressing a Bot moves the Room from `waiting` back to `in_progress`.
 
 ## Delivery and recovery
 
-A local integration process observes Room appends and uses hc to start a role
-terminal or deliver a prompt to it. hc events report terminal facts, not Room
-appends. hc events are hints: on startup and reconnect the integration
-scans Room records from its durable boundary, because no event stream
-provides replay. The integration stores its delivery progress
-outside the Room stream and kernel, keyed by workspace, Room, record sequence,
-and target role. It persists delivery intents before moving its scan boundary;
-each intent then tracks its own outcome. Re-scanning must not create a second
-delivery for that key.
-Room-role dispatch is serialized, with later messages pending while that role
-is busy. Each service pump pass holds the workspace dispatch lock, as do
-manual recovery operations. If the lock is busy, a pump pass skips the scan
-and tries again on its next iteration. Other lock errors remain failures.
-Manual operations may still report a busy dispatch lock and can be retried.
+The dispatcher observes Room appends by scanning from its durable boundary and
+uses `hc` events only as wakeup hints (because `hc` events do not replay).
+Delivery state lives outside the Room streams, keyed by `(room, seq, bot)`, and
+persists delivery intents before advancing the scan cursor.
 
-For each directed message, resolve the configured role and its panel. A first
-missing panel is started with its configured command. Once ready, it receives
-the same [wake format](#message-and-addressing) as an existing panel.
-A busy panel leaves the message pending.
-
-A task-list Room resolves its execution directory at launch, under the
-[task-directory rules](../product.md#task-directory). When a bound directory
-is missing, that one delivery stays `pending` carrying the launch error —
-not a workspace-wide delay, and nothing is launched in another directory.
-Each service pass retries the queue head, so rebinding the directory
-resumes the work; no new message is needed. The user-facing contract is in
-the [CLI reference](../reference/cli.md#task-list).
-Never force input into a blocked or unready panel. hc readiness and reported
-status vary by agent; a tool without reliable status cannot be assumed idle or
-done. When readiness cannot be established, the delivery remains pending or is
-escalated.
-
-Agent-specific integration may translate reliable native lifecycle events
-into hc's OSC 7501 protocol. Tearoom refuses optimistic input to a newly
-launched panel with unknown readiness, including per-role opt-in. Startup can
-still be in a dialog, and a Room reply can arrive while a turn is running.
-Revisit support for an Agent when its integration can show safe startup and
-repeated turns through hc without reading screen text to infer state. See the
-[Agent setup guide](../reference/agent-integration.md#startup-and-observed-readiness).
-
-hc 0.1.18 accepts an atomic `--if idle` guard but has no `--if done`. For a
-panel reporting `done`, the current adapter rechecks its status and then sends
-without `--force`; the check and send are not atomic. A concurrent actor could
-start work in that gap. A blocked panel is still refused by hc. This remains
-an open reliability limit, not an exactly-once or exclusive-use guarantee.
-
-The runtime distinguishes pending, submission in progress, submitted, and
-uncertain delivery. A finished turn can complete a submitted delivery. A
-reply can complete a pending, submitted, or uncertain delivery when it is
-written in the same Room, signed by the target role, and references the exact
-addressed record. The first dispatch pass with these reply rules also checks
-already-scanned replies for outstanding deliveries. A matching reply releases
-later deliveries for that role in queue order. Signatures and reply
-references are unverified. Inspect the Room and panel evidence when deciding
-whether the Agent finished the claimed work.
-
-On interruption, refresh hc's terminal snapshot and inspect the Room before
-deciding what to do. hc event sequence numbers restart and missed events yield
-a snapshot, not a complete replay. A spawn or send timeout can mean the action
-already happened: reconcile the panel and Room first. If delivery or an
-external effect remains ambiguous, expose it for resolution instead of
-blindly starting another Agent or repeating the action. Exactly-once execution
-is not promised.
+- Room-Bot dispatch is serialized: a busy panel leaves later messages `pending`.
+- Never force input into an unready or blocked panel; Tearoom refuses optimistic
+  input to a newly launched panel with unknown readiness.
+- `hc` supports an atomic `--if idle` guard but not `--if done`; rechecking
+  `done` before sending without `--force` remains non-atomic and is an open
+  reliability limit, not an exactly-once guarantee.
+- Delivery states are `pending`, `submitting`, `submitted`, `completed`, and
+  `unknown`. A finished turn or a matching Room reply (same Room, authored by
+  the target Bot, referencing the addressed record) completes a delivery and
+  releases the next queued item.
+- On restart or interruption, `submitted` deliveries become `unknown` and are
+  reconciled against `hc` snapshots and Room records before any manual
+  `collab resolve` (`delivered`, `skip`, or `retry --confirm`).
 
 ## Local collaboration service
 
-The service runs one background collaboration process for the local
-user and registers by Store root. A task list registration requires a version
-of the service that supports task directory binding. A running service that
-predates it answers the `register-task` request with
-`unknown service request` — the constant `UNKNOWN_REQUEST` in
-`src/cli/service_actions.rs` is the producer, and the CLI's registration
-client matches that exact text — after which the command fails with a
-remediation naming `tearoom service stop`. The ignored service case
-`an_old_service_refusing_task_registration_names_the_remediation`
-(`tests/service.rs`) pins that pairing. The service starts on
-demand: an
-addressed CLI send — including one issued by the desktop app, which sends
-through the CLI — starts it only after the Room record has been
-saved, and `collab run` remains a short-lived way to register the current
-workspace and ensure the service is running. If an addressed send cannot
-activate the service, it reports that the record is already saved. `read` and
-`room init` do not start the service. The CLI exits after the request; closing
-it or Herdr does not stop ongoing collaboration.
+One background per-user service serves the single user workspace root
+(`~/.tearoom` / `TEAROOM_HOME`). It starts on demand only after an addressed
+CLI send (including desktop sends) saves its Record, or via explicit
+`collab run`. Reads, Room creation, and unaddressed notes never start it.
 
-The first activation chooses the hc socket for this per-user service. Further
-workspace activations must use that same hc socket; a different session is
-rejected with instructions to stop the service before switching. The service
-does not change its hc session to match each later CLI command.
-The service process also keeps the environment established when its hc
-terminal starts. A later CLI's `PATH` or Agent credentials do not automatically
-refresh the running service, and no environment-refresh operation is defined.
-
-The service protocol is one Unix socket under the service state directory —
-`XDG_STATE_HOME`-derived by default, `TEAROOM_SERVICE_DIR` overrides it —
-where each request and its response are one line of JSON shaped by the
-`Request` struct in `src/cli/service.rs`. On the first activation, when the
-socket is absent, a short-lived CLI starts the service itself: the same
-executable running as a detached hc terminal named `tearoom-service`. The
-desktop app never speaks this protocol; its invariant-bearing mutations run
-the CLI process instead (see [layers.md](layers.md#outside-boundary)).
-
-The service and the desktop each resolve the hc socket from their own
-process environment, in the order `src/hc/socket.rs` implements: the
-`HC_SOCKET` variable, then the `socket` setting in herdr-core's
-`config.toml`, then the runtime or state directory chosen by `HC_SESSION`.
-The asymmetry matters in practice: the service pins its session at first
-registration and refuses activations from another session, while the desktop
-re-resolves hc for every panel lookup. When the two environments disagree,
-collaboration keeps running but the desktop sees no panels — every Bot reads
-"Not running" there.
-
-The per-Agent launch conventions: the runtime (`src/collab/runtime.rs`)
-refuses a Codex launch without `--no-daemon`, a Pi role carries its
-lifecycle extension through `--extension`
-(see the [Agent setup guide](../reference/agent-integration.md#pi-lifecycle-status)),
-and a Role's `--model` value is appended per the mapping in
-the [CLI reference](../reference/cli.md#room-lifecycle).
-
-Use `service status` to inspect the running service and registered workspaces.
-`service stop` asks it to stop its Tearoom-managed Agent terminals across the
-registered workspaces. It does not stop the shared hc service or unrelated
-terminals. If cleanup fails, dispatch stays stopped and `service stop` must be
-retried before another activation. After a successful stop, the persistent
-registry lets a later activation recover registered workspaces. On service
-startup, submitted deliveries become unknown and follow the
-[delivery recovery rules](#delivery-and-recovery).
+The service communicates over a user-only Unix socket under the service state
+directory (`XDG_STATE_HOME`-derived by default, overridable via
+`TEAROOM_SERVICE_DIR`), running as a detached `hc` terminal named
+`tearoom-service`. The first activation pins its `hc` socket and environment;
+later activations from another `hc` session are refused until `service stop`.
+The desktop resolves `hc` from its own process environment (`src/hc/socket.rs`:
+`HC_SOCKET` → herdr-core `config.toml` → `HC_SESSION`); mismatched environments
+leave Bots reading "Not running" in the desktop.
 
 ```mermaid
 flowchart TD
-    cli[Short-lived CLI] -->|ensures terminal through hc| service[Tearoom service terminal]
-    cli -->|Room reads and writes| records[Workspace Room records]
-    service --> workspaceA[Workspace A collaboration]
-    service --> workspaceB[Workspace B collaboration]
-    service <-->|terminal requests| hc[hc runtime session]
-    workspaceA --> hc
-    workspaceB --> hc
-    hc --> agents[Workspace-scoped Agent terminals]
-    herdr[Optional Herdr view] -.-> agents
+    cli[CLI / Desktop CLI calls] -->|activates via hc| service[Tearoom service terminal]
+    cli -->|reads & appends| store[Single User Workspace Store]
+    service --> store
+    service <-->|terminal RPC| hc[hc runtime session]
+    hc --> bots[Room-scoped Bot panels in bots/id + ephemeral child workhorses]
+    herdr[Optional Herdr view] -.-> bots
 ```
 
-The service owns Room routing and delivery policy. hc owns terminal execution;
-Herdr remains an optional separate view. hc starts Tearoom as a named,
-long-lived terminal, independently of the short-lived CLI. Agent terminals use
-that service terminal as their hc parent. Workspaces, Rooms, Records, and Roles
-retain their existing meanings. Service bookkeeping is not a new product
-entity, a Room store, or an authorization boundary. The service is local to the
-user and does not expose a remote hosting interface or grant access beyond the
-operating-system permissions of that user.
+- **Pump & locks:** the service pumps the workspace on a 500 ms interval under
+  the workspace dispatch lock (control timeout 10 s; `service stop` cleanup
+  timeout 300 s).
+- **Stop & cleanup:** `service stop` stops Tearoom-owned Bot terminals carrying
+  its identity-derived owner label, leaves shared `hc` and unrelated terminals
+  untouched, preserves all Room history, and disables dispatch until any failed
+  cleanup is retried.
+- **Limits:** no login-time supervisor restarts a crashed service; Linux,
+  `hc`-server crashes, and deliberately detached descendants remain unverified.
 
-### Lifecycle contract
+## Related
 
-- Only a successfully appended addressed record activates its workspace
-  automatically, whether written through the CLI directly or through the
-  desktop app's CLI send. Broadcasts,
-  reads, workspace initialization, and optional views do not. `collab run` is
-  also an explicit activation command.
-- The service keeps a per-user registration file and checks each workspace's
-  identity before dispatching. Its identity evidence combines filesystem
-  device and inode values with the workspace marker's device, inode, and
-  content hash. This helps distinguish a replaced workspace at the same path,
-  but is not permanent proof of identity and cannot make filesystem checks
-  atomic. If the recorded path is missing or identity changes, dispatch pauses
-  rather than recreating or silently replacing the registration. The service
-  does not scan unrelated directories. Room records and delivery state stay
-  in the workspace.
-- If a workspace moved, inspect and clean any Agent terminals from its old
-  registration, then run `service forget <absolute-old-path> --confirm` and
-  activate from the new path. `forget` only removes a stale or missing
-  registration; it does not stop terminals. Stop is restricted to an
-  identity-derived owner label. Older terminals labeled only by their path are
-  reported for manual review and are never killed by the service.
-- The service processes registered workspaces serially, sleeping 500
-  milliseconds after each pass. One slow workspace can delay delivery and
-  control requests for every other registered workspace. Control requests
-  wait up to 10 seconds; `service stop` allows up to 300 seconds for cleanup.
-  Each workspace's dispatch lock still serializes delivery against manual
-  recovery operations.
-- Closing a CLI or Herdr view leaves the service and Agent terminals running.
-  A normal `service stop` attempts to end terminals carrying the recorded
-  identity-derived owner label, records stopped panels, and reports cleanup failures. On
-  success, hc ends the service terminal and its children; on cleanup failure,
-  dispatch is disabled and the stop must be retried. It preserves Room history
-  and does not stop independent hc terminals or another user's work. The
-  workspace registry is retained for later activation.
-- A service restart changes submitted deliveries to unknown before resuming
-  dispatch. If no matching Room reply exists, inspect the Room and panel
-  before resolving the delivery.
-- The per-user state directory and Unix socket use user-only permissions. The
-  service protocol is local to the user's account; it is not a remote hosting
-  interface or a separate workspace authorization boundary.
-
-### Process ownership and recovery limits
-
-The service stops terminals by a recorded identity-derived owner label; it
-does not stop the shared hc core. Agent terminals are also children of the
-service terminal, so hc can close those children when that parent terminal
-ends. The scripted cases and their results are recorded in
-[evaluations](../evaluations.md) and remain ignored in the regular test suite
-because they start an isolated hc service. Linux,
-hc-server failure, real Agent processes, detached descendants, and the race
-between identity checks and workspace replacement have not been verified. The
-service starts on a later activation; there is no independent login-time
-supervisor that restarts it after a crash. An incomplete normal stop leaves
-dispatch disabled until cleanup is retried.
-
-## First validation
-
-Create a Room containing a builder and an independent reviewer backed by two
-different agent tools. The builder writes progress and explicitly addresses the reviewer;
-the reviewer reads that Room, records evidence and a verdict there, and asks
-the builder to revise when needed. Verify roster discovery, per-Room panel
-isolation, busy and unavailable targets, and no human relay. Include an agent
-that does not report hc status and verify pending or escalation. Interrupt the
-integration before and after submission and during a turn; show that pending
-work is recovered or ambiguity is visible. Record actual runs in
-[evaluations.md](../evaluations.md). Authentication and one-time trust prompts
-must be resolved before unattended operation.
+- [product.md](../product.md) — product scope and invariants
+- [persistence.md](persistence.md) — Store format and locking
+- [agent-integration.md](../reference/agent-integration.md) — per-Agent setup and readiness
+- [status.md](status.md#bot-model-cutover) — implementation gap

@@ -1,90 +1,65 @@
 ---
 type: architecture
 title: Persistence direction
-description: The local Store contract, current JSONL layout, and migration discipline.
-tags: [architecture, persistence, jsonl, git, migration]
-timestamp: 2026-11-07
+description: Single-workspace Store contract, format-5 JSONL persistence, known-author enforcement, and clean-break cutover discipline.
+tags: [architecture, persistence, jsonl, migration]
+timestamp: 2026-11-30
 ---
 
 # Persistence direction
 
-The Store seam exposes a Room tree where each Room owns one ordered, immutable
-record stream. The current JSONL format allows a checkout to carry its own
-history. The [task workspace design](../product.md#desktop-task-workspace)
-separates Room identity and history from the task's execution directory. The
-remaining implementation work is tracked in [status.md](status.md). This
-document covers the current persistence shape and migration discipline.
+This page defines the persistence contract for **Bot, Room, and Record** in
+[product.md](../product.md). The concrete on-disk directory tree and file
+schemas live in [storage-layout.md](../reference/storage-layout.md); current
+pre-cutover implementation gaps live in
+[status.md](status.md#bot-model-cutover).
 
-The [task list Store](../reference/storage-layout.md#task-list-store) serves
-the desktop task list and CLI intake regardless of the current working
-directory. Binding an execution directory leaves Room metadata and records
-in their owning Store. Existing workspace Stores stay independently readable.
+## Single workspace seam
 
-## The shape
+One per-user workspace root (`~/.tearoom`, overridable via `TEAROOM_HOME`)
+holds all Bots (`bots/<id>/`), all Rooms (`rooms/<id>/`), and runtime
+integration files behind format marker `{"format":5,"backend":"jsonl"}`.
 
-One workspace database-free layout under `.tearoom`:
-
-- `rooms/<id>/room.json` — identity and labels: the immutable `id` (equal to
-  the directory name), the editable display `name` and `description`, the
-  parent id (omitted for a root), and the creation time. Each Room records
-  only its own parent.
-- `rooms/<id>/records.jsonl` — the stream: one JSON record per line, dense
-  per Room, append-only; each line carries the Room's id.
-- `rooms/<id>/idempotency.jsonl` — the per-(author, key) retry ledger.
-- `store.json` — the format marker; `lock` — the flock target.
-
-The child list of a Room is derived by reading the `rooms/` listing at read
-time and is never cached or denormalized. There are no actor, membership, or
-credential files: identity checks do not exist in the kernel.
+- Each Room's `room.json` carries an optional acyclic `parent` pointer; child
+  lists are derived by scanning `rooms/` at read time and are never cached or
+  denormalized.
+- There are no per-project `.tearoom` directories, no separate task-list Store,
+  no task-directory binding files, no SQL backend, and no credential/admission
+  files.
 
 ## Ownership
 
-- `src/core.rs` owns the Room and Record data, content compaction, and
-  idempotency fingerprints.
-- `src/store.rs` and `store/` own the `.tearoom` layout, the format
-  gate, the JSONL Store implementation, crash recovery, and the
-  cross-process lock.
-- The CLI depends on the Store seam, never on the file layout.
-
-No SQL backend ships and no database code is linked: the SQLite eras
-(formats 2 and 3) are refused on open, not read.
+- `src/core.rs` owns Bot, Room, and Record data types, known-author validation
+  rules, content compaction, and idempotency fingerprints.
+- `src/store.rs` and `store/` own the single workspace root, the format-5 gate,
+  `bots/` and `rooms/` persistence, crash recovery, and the cross-process lock.
+- CLI, desktop, LAN, and collaboration layers depend on the Store seam, never
+  on raw stream file manipulation.
 
 ## Append and read contract
 
-An append holds the workspace lock (flock, exclusive) across room
-verification, idempotency resolution, sequence assignment, and the append,
-so concurrent processes receive one dense sequence per Room with no loss or
-duplication. It validates nothing about identity — the signature is stored
-as given — and appends one immutable line. Reading takes the shared lock and
-is a repeatable query from a caller-supplied exclusive boundary; it never
-advances stored state.
+Every append holds the exclusive workspace lock (`flock`) across crash
+recovery, Room existence verification, **known-author validation** (`owner`, an
+existing Bot in `bots/`, or `tearoom`), idempotency resolution per
+`(room, author, key)`, dense sequence assignment, and synced JSONL writes.
+Unknown or empty authors are refused before any write.
 
-Idempotent append is matched per (room, author, key): an identical retry
-(compact content, same signature) returns the original record; the same key
-with different content conflicts. A signature may be empty.
+Keyed appends write and sync `append-pending.json` before appending to
+`records.jsonl` and `idempotency.jsonl`, removing it only after both sync; an
+interrupted append completes on the next writer lock. Reads take the shared
+lock, never modify files or save cursors, and replay from a caller-supplied
+exclusive `--after` boundary.
 
-## Migration discipline
+## Clean-break cutover discipline
 
-Schema changes are versioned by the `store.json` format marker. The current
-format is 4. Formats 2 and 3 (the SQLite eras) are refused on open with an
-error naming an earlier release: migrating such a workspace is a one-time
-operator step with the final Go release (tag `go-final`), which upgrades it
-to format 4; after that the current binary reads it natively. There is no
-import, no dual decoder, and no old/new double path: workspaces without the
-marker (the v0 file layout or anything unrecognized) are refused, never
-read, migrated, or reused. Refusing beats migrating here because an
-automatic migration could run while an old process is still writing the
-database. Rollback restores the previous release with its data snapshot.
-
-## Git and clones
-
-Files make the workspace an ordinary git citizen. The boundary that follows
-is documented in [the storage layout](../reference/storage-layout.md):
-sequence guarantees hold within one checkout; merged clones reconcile like
-any other merged text.
+Schema versions are gated by `store.json`. Format 5 refuses all retired
+formats on open — format 4 (`.tearoom` project trees and task-catalog Stores),
+SQLite formats 2/3, markerless v0 layouts, and unknown versions — with no
+in-place migration, import, or dual decoder. Rollback uses a matched release
+with a data backup.
 
 ## Related
 
 - [layers.md](layers.md)
-- [status.md](status.md)
+- [status.md](status.md#bot-model-cutover)
 - [../reference/storage-layout.md](../reference/storage-layout.md)

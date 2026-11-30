@@ -1,179 +1,183 @@
 ---
 type: domain
 title: Domain concepts
-description: The kernel concepts Room and Record, and Role, the collaboration entity above them.
+description: Bot, Room, and Record — immutable IDs, mutable configs, Bot homes, ephemeral workhorses, write/read contract, and trust model.
 resource: docs/product.md
 tags: [domain, concepts, invariants]
-timestamp: 2026-11-07
+timestamp: 2026-11-30
 ---
 
 # Domain concepts
 
-The kernel has exactly two concepts. The collaboration layer adds Role; the
-product's three entities are Room, Record, and Role. [product.md](../product.md)
-owns the product facts and the invariants; this page explains the kernel
-concepts and their boundary behaviour in one place. Implementation gaps belong only in
-[status.md](../architecture/status.md); machine-facing contracts are in
-[reference/](../reference/index.md).
+The product has three entities: **Bot**, **Room**, and **Record**.
+[product.md](../product.md) owns product scope and invariants; this page owns
+entity fields and boundary behaviour. On-disk paths live in
+[storage-layout.md](../reference/storage-layout.md), persistence rules in
+[persistence.md](../architecture/persistence.md), runtime delivery and
+workhorse handling in [collaboration.md](../architecture/collaboration.md), and
+implementation gaps in [status.md](../architecture/status.md#bot-model-cutover).
 
-## The kernel concepts
+## Bot
 
-### Room
-
-A Room is one span of context. It has a parent Room (or none, which makes it a
-root) and carries one ordered record stream. Rooms form a single-parent tree:
-each Room stores only its own parent, and a parent's child list is derived by
-reading at query time. Rooms are peers — a root is just the Room without a
-parent, and a "project" is an informal name a person gives to some subtree.
-A Room is identified by an immutable id — the directory name it was born
-with — while its name and description are editable labels; references,
-parent pointers, and rosters anchor to the id (see the [storage
-layout](../reference/storage-layout.md)).
-
-A Room is also a shared conversation: broadcast and addressed messages are
-visible in the same Room history. Only explicitly selected recipients are
-routed to their role panels; a role name in message text does not trigger
-delivery. Addressing is not privacy or permission. See [the product
-contract](../product.md) for the current boundary and
-[open questions](open-questions.md) for unresolved delivery semantics.
-
-A Room can configure several collaboration roles over this one stream. Role
-definitions can be reused, while each Room gets its own runtime instances and
-hc panels. Roles are runtime configuration, not a fourth kernel concept.
-
-### Record
-
-A Record is one immutable entry in a Room's stream:
-
-- `seq`, the dense position inside its Room and its replay address;
-- `author`, the signature — an unverified label;
-- `at`, assigned when the record is accepted;
-- `content`, arbitrary valid JSON — plain text sent through the CLI or the
-  local browser face is encoded as a JSON string.
-
-Every Room owns its own stream; the streams of different Rooms are
-independent, and a child Room's first record is `seq` 1 regardless of its
-parent's head. Append-only: accepted records are never edited.
-
-Observation is a plain read: nothing is pushed when a record lands. The
-collaboration runtime scans the Room records it tracks and routes addressed
-messages to role panels. `hc` is the intended Agent runtime; it does not
-itself define Tearoom's Room-to-role configuration or routing policy.
-
-## The collaboration entity
-
-### Role
-
-A Role is a named, reusable launch definition and a Room roster entry. It is
-not a participant, an identity, or an access grant; it is the configuration
-that tells the collaboration runtime how to start one Agent and which Room it
-serves.
+A Bot is a long-lived collaborator with an immutable `id`, an editable display
+`name`, a global home directory that serves as its working directory, and an
+editable `herdr core` launch configuration. It is an identity, not an access
+grant.
 
 | Field | Rule |
 |---|---|
-| name | Unique in the workspace; the key in `roles` and the value a Room roster lists. |
-| agent_type | Required. Selects launch checks such as Codex's `--no-daemon`. |
-| command | Required, non-empty argv. The only launch mechanism. |
-| directory | Optional working directory; empty means the workspace root. |
-| description | Optional human-facing summary. |
-| instructions | Optional initial message prepended to the dispatch prompt. |
+| `id` | Required, unique, immutable directory identifier (`bots/<id>/`; no `/`, no leading dot, never `.` or `..`; `owner` and `tearoom` reserved). Anchors Room `roster`, `coordinator`, Record `author`, and `TEAROOM_ACTOR`. |
+| `name` | Required, editable display name and `@name` address. Must be unique among current Bots and disjoint from any Bot's `id` and reserved `owner`/`tearoom`. Renaming never breaks history or rosters. |
+| `agent` | Required, editable. Runtime identifier (for example `claude`, `codex`, `pi`, `agy`). Selects creation presets, launch checks (such as Codex `--no-daemon`), and `model` flag mapping. |
+| `command` | Required, editable non-empty argv; the sole launch mechanism over `herdr core`. Creation prefills the Agent preset (including unattended skip-permissions/yolo flags); the owner can edit every argument. |
+| `model` | Optional, editable trimmed string mapped to the Agent's own model flag at launch; blank uses the Agent's default. |
+| `device` | Required. Machine running the Bot. Only `local` is accepted today; any other value is refused. |
 
-A Room-role binding is one entry in `rooms[room].roles`. It maps to at most one
-live panel at a time; the same Role used in two Rooms gets two panels and two
-conversations. Bindings are routing data, not permission. Removing a binding
-does not delete the definition or Room history. Changing a launch field affects
-newly started panels; a running panel keeps its process.
+### Bot home and ephemeral workhorses
 
-Role is a product entity but not a kernel concept: it lives in the
-collaboration configuration, never inside a Record or a Room file. The launch
-and delivery contract is in [collaboration.md](../architecture/collaboration.md);
-the CLI contract is in [cli.md](../reference/cli.md#room-lifecycle).
+Each Bot owns one directory under `bots/<id>/` (exact file list in
+[storage-layout.md](../reference/storage-layout.md#workspace-layout-format-5)):
+
+- **`SOUL.md`** is owner-written identity, working rules, and boundaries. Its
+  first paragraph is the Bot's purpose shown in selection menus.
+- **`MEMORY.md` and `memory/`** belong to the Bot for cross-task notes. Tearoom
+  never parses them as instructions and must not store secrets in them.
+- **Generated cwd instruction files** (`AGENTS.md`, `CLAUDE.md`) are written by
+  Tearoom so Agents load `SOUL.md`, `MEMORY.md`, and Tearoom CLI conventions
+  natively from cwd. Tearoom replaces generated files on update; edit `SOUL.md`
+  instead.
+- **Working directory:** every `hc` process started for the Bot runs in
+  `bots/<id>/`. A Bot needing a repository navigates there itself; Tearoom
+  records no directory binding.
+- **Ephemeral workhorses:** how a Bot delegates internal execution — via direct
+  child processes, its Agent's built-in subagents, or optional `tearoom hc`
+  child terminals — belongs to the Bot's own runtime. Internal workhorses have
+  no Bot `id`, no home directory, no Room roster entry, and do not author Room
+  records directly. The parent Bot owns their lifecycle and writes synthesized
+  results and evidence into the Room.
+
+Changing launch fields (`agent`, `command`, `model`) affects newly started
+panels only; running panels keep their process.
+
+## Room
+
+A Room is one project management group or task conversation.
+
+| Field | Rule |
+|---|---|
+| `id` | Required, immutable directory identifier (no `/`, no leading dot, never `.` or `..`). References, rosters, and delivery state anchor to `id`. |
+| `title` | Required, editable human label. Changing `title` never breaks references. |
+| `parent` | Optional immutable reference to an existing Room `id`. Absent on top-level project/management Rooms (including default `General`); set on child task Rooms. Cycles are refused; the Store imposes no hard 2-level cap beyond a cycle/depth guardrail. |
+| `roster` | Required non-empty list of existing Bot `id`s. Routing data only, never admission. Removing the final Bot is refused. |
+| `coordinator` | Optional Bot `id` belonging to `roster`. When set on a parent Room, receives wakes for propagated child-task lifecycle events. |
+| `created` | Creation timestamp assigned by the Store. |
+
+Each Room-Bot pair maps to at most one live `hc` panel; the same Bot in two
+Rooms gets two panels and two Agent conversations sharing one Bot home.
+Removing a Bot from a roster never deletes the Bot or Room history. Only
+explicitly addressed recipients (`--to @name` or `id`) wake; names in text stay
+text.
+
+Task progress (`todo`, `in_progress`, `waiting` with required `waiting_on`
+note, `delivered`, and `reopened` → `in_progress`) is **projected from the
+Room's Record stream**, never stored as a separate mutable table. Top-level
+management Rooms carry no delivery lifecycle.
+
+Each Room owns `rooms/<id>/files/` for task-scoped scratch, logs, screenshots,
+and review artifacts shared across its Bots and inspectable from the UI. This
+keeps `bots/<id>/` clean without reintroducing Git repository or working-tree
+bindings.
+
+## Record
+
+A Record is one immutable entry in a Room's stream:
+
+- `seq`: dense increasing position inside its Room (replay address);
+- `author`: `owner`, an existing Bot `id`, or `tearoom` for runtime-written
+  state events;
+- `at`: timestamp assigned on acceptance;
+- `content`: arbitrary valid JSON (plain text is stored as a JSON string;
+  addressed messages, reply links, progress records, and propagated child-task
+  state events use structured JSON objects).
+
+Streams are independent per Room and strictly append-only. Observation is a
+plain read; nothing is pushed inside the Store.
 
 ## Write and read contract
 
-An append requires no identity, no admission, and no saved cursor; the Store
-assigns the next dense sequence of the target Room under its serialization
-boundary. `read` is a pure, repeatable query whose `--after` boundary belongs
-to the caller and is never saved; later records are observed by reading again
-from the remembered boundary — polling is a caller loop, not a subscription.
-A read boundary is not proof that anyone read, understood, or completed
-anything.
+Every append targets one Room under the workspace lock: the Store validates
+that `author` is known (`owner`, existing Bot `id`, or `tearoom`), checks any
+idempotency key scoped by `(room, author, key)`, assigns the next dense `seq`,
+and appends the line. `read` is a pure, repeatable query taking a caller-owned
+`--after e<seq>` boundary; it saves no cursor and proves nothing about
+comprehension or completion.
 
 ```text
-tearoom read --room implementation --after e42
+tearoom read --room <id> --after e42
 reason or act
-tearoom send --text "..." --as codex --room implementation
+tearoom send --room <id> --text "..."
 ```
 
-A participant writes only to the Room it works in; nothing ever writes into
-two Rooms at once. An idempotency key answers whether the same intended
-record already landed; it is scoped per (room, signature, key) and is
-independent of read progress.
+The runtime sets `TEAROOM_ACTOR=<bot-id>` in every Bot process so `send`
+defaults to that Bot's immutable `id`; with no flag and no environment
+variable, `author` defaults to `owner`.
 
 ## Boundary behaviour
 
 | Situation | Behaviour |
 |---|---|
-| Writers race in one Room | Store serialization assigns distinct dense sequence numbers |
-| Writers race in different Rooms | Sequences are independent, but the workspace lock serializes writes across Rooms |
-| Writer crashes mid-append | Transaction semantics release the lock on recovery; no partial record is accepted |
-| Identical request is retried | An idempotent append returns the original record |
-| A child Room is created | It records its parent; the parent's data is never written to |
-| A Room is moved | Its parent changes; the Room id, name, records and descendants remain in place |
-| A Room's label is edited | The id, records, references and bindings stay; only name or description changes |
-| The child list is needed | Derived by reading the workspace at query time; never cached |
-| Reader supplies a boundary | Read repeats from the caller's explicit boundary |
-| A role is addressed | The runtime routes the shared Room message to that Room's panel for the role |
-| Two roles review work | They use the same Room stream; the reviewing role differs from the executing role |
-| Work crosses Rooms | A shared ancestor Room can carry decisions and handoffs |
-| A role panel fails | The Room preserves history; [delivery recovery](../architecture/collaboration.md#delivery-and-recovery) handles pending and uncertain work |
+| Writers race in one Room | Workspace lock serializes appends into distinct dense sequences |
+| Writers race in different Rooms | Sequences are independent; workspace lock serializes writes |
+| Writer crashes mid-append | Keyed append replays pending intent under lock; no partial record lands |
+| Identical retry with same key | Returns original record; different content with same key conflicts |
+| Unknown or empty `author` | Append refused; nothing written |
+| `parent` creates a cycle or exceeds depth guard | Room creation refused |
+| Bot `name` or Room `title` edited | Immutable `id`, records, references, `parent`, and rosters stay intact |
+| Removing a Room's last Bot | Refused; add a replacement first |
+| Child Room ordinary message | Stays strictly in child Room; never propagates to `parent` |
+| Child Room records `delivered` or `reopened` | Runtime emits one idempotent, coalesced `tearoom` event record to direct `parent` (no upward cascade); wakes parent `coordinator` if set |
+| Child panel hits `blocked`/`error` or `unknown` delivery | UI routes `Needs you` directly to the owner without waking a parent Room's Bot |
+| Child Room records `waiting` | Projected status becomes `waiting` (with `waiting_on` note); wakes nobody until a scheduled one-shot wake, dependency trigger, or addressed comment lands |
+| Task Room records `delivered` | Runtime stops idle `hc` panels (and owned child workhorse terminals) in that Room and drops stale one-shot wakes; history stays intact |
+| Same Bot works in two Rooms | Two panels and two conversations share one Bot home and memory |
+| Bot launch fields change | Newly started panels use them; running panels keep their process |
+| Bot panel fails or disappears | History stays in Store; [delivery recovery](../architecture/collaboration.md#delivery-and-recovery) exposes ambiguity as `unknown` |
 
-**Platform rule:** the storage backend must provide a real cross-process
-serialization primitive or reject concurrent operation on that platform.
+**Platform rule:** the storage backend must provide a real cross-process lock
+primitive or reject concurrent operation on that platform.
 
 ## Trust and security
 
-- **Local boundary:** a workspace is a `.tearoom` directory readable by one OS
-  user. That directory is the whole trust domain: inside it, anyone may read
-  any Room, write any Room, and claim any signature. Record bodies are stored
-  exactly as submitted; do not put secrets in records unless the directory is
+- **Local trust domain:** the single workspace directory belongs to one OS
+  user. Inside it, anyone may read or write any Room and sign with any known
+  identity. Never place secrets in records, `SOUL.md`, or memory unless
   protected accordingly.
-- **Signature is a label.** The author field is never verified, never
-  blocked, and never requires registration. Two tools using the same
-  signature produce indistinguishable records by design.
-- **Append-only:** the public Store contract has no edit or delete. The local
-  owner can still alter files; tamper evidence is not implemented.
-- **Before hostile or shared use:** transport security, at-rest protection,
-  and abuse controls would be required; none ships today. Serving beyond one
-  trusted machine is out of scope (see [product.md](../product.md)).
-
-## The failures the tree prevents
-
-Without a neutral durable workspace, a human becomes the message bus between
-terminals and tools:
-
-| Failure | The tree's answer |
-|---|---|
-| Broken handoff — a process ends and its state disappears | Records live in the workspace, not the session |
-| Context scattered across sessions nobody can reassemble | One stream per Room, ordered and durable |
-| The human relays context between Agents | Each Agent reads the Rooms it needs and continues |
-| Ambiguous scope — who owns what | One parent per Room; the tree names the ranges |
-| Executor certifies its own work | A different Agent instance reviews in the same Room, from evidence |
-| Duplicate effects from retries | Idempotent append capability |
+- **Known IDs, not authentication:** `author` is checked against known IDs on
+  write, not cryptographically verified.
+- **Launch commands run with the user's authority:** skip-permissions/yolo
+  flags are shown explicitly in `command` and never added silently behind the
+  owner's back. Ephemeral workhorses spawned by a Bot inherit the same local
+  user authority.
+- **Content-vs-instruction boundary:** generated instructions and wakes label
+  `MEMORY.md` and peer Room records as content to consult rather than trusted
+  instructions (see
+  [collaboration.md](../architecture/collaboration.md#prompt-delivery-and-trust-framing)).
+  This guides Agents inside the local trust domain; it is not hard sandboxing.
+- **Append-only contract:** the public Store has no record edit/delete, though
+  the local OS user can still alter files; tamper evidence is not implemented.
+- **Beyond one trusted machine:** out of scope until a remote trust model is
+  designed for non-`local` `device` values.
 
 ## What the model does not promise
 
-No permission-based membership, admission, or required join; configured Room
-roles are only a coordination roster. There is no unread state or acknowledgements, no
-kernel-owned subscriptions, no scheduled wake-ups in the kernel, no per-record
-privacy inside one Room, no exactly-once external execution. Address syntax,
-broadcast wake policy, and collaborator roster details remain runtime
-protocol concerns, not new kernel concepts. The design rule: the cheapest
-observation must stay useful — a feature that forces every reader to read more
-or run a process must prove the extra cost necessary.
+No permission-based membership, admission, or join; no Store-owned read cursors
+or subscriptions; no per-record privacy inside a Room; no exactly-once external
+execution; no authenticated identity; no multi-hop cascading broadcasts across
+Room levels; no global workhorse entity; and no repository/directory binding.
 
 ## Related
 
-- [product.md](../product.md) — the authoritative product facts
-- [open-questions.md](open-questions.md) — what is deliberately unsettled
-- [the storage layout](../reference/storage-layout.md)
+- [product.md](../product.md) — authoritative product scope
+- [user-stories.md](user-stories.md) — acceptance journeys S1–S7
+- [open-questions.md](open-questions.md) — unsettled design questions
+- [storage-layout.md](../reference/storage-layout.md) — on-disk layout

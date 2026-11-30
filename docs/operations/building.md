@@ -66,7 +66,7 @@ runs `make check-browser` in a separate job.
 in Chromium with controlled desktop command or LAN responses. A desktop
 failure writes a screenshot and details under `target/browser-tests/`, which
 the browser job uploads. The
-[evaluation set](../evaluations.md#the-acceptance-journeys) defines the
+[evaluation set](../evaluations.md#acceptance-journeys) defines the
 separate journeys that require real Agents.
 
 For the next three comparable desktop changes, record minutes from task start

@@ -1,138 +1,86 @@
 ---
 type: decision
 title: Open questions
-description: Runtime design questions left open after adopting shared Room conversation and hc-based collaboration, with dated decisions and their reopening conditions.
+description: Unsettled design and runtime questions under the Bot, Room, and Record model, with reopening conditions.
 tags: [domain, decision, open]
-timestamp: 2026-11-28
+timestamp: 2026-11-30
 ---
 
 # Open questions
 
-Each question needs usage evidence rather than a speculative abstraction.
+Each entry here needs real usage evidence before adding code or concepts.
+Settled cutover decisions are recorded in [../log.md](../log.md).
 
-## Task-first v1 decisions (2026-11-28)
+## Standing v1 boundaries
 
-Choices that shipped with the task list, each with what it refused and when
-to reopen it:
-
-- **No model catalog or validation.** A Role's `model` is an optional trimmed
-  string on the definition; the launch maps it to the Agent CLI's own flag.
-  Reopen when a person needs a fetched list of a provider's models.
-- **No usage or quota display.** No installed Agent CLI exposes usage in any
-  observable signal, so there is nothing to show. Reopen when a report
-  carries one.
-- **No version field for the service protocol.** Both sides ship in one
-  binary; a service that predates task binding gets the
-  `tearoom service stop` remediation, and an ignored test pins that pairing.
-  Reopen when the service can outlive a release by more than one stop.
-- **The desktop does not read the service's pinned hc session.** Each side
-  resolves hc from its own process environment, and a mismatch leaves every
-  Bot "Not running" in the desktop
+- **No model catalog or validation.** `model` in `bot.json` is an optional
+  trimmed string mapped to the Agent's own flag. Reopen when a person needs a
+  fetched provider model list.
+- **No usage or quota display.** Installed CLIs do not emit usage over OSC
+  7501. Reopen when a lifecycle report carries one.
+- **No service protocol version field.** CLI and service ship in one binary; a
+  stale running service gets `tearoom service stop`. Reopen when the service
+  must outlive a release across upgrades.
+- **Desktop and service resolve `hc` independently.** Mismatched process
+  environments leave Bots showing "Not running" in desktop
   ([collaboration.md](../architecture/collaboration.md#local-collaboration-service)).
   Reopen on a second report of a silent desktop.
-- **No pre-trust for freshly created task directories, and no "Needs you"
-  for a panel that reports nothing.** A trust prompt in a directory created
-  seconds earlier stopped Claude Code, and the desktop cannot derive an
-  attention state from silence. Reopen when a CLI reports a trust or
-  sign-in condition, or when a hook channel exists.
-- **The progress projection stays in `src/collab/progress.rs`.** One owner
-  serves `room show`, `task list`, and the desktop. Reopen when a second
-  projection consumer appears outside collaboration.
-- **`--task-list` scopes by changing the process directory.** The CLI is a
-  single-use process, so the cwd change is the whole scope
-  (`src/cli/tasks.rs`). Reopen if an in-process caller appears.
+- **No `Needs you` derived from silence.** An agent that emits no status cannot
+  be distinguished from a silent healthy process. Reopen when every supported
+  CLI reports startup/trust/sign-in conditions over OSC 7501.
 
-## Retention
+## Prompt delivery quirks across terminal CLIs
 
-The record streams grow forever. Compaction, snapshots, and export require a
-rule that preserves replay and audit semantics without introducing editable
-history. Measure real workspace growth before designing anything.
+Standing instructions arrive from Bot home cwd files (`AGENTS.md`, `CLAUDE.md`)
+and wakes go through `herdr core`
+([collaboration.md](../architecture/collaboration.md#prompt-delivery-and-trust-framing)).
+Different CLIs still vary on multiline paste handling (for example Claude Code
+rejecting bare pasted blocks without a lead line) and startup update/trust
+menus. How much input adaptation belongs in `herdr core` versus Tearoom's
+adapter — without building a large per-agent catalog — remains open until
+multi-Agent runs expose concrete failures.
 
-## Serving beyond one machine
+## Recurring schedules and external webhooks
 
-The shipped profile is one workspace on one machine. If a multi-host or
-remote need returns, it must reuse the same `core.Store` contract and the
-same room tree — the v1 hosted control plane, credentials, and owner tokens
-were removed on 2026-11-07 and must not return in that shape. Reopen only
-with a concrete deployment whose trust model the signature-label design can
-honestly carry.
+Lightweight one-shot wakes (by target time/duration or another Room reaching
+`Delivered`, persisted in `wakes.json`) cover `Waiting` tasks and rolling
+follow-ups without leaking orphan jobs
+([collaboration.md](../architecture/collaboration.md#waiting-and-one-shot-wakes)).
+Full recurring cron schedules and external connector/webhook triggers stay out
+of scope until rolling one-shot wakes prove insufficient.
 
-## Room organization
+## Structured owner decision cards and inline media previews
 
-The CLI can move a Room without changing its name or history, and delete a
-leaf Room under `--confirm`, refusing children and unresolved deliveries (see
-the [CLI reference](../reference/cli.md#room-lifecycle)). Moving is not part of
-the main journey, and its place in a simpler command surface needs a real
-reorganization case. Renaming settled on 2026-11-14 as label editing: a
-Room's id (its birth directory name) is immutable while its name and
-description are edited through `room update`. Whether reads such as `tree`,
-`collab deliveries`, and record output should resolve ids to current names
-for display or print ids verbatim stays open until real renamed-Room use
-says which reads better.
+Task Rooms already store attachments under `rooms/<id>/files/` and route
+`Needs you` directly to the owner. Whether to add first-class interactive
+choice buttons on `Needs you` prompts (similar to Orca's `--ask` / `--option`
+cards) and inline image/log previews in comment cards stays open until real
+Task + Comments usage shows where markdown links fall short.
 
-## Presentation of multiple roots
+## Shared Bot home memory across concurrent Rooms
 
-A workspace may hold several independent roots. The CLI prints a forest; how
-a human or Agent should navigate many concurrent roots is a reading-order
-question, not a data-model one.
+The same Bot working in two Rooms runs independent panels that share one
+`MEMORY.md` / `memory/` tree. Tearoom does not lock `MEMORY.md` or push live
+`SOUL.md` diffs into running panels. Reopen if concurrent multi-Room runs
+corrupt memory or stall on stale instructions.
 
-## Room board and collaborator discovery
+## Serving beyond one machine (`device`)
 
-Room-role configuration and commands exist; see the
-[CLI reference](../reference/cli.md). How reliably availability is reported
-across real Agent runtimes remains to be validated.
+`device` in `bot.json` accepts only `local` today. Any future remote execution
+must state its own transport, remote `hc` boundary, and trust model without
+reintroducing the removed v1 hosted control plane, owner tokens, or per-Actor
+bearer credentials (removed 2026-11-07; see [../log.md](../log.md)).
 
-## Long-lived Roles
+## Retention and multi-level UI
 
-Working proposal from the desktop review on 2026-11-28. Present a
-[Role](concepts.md#role) as a long-lived collaborator a person can address by
-name. Its standing instructions describe what it does across tasks. A Room
-message supplies the request for this task, and each Room has its own
-[conversation for that Role](../architecture/collaboration.md#conversation-continuity-and-replacement).
+Record streams grow forever; measure real workspace growth before designing
+compaction or snapshots. Similarly, the Store already allows arbitrary acyclic
+`parent` chains while the UI shows two levels (project management Room → task
+Rooms); reopen deeper UI nesting only if real multi-project use demands it.
 
-In the task UI, show the Role name and responsibility when choosing whom to
-assign. In execution details, show the Agent runtime (for example, Pi or
-Codex CLI), the provider or gateway handling model calls when known, and the
-requested model or runtime default. Treat Bot as another name for Role while
-testing this wording. Changing the execution configuration should preserve
-the Role's address and Room history. The UI should make clear whether the next
-assignment continues an existing conversation or starts a fresh one.
+## Delivery recovery and wake scanning
 
-Explore using the existing [Role home](../product.md#conversation-and-runtime-policy)
-for reusable instructions, checklists, and memory files. The
-[task directory](../product.md#task-directory) remains the location for work
-on a particular task, and its Room records the handoff, evidence, and outcome.
-How the Role loads or updates its memory across projects remains open.
-
-Test the proposal with two differently instructed Roles using the same
-runtime, then with one Role switching runtimes between tasks. Check whether
-people can tell whom they are assigning and what context will carry forward.
-
-## Seeing a shared Room conversation
-
-Role terminals in the same Room occupy separate Herdr tabs. They use one
-shared record history, but the interface does not present that conversation
-alongside their work; a reader must use the CLI to see it. Determine from real
-use whether a shared conversation view or a different panel layout makes the
-collaboration clear, without treating role terminals as separate Rooms.
-
-## Broadcast and addressed delivery
-
-The targeting contract is in the [CLI reference](../reference/cli.md).
-Validate broadcast and the resulting delivery behavior with real Agents
-before claiming the group conversation journey is proven.
-
-## Delivery recovery
-
-The reconciliation boundary is in
-[collaboration.md](../architecture/collaboration.md). Validate the durable
-store, agent-specific readiness, and ambiguous spawn or send outcomes with
-interruption tests. hc does not guarantee task completion or recovery.
-
-## Wake and delivery scanning
-
-The kernel has no notification surface: observation is a plain read, and the
-dispatcher scans Room records from its durable boundary as specified in
-[collaboration.md](../architecture/collaboration.md). Whether that scan and
-the hc event stream together cover every interruption case remains open until
-exercised.
+The Store has no push channel; the dispatcher scans from its durable boundary
+and reconciles against `hc` snapshots after interruption. Validate interruption
+and ambiguous spawn/send recovery across multiple real Agent products before
+claiming S6 proven.

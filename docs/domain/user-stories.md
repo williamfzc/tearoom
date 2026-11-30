@@ -1,266 +1,181 @@
 ---
 type: domain
 title: Collaboration journeys
-description: User-facing journeys and acceptance criteria for Room collaboration and hc-backed Agent delivery.
+description: The seven user-facing journeys (S1–S7) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, and hc delivery.
 tags: [user-stories, collaboration, acceptance]
-timestamp: 2026-11-28
+timestamp: 2026-11-30
 ---
 
 # Collaboration journeys
 
-These stories define how people and Agents use Rooms together. The product
-model lives in [product.md](../product.md); this document owns the story
-triggers and observable acceptance criteria. Proof status and evidence live in
-the [evaluation registry](../evaluations.md).
+These seven journeys define how the owner and Bots use Tearoom end to end.
+[product.md](../product.md) owns product scope and invariants; this document
+owns story triggers and observable acceptance criteria;
+[evaluations.md](../evaluations.md) owns proof status and hand-run evidence.
 
-The current design places builder and reviewer roles in the same task Room.
-The task is the unit a person sees in the list, and the group conversation is
-that task's discussion surface. A task may exist before it has a Bot or a
-repository directory. This supersedes the earlier design that required a
-project to be opened before a task could be created.
-Separate child Rooms can coordinate through their common parent Room.
+## S1: Set up and manage your team of Bots
 
-## Shared context and continuity
-
-### S1: One Agent completes one task
-
-**When** a person writes a goal and acceptance conditions in a Room, **an
-Agent can** read that Room, do the work, and leave progress and evidence there.
-
-**Accept when:** the Agent completes the task with zero human relays and a
-fresh reader of that Room can identify the goal, result, evidence, and next
-step.
-
-### S2: Builder and reviewer share a task Room
-
-**When** a builder works in a task Room, **a reviewer can** join the same
-Room's conversation, read the shared records, and write a pass or fail verdict
-with evidence there. Builder and reviewer are distinct roles with independent
-hc panels. The builder never certifies its own work.
-
-**Accept when:** the reviewer needs no human summary, cites commands and
-outputs available in the task Room, and the verdict is preserved in that
-Room's history.
-
-### S3: A new process resumes later
-
-**When** the original process has ended and a day has passed, **a new Agent
-can** read the relevant Rooms and continue, optionally using a different tool.
-
-**Accept when:** from Room records alone it answers the goal, prior work,
-whether acceptance is met, and the next step. A person reopening the Room can
-find the latest handoff or decision request and reach its supporting record.
-
-## Room conversation and routing
-
-### S4: A message reaches its intended collaborator
-
-**When** a Room message explicitly addresses a configured collaborator
-whose Agent can report readiness,
-**the collaboration runtime can** use hc to notify or start that Agent and
-deliver new Room records.
-
-**Accept when:** only the selected Agent receives the handoff without a human
-relay, and it writes its result to the same Room. Text that merely mentions a
-role does not wake it. If readiness cannot be established, the addressed
-record remains visible and the delivery state explains why it is waiting.
-See [delivery and recovery](../architecture/collaboration.md#delivery-and-recovery).
-
-### S5: An Agent discovers who can help
-
-**When** an Agent needs a reviewer or another skill, **it can** list the roles
-configured in the Room and their descriptions, then choose whom to address.
-
-**Accept when:** the selection can be made from the displayed information,
-and a missing or unavailable role is reported clearly. This
-listing helps route work; it does not grant or restrict permission to read or
-write a Room.
-
-### S6: A Room behaves like a group conversation
-
-When someone writes a normal message, all collaborators can read it in the
-shared Room history. Direct message delivery wakes only explicitly selected
-recipients. A role name in message text is ordinary shared content.
-The shipped syntax is in the [CLI reference](../reference/cli.md).
-
-**Accept when:** broadcast visibility is preserved, only selected recipients
-are woken by direct delivery, and ordinary discussion remains unaddressed.
-[Silence mediation](#s12-a-quiet-room-is-adjudicated-once-per-stop) may
-independently write an addressed wake.
-
-### S7: Review and revision continue in one Room
-
-**When** a builder asks for review, **the runtime can** start or notify a
-reviewer through hc in the same task Room. The reviewer and builder share
-the Room history and address one another by explicitly selecting recipients.
-A failed verdict can explicitly address the builder to continue work in that
-Room.
-
-**Accept when:** the reviewer is independent, the evidence and verdict live in
-the shared Room, and a requested revision can continue without a human moving
-context between separate Rooms.
-
-### S9: Separate Rooms coordinate through their common parent
-
-**When** work is split across child Rooms, **the Agents can** coordinate by
-writing shared decisions and handoffs in their common parent Room. Each child
-Room keeps its own execution history; the parent carries the conversation
-needed by the branches together.
-
-**Accept when:** an Agent in either child can read the parent Room and its own
-Room to understand shared decisions and continue, without writing directly
-into a sibling Room.
-
-## Reusable roles and Room setup
-
-### S10: Reuse role definitions across Rooms
-
-**When** a person wants to start or resume a task, **they can** find its Room
-in the task list, open the group conversation, and inspect a Bot's live work
-without leaving that conversation. A task and its group are the same Room.
-The person can create the Room before choosing a repository, Bot, or execution
-directory. See the [desktop task workspace](../product.md#desktop-task-workspace)
-for layout, mockups, and progress rules.
+**When** the owner opens Tearoom for the first time or updates their team,
+**they can** create and freely edit global Bots with immutable IDs, mutable
+names/configs, persistent homes, and editable `herdr core` launch commands.
 
 **Accept when:**
 
-- A person can maintain reusable Roles before opening a task. The Role editor
-  shows its purpose and standing instructions separately from how it runs.
-  A Role home holds reusable material across tasks.
-- A person can set a model override for a Role. The execution details show
-  the model where known, and the launch passes the override using the
-  runtime's own flag ([CLI contract](../reference/cli.md#room-lifecycle)).
-- A person can add a To do from the task list. An external tool can add one
-  using the CLI from outside a repository, supplying a title and an optional
-  shared note. The CLI returns a stable Room ID. Opening that task in the
-  desktop list shows the same Room and note. Neither entry point needs a
-  participant or directory, and creating the task wakes no Agent.
-- The desktop has one task composer. Before submission it shows whether the
-  request will be saved as a To do or assigned to the selected Roles.
-  Saving or assigning opens the new task's discussion.
-- Messages written while the task is unstaffed are shared notes. They remain
-  in the Room history and do not wake or start a Bot.
-- Selecting a task opens its group conversation. Reopen a task and find its
-  goal, discussion, execution context, and acceptance conditions in the same
-  Room history.
-- The group header can bind or open a [task directory](../product.md#task-directory).
-  Unbound work that needs a directory gets a durable task directory, which
-  remains available after the app restarts.
-- Changing the task directory leaves Room history and existing files in place.
-  An active Agent keeps its original directory. A missing directory is shown
-  as a repairable task condition and never causes a silent fallback.
-- Before sending, the composer shows the audience. A one-Role Room may select
-  that Role by default. In a multi-role Room, a person can save a shared note
-  or choose recipients explicitly. A person can choose a saved Reviewer and
-  send a request from the composer. Sending adds the Reviewer to the Room and
-  makes the request available through the same conversation.
-- A person can add a Bot from the open group. Adding a Builder or Reviewer
-  preserves the conversation and starts no work on its own.
-  Once addressed, the reviewer can read the existing records and start
-  without a human relay.
-- Removing one of several participants leaves the remaining roles and records
-  in place. After collaboration starts, removing the final role is refused.
-- A new Room can reuse the same role definition with its own Agent
-  conversation. Reopening the original Room keeps its shared history.
-- From the conversation, a person can tell which Bot is working and which
-  needs a reply. A specific action is shown only when observed. The working
-  animation stops when the Bot stops working, and the indicator remains
-  understandable with reduced motion and on keyboard focus.
-- Open Builder's live terminal from its avatar, switch to Reviewer's, and
-  close the drawer. Each terminal belongs to the selected Bot in the open
-  Room and shows its actual directory and branch when available. Switching
-  and closing preserve the draft, chat position, and Agent execution.
-- Before the first addressed assignment, the task must have at least one
-  selected Bot. That assignment moves the task into progress. A Bot finishing
-  its turn leaves the task in progress. A recorded acceptance moves the task
-  to Delivered. A person browsing History can find the task by its name or
-  recorded outcome and open the exact acceptance record in the same
-  conversation, even if there are newer messages. A reopening record returns it to In progress. When Reviewer reports a need
-  for human input, the list shows the amber `Needs you` marker alongside
-  progress. Activating it opens the task and reaches that Bot's terminal —
-  or the directory control when the task directory is the reason — in the
-  same Room.
+- On first launch with no Bots, the desktop guides creation of the first Bot
+  using locally detected Agents to prefill defaults, saving nothing until the
+  owner confirms (no silent auto-generated Bots). Once the first Bot is saved,
+  Tearoom ensures the default `General` top-level management Room exists with
+  that Bot on its roster.
+- Each Bot has an immutable `id` (`bots/<id>/`) and fully editable `name`,
+  `SOUL.md` (first paragraph shown as its purpose), `agent`, full `command`
+  argv (prefilled with unattended presets such as skip-permissions/yolo flags),
+  optional `model`, and `device` (`local` today). Renaming a Bot updates its
+  display name and `@name` address without breaking past records or Room
+  rosters.
+- Tearoom keeps generated cwd instruction files (`AGENTS.md`, `CLAUDE.md`)
+  inside `bots/<id>/` pointing at `SOUL.md`, `MEMORY.md`, and Tearoom CLI
+  conventions without overwriting `SOUL.md` or `MEMORY.md`. Generated guidance
+  keeps task-specific scratch out of `MEMORY.md` so parallel tasks do not
+  overwrite long-term notes.
+- Selecting a Bot in the desktop opens its **Bot Status** page showing its
+  live active-work count and every task Room it belongs to grouped by status
+  (`Needs you`, `In progress`, `Waiting`, `To do`, `Delivered`), plus a
+  **Files & Config** tab for `bot.json`, `SOUL.md`, `MEMORY.md`, and `memory/`.
+- Changing launch fields affects only newly started panels; missing or
+  unavailable executables are reported clearly rather than silently substituted.
 
-### S11: Choose a collaborator by role and agent type
+## S2: Organize projects in management Rooms and break out child tasks
 
-**When** a role has to be configured or its availability investigated,
-**a person or Agent can** inspect which Agent implementation it uses.
-
-**Accept when:** the role's purpose is distinguishable from the concrete
-Agent type that will run it, and a missing or unavailable implementation is
-reported clearly rather than silently substituted. Role discovery and choosing
-a collaborator are covered by [S5](#s5-an-agent-discovers-who-can-help).
-
-### S13: An external assistant takes over a Room from the CLI
-
-**When** a person has arranged work with an agent or assistant that runs
-outside Tearoom, **they can** copy one join recipe from the Room and hand it
-to that assistant. The assistant enters the same Room from the CLI — reads
-the history, adds itself and the worker Roles to the roster (building the
-house), and then drives the work by addressing those Roles — while the
-person watches the same conversation in the desktop.
+**When** the owner works across distinct workstreams (for example different
+products, research tracks, or personal work), **they can** keep a top-level
+management Room per project (plus the default `General` fallback), break
+concrete work into child task Rooms underneath, and receive task-lifecycle
+summaries without child chatter polluting the management Room.
 
 **Accept when:**
 
-- The desktop exposes one copy action per Room whose pasted output works in
-  a terminal with the tearoom CLI and addresses exactly this Room with no
-  further context: task Rooms carry their Store location through
-  `--task-list` and `TEAROOM_TASK_HOME`; project Rooms carry the workspace
-  directory.
-- With only that link, an external Agent can read the Room history, add
-  roster entries for itself and for worker Roles, and send shared and
-  addressed records; an addressed send wakes the named Role exactly like a
-  desktop assignment, including the invite-on-first-send rule.
-- Everything the assistant appends lands in the same ordered history the
-  desktop shows, and reply references, progress records, and delivery
-  states keep working over its records.
+- The owner can create top-level management Rooms (each staffed with at least
+  one Bot and an optional `coordinator`) and view each project's child task
+  list (`Active` / `History`) directly beneath it — with no Git repository or
+  directory binding.
+- From a management Room, a Bot can list child task Rooms
+  (`room list --parent <id>`), create a child task Room staffed with chosen
+  Bots, and send its first addressed assignment through the CLI.
+- Ordinary discussion inside a child task Room stays strictly local and never
+  appears in the parent management Room.
+- When a child task Room explicitly records `Delivered` or `Reopened`, the
+  runtime writes one deterministic, coalesced `tearoom`-authored state event
+  into the direct parent Room (never cascading further upward) and wakes the
+  parent's `coordinator` if one is designated.
 
-## Delivery and recovery
+## S3: Start and deliver a task with one Bot
 
-### S8: Pending work survives runtime interruption
+**When** the owner creates a task Room under a project and assigns it to a Bot,
+**that Bot can** run in its own home directory, navigate to any repository the
+task names, optionally delegate heavy execution to its own child processes,
+subagents, or `hc` terminals, finish the work with zero human relays, and
+reach recorded acceptance.
 
-**When** the runtime or an Agent stops after a message is written, **a later
-runtime can** find the pending handoff from durable state and continue delivery.
+**Accept when:**
 
-**Accept when:** a message is not silently lost; after interruption, the
-runtime reconciles the Room record with observed delivery and execution before
-retrying. It must not blindly repeat effects whose completion is uncertain,
-and must show unresolved ambiguity to a person. This does not assume exactly
-once execution of external side effects.
+- Creating a task Room from desktop (`@` Bot selection) or CLI requires at
+  least one Bot. **Save as To do** creates the Room and optional first brief
+  without waking any Bot and returns a stable Room `id`; **Assign** appends the
+  first addressed assignment and moves projected progress to **In progress**.
+- The task Room opens as a structured **Task + Comments** view (header with
+  title, parent link, progress stage, roster Bots, and initial brief; full-width
+  Markdown comments below), so single-Bot parallel execution reads cleanly
+  without chat-bubble self-talk.
+- The Bot starts in `bots/<id>/` with `TEAROOM_ACTOR=<bot-id>`, reads the Room,
+  stores task-scoped scratch and evidence in `rooms/<id>/files/` (keeping
+  `bots/<id>/` clean), does the work (using any direct child processes,
+  subagents, or optional `tearoom hc` terminals without polluting the Bot
+  library or Room roster), and writes signed progress and evidence back to the
+  same Room. An explicit `--to @self` assignment from a parent Room wakes the
+  Bot's child Room panel normally.
+- When work is blocked on an external condition (such as teammate review, CI,
+  or another Room finishing), the Bot records `Waiting` with a `waiting_on`
+  note and registers a persisted one-shot wake (by time/duration or target
+  Room `Delivered`) so the service resumes it reliably without `sleep` polling
+  or false `Needs you` noise.
+- Recording explicit acceptance with evidence moves the task to **Delivered**,
+  stops its idle `hc` panels (along with owned child workhorse terminals), and
+  drops any remaining stale one-shot wakes; **History** finds the task by title
+  or outcome and jumps directly to the acceptance record even beneath newer
+  messages. Recording an explicit **Reopen** returns it to **In progress**.
 
-### S12: A quiet Room is adjudicated once per stop
+## S4: Collaborate and review with multiple Bots in one Room
 
-**When** assigned work in a Room with an explicitly designated coordinator
-goes quiet, **the runtime can** wake that role through an ordinary addressed
-record in the Room stream.
+**When** work needs multiple Bots (such as a builder and an independent
+reviewer backed by different Agent CLIs), **they can** share one Room stream,
+discover who can help, exchange targeted wakes, and complete review/revision
+cycles without human relays.
 
-**Accept when:** the wake reaches the mediator like any addressed message; the
-mediator closes the Room, addresses the next step, or records a blocker; and a
-Room that falls quiet again after a wake is treated as ended, waking nobody,
-until a record from someone other than the runtime and the mediator begins a
-new stop. A Room before its first addressed assignment, or a Room without a
-designated coordinator, generates no automatic wake. The wake uses the
-readiness and recovery behavior of
-[S4](#s4-a-message-reaches-its-intended-collaborator).
+**Accept when:**
 
-If a role reports that its terminal needs attention, the same coordinator can
-wake while work is in flight. The wake identifies the role and terminal so
-the mediator can investigate, act within its authority, or request input.
+- Bots can inspect the Room roster and workspace Bots with their `SOUL.md`
+  purposes and `agent` types to choose whom to address.
+- All records in the Room are shared and validated against known authors; only
+  explicit `@Bot` addressing wakes that Bot's Room-scoped panel (plain names in
+  text never wake). Adding a Bot to the roster wakes nobody; removing the final
+  Bot is refused.
+- Builder and reviewer run in separate `hc` panels in the same Room; the
+  reviewer evaluates shared evidence, requests revisions by addressing the
+  builder, and records a pass/fail verdict without the builder certifying its
+  own work.
+- The same Bot working in two Rooms gets two separate panels and conversations
+  sharing one Bot home.
 
-## Current design boundaries
+## S5: Inspect live work and intervene without leaving the Room
 
-- A task Room can host several roles in one shared conversation. Each
-  configured Room-role has an independent hc panel. A common parent Room can
-  carry shared conversation across child Rooms. A Room may also have no
-  execution directory until work requires one.
-- Room history is the durable shared context; hc provides Agent terminals,
-  prompt delivery, and runtime observations. Delivery and recovery belong to
-  the [integration](../architecture/collaboration.md).
-- Reusable role definitions and Room role assignments support discovery and
-  routing; they do not authenticate a signature or create a permission boundary.
-- Normal messages are visible to roles in the Room, but only explicitly
-  selected recipients are woken; a role name in text is not a routing
-  instruction.
-- Implementation status and remaining evidence are tracked in
-  [implementation status](../architecture/status.md).
+**When** Bots are working or an Agent hits a trust, sign-in, permission, or
+delivery snag, **the owner can** see accurate observed state from the
+conversation and intervene directly in the Bot's live terminal.
 
+**Accept when:**
+
+- Each Bot's status pill shows only observed lifecycle/activity states; working
+  animations stop when work stops and respect reduced motion.
+- `Needs you` surfaces directly to the owner in the UI for a live
+  `blocked`/`error` panel or an `unknown` delivery (never waking a parent Bot
+  to handle a human prompt) and opens the affected Bot's terminal or Room
+  record.
+- Clicking a Bot's avatar opens its interactive `hc` terminal drawer (showing
+  actual cwd and Git branch when available), lets the owner clear interactive
+  prompts, switch between Bots in the Room, and close the drawer without losing
+  composer drafts, scroll position, or running Agents.
+
+## S6: Resume across sessions, Agents, and interruptions
+
+**When** a day passes, an Agent CLI is swapped behind a Bot, or the runtime /
+panel stops mid-delivery, **work continues cleanly from durable Room history
+without silent data loss or blind duplicate side effects.**
+
+**Accept when:**
+
+- A day later, a new process — optionally a different Agent behind the same
+  Bot — reads only the Room and answers the goal, prior work, whether
+  acceptance is met, and the next step.
+- After a runtime or panel interruption, durable dispatch state reconciles
+  Room records against `hc` snapshots before retrying: previously used missing
+  panels and interrupted submissions surface as `unknown` for explicit
+  resolution (`delivered` / `skip` / `retry --confirm`) or `collab restart`,
+  never silently repeating uncertain side effects.
+
+## S7: External assistant joins a Room from the CLI
+
+**When** the owner coordinates with an external assistant running outside
+Tearoom, **they can** copy one join recipe from the Room so that assistant
+reads the Room, uses or registers a known Bot identity, updates the roster, and
+drives worker Bots while the owner watches in desktop.
+
+**Accept when:**
+
+- The desktop offers one **Copy room link** action per Room whose pasted CLI
+  recipe targets that exact Room in the single workspace (carrying
+  `TEAROOM_HOME` when a non-default root is active).
+- Using only that recipe, the external assistant reads Room history, registers
+  or uses a known Bot identity, adjusts the roster, and sends shared or
+  addressed records that wake worker Bots identically to desktop assignments.
+- Every appended record passes known-author checks and renders in the desktop
+  with reply references, progress projections, and delivery states intact.

@@ -83,16 +83,19 @@ artifact verification succeed. The tagged `v0.2.0` run (2026-11-14) proved
 the workflow end to end; the evidence row lives in
 [../evaluations.md](../evaluations.md).
 
-The `.tearoom` workspace directory is the trust domain, and `TEAROOM_ACTOR`
-is only a default signature label, not a credential. See
+The single user workspace directory (`~/.tearoom` / `TEAROOM_HOME`, or
+`.tearoom` in pre-cutover releases) is the trust domain, and `TEAROOM_ACTOR`
+is only a default author name, not a credential. See
 [domain concepts](../domain/concepts.md).
 
 ## Rollback
 
 Use a previously verified release rather than overwriting a published version.
-The current storage contract is `format: 4`; an older binary does not read a
-new layout. Before a storage-changing release, preserve the operator-owned data
-snapshot needed by the prior binary. To roll back after cutover, use the
-matched prior binary and restore its matching pre-cutover snapshot.
+Storage formats are gated by `store.json` (`format: 4` in pre-cutover releases,
+`format: 5` after the [Bot-model cutover](../architecture/status.md#bot-model-cutover));
+an older binary does not read a newer layout. Before a storage-changing
+release, preserve the operator-owned data snapshot needed by the prior binary.
+To roll back after cutover, use the matched prior binary and restore its
+matching pre-cutover snapshot.
 
 See [status and clean-break migration](../architecture/status.md).

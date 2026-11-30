@@ -4,41 +4,36 @@ title: LAN face contract
 description: The opt-in HTTP face of the collaboration service — pairing, endpoints, token model, threat model, and limits.
 resource: src/lan.rs
 tags: [reference, lan, contract, network]
-timestamp: 2026-11-16
+timestamp: 2026-11-30
 ---
 
 # LAN face contract
 
-The LAN face is the opt-in network view of one workspace, hosted inside the
-per-user collaboration service (see [collaboration.md](../architecture/collaboration.md)).
-A paired phone reads the Room tree and appends records; the records enter the
-same Store streams as every other writer, so the dispatcher treats a phone
-send exactly like a CLI send and the [delivery boundary](cli.md#delivery-boundary)
-is unchanged. The [desktop app](app.md) remains the local face; this page owns
-the network one.
+The LAN face is the opt-in network view of the local user workspace, hosted
+inside the per-user collaboration service
+([collaboration.md](../architecture/collaboration.md)). A paired phone reads
+Rooms and appends records through the CLI `send` command, so delivery and
+known-author rules stay under one owner. The [desktop app](app.md) remains the
+local face; pre-cutover payload field names (`roles`, free-form `author`) in
+the current binary are tracked in
+[status.md](../architecture/status.md#bot-model-cutover).
 
 ## Enabling and pairing
 
-The face is off until a pairing is requested. `tearoom collab pair`
-[--port <port>] starts the service if needed, turns the face on at `port`
-(default 7761, override with `TEAROOM_LAN_PORT`), and prints one address and
-one pairing code. The code is six digits, single-use, valid for five minutes,
-and refused after five rejected attempts; a new `collab pair` replaces it.
-The face keeps running (and keeps its tokens) across service restarts;
-`service status` reports its state under `lan`.
+The face is off until `tearoom collab pair [--port <port>]` starts the service
+if needed, listens on `port` (default `7761`, override `TEAROOM_LAN_PORT`), and
+prints one address and one single-use six-digit code (valid 5 minutes, refused
+after 5 failed attempts; a new `collab pair` replaces it). The face and its
+tokens survive service restarts (`service status` reports `lan`).
 
-The phone presents the address and the code once and receives a bearer token:
-32 bytes of OS entropy, stored on the phone, kept on the Mac only as a
-SHA-256 hash. Each token is bound to the workspace it paired with and can see
-nothing else. There is no token revocation command yet; removing
-`lan.json` from the service state directory disables the face and forgets
-every token.
+Exchanging the code returns a 32-byte bearer token stored on the phone and kept
+on the Mac only as a SHA-256 hash. Removing `lan.json` from the service state
+directory disables the face and revokes every token.
 
 ## Endpoints
 
-All requests and responses are JSON. Every response carries permissive CORS
-headers so the app's webview can call the face cross-origin; the token, not
-the origin, is the authority.
+All requests and responses are JSON with permissive CORS headers (the bearer
+token, not origin, is the authority):
 
 ```text
 POST /v1/pair   {"code": "<6 digits>"}
@@ -47,54 +42,24 @@ GET  /v1/rooms                → {"rooms": [dashboard room…]}
 GET  /v1/records?room=<room>&after=<e seq>
                               → {"records": [Record…]}
 POST /v1/send   {"room": "<room>", "text": "<text>",
-                 "author": "<signature>", "key": "<idempotency key>",
-                 "to": ["<role>", …]}   (room, text, key required)
+                 "author": "<known author>", "key": "<idempotency key>",
+                 "to": ["<bot>", …]}   (room, text, key required)
               → {"record": Record, "warning": "<message>" | null}
-OPTIONS *                      → 204 with CORS headers
+OPTIONS *                     → 204 with CORS headers
 ```
 
-`rooms` returns each Room as the desktop dashboard renders it — labels,
-roster (`roles`), and the last record's preview (`last`); `records` returns
-the same shape as the desktop app's command ([app.md](app.md)); `room`
-accepts an id or a name, and `after` takes either
-`e<seq>` or a plain integer. The send path shells out to the CLI `send`
-command with `--idempotency-key`, so retries with the same `key` and content
-replay the original record and conflicting content is refused — a phone that
-loses connectivity resends safely. When the CLI saves the record but the
-background wake fails to start, the response is still 200: `record` carries
-the saved record and `warning` carries the wake error, so the phone shows the
-same saved-with-warning message as the desktop instead of a refusal. A 400
-means the request returned no saved record; a hard kill between the store
-write and stdout is a narrow window this does not exclude. Errors are
-`{"error": "<message>"}` with 400 (malformed or refused request), 401
-(missing or unknown token), 403 (rejected pairing), 404 (unknown room or
-route), 405 (wrong method), 408/413/431 (request-shape limits: headers
-16 KiB, bodies 1 MiB), or 500 (local failure).
+`room` accepts immutable `id` or unique `title`; `after` takes `e<seq>` or an
+integer. `POST /v1/send` invokes CLI `send --idempotency-key`; if the record
+saves but service activation fails, it still returns `200` with `record` and
+`warning`. Errors return `{"error": "<message>"}` with `400` (malformed/refused),
+`401` (missing/unknown token), `403` (rejected pairing), `404` (unknown room or
+route), `405`, `408`/`413`/`431` (headers 16 KiB, bodies 1 MiB), or `500`.
 
-## Reading contract
+## Reading contract, threat model, and refusals
 
-The face offers no push channel. A phone polls `records` with its own
-`after` boundary — the same cadence the desktop UI uses (2.5 s), honoring
-the caller-owned read boundary of [product.md](../product.md#invariants).
-The store keeps no cursor for the face or for anyone.
-
-## Threat model and limits
-
-The face speaks plain HTTP with a bearer token, and that is a deliberate
-scope: it is meant for the user's own trusted LAN. Anyone who obtains the
-token can read and write the paired workspace, so the token must not leave
-the user's devices; the pairing code protects the exchange for five minutes
-on one network. TLS is the named follow-up if the face ever leaves the
-trusted network; reopening that decision belongs in [../log.md](../log.md).
-
-Refused on purpose (see [../log.md](../log.md) for the dated decision):
-
-- A second append implementation inside the face — sends go through the CLI
-  `send` command, keeping composition, roster rules, and activation under
-  one owner.
-- A push/SSE channel — the polling contract already exists and is shared
-  with the desktop face.
-- mDNS discovery — the printed address is the v1 match mechanism; reopen
-  when manual entry demonstrably frictions real use.
-- The live role panel and terminal drawer — no PTY semantics exist over this
-  face; the phone reads rooms, not terminals.
+The phone polls `records` with its own `after` boundary (2.5 s cadence); the
+Store keeps no cursor. Plain HTTP + bearer token is scoped strictly to the
+user's trusted LAN — do not expose the token outside trusted devices; TLS is
+the named follow-up if the face ever leaves a trusted LAN. Refused on purpose:
+a second append implementation inside the face, SSE/push channels, mDNS
+discovery, and terminal PTY streaming over HTTP.

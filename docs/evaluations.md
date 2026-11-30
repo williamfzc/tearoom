@@ -1,9 +1,9 @@
 ---
 type: evaluations
 title: Evaluation set
-description: The acceptance journeys, their staged proof, and supporting hand-run evidence.
+description: The seven acceptance journeys (S1–S7), staged proof (E1–E8), and supporting hand-run evidence.
 tags: [evaluations, stories, testing, registry]
-timestamp: 2026-11-28
+timestamp: 2026-11-30
 ---
 
 # Evaluation set
@@ -12,190 +12,92 @@ This is the proof registry for [product.md](product.md). A story is `open`
 while any mapped evaluation is planned and `proven` only when every mapped
 evaluation ships. Evaluation status is `planned` or `shipped`.
 
-The acceptance journeys are defined in [domain/user-stories.md](domain/user-stories.md).
-Storage, concurrency, and restart behavior are requirements and test
-conditions rather than additional stories. The hc-backed collaboration
-journeys remain unproven.
+The seven acceptance journeys (S1–S7) are defined in
+[domain/user-stories.md](domain/user-stories.md); retired pre-cutover stories
+(the old 13-story map including Room-tree S9 and standalone silence-mediation
+S12) are recorded in [log.md](log.md).
 
 ## Staged proof
 
 ### Foundation
 
-Evaluations E1 and E2 are shipped and run in `make check`. They prove the
-mechanics the journeys rely on:
+Evaluations E1 and E2 are shipped and run in `make check`. They currently
+verify the **pre-cutover** format-4 Room and replay mechanics shipped in the
+binary today until the [Bot-model cutover](architecture/status.md#bot-model-cutover)
+updates E1 to format 5, known-author validation, and acyclic `parent` guards.
 
-1. Rooms form a tree: children record their parent, child lists are derived
-   at read time, and each Room's stream is independent and dense.
-2. Multiple writers append concurrently and the Store issues one dense
-   sequence per Room; an idempotent retry returns the original record.
-3. A caller reads from the beginning, an explicit `after` boundary, a tail,
-   or a subtree without changing Room state.
-4. A later process replays the same history the earlier process wrote without
-   client session or read-cursor files. The collaboration dispatcher keeps
-   its own delivery progress separately.
+### Acceptance journeys
 
-The foundation does not prove that a real Agent can work from the tree alone.
-That requires the acceptance journeys.
-
-### The acceptance journeys
-
-The stories need real Agent runs and cannot run in `make check`; the hand-run
-method is recorded under [Hand-run evidence](#hand-run-evidence). Each journey
-is open until it has run against the Room message model and its evidence row
-exists. Individual hc-backed builder–reviewer runs have passed, and on
-2026-11-28 the E5 CLI path passed end to end with a real Agent. On 2026-11-29
-the desktop IPC path and a native task-first walkthrough passed with real Pi.
-The native run covered one real reviewer; two real Agents in one Room,
-recovery in that native run, Claude Code completion, and the remaining journey
-cases are still open.
-
-The desktop target changed after the earlier project-first review. Existing
-browser and native captures that begin by opening a project prove only the
-legacy surface. They do not prove task-first Room creation, optional execution
-directory binding, app-managed task directories, or CLI parity.
-
-An interactive design preview can check whether a person can move from a To do
-to its discussion, invite a Bot, and find execution details. Record any such
-walkthrough separately from real runtime acceptance in [Hand-run evidence](#hand-run-evidence).
+S1–S7 require real Agent runs and cannot run in `make check`; evidence is
+recorded under [Hand-run evidence](#hand-run-evidence). Pre-cutover runs from
+2026-11-28/29 remain below as historical evidence; fresh runs are required
+after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 
 ## Stories
 
 | ID | Story | Status | Stage | Defined in |
 |---|---|---|---|---|
-| S1 | One Agent completes one task | open | acceptance | [user-stories.md](domain/user-stories.md#s1-one-agent-completes-one-task) |
-| S2 | Builder and reviewer share a task Room | open | acceptance | [user-stories.md](domain/user-stories.md#s2-builder-and-reviewer-share-a-task-room) |
-| S3 | A new process resumes work later from Room history | open | acceptance | [user-stories.md](domain/user-stories.md#s3-a-new-process-resumes-later) |
-| S4 | A mention reaches its intended collaborator through hc | open | acceptance | [user-stories.md](domain/user-stories.md#s4-a-message-reaches-its-intended-collaborator) |
-| S5 | An Agent discovers collaborators and chooses whom to mention | open | acceptance | [user-stories.md](domain/user-stories.md#s5-an-agent-discovers-who-can-help) |
-| S6 | Shared Room conversation supports broadcast visibility and targeted wakes | open | acceptance | [user-stories.md](domain/user-stories.md#s6-a-room-behaves-like-a-group-conversation) |
-| S7 | Builder and reviewer use mentions for review and revision in one Room | open | acceptance | [user-stories.md](domain/user-stories.md#s7-review-and-revision-continue-in-one-room) |
-| S8 | Pending delivery recovers after runtime interruption | open | acceptance | [user-stories.md](domain/user-stories.md#s8-pending-work-survives-runtime-interruption) |
-| S9 | Agents in separate Rooms coordinate through their common parent Room | open | acceptance | [user-stories.md](domain/user-stories.md#s9-separate-rooms-coordinate-through-their-common-parent) |
-| S10 | Start and resume work from the task list with reusable Bots | open | acceptance | [user-stories.md](domain/user-stories.md#s10-reuse-role-definitions-across-rooms) |
-| S11 | Inspect the Agent implementation assigned to a role | open | acceptance | [user-stories.md](domain/user-stories.md#s11-choose-a-collaborator-by-role-and-agent-type) |
-| S12 | A quiet Room is adjudicated once per stop | open | acceptance | [user-stories.md](domain/user-stories.md#s12-a-quiet-room-is-adjudicated-once-per-stop) |
-| S13 | An external assistant enters a Room from a copied link and drives its work from the CLI | open | acceptance | [user-stories.md](domain/user-stories.md#s13-an-external-assistant-takes-over-a-room-from-the-cli) |
+| S1 | Set up and manage your team of Bots | open | acceptance | [user-stories.md](domain/user-stories.md#s1-set-up-and-manage-your-team-of-bots) |
+| S2 | Organize projects in management Rooms and break out child tasks | open | acceptance | [user-stories.md](domain/user-stories.md#s2-organize-projects-in-management-rooms-and-break-out-child-tasks) |
+| S3 | Start and deliver a task with one Bot | open | acceptance | [user-stories.md](domain/user-stories.md#s3-start-and-deliver-a-task-with-one-bot) |
+| S4 | Collaborate and review with multiple Bots in one Room | open | acceptance | [user-stories.md](domain/user-stories.md#s4-collaborate-and-review-with-multiple-bots-in-one-room) |
+| S5 | Inspect live work and intervene without leaving the Room | open | acceptance | [user-stories.md](domain/user-stories.md#s5-inspect-live-work-and-intervene-without-leaving-the-room) |
+| S6 | Resume across sessions, Agents, and interruptions | open | acceptance | [user-stories.md](domain/user-stories.md#s6-resume-across-sessions-agents-and-interruptions) |
+| S7 | External assistant joins a Room from the CLI | open | acceptance | [user-stories.md](domain/user-stories.md#s7-external-assistant-joins-a-room-from-the-cli) |
 
 ## Evaluations
 
 | ID | Evaluation | Target | Script | Status |
 |---|---|---|---|---|
-| E1 | Foundation room-tree contract through the shipped binary: init with parents, per-room dense sequences, concurrency, idempotency, tail, subtree, tree, and missing signatures | `make target-room` | [target-room.sh](../scripts/target-room.sh) | shipped |
+| E1 | Foundation Room contract through the shipped binary (pre-cutover today; to update to format 5, known authors, and acyclic `parent` with the [Bot-model cutover](architecture/status.md#bot-model-cutover)) | `make target-room` | [target-room.sh](../scripts/target-room.sh) | shipped |
 | E2 | Replay across real processes using caller-supplied read boundaries | `make target-replay` | [target-replay.sh](../scripts/target-replay.sh) | shipped |
-| E3 | The original journeys S1–S3 with real, independent Agent products | hand-run | — | planned |
-| E4 | Room message delivery and explicit mention through hc, including a worker started when the target Agent is not already running | hand-run | — | planned |
-| E5 | Create a To do task/Room from CLI or desktop without a project, Bot, or repository prerequisite, verify one stable Room identity and no wake before assignment, then choose reusable Bots, optionally bind an execution directory, and follow [S10](domain/user-stories.md#s10-reuse-role-definitions-across-rooms) through assignment, group handoff, live terminal inspection, directory reporting, rebinding, and recorded acceptance. The CLI path passed with a real Agent on 2026-11-28 ([hand-run evidence](#hand-run-evidence)); desktop IPC and a native task-first walkthrough passed with real Pi on 2026-11-29. Two real Agents in the same native Room and recovery in one native run remain open, so this stays planned. | hand-run | — | planned |
-| E6 | End-to-end builder/reviewer collaboration in one Room and branch coordination through a common parent Room | hand-run | — | planned |
-| E7 | Recovery after stopping the runtime at delivery and execution boundaries; reconcile uncertain work before retrying | hand-run | — | planned |
-| E8 | Agent discovery across multiple Agent types and explicit selection of a configured Room role | hand-run | — | planned |
-| E9 | With a real Agent, verify that blank and unassigned Rooms stay quiet and that an assigned Room wakes its designated coordinator once per quiet stop. Verify closure, redirection, blocker recording, and rearming after a third-party record. | hand-run | — | planned |
-| E10 | With the copied link alone, a real external Agent joins the Room from the CLI, adds itself and worker Roles to the roster, and completes an assigned turn with @mentions while the desktop shows the same ordered history, references, and delivery states. The copied recipe itself is pinned by the desktop browser suite. | hand-run | — | planned |
+| E3 | First-run Bot onboarding (creating default `General` with first Bot), immutable Bot `id` + editable `name`/config, global Bot home (`bots/<id>/`), full editable `herdr core` launch `command`, `model` mapping, and `device: local` validation | hand-run | — | planned |
+| E4 | Top-level management Room (including default `General`), child task creation from management Room via CLI, local-only child chatter, one-hop deterministic/coalesced `delivered`/`reopened` lifecycle event propagation to direct `parent`, and optional `coordinator` wake | hand-run | — | planned |
+| E5 | Staffed solo task lifecycle (`Save as To do` quiet, `Assign` → Bot home cwd + task artifacts in `rooms/<id>/files/` + `Waiting` with persisted one-shot wake → evidence → `Delivered` with idle panel & stale-wake cleanup → History jump → `Reopen`) plus Task + Comments view, Bot Status home, live `hc` terminal drawer, and owner-routed `Needs you` intervention | hand-run | — | planned |
+| E6 | Multi-Bot collaboration and independent review in one Room across distinct Agent CLIs: roster/purpose discovery, known-author enforcement, broadcast vs explicit `@Bot` wakes, revision loop, and per-Room panel isolation for reused Bots | hand-run | — | planned |
+| E7 | Next-day resume (including swapping the Agent behind a Bot) from Room history alone, plus runtime/panel interruption reconciliation (`unknown` → `collab resolve` / `collab restart`) without blind duplicate side effects | hand-run | — | planned |
+| E8 | External assistant takes over a Room from the single workspace using only the copied CLI link, registers/uses a known Bot identity, updates the roster, and wakes worker Bots while desktop stays in sync | hand-run | — | planned |
 
 ## Story → evaluation
 
 | Story | Evaluations |
 |---|---|
-| S1 | E1, E2, E3 |
-| S2 | E1, E3, E4, E6 |
-| S3 | E2, E3 |
-| S4 | E4 |
-| S5 | E5, E8 |
-| S6 | E4 |
-| S7 | E4, E6 |
-| S8 | E7 |
-| S9 | E6 |
-| S10 | E5 |
-| S11 | E5, E8 |
-| S12 | E9 |
-| S13 | E10 |
+| S1 | E3 |
+| S2 | E1, E4 |
+| S3 | E1, E2, E5 |
+| S4 | E1, E6 |
+| S5 | E5 |
+| S6 | E2, E7 |
+| S7 | E8 |
 
 ## Evaluation → story
 
 | Evaluation | Stories |
 |---|---|
-| E1 | S1, S2 |
-| E2 | S1, S3 |
-| E3 | S1, S2, S3 |
-| E4 | S2, S4, S6, S7 |
-| E5 | S5, S10, S11 |
-| E6 | S2, S7, S9 |
-| E7 | S8 |
-| E8 | S5, S11 |
-| E9 | S12 |
-| E10 | S13 |
+| E1 | S2, S3, S4 |
+| E2 | S3, S6 |
+| E3 | S1 |
+| E4 | S2 |
+| E5 | S3, S5 |
+| E6 | S4 |
+| E7 | S6 |
+| E8 | S7 |
 
 ## Hand-run evidence
 
 Evidence that cannot run in `make check` is recorded here or it never ran.
-
-### Hand-running the acceptance journeys
-
-The acceptance claim needs real, independent Agent products. The recorded
-runs follow this method:
-
-1. Setup only: create a task/Room from the task-first entry point, with no
-   project prerequisite. Configure the chosen reusable roles and their Agent
-   types through the intended CLI. Bind no execution directory for the first
-   pass, then use an explicit ordinary folder, repository checkout, or Git
-   worktree in later passes. Each Room-role must have its own hc panel. Do not
-   place record content in an Agent's launch prompt; prompts are the audit trail
-   for the relay count.
-2. Start the builder and reviewer as distinct roles in the same task/Room.
-   The reviewer reads the shared Room history, is explicitly mentioned, and
-   writes its verdict and evidence in that same Room. A requested revision is
-   addressed to the builder there. For S9, use two child Rooms and their common
-   parent as the shared coordination Room; do not write directly across
-   sibling Rooms.
-3. For S10 and S11, reuse a role definition in more than one Room, configure
-   multiple Agent types, then ask an Agent to inspect the configured roles and
-   select a target. Verify each Room-role uses an independent hc panel.
-4. S1 runs one Agent to completion with zero interventions. S3 starts a fresh
-   process a day later, optionally with a different tool, and asks the four
-   resume questions. S4, S6, and S8 exercise online and offline mentions,
-   broadcasts, and runtime interruption/reconciliation.
-5. Record setup effort, human relay count, Room and panel mapping, delivery
-   observations, recovery quality, and verdict evidence in the table below.
-
-A scripted stand-in for an Agent or runtime is not acceptance evidence. For
-S4–S11, record the Room messages, configured role list, role-to-Agent-type
-mapping, hc panel identities and lifecycle events, prompts, and final Room
-records needed to reconstruct routing and recovery. Include a run where a
-target is offline and a run where the runtime restarts with work pending. The
-proposed broadcast policy is that ordinary messages remain visible but do not
-start every offline Agent; explicit mentions reach the named role. Role
-configuration is routing context, not a permission or identity-verification
-boundary. The 2026-11-07 file-based wake feasibility row below is background
-only and does not prove this hc-backed design.
-
-A scripted stand-in for the second product collapses the proof into E1/E2
-and is not acceptance evidence.
-
-For E5, use the CLI from outside a project to add a To do with a title and a
-shared note. Open it from the desktop task list and verify the returned Room ID,
-the note, and the empty roster. Verify that creating the task, opening it, and
-adding a reusable Builder do not launch or wake a Room Agent. Create another
-To do in the desktop without choosing a repository. Confirm that the first
-execution requiring a directory allocates a task directory when unbound and
-that it still resolves after restart. Exercise a repository's primary checkout
-and a Git worktree in separate task runs. Add a Reviewer later and use another task
-to check that reused Bots have independent sessions. Capture the task list and
-chat before binding, during work, after a directory change, while the Reviewer
-needs input, and at delivery. Record the real Agent activity, the terminal's
-actual directory and branch, and the Room evidence of acceptance. A missing or
-unavailable directory must surface an actionable state and must never redirect
-an Agent silently. For a task that requests a local commit, check the reported
-commit and verification commands against Git and the Agent's actual run. Run
-the equivalent CLI flow and verify that it reads and writes the same Room
-history and resolves the same task execution directory.
-Exercise the remaining [S10 acceptance criteria](domain/user-stories.md#s10-reuse-role-definitions-across-rooms)
-from both desktop and CLI entry points.
+Post-cutover runs use an isolated `TEAROOM_HOME`, real independent Agent CLIs
+running from `bots/<id>/` via their `bot.json` `command` argv, and record
+setup effort, human relay count, Room/panel mapping, event propagation,
+recovery behavior, and verdict evidence below. Scripted stand-ins do not count
+as acceptance evidence.
 
 | Date | Evaluation | Cases | Outcome | Record |
 |---|---|---|---|---|
 | 2026-11-29 | Native task-first desktop acceptance with Pi | Exercise the Tauri window at 1180×760 and 760×620 in dark and light using an isolated Store and hc service. Create and edit Roles, compare desktop and CLI intake, save a shared note, invite on send, bind a Git worktree, repair a missing directory, inspect terminal output and input, navigate a project child Room, and deliver, search History, and reopen. | A real Pi reviewer wrote the expected 15-byte file and posted a linked reply. The operator recorded delivery evidence. With scripted Builder and QA, terminal switching preserved the draft, rebinding preserved the running panel directory, and the copied `skip` command resolved QA's uncertain record #3. Builder's OSC error after submission surfaced Needs you while the ledger stayed submitted. Native dialog focus restored the accessibility tree. White text on the blue fill rose from 3.65:1 dark and 4.02:1 light to 5.31:1. A diagnostic isolated a blank terminal capture to WebKit's hidden-page paint suppression. The unmodified terminal painted in both widths after the window became visible. The live service refused deletion under its workspace lock. With the isolated service stopped, CLI confirmed the record count and the browser suite covered the confirm flow. Native confirmation could not be recaptured after the window tool lost access. | `/tmp/tearoom-mac-ux.nOHNHx/native-walkthrough.jpg` and `real-pi-room.jsonl` in the same directory. |
 | 2026-11-29 | Live multi-agent dispatch (Pi, Claude Code, Antigravity CLI) | Run an isolated task Store and `hc` runtime (`/tmp/tr-live.hC7ykQ/`) dispatching `pi-real` 0.73.1, `claude` 2.1.332, and `agy` 1.5.20 (`gemini-3.8-flash-low`), then follow up with first-class `agy` `--model` verification (`/tmp/tr-agy-model.*`). | `pi-real` (`pi-auditor`) completed a read-only audit of `room-delete.js`/`terminal.js`, wrote `pi-audit.md`, and replied at seq 3 (`completed`); its Safari Escape-to-disarm, delete busy-latch, drawer Escape, and `#feedback` hidden-sync fixes were adopted. `claude` 2.1.332 surfaced `blocked` (`trust this folder`, cleared via `down enter`), received the wake, and errored after 10 upstream `502` retries (`127.0.0.1:3425`). `agy` 1.5.20 (`gemini-3.8-flash-low`) natively emitted OSC 7501 (`app=antigravity`), cleared trust on `enter`, completed two consecutive turns on one reused panel, and then passed `--agent-type agy --model gemini-3.8-flash-low` end-to-end. | Isolated Room logs `/tmp/tr-live.hC7ykQ/` and [agent integration](reference/agent-integration.md#validation-state). |
 | 2026-11-29 | Restart and reconciliation with scripted workers | Run the ignored service cases for restart on a new addressed message, crash reconciliation, and task dispatch in a bound directory. | The restart case passed three consecutive runs after its fixture was corrected to reply once per multiline wake. Crash reconciliation and bound-directory dispatch also passed. The test worker does not establish real-Agent recovery under E7. | [Service integration tests](../tests/service.rs). |
-| 2026-11-29 | E10 copied recipe and worker wake | Generate the desktop clipboard text against an isolated task Store. Have an outside Luna agent run the recipe from another directory, set up its Role and a worker, and address the worker in that Room. | Pasting the executable lines read the exact Room and listed its Roles. After the agent filled the examples, record 2 was filed in the same Room and reached the scripted worker once it reported readiness. The worker terminal showed the exact Room, sequence, and message. The worker was a scripted process, so full E10 acceptance with a real worker remains open. | `/tmp/tearoom-s13-mA0kSf/` and [CLI handoff contract](reference/app.md#behavior). |
+| 2026-11-29 | E10 copied recipe and worker wake | Generate the desktop clipboard text against an isolated task Store. Have an outside Luna agent run the recipe from another directory, set up its Role and a worker, and address the worker in that Room. | Pasting the executable lines read the exact Room and listed its Roles. After the agent filled the examples, record 2 was filed in the same Room and reached the scripted worker once it reported readiness. The worker terminal showed the exact Room, sequence, and message. The worker was a scripted process, so full E10 acceptance with a real worker remains open. | `/tmp/tearoom-s13-mA0kSf/` and [CLI handoff contract](reference/app.md#desktop-behavior). |
 | 2026-11-29 | Task workspace and phone recovery walkthrough | Run the production renderer through New task, role selection, shared history, terminal and directory repair, handoff navigation, and a narrow phone history failure. Exercise the same paths in the checked-in browser suites, including retry after a stalled response body. | The desktop renderer exposes how to assign work, keeps recipient focus during status refresh, jumps to the addressed record beneath later messages, and explains unresolved delivery beside the live terminal. A narrow phone keeps the Room and draft during a failed read or send and retries an unchanged send with the same key. Browser fixtures substitute for Tauri IPC and LAN responses. | `/tmp/tearoom-current-audit.A0yOlB/final-screenshots/`, [desktop checks](../scripts/desktop-chat.mjs), and [phone checks](../scripts/phone-poll-order.mjs). |
 | 2026-11-29 | Desktop IPC E5 with real Pi | Run the ignored `desktop_task_workspace_e5_with_real_agent` case with `TEAROOM_E5_AGENT=pi` and an isolated task Store and hc runtime. | Passed in 57.67 seconds. CLI and desktop intake share a Room; unstaffed notes and roster changes stay quiet. A real Builder creates a file in the managed directory and returns a linked Room reply, then works on a second task in a Git worktree. A later Reviewer uses a separate panel and returns PASS. The check also exercises terminal bytes, directory rebinding, delivery, reopening, and missing-directory repair. The native window was launched, but the desktop automation tool could not access it at that time; the later native hand-run is recorded above. E5 remains planned for two real Agents in one native Room and native recovery. | [Desktop IPC test](../app/tests/app_commands.rs) and isolated run log `/tmp/tearoom-current-audit.A0yOlB/real-agent-e5.log`. |
 | 2026-11-28 | Auto-discovered local Agents, instant-dispatch home composer, and visual readback | Test non-secret local config/model probing and one-time `bootstrap_agents` plus `update_project_role` (`role update`) in Rust unit + Tauri handler tests; exercise desktop startup bootstrap, centered instant-dispatch New task composer (multi-agent toggle, remembered default, draft directory/checkout selection, unstaffed fallback), and in-app Role editing in `make check-browser`; inspect dark/light 1489×1056 renders. | Passed across `make check` (`app-test` 42 unit + 5 handler tests, `line-budget`, `docs`), `make check-browser` (`desktop-chat` and `phone-poll` 28/28), and visual inspection of dark/light home composer and Agents & prompts edit dialog. | `/tmp/tearoom-visual/home/` (`dark-home.png`, `light-home.png`, `dark-agents-dialog.png`). |
@@ -206,27 +108,27 @@ from both desktop and CLI entry points.
 | 2026-11-28 | E5 CLI path with a real Agent | Isolated task Store, service directory, and hc session through environment overrides only; the real Pi coding agent 0.73.1 (`pi-real`) as builder and as a later-added reviewer, both with the shipped status extension; zero human relays; about 75 seconds. | Passed 34 checks, 0 failures: `task add` from a directory with no project returned a stable id and started nothing; an unaddressed note woke nobody; the first addressed assignment started the service, moved the task to In progress, and launched the Agent in the managed `work/<id>` directory, which survived `service stop`; a task bound to a Git worktree ran there and the Agent committed note.md (`f7cc5e8504d8112dbe76770e827a100330cf63b4` on `fix/e5`, primary checkout untouched); a reviewer added later got its own panel in the same worktree and recorded PASS with the commands it ran; rebinding to the managed directory kept history and files and left the active Agent in its original directory; recorded acceptance and reopening round-tripped through `room show` and `task list`; a deleted bound directory left the delivery pending with the "bind it again" error and launched nothing elsewhere. Not covered: the desktop window as the entry point, Claude Code, a first-run trust or login prompt. | Local artifacts under `/tmp/tearoom-e5/` (`run2.log`, `results.json`, terminal screens). |
 | 2026-11-28 | E5 CLI path re-run on the final tree | The same journey, coverage, and exclusions as the E5 CLI-path row above, re-run after the final renderer and documentation pass; zero human relays; about 57 seconds. | Passed 34 checks, 0 failures, matching the earlier run's result. | Local artifacts under `/tmp/tearoom-e5/` (`run2.log`, `results.json`, terminal screens); the newest run log is `/tmp/tearoom-final/e5.log`. |
 | 2026-11-28 | Full check on the final tree | `make check` end to end; then the four ignored task service cases — `task_catalog_dispatches_from_bound_directory_and_replies_to_same_room`, `an_unbound_task_gets_the_managed_directory_at_its_first_launch`, `rebinding_a_missing_task_directory_resumes_the_pending_assignment`, `an_old_service_refusing_task_registration_names_the_remediation`; and `make check-browser`. | 164 test results across suites, 0 failed; E1 passed 33 checks and E2 passed 12 checks; the docs bundle and the evaluation registry read back consistent, and the line budget held. Each ignored service case passed. The browser checks passed 28/28. | Logs under `/tmp/tearoom-final/` (`make-check.log`, the four `svc-*.log` files, `check-browser.log`). |
-| 2026-11-28 | Second UX review of the final renders | An independent UX review compared the final dark and light desktop renders with the [design mockups](product.md#desktop-task-workspace), after the first review round's fixes. | Confirmed the alignment with the mockups and named three remaining issues, each then fixed: the Bot status strip showed initials without role names and a dim attention state (role names now sit between avatar and status on desktop widths, and attention states are amber); the terminal panel's `Directory`/`Branch` lines lacked contrast and spacing; and the selected row's highlight did not enclose the `Needs you` marker. | `/tmp/tearoom-visual/ux-review2/` and the final renders in `/tmp/tearoom-visual/final/`. |
+| 2026-11-28 | Second UX review of the final renders | An independent UX review compared the final dark and light desktop renders with the [design mockups](product.md#desktop-workspace), after the first review round's fixes. | Confirmed the alignment with the mockups and named three remaining issues, each then fixed: the Bot status strip showed initials without role names and a dim attention state (role names now sit between avatar and status on desktop widths, and attention states are amber); the terminal panel's `Directory`/`Branch` lines lacked contrast and spacing; and the selected row's highlight did not enclose the `Needs you` marker. | `/tmp/tearoom-visual/ux-review2/` and the final renders in `/tmp/tearoom-visual/final/`. |
 | 2026-11-28 | Claude Code dispatch attempt (failed) | Launch Claude Code 2.1.270 by an addressed assignment in a freshly bound empty directory, with an isolated task Store and service. Separately request an independent Claude Code review of the task-first UI round, then reproduce the refusal later the same day. | Failed. The workspace-trust prompt appeared in the freshly created directory, and the harness pressed Enter, which selects the default "No, exit"; the Agent exited. No mechanism pre-clears a directory created seconds earlier. The independent review produced no verdict: the local model proxy the CLI is configured to use (127.0.0.1:3425) was not listening, reproduced the same day as "API Error: Connection refused". Claude Code remains an open role for unattended task-first runs. | `/private/tmp/tearoom-claude-review/terminal-screen.txt` and the rerun log in the same directory. |
 | 2026-11-28 | Pi activity report through hc | With the updated extension, run a real Pi 0.73.1 turn in an isolated task and poll hc every 400 ms. | The terminal reported `{"state":"idle"}`, then `{"state":"working"}`, then `working` with the activity messages `write: beta.txt`, `bash: ls -la …`, and `bash: env TEAROOM_TASK_HOME=…`, and finally `done`. The activity text matches the extension's `<toolName>: <preview>` shape, and no `kind` was ever reported, matching Pi's lack of a question or permission event. | `/tmp/tearoom-status/observations.json`. |
-| 2026-11-28 | Desktop task history and role selection | Open an isolated native macOS build with two tasks added by the CLI. Record delivery on one, then add a later ordinary message. Search History by a word from the evidence, open the result, return to Active, and choose a saved Reviewer from the other task's composer. | History showed the delivery evidence and opened the exact acceptance record despite the later message. Active still showed the untouched To do. Selecting Reviewer displayed its responsibility and created an addressed draft in the composer. This verified the native UI and Store read path without starting a real Agent. | Native WKWebView with an isolated task Store. See the [app reference](reference/app.md#behavior) and the desktop browser regression suite. |
+| 2026-11-28 | Desktop task history and role selection | Open an isolated native macOS build with two tasks added by the CLI. Record delivery on one, then add a later ordinary message. Search History by a word from the evidence, open the result, return to Active, and choose a saved Reviewer from the other task's composer. | History showed the delivery evidence and opened the exact acceptance record despite the later message. Active still showed the untouched To do. Selecting Reviewer displayed its responsibility and created an addressed draft in the composer. This verified the native UI and Store read path without starting a real Agent. | Native WKWebView with an isolated task Store. See the [app reference](reference/app.md#desktop-behavior) and the desktop browser regression suite. |
 | 2026-11-28 | Rail, Role library, and dispatch interaction pass | Walkthrough the production renderer with a synthetic workspace (frames 01–07), then drive the same renderer interactively: dispatch a task to one Role, send a shared note and an addressed assignment inside an in-progress Room with a blocked reviewer, create a Role in the library, and search History for delivery evidence, including a 760px window. Judge the feel against the Orca audit (new-workspace composer, sidebar rows, attention policy). | Dispatch, addressing, Role creation, and history evidence all worked in one pass at both widths. The pass exposed the Role cards crushed inside the height-constrained library (fixed: card minimums track their content so the list scrolls) and a rail that rebuilt every 2.5 s poll (fixed: render skips unchanged content). An independent repository review found the project-only dead **New task** button (fixed: hidden without a task workspace) and four doc drifts (fixed). Desktop dispatch with real Agents remains open (E5). | `/tmp/tearoom-ux-review.WzHrMd/` (walkthrough frames and review notes); `make desktop-chat` and `make check`. |
 | 2026-11-29 | Independent Codex review of the walkthrough frames | After the quota reset (02:18, delayed to 02:30), run Codex non-interactively over the seven walkthrough frames with a read-only sandbox and the same brief as the planned external review; agy could not serve as the alternative because its CLI hangs at startup on this machine even for local list commands. | Verdict: fit for a small-scale trial. Of five material issues, three were adopted: the composer entry now reads **Assign to role…** (verified to fit at 390px), the library's collapsed authoring section keeps its single name **Role authoring** instead of a second **Add role** label, and the edit-mode model placeholder names the runtime (for example `Pi default`). Three were declined with grounds: renaming the shared-note action to `Post note` (`Save shared note` states exactly what happens and the send button already names its recipient), a `View delivery evidence` header link (opening from History already focuses and highlights the delivery record, which a browser check pins), and a `No role will be started` hint (the behavior is tested and owned by the app reference). | `/tmp/tearoom-ux-review.WzHrMd/codex-review.txt`; `make desktop-chat`, `make check-browser`, and a 390px interactive check. |
 | 2026-11-29 | Codex review of the Role configuration area | The user named the Role/agent configuration as the least natural part and asked for a Codex collaboration round. Codex read the repository read-only (bot-setup.js, index.html, role_setup.rs, agent_discovery.rs, the reference docs) alongside six fresh frames of the library, authoring, edit, home chips, recipient picker, and roster. | Codex traced the root to the interface casting a Role as collaborator, launch configuration, and assignment target at once, and ranked six changes. All six were adopted: assignment-first library copy, list rows reduced to name/purpose/Edit with a full-height authoring view, the recipient picker split into In this Room and Other roles (joins on send), runtime and model-source wording (`Run with`, `Runs with <runtime>`, `Model override`, `Detected default: …`, the CLI's effectiveness notice passed through), making a freshly picked folder the save target (a real gap the review found in the code path), and purposes stored as typed with bootstrapped agents getting promised purposes. The flat-hue avatars and removal of the decorative star and gradients came from the design anti-pattern audit the user asked for alongside. Verified by `make desktop-chat` (43 checks, updated for the new flows), `make check-browser` (28), `make check`, and the recaptured frames. |
 | 2026-11-29 | Codex review of the @-only assignment round | After the Role chips were removed, run Codex read-only over the two @-interaction frames and the shared mention module, the home composer, and the Room composer. | Verdict: keep the @-only direction, do not ship the round as it stood. Codex's code probes caught two real bugs, both fixed: a stale remembered selection made the main action read Save as To do while the submit assigned, and Enter submitted the raw @ query instead of picking the suggestion. Two visibility gaps were fixed alongside: a line under the new-task prompt names the exact assignment (Assigning to @codex, @claude), the recipient chip carries the pending join, and a failed send after a successful invite says the Role joined but the message did not go out. An in-listbox keyboard-hint line was declined with grounds: a listbox should contain only options, and the pattern is the standard combobox behavior. The desktop suite grew to 72 checks over the fixed paths. | `/tmp/tearoom-ux-review.WzHrMd/codex-at-review.txt`; `make desktop-chat` (72 checks), `make check-browser`, `make check`. | `/tmp/tearoom-ux-review.WzHrMd/codex-role-review.txt` and `role-frames/` (six frames). |
 | 2026-11-29 | External agent joins from the copied link (E10 first step) | Create an isolated task Room with `task add`, compose the exact recipe the desktop's Copy room link produces, and hand it — with no other context — to a real Codex CLI session (workspace-write sandbox) told only to take over the Room, build the house, and drive the work. | Codex used only the recipe: joined the roster as codex-assistant, read the history, created the notetaker Role with its purpose, added it to the roster, posted the addressed assignment to @notetaker and a shared note. The store showed both records in order and the roster carried both entries with their definitions. The wake-through-service half of E10 — delivery to a live terminal — stays planned. | `/tmp/join-eval/` (recipe.txt, codex-join.log, and the task Store). |
-| 2026-11-28 | Task-first desktop UI readback | Render the production `app/ui` in headless Chromium at the design mockups' dimensions (1489×1056) in dark and light for the empty list, a CLI-created To do, the bind dialog, the missing-directory state, and an open terminal; compare with the [design mockups](product.md#desktop-task-workspace) (`docs/domain/task-intake.png`, `task-directory.png`, `task-workspace.png`); run `make check-browser`. An independent UX review compared the renders with the mockups. | The renders matched the mockups' task-first layout in both themes across the five states, and the browser checks passed. The independent UX review's suggestions were adopted where they clarified wording or grouping, and two were rejected with stated grounds: showing "Working" for a panel that reported nothing would display a state the Agent never reported, and renaming "Finished" to "Done" would blur the Agent's ended turn with delivery. | `/tmp/tearoom-visual/` (renders, the review, and browser-check artifacts). |
-| 2026-11-28 | Task-first interaction preview | Open an intake task, save an unstaffed note, cancel and create a task, invite Bots, bind a directory, switch Bot terminals, and deliver and reopen in the same discussion. | Chromium confirmed that inviting a Bot leaves the task in To do, an addressed send moves it into progress, terminal switching keeps the draft, and rebinding leaves the active run's displayed directory in place. The preview uses sample intake and simulated runs. E5 remains open; its CLI path passed with a real Agent later the same day (the row above), while the desktop entry point with real Agents stays open. | Desktop and narrow browser walkthrough of the [task workspace design](product.md#desktop-task-workspace). |
+| 2026-11-28 | Task-first desktop UI readback | Render the production `app/ui` in headless Chromium at the design mockups' dimensions (1489×1056) in dark and light for the empty list, a CLI-created To do, the bind dialog, the missing-directory state, and an open terminal; compare with the [design mockups](product.md#desktop-workspace) (`docs/domain/task-intake.png`, `task-directory.png`, `task-workspace.png`); run `make check-browser`. An independent UX review compared the renders with the mockups. | The renders matched the mockups' task-first layout in both themes across the five states, and the browser checks passed. The independent UX review's suggestions were adopted where they clarified wording or grouping, and two were rejected with stated grounds: showing "Working" for a panel that reported nothing would display a state the Agent never reported, and renaming "Finished" to "Done" would blur the Agent's ended turn with delivery. | `/tmp/tearoom-visual/` (renders, the review, and browser-check artifacts). |
+| 2026-11-28 | Task-first interaction preview | Open an intake task, save an unstaffed note, cancel and create a task, invite Bots, bind a directory, switch Bot terminals, and deliver and reopen in the same discussion. | Chromium confirmed that inviting a Bot leaves the task in To do, an addressed send moves it into progress, terminal switching keeps the draft, and rebinding leaves the active run's displayed directory in place. The preview uses sample intake and simulated runs. E5 remains open; its CLI path passed with a real Agent later the same day (the row above), while the desktop entry point with real Agents stays open. | Desktop and narrow browser walkthrough of the [task workspace design](product.md#desktop-workspace). |
 | 2026-11-28 | Recent project chooser | Render the startup screen with the four paths already in local app settings. Exercise the startup chooser and reopen the picker in the desktop browser harness. | All four names were visible in the renderer. Selecting one issued one open request, and the other project remained selectable. App tests verify the chooser excludes registered paths and rejects roots outside its saved candidates. | `make check-browser`, app tests, and the local Chromium capture. |
 | 2026-11-28 | Explicit project opening and desktop task rail | Start a native build with legacy automatic workspace history. Compare the old native task rail and the revised renderer at the design mockup's dimensions in light and dark mode. Exercise picker cancellation and adding a project in the browser harness. | The native build reported zero registered projects with only legacy history present. The revised rail showed consistent title, section and task typography across both themes, with a single subdued selection. Browser picker checks passed. The screen was locked during the revised native launch, so the revised visual readback used controlled desktop responses in Chromium. | `make check`, `make check-browser`, native startup log and local visual captures. |
 | 2026-11-28 | Legacy desktop task workspace and Room progress | Exercise the project-first desktop task list and mock IPC in Chromium, run the CLI progress round trip, and probe terminal delivery against an isolated hc core and test shell. | Task creation and grouping, collapsed subroom search, reported activity, reduced motion, terminal switching, and lost-response retry passed. The CLI read back recorded delivery and reopening. The isolated hc probe passed. This is evidence for the legacy project-scoped surface only. It does not satisfy task-first creation, optional directory binding, app-managed directories, or CLI parity; the task-first renderer and the E5 CLI path gained their own evidence later the same day (rows above), and the desktop entry point with real Agents keeps E5 open. | `make check`, `make check-browser`, `cargo test --locked --test hc_rpc -- --ignored`. |
 | 2026-11-27 | Repeatable desktop and phone browser checks | Run the production UI from a clean copy with controlled desktop command and LAN responses. In separate copies, make Cancel submit a chat and make the phone generate a new key on retry. Run the isolated service-crash recovery case. | Desktop cancellation, empty Room creation, first send, rejection and retry, and saved-with-warning passed. Phone polling, drafts, and retry after a lost response passed. Each intentional regression failed its check; the desktop failure left a screenshot and details. The isolated service resumed the same Room with a scripted role. Real-Agent acceptance remains open. | [Focused checks](operations/building.md#focused-checks), `make check-browser`, `make check`. |
 | 2026-11-27 | Lean wake and Room recovery | Compare the note formatter in Tearoom's pinned herdr-core source. Run the dispatch suite and the isolated service crash-and-replacement test with a scripted Agent. | Each wake carried its addressed message and Room commands. The fresh Agent's wake omitted the earlier checkpoint. It read the checkpoint from the Room and replied to the new task. The interrupted task stayed skipped after reconciliation. | [Herdr Core notes](https://github.com/herdrdev/herdr-core/blob/7edc5dfbe3f54ac23ad22313ce32f552f219ff44/crates/herdr-core/src/notes.rs), `cargo test --locked --lib collab::dispatch`, `cargo test --locked --test service crashed_service_can_continue_the_room_after_reconciliation -- --ignored`. |
-| 2026-11-27 | Orca source comparison | Clone Orca and trace separate Bot setup, group member selection, default group replies, and status display. | Orca persists each Bot independently, builds groups from members, and routes an ordinary group message to the first selected Bot by default. This informed the simplified Tearoom flow in [S10](domain/user-stories.md#s10-reuse-role-definitions-across-rooms). | [Orca Bots entry](https://github.com/stablyai/orca/blob/7030f25385059a1e03d797f3d7a86b3ae846e0fc/src/renderer/src/components/bots/SidebarBotsSection.tsx), [group creation and routing](https://github.com/stablyai/orca/blob/7030f25385059a1e03d797f3d7a86b3ae846e0fc/src/main/bots/bot-group-membership.ts). |
+| 2026-11-27 | Orca source comparison | Clone Orca and trace separate Bot setup, group member selection, default group replies, and status display. | Orca persists each Bot independently, builds groups from members, and routes an ordinary group message to the first selected Bot by default. This informed the simplified Tearoom flow in [S10](domain/user-stories.md#s3-start-and-deliver-a-task-with-one-bot). | [Orca Bots entry](https://github.com/stablyai/orca/blob/7030f25385059a1e03d797f3d7a86b3ae846e0fc/src/renderer/src/components/bots/SidebarBotsSection.tsx), [group creation and routing](https://github.com/stablyai/orca/blob/7030f25385059a1e03d797f3d7a86b3ae846e0fc/src/main/bots/bot-group-membership.ts). |
 | 2026-11-27 | Desktop Bots, chats, and status | Drive the production renderer with controlled responses. In a native macOS window, create a group from two saved fixture Bots, send a plain message, inspect work status and open the live panel, then create a direct chat and add the second Bot. | Browser verified first-time Bot setup, cancellation and retry, direct and group defaults, explicit mentions, shared notes, stale-recipient handling, and visible status labels. Native run showed an empty group before sending, one record addressed to the first selected Bot, and Working then Finished for that Bot. Adding the reviewer to the direct chat kept its original record and did not start the reviewer. Fixture processes reported real terminal lifecycle states and used no model calls. | Browser probe `/private/tmp/tearoom-bots-ui/desktop.mjs` and native fixture records in `/private/tmp/tearoom-native-bots.bZeoUT`. |
 | 2026-11-27 | E9 person-assignment gate with real Codex | Use a disposable workspace and isolated service with a designated coordinator. Observe the blank Room and an unaddressed note, send an addressed assignment to the coordinator, and watch the quiet stop. | The blank and unaddressed cases had no wake or panel. The addressed task completed, the runtime wrote one quiet-stop wake, and the same Codex session wrote a closing reply. Both deliveries completed and no additional record appeared in 24 seconds. Bundled Codex 0.171.0-alpha.13.2 on GPT-5.6-Luna reported readiness; CLI 0.159.2 did not. This run covers the kickoff gate and one quiet stop; it does not cover real-Agent interruption recovery. | `/tmp/tearoom-e9-codex-new.OkUoKc/work/.tearoom` room records and dispatch state. |
 | 2026-11-26 | Desktop kickoff, role setup, and participant editing | Drive the production `app/ui` in headless Chromium against a stubbed desktop IPC boundary covering first-visit folder selection, in-app role creation (`available_agents` + `save_project_role`), solo first-send kickoff (`start_chat`), in-place participant expansion and coordinator selection (`update_room_roles`), final-role removal refusal, multi-role explicit recipient selection, draft cancellation, duplicate-name refusal, and idempotent retry key reuse. Also run `make phone-poll`, `make test`, `make app-test`, `make target-room`, and `make target-replay`. | Passed: 16/16 desktop UI checks with zero page errors and 24/24 phone-poll checks. Rust unit, CLI, and Tauri mock-runtime tests passed (111 core tests, 24 app tests, 33 E1 checks, 12 E2 checks), verifying minimum-one-role enforcement, explicit coordinator mediation with person-assignment kickoff gate, Codex `--no-daemon` and Pi extension setup, duplicate-name conflict refusal, and idempotent `start_chat` retries. Stubbed IPC and probe roles do not prove real-Agent E5 or E9 journeys. | `make check`, `make phone-poll`, and scratch Chromium probe `desktop-kickoff-check.mjs`. |
-| 2026-11-26 | Superseded project-first chat story review | Compare the supplied Orca desktop view and its official walkthrough with Tearoom's then-current solo start, group handoff, and later resume stories. Request an independent Neon critique of an abstract brief with local Antigravity CLI 1.5.18. | The comparison grounded a project-first entry, separate participant and recipient choices, and live inspection from the shared conversation. The Neon request was rejected by the API for unsupported user location. This was a design review of the superseded flow; it does not establish the current task-first target. | [Orca walkthrough](https://orca.dev/docs/first-session), [Tearoom kickoff story](domain/user-stories.md#s10-reuse-role-definitions-across-rooms). |
+| 2026-11-26 | Superseded project-first chat story review | Compare the supplied Orca desktop view and its official walkthrough with Tearoom's then-current solo start, group handoff, and later resume stories. Request an independent Neon critique of an abstract brief with local Antigravity CLI 1.5.18. | The comparison grounded a project-first entry, separate participant and recipient choices, and live inspection from the shared conversation. The Neon request was rejected by the API for unsupported user location. This was a design review of the superseded flow; it does not establish the current task-first target. | [Orca walkthrough](https://orca.dev/docs/first-session), [Tearoom kickoff story](domain/user-stories.md#s3-start-and-deliver-a-task-with-one-bot). |
 | 2026-11-26 | New chat in the desktop app | Run a desktop build with isolated app settings and the real CLI against disposable folders. Create a solo first Room from an empty folder. Open New chat from the sidebar, pick an existing workspace with three reusable roles, and start a Room with two checked. Remove one prefilled recipient and send with the other selected. Cancel a draft and retry a duplicate name with a new title. | The app opened each new Room with focus in the composer. Only checked roles joined and were prefilled for the first message. Removing one address left both roles in the Room and saved the message addressed only to the remaining role. Cancel added no Room, and duplicate-name rejection preserved the selection for a successful retry. Test roles were stand-ins; no model turn was exercised. | Native macOS window and a disposable workspace; the mobile polling and composer harness passed 24/24. |
 | 2026-11-26 | Desktop design comparison with Orca, Herdr App, and Persona | Opened a disposable Release room tree in the installed Tearoom 0.3.0 desktop app, read a builder-to-reviewer handoff with a reply reference, and opened the reviewer's panel without a live role. Cross-checked the room list, header, and reply rendering on `f572d07`; compared official sources for the three products. | The room history preserved the handoff, but the decision request remained ordinary chat text, the header omitted the Room goal, and the reply reference was display-only. The missing-panel view appeared when selected. This was a desktop design inspection; live role execution, mobile pairing, and competitor interaction were not exercised. | [Orca Bots](https://orca.dev/docs/bots), [Herdr App](https://herdr.dev/), [Herdr Mobile](https://herdr.dev/mobile/), [Persona](https://github.com/nwverse/persona). |
 | 2026-11-26 | Antigravity Swarm comparison | Compare the official Swarm guide and demo with the Tearoom v0.4.0 branch at `f572d07`. Submit a read-only `/swarm` exercise in an empty workspace with two named workers posting to an independent verifier. | Documented overlap: one append-only board, named mentions that wake idle colleagues, independent verification, and quiet-stop intervention. Swarm assembles a team for the current conversation; Tearoom's [product contract](product.md) makes the Room tree and its durable history the basis for continuing work across tools. Antigravity CLI 1.5.18 accepted the command, but its API rejected the location before a swarm started. Live delivery, verification, and recovery were not compared. | [Swarm guide and demos](https://antigravity.google/docs/swarm/); [launch announcement](https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity/); [Tearoom collaboration contract](architecture/collaboration.md). |

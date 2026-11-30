@@ -8,10 +8,10 @@ Everything here is in English, because the work is in English.
 ## Where the work lives
 
 Developing Tearoom does not require using Tearoom to coordinate the work.
-The repository and its documentation must stand on their own. A local
-`.tearoom/` may contain project memory; preserve it and do not silently replace
-or migrate it. Its absence or an incompatible format must not block repository
-work.
+The repository and its documentation must stand on their own. An existing local
+`.tearoom/` from earlier development may contain project memory; preserve it
+and do not silently replace or migrate it. Its absence or an incompatible
+format must not block repository work.
 
 ---
 
@@ -23,7 +23,7 @@ Before creating a file, a layer, a flag, or an abstraction, ask whether somethin
 that already exists can carry the weight. If it can, let it.
 Concept count and module count are budgets, not growth metrics. Every addition
 states what it replaces, or what count it keeps from growing.
-The product has three entities: Room, Record, and Role. A new need extends one
+The product has three entities: Bot, Room, and Record. A new need extends one
 of them, or is a view over them; it does not add a fourth noun. A new entity is
 a product decision that must name what it replaces. A page that could
 be a paragraph in an existing page is a bug, not a contribution. Unsure means
