@@ -16,8 +16,8 @@ lives in [product.md](../product.md), pre-cutover implementation gaps in
 | Document | Contract |
 |---|---|
 | [cli.md](cli.md) | Command surface (`bot`, `room`, `send`, `read`, `collab`, `service`, `hc`, `skill`) |
-| [app.md](app.md) | Optional desktop window and iOS LAN phone face |
-| [lan-face.md](lan-face.md) | Opt-in LAN HTTP face: pairing, endpoints, threat model |
+| [app.md](app.md) | Optional desktop window (Task + Comments rooms and Bot Status pages) |
+| [lan-face.md](lan-face.md) | Pre-cutover opt-in LAN HTTP face (deferred outside core cutover) |
 | [exit-codes.md](exit-codes.md) | Machine-readable CLI outcomes |
 | [storage-layout.md](storage-layout.md) | On-disk format-5 single-workspace layout |
-| [agent-integration.md](agent-integration.md) | Per-Agent CLI setup, Herdr visibility, OSC 7501 readiness, review limits |
+| [agent-integration.md](agent-integration.md) | Per-Agent CLI setup over embedded `herdr-core`, OSC 7501 readiness, review limits |

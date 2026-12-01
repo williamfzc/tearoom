@@ -1,62 +1,72 @@
 ---
 type: architecture
 title: Persistence direction
-description: Single-workspace Store contract, format-5 JSONL persistence, known-author enforcement, and clean-break cutover discipline.
-tags: [architecture, persistence, jsonl, migration]
-timestamp: 2026-11-30
+description: Single-workspace Store contract, format-5 hybrid SQLite and filesystem persistence, known-author enforcement, and clean-break cutover discipline.
+tags: [architecture, persistence, sqlite, migration]
+timestamp: 2026-12-01
 ---
 
 # Persistence direction
 
 This page defines the persistence contract for **Bot, Room, and Record** in
-[product.md](../product.md). The concrete on-disk directory tree and file
-schemas live in [storage-layout.md](../reference/storage-layout.md); current
-pre-cutover implementation gaps live in
+[product.md](../product.md). The concrete on-disk directory tree, SQLite tables,
+and file schemas live in [storage-layout.md](../reference/storage-layout.md);
+current pre-cutover implementation gaps live in
 [status.md](status.md#bot-model-cutover).
 
 ## Single workspace seam
 
 One per-user workspace root (`~/.tearoom`, overridable via `TEAROOM_HOME`)
-holds all Bots (`bots/<id>/`), all Rooms (`rooms/<id>/`), and runtime
-integration files behind format marker `{"format":5,"backend":"jsonl"}`.
+combines plain files for human/Agent-edited artifacts with one WAL-mode SQLite
+database (`tearoom.sqlite`, `PRAGMA user_version = 5`) for concurrent
+transactional state:
 
-- Each Room's `room.json` carries an optional acyclic `parent` pointer; child
-  lists are derived by scanning `rooms/` at read time and are never cached or
-  denormalized.
+- **Filesystem (`bots/<id>/`, `rooms/<id>/files/`):** Bot Markdown home files
+  (`SOUL.md`, `MEMORY.md`, `memory/`, Tearoom-generated `AGENTS.md`/`CLAUDE.md`)
+  and per-Room attachment/scratch directories stay plain files so the owner and
+  Agent CLIs can read and edit them directly.
+- **SQLite (`tearoom.sqlite`):** `bots` (`id`, unique `name`, `command` argv),
+  `rooms` (with optional acyclic `parent` FK), immutable append-only `records`,
+  `idempotency`, and separate collaboration dispatch tables live in one
+  database. All uniqueness, `bot delete`, and known-author invariants hold
+  inside atomic SQLite transactions with no JSON sidecar files. Child lists are
+  queried via indexed `parent` lookups and never cached or denormalized.
 - There are no per-project `.tearoom` directories, no separate task-list Store,
-  no task-directory binding files, no SQL backend, and no credential/admission
-  files.
+  no task-directory binding files, no hand-rolled JSONL WAL/lock files, and no
+  credential/admission files.
 
 ## Ownership
 
 - `src/core.rs` owns Bot, Room, and Record data types, known-author validation
   rules, content compaction, and idempotency fingerprints.
-- `src/store.rs` and `store/` own the single workspace root, the format-5 gate,
-  `bots/` and `rooms/` persistence, crash recovery, and the cross-process lock.
-- CLI, desktop, LAN, and collaboration layers depend on the Store seam, never
-  on raw stream file manipulation.
+- `src/store.rs` and `store/` own the single workspace root, the format-5
+  `user_version` gate, `tearoom.sqlite` schema and WAL transactions, and
+  `bots/` / `rooms/<id>/files/` directory lifecycle.
+- CLI, desktop, and collaboration layers depend on the Store seam, never on
+  raw SQL queries or ad-hoc file manipulation outside Store APIs.
 
 ## Append and read contract
 
-Every append holds the exclusive workspace lock (`flock`) across crash
-recovery, Room existence verification, **known-author validation** (`owner`, an
-existing Bot in `bots/`, or `tearoom`), idempotency resolution per
-`(room, author, key)`, dense sequence assignment, and synced JSONL writes.
-Unknown or empty authors are refused before any write.
+Every append executes inside one SQLite `BEGIN IMMEDIATE` transaction that
+verifies Room existence, validates **known-author** (`owner`, a row in `bots`,
+or `tearoom` for runtime-written state events), resolves idempotency per
+`(room, author, key)`, assigns the next dense `seq` for that Room, and commits
+both `records` and `idempotency` atomically. Unknown, empty, or spoofed
+runtime authors are refused before any write.
 
-Keyed appends write and sync `append-pending.json` before appending to
-`records.jsonl` and `idempotency.jsonl`, removing it only after both sync; an
-interrupted append completes on the next writer lock. Reads take the shared
-lock, never modify files or save cursors, and replay from a caller-supplied
-exclusive `--after` boundary.
+Because `records` and `idempotency` commit in one SQLite transaction, an
+interrupted process leaves either the complete accepted Record or nothing.
+Reads run concurrently under WAL snapshot isolation, never modify state or save
+cursors, and replay from a caller-supplied exclusive `--after` boundary.
 
 ## Clean-break cutover discipline
 
-Schema versions are gated by `store.json`. Format 5 refuses all retired
-formats on open — format 4 (`.tearoom` project trees and task-catalog Stores),
-SQLite formats 2/3, markerless v0 layouts, and unknown versions — with no
-in-place migration, import, or dual decoder. Rollback uses a matched release
-with a data backup.
+Schema versions are gated by `PRAGMA user_version = 5` on `tearoom.sqlite`.
+Format 5 refuses all retired formats on open — format-4 `store.json`
+(`.tearoom` project trees and task-catalog Stores), legacy SQLite formats 2/3,
+markerless legacy directories, and unknown versions — with no in-place
+migration, import, or dual decoder. Rollback uses a matched release with a data
+backup.
 
 ## Related
 

@@ -51,9 +51,9 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 |---|---|---|---|---|
 | E1 | Foundation Room contract through the shipped binary (pre-cutover today; to update to format 5, known authors, and acyclic `parent` with the [Bot-model cutover](architecture/status.md#bot-model-cutover)) | `make target-room` | [target-room.sh](../scripts/target-room.sh) | shipped |
 | E2 | Replay across real processes using caller-supplied read boundaries | `make target-replay` | [target-replay.sh](../scripts/target-replay.sh) | shipped |
-| E3 | First-run Bot onboarding (creating default `General` with first Bot), immutable Bot `id` + editable `name`/config, global Bot home (`bots/<id>/`), full editable `herdr core` launch `command`, `model` mapping, and `device: local` validation | hand-run | — | planned |
-| E4 | Top-level management Room (including default `General`), child task creation from management Room via CLI, local-only child chatter, one-hop deterministic/coalesced `delivered`/`reopened` lifecycle event propagation to direct `parent`, and optional `coordinator` wake | hand-run | — | planned |
-| E5 | Staffed solo task lifecycle (`Save as To do` quiet, `Assign` → Bot home cwd + task artifacts in `rooms/<id>/files/` + `Waiting` with persisted one-shot wake → evidence → `Delivered` with idle panel & stale-wake cleanup → History jump → `Reopen`) plus Task + Comments view, Bot Status home, live `hc` terminal drawer, and owner-routed `Needs you` intervention | hand-run | — | planned |
+| E3 | First-run Bot onboarding (no silent auto-bootstrap or hidden Rooms), immutable Bot `id` + editable `name`/`command` in `tearoom.sqlite`, pure Markdown Bot home (`bots/<id>/`), and verbatim `herdr core` launch `command` argv | hand-run | — | planned |
+| E4 | Top-level management Room, child task creation from management Room via CLI, local-only child chatter, one-hop deterministic/coalesced `delivered`/`reopened` lifecycle event propagation to direct `parent`, and optional `coordinator` wake | hand-run | — | planned |
+| E5 | Staffed solo task lifecycle (`Save as To do` quiet, `Assign` → Bot home cwd + task artifacts in `rooms/<id>/files/` + `--progress waiting` resumed via external `tearoom send` → evidence → `--progress delivered` with idle panel release → History jump → `--progress reopened`) plus Task + Comments view, Bot Status home, live `hc` terminal drawer, and owner-routed `Needs you` intervention | hand-run | — | planned |
 | E6 | Multi-Bot collaboration and independent review in one Room across distinct Agent CLIs: roster/purpose discovery, known-author enforcement, broadcast vs explicit `@Bot` wakes, revision loop, and per-Room panel isolation for reused Bots | hand-run | — | planned |
 | E7 | Next-day resume (including swapping the Agent behind a Bot) from Room history alone, plus runtime/panel interruption reconciliation (`unknown` → `collab resolve` / `collab restart`) without blind duplicate side effects | hand-run | — | planned |
 | E8 | External assistant takes over a Room from the single workspace using only the copied CLI link, registers/uses a known Bot identity, updates the roster, and wakes worker Bots while desktop stays in sync | hand-run | — | planned |
@@ -87,7 +87,7 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 
 Evidence that cannot run in `make check` is recorded here or it never ran.
 Post-cutover runs use an isolated `TEAROOM_HOME`, real independent Agent CLIs
-running from `bots/<id>/` via their `bot.json` `command` argv, and record
+running from `bots/<id>/` via their `command` argv, and record
 setup effort, human relay count, Room/panel mapping, event propagation,
 recovery behavior, and verdict evidence below. Scripted stand-ins do not count
 as acceptance evidence.

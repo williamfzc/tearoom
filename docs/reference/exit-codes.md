@@ -14,7 +14,7 @@ timestamp: 2026-11-30
 | Code | Meaning |
 |---|---|
 | 0 | Operation succeeded; an empty `read` is still success |
-| 1 | Invalid command, validation error (including unknown `author`, cyclic `parent`, or non-`local` `device`), unknown room/bot reference, or store/runtime error including an idempotency conflict |
+| 1 | Invalid command, validation error (including unknown or reserved `author`, cyclic `parent`), unknown room/bot reference, or store/runtime error including an idempotency conflict |
 | 4 | Workspace cannot be opened (missing or incompatible format version) |
 
 Agents should branch on the documented code rather than parse prose. Code `4`

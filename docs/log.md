@@ -8,6 +8,76 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-01 — Move Bot metadata into SQLite and remove redundant fields/side effects
+
+A final schema audit before implementation closed the remaining split-source
+and YAGNI gaps:
+
+- **Moved Bot metadata into `tearoom.sqlite` and deleted `bot.json`:** `bots`
+  (`id`, unique `name`, `command` argv) now lives alongside `rooms`, `records`,
+  and dispatch tables inside one atomic SQLite transaction, closing multi-process
+  name-uniqueness, `bot delete`, and known-author races. `bots/<id>/` becomes
+  100% pure Markdown (`SOUL.md`, `MEMORY.md`, `memory/`, generated
+  `AGENTS.md`/`CLAUDE.md`).
+- **Removed placeholder `device` and redundant `agent` fields:** local
+  execution is implicit today (remote execution stays documented in
+  [open-questions.md](domain/open-questions.md#serving-beyond-one-machine) for
+  when a remote trust model is actually designed); creation UI still prefills
+  presets from detected local CLIs directly into `command`, and Codex
+  `--no-daemon` checks inspect `command[0]`.
+- **Removed hidden `General` Room auto-creation on `bot init`:** `bot init`
+  purely creates a Bot with zero hidden Room side effects, avoiding surprise
+  Rooms in CLI scripts and `bot delete` deadlocks on the first Bot.
+- **Restricted CLI `send --as` to `owner` or known Bots:** `tearoom` is
+  strictly runtime-only for propagated child→parent state events.
+
+## 2026-12-01 — Adopt hybrid SQLite + filesystem storage for format 5
+
+Once format 5 replaced per-project Git-tracked `.tearoom/` directories with one
+global `~/.tearoom/` workspace, the main argument for hand-rolled JSONL +
+sidecar lock/recovery files disappeared while multi-process writes and
+cross-Room Bot Status queries became primary workloads. Following Orca's
+proven hybrid split (plain files for human/Agent-edited Bot homes, SQLite for
+concurrent transactional state):
+
+- **Filesystem (`bots/<id>/` and `rooms/<id>/files/`):** `bot.json`,
+  `SOUL.md`, `MEMORY.md`, `memory/`, generated `AGENTS.md`/`CLAUDE.md`, and
+  per-Room attachment directories stay plain files for direct human and Agent
+  CLI editing.
+- **Single SQLite database (`~/.tearoom/tearoom.sqlite`, WAL mode,
+  `PRAGMA user_version = 5`):** stores `rooms`, immutable append-only
+  `records`, `idempotency`, and separate collaboration dispatch tables
+  (`dispatch_cursors`, `deliveries`) using bundled `rusqlite` (single static
+  binary, zero external runtime dependencies).
+- **Eliminated 9 sidecar/lock files:** `store.json`, `room.json`,
+  `records.jsonl`, `idempotency.jsonl`, `append-pending.json`, `dispatch.json`,
+  `lock`, `.dispatcher.lock`, and `.dispatch.lock` (single-dispatcher admission
+  stays alongside the per-user service socket in `TEAROOM_SERVICE_DIR`).
+
+## 2026-12-01 — Trim speculative mechanisms from the Bot-model cutover
+
+A post-cutover Occam audit removed five pieces of speculative or parallel
+machinery before code implementation:
+
+- **Removed `collab wake` and `wakes.json`:** keep the projected `Waiting`
+  progress state (`waiting_on`), but embed no timer scheduler or `--on-delivered`
+  DAG inside Tearoom (which duplicated parent-Room propagation). External
+  checkers, scripts, coordinators, and the owner wake `Waiting` Rooms through
+  ordinary `tearoom send --to @bot --idempotency-key <key>`.
+- **Retired external Herdr GUI app bindings (`herdr.json`, `herdr.lock`, `room
+  open`, `room herdr ensure`):** Tearoom embeds `herdr-core` (`tearoom hc`) and
+  renders live terminals directly in the desktop drawer, so syncing session/tab
+  state with the separate Herdr app is unnecessary.
+- **Folded `model` into `command` argv:** removed the separate `model` field
+  and `Bot::model_args` flag-mapping exception so `command` is executed
+  verbatim with zero hidden flag injection.
+- **Simplified `send`:** dropped positional-vs-`--text` duplication and added
+  `--progress waiting|delivered|reopened` so Bots and operators never hand-escape
+  progress JSON in shell commands.
+- **Deferred LAN phone face / iOS (`lan-face.md`, `collab pair`)** outside the
+  core format-5 cutover so desktop + CLI cut over cleanly without carrying a
+  second HTTP/iOS contract in lockstep.
+
 ## 2026-11-30 — Cut over the product model to Bot, Room, and Record
 
 The previous "protocol-first" framing treated Room and Record as the kernel and
@@ -627,7 +697,7 @@ role panels as tabs inside it. A shared session becomes cluttered when it
 contains the workspaces for many Rooms, and asking people to navigate opaque
 workspace and tab IDs exposes Herdr's layout instead of the Room they want.
 This is now implemented with separate local sessions. Implementation status and the current contract are
-in [agent-integration.md](reference/agent-integration.md#herdr-session-per-room).
+in [agent-integration.md](reference/agent-integration.md).
 Revisit the mapping only if real use shows that room-level sessions make
 opening, resuming, or cross-Room work harder.
 

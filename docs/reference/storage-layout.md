@@ -1,10 +1,10 @@
 ---
 type: reference
 title: Storage layout
-description: Authoritative format-5 single-workspace layout for Bots, Rooms, Records, and runtime files.
+description: Authoritative format-5 single-workspace hybrid layout — tearoom.sqlite (WAL) for Rooms/Records/dispatch and plain files for Bot homes and Room attachments.
 resource: src/store.rs
-tags: [reference, storage, jsonl, migration]
-timestamp: 2026-11-30
+tags: [reference, storage, sqlite, migration]
+timestamp: 2026-12-01
 ---
 
 # Storage layout
@@ -16,22 +16,17 @@ format-4 implementation status lives in
 
 ## Workspace layout (format 5)
 
-One per-user workspace root holds every Bot and Room: `~/.tearoom` by default,
-overridable with `TEAROOM_HOME` (for isolation and tests).
+One per-user workspace root holds every Bot, Room, and runtime state:
+`~/.tearoom` by default, overridable with `TEAROOM_HOME` (for isolation and
+tests). Format 5 follows a clean hybrid split: human- and Agent-edited files
+stay plain files on disk, while concurrent transactional state lives in one
+SQLite database.
 
 ```text
 ~/.tearoom/                           (or $TEAROOM_HOME)
-  store.json                          {"format":5,"backend":"jsonl"}
-  lock                                flock target for cross-process serialization
-  dispatch.json                       durable hc delivery intents and per-Room scan cursors
-  wakes.json                          persisted one-shot timer and room-delivered wake ledger
-  .dispatcher.lock                    admits one running dispatcher for the workspace
-  .dispatch.lock                      serializes delivery state changes
-  herdr.json                          local Room-to-Herdr session and pane bindings
-  herdr.lock                          serializes Herdr binding updates
+  tearoom.sqlite                      SQLite (WAL, user_version = 5): bots, rooms, records, idempotency, dispatch state
   bots/
     <id>/
-      bot.json                        {"id":"...","name":"...","agent":"...","command":[...],"model":null,"device":"local"}
       SOUL.md                         owner-written identity, purpose (first paragraph), standing rules
       MEMORY.md                       Bot-owned dated facts (one per line)
       memory/                         longer Bot-owned topic notes
@@ -39,51 +34,67 @@ overridable with `TEAROOM_HOME` (for isolation and tests).
       CLAUDE.md                       Tearoom-generated cwd entry (replaced on update)
   rooms/
     <id>/
-      room.json                       {"id":"...","title":"...","parent":null,"roster":["<bot-id>",...],"coordinator":null,"created":"..."}
-      records.jsonl                   one immutable Record per line, dense seq 1..n
-      idempotency.jsonl               one retry ledger line per (author, key)
-      append-pending.json             temporary durable intent during a keyed append
-      files/                          per-Room scratch, logs, screenshots, and review artifacts
+      files/                          per-Room scratch, logs, screenshots, and review artifacts (created on demand)
 ```
+
+Runtime socket and single-dispatcher admission files for `tearoom-service` live
+outside the durable workspace under the per-user service directory
+(`TEAROOM_SERVICE_DIR` / `XDG_STATE_HOME`; see
+[collaboration.md](../architecture/collaboration.md#local-collaboration-service)).
+
+## Database contract (`tearoom.sqlite`)
+
+`tearoom.sqlite` runs in WAL mode (`journal_mode = WAL`, `foreign_keys = ON`,
+configured `busy_timeout`) and gates the workspace format with SQLite's built-in
+`PRAGMA user_version = 5` (no JSON config/metadata sidecar files or workspace
+`.lock` files).
+
+- **Format gate:** opening a workspace that contains a retired format —
+  format-4 `store.json` (`.tearoom` project trees or task-catalog Stores),
+  legacy SQLite `user_version` 2/3, or markerless legacy Room directories — is
+  refused on open with no in-place migration.
+- **`bots` table:** immutable `id` (PK; equal to the `bots/<id>/` directory
+  name; `owner` and `tearoom` reserved), editable `name` (`UNIQUE`, disjoint
+  from all Bot `id`s and reserved names), and required non-empty `command` JSON
+  argv (executed verbatim, including any model or yolo flags). Keeping Bot
+  metadata in `tearoom.sqlite` enforces name uniqueness, `bot delete` guards,
+  and known-author checks inside one atomic transaction alongside `rooms` and
+  `records`.
+- **`rooms` table:** immutable `id` (PK; no `/`, no leading dot, never `.` or
+  `..`), editable `title`, optional acyclic `parent` Room `id` (FK to
+  `rooms(id)`; `NULL` for top-level management Rooms), non-empty `roster` of
+  Bot `id`s, optional `coordinator` Bot `id` from `roster`, and `created`
+  timestamp. Child lists are queried via an index on `parent` and never cached
+  or denormalized.
+- **`records` table:** immutable append-only rows keyed by `(room, seq)` in
+  dense sequence order `1..n` per Room, with `author`, `at`, and JSON
+  `content`. `author` is validated on append against `owner`, rows in `bots`,
+  and `tearoom` (runtime-only).
+- **`idempotency` table:** keyed by `(room, author, key)` with `fingerprint`
+  and `seq`, inserted atomically in the same transaction as `records`.
+- **`dispatch_cursors` and `deliveries` tables:** per-Room scan cursors and
+  durable `hc` delivery intents keyed by `(room, seq, bot)`. Keeping them in
+  separate tables preserves the layer boundary so collaboration state never
+  enters the `records` stream.
 
 ## File contracts
 
-- **`store.json`** is the format gate (`{"format":5,"backend":"jsonl"}`). Any
-  retired format — format 4 (`.tearoom` project trees and task-catalog Stores),
-  SQLite formats 2/3, or markerless directories — is refused on open with no
-  in-place migration.
-- **`bots/<id>/bot.json`** carries immutable `id` (equal to the directory name;
-  `owner` and `tearoom` reserved), editable unique `name` (disjoint from all
-  Bot `id`s and reserved names), `agent`, required non-empty `command` argv,
-  optional `model`, and required `device` (`"local"` today).
-- **`rooms/<id>/room.json`** carries immutable `id` (equal to the directory
-  name; no `/`, no leading dot, never `.` or `..`), editable `title`, optional
-  acyclic `parent` Room `id` (omitted or `null` for top-level management Rooms;
-  default `General` is an ordinary top-level Room), non-empty `roster` of Bot
-  `id`s, optional `coordinator` Bot `id` from `roster`, and `created`
-  timestamp. Child lists are derived by scanning `rooms/` at read time and
-  never cached.
-- **`records.jsonl`** holds one JSON Record per line in dense sequence order:
-  `{"room":"<id>","seq":1,"author":"<known-id>","at":"...","content":...}`.
-  `author` is validated on append against `owner`, existing `bots/<id>/`
-  directories, and `tearoom`.
-- **`idempotency.jsonl`** records `{"author":...,"key":...,"fingerprint":...,"seq":...}`
-  per `(author, key)` use inside that Room.
-- **`append-pending.json`** exists only while a keyed append is in flight or
-  awaiting crash recovery.
+- **`bots/<id>/SOUL.md`, `MEMORY.md`, `memory/`, `AGENTS.md`, `CLAUDE.md`**
+  stay 100% plain Markdown files (no `bot.json`) because the owner edits
+  `SOUL.md` directly and every Agent CLI runs with `cwd = bots/<id>/` and
+  reads/edits `MEMORY.md` natively.
 - **`rooms/<id>/files/`** holds task-scoped scratch, logs, screenshots, and
   review artifacts shared by every Bot in that Room (exposed to Bots as
-  `TEAROOM_ROOM_FILES` on wake) and removed with `rooms/<id>/` on `room delete`.
-  Keeping task files here prevents temporary files from cluttering `bots/<id>/`.
-- **`wakes.json`** holds persisted one-shot wake entries (timer or
-  room-delivered triggers) owned by the collaboration service outside the core
-  Room Record streams.
+  `TEAROOM_ROOM_FILES` on wake) and removed on `room delete`. Keeping task files
+  here prevents temporary files from cluttering `bots/<id>/`.
 
 ## Serialization and portability
 
-One `flock` on `lock` serializes writers across processes; keyed appends write
-and sync `append-pending.json` before appending either JSONL file and remove it
-only after both sync. Reads take the shared lock, are pure, and store no
-cursor. Concurrent use is unsupported on platforms without a real cross-process
-lock (the Windows gap). Because storage uses plain JSON/JSONL files with no
-database dependency, release binaries stay static on every platform.
+`tearoom.sqlite` in WAL mode lets readers run concurrently without blocking
+writers (supporting fast cross-Room queries for Bot Status pages) while
+serializing writers across processes inside `BEGIN IMMEDIATE` transactions.
+Keyed appends commit the `records` and `idempotency` rows in one atomic
+transaction, eliminating two-file crash recovery. Reads are pure and store no
+cursor. SQLite is compiled into the binary (`rusqlite` bundled), so release
+binaries remain single-file with zero external runtime dependencies and native
+cross-process locking across platforms.

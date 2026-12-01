@@ -17,11 +17,11 @@ tracked for deletion in [status.md](status.md#bot-model-cutover).
 | Layer | Package or owner | Responsibility |
 |---|---|---|
 | Domain | `src/core.rs` | Bot, Room (optional acyclic `parent`), and Record types; known-author rule; content compaction and idempotency fingerprints |
-| Persistence | `src/store.rs`, `store/` | Single global workspace root, format-5 JSONL layout (`bots/`, `rooms/`), crash recovery, cross-process `flock` |
+| Persistence | `src/store.rs`, `store/` | Single global workspace root, format-5 hybrid Store (`tearoom.sqlite` WAL + `bots/` & `rooms/<id>/files/`), atomic SQLite transactions |
 | Application | `src/collab.rs`, `collab/` | Bot-home cwd file generation (`AGENTS.md`/`CLAUDE.md`), `hc` panel lifecycle & idle release on delivery, prompt delivery & trust framing, one-hop child→parent state-event propagation, delivery recovery, progress projection (`src/collab/progress.rs`) |
 | Application | `src/mentions.rs` | Addressing parser and single owner of Bot-name validity |
-| Outside | `src/hc.rs`, `src/herdr/` | Embedded `herdr-core` JSON-RPC client and optional Herdr view adapters |
-| Outside | `src/cli.rs`, `cli/`, `src/lan.rs`, `app/`, `src/main.rs` | CLI parsing and output, opt-in LAN face, optional desktop/phone Tauri faces, process entry |
+| Outside | `src/hc.rs` | Embedded `herdr-core` JSON-RPC client |
+| Outside | `src/cli.rs`, `cli/`, `app/`, `src/main.rs` | CLI parsing and output, optional desktop Tauri window, process entry |
 | Outside | `app/src/cli_runner.rs` | Single place the desktop locates and invokes the `tearoom` CLI |
 
 ## Layer boundaries
@@ -29,16 +29,19 @@ tracked for deletion in [status.md](status.md#bot-model-cutover).
 - **Domain (`src/core.rs`):** imports no project package; never imports a
   scheduler, launcher, or Agent runtime.
 - **Persistence (`src/store.rs`):** enforces format 5, single-Room appends,
-  cycle-free `parent` pointers, and known-author checks under `flock`. It never
-  filters records by author/addressing, authenticates processes, caches child
-  lists, or stores delivery/panel state inside Record streams.
+  cycle-free `parent` pointers, and known-author checks inside atomic SQLite
+  WAL transactions. It never filters records by author/addressing,
+  authenticates processes, caches child lists, or mixes delivery/panel state
+  into the `records` table.
 - **Application (`src/collab.rs`):** depends on `core` and `store`; neither may
   depend on `collab`. Owns Bot-home generated files, `hc` panel routing,
   child→parent state-event propagation, and progress projection.
-- **Outside (`cli/`, `app/`, `lan.rs`, `hc.rs`):** owns formatting and UI
-  transport, never shared invariants. All invariant-bearing desktop and LAN
-  mutations invoke the `tearoom` CLI so validation, service activation, and
-  refusal wording keep one owner. `tearoom hc update` stays disabled so the
+- **Outside (`cli/`, `app/`, `hc.rs`):** peer human and machine interfaces that
+  own formatting and UI transport, never shared invariants. Design both for
+  **intent parity** rather than cloning UI interactions
+  ([product.md](../product.md#interfaces-app-and-cli)). All invariant-bearing
+  desktop mutations invoke the `tearoom` CLI so validation, service activation,
+  and refusal wording keep one owner. `tearoom hc update` stays disabled so the
   embedded runtime cannot replace the Tearoom binary.
 
 ## Clean-break dependency checks

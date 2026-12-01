@@ -1,37 +1,25 @@
 ---
 type: reference
 title: Agent integration guide
-description: Operator setup for Agent CLIs over herdr core, Herdr visibility, OSC 7501 readiness, and review independence limits.
+description: Operator setup for Agent CLIs over embedded herdr core, OSC 7501 readiness, and review independence limits.
 tags: [reference, agents, integration, cli, hc]
-timestamp: 2026-11-30
+timestamp: 2026-12-01
 ---
 
 # Agent integration guide
 
-This guide covers per-Agent CLI setup, Herdr visibility, readiness checks, and
-recovery limits. Bot fields live in [concepts.md](../domain/concepts.md#bot),
-Bot home files in [storage-layout.md](storage-layout.md), CLI commands in
-[cli.md](cli.md), and prompt delivery / trust framing rules in
+This guide covers per-Agent CLI setup over Tearoom's embedded `herdr-core`
+runtime (`tearoom hc`), readiness checks, and recovery limits. Bot fields live
+in [concepts.md](../domain/concepts.md#bot), Bot home files in
+[storage-layout.md](storage-layout.md), CLI commands in [cli.md](cli.md), and
+prompt delivery / trust framing rules in
 [collaboration.md](../architecture/collaboration.md#prompt-delivery-and-trust-framing).
-
-## Herdr session per Room
-
-Each Room has its own named local Herdr session with its Bot panels in tabs.
-Run `tearoom room open --room <room>` to open it; if session preparation fails,
-Room history remains usable and `tearoom room herdr ensure --room <room>`
-retries. Run embedded runtime commands through `tearoom hc` (`tearoom hc
-update` is disabled; updates ship with Tearoom releases).
-
-Herdr 0.9.5 remembers an independent selected machine in its sidebar; select
-**Local** if it opens on a remote machine. If Herdr restarts and a pane drops
-to a shell, Tearoom marks state `unknown` and never types into it — inspect
-`tearoom collab deliveries` and reattach with `tearoom hc attach <panel>` in
-the same runtime session.
 
 ## Per-Agent launch settings
 
-Each Bot runs `bot.json`'s full editable `command` argv in `bots/<id>/`.
-Credentials stay in the Agent's own environment, never in `bot.json`,
+Each Bot runs its full editable `command` argv verbatim in `bots/<id>/`
+(including any model flag or unattended flag). Tearoom appends nothing
+silently. Credentials stay in the Agent's own environment, never in `command`,
 `SOUL.md`, `MEMORY.md`, or Room records. A Bot may run internal workhorses as
 direct child processes, built-in subagents, or optional `tearoom hc` child
 terminals; Tearoom tracks only the Bot's Room panel (stopping any owned `hc`
@@ -57,9 +45,9 @@ installed version.
 
 ### Codex
 
-Codex launches must include `--no-daemon` in `command` (enforced by
-`src/collab/runtime.rs`). Compatible Codex builds emit native
-[OSC 7501 terminal status](https://github.com/openai/codex/pull/52725).
+Codex launches (detected from `command[0]`) must include `--no-daemon` in
+`command` (enforced by `src/collab/runtime.rs`). Compatible Codex builds emit
+native [OSC 7501 terminal status](https://github.com/openai/codex/pull/52725).
 
 ### Pi lifecycle status
 
@@ -76,13 +64,13 @@ event and its `agent_error` handler does not fire.
 ### Antigravity CLI
 
 Antigravity CLI 1.5.20 (`agy`) natively emits OSC 7501 (`app=antigravity`,
-including folder-trust `blocked` and turn `done`) without a status extension
-and accepts `--model` via Tearoom's model mapping.
+including folder-trust `blocked` and turn `done`) without a status extension.
 
 ## Startup and observed readiness
 
 Before assigning real work, read `tearoom hc --skill` (prefix upstream `hc`
-examples with `tearoom hc`), authenticate each Agent CLI, and clear one-time
+examples with `tearoom hc`; `tearoom hc update` is disabled because updates
+ship with Tearoom releases), authenticate each Agent CLI, and clear one-time
 folder-trust, update, or sign-in prompts inside `bots/<id>/`. A terminal
 blocked on a startup dialog is not ready.
 

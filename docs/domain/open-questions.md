@@ -13,9 +13,14 @@ Settled cutover decisions are recorded in [../log.md](../log.md).
 
 ## Standing v1 boundaries
 
-- **No model catalog or validation.** `model` in `bot.json` is an optional
-  trimmed string mapped to the Agent's own flag. Reopen when a person needs a
-  fetched provider model list.
+- **No separate `model` or `agent` field.** Both model flags and the CLI
+  program live directly in the Bot's `command` argv in `tearoom.sqlite` (UI
+  creation forms may still prefill presets from detected local CLIs). Reopen
+  only if a separate non-command metadata need emerges.
+- **No external Herdr app session management.** Tearoom embeds `herdr-core`
+  (`tearoom hc`) and renders live terminals directly in the desktop drawer;
+  maintaining `herdr.json` session/tab bindings for the separate Herdr GUI app
+  is retired. Reopen only if standalone Herdr session sync is genuinely needed.
 - **No usage or quota display.** Installed CLIs do not emit usage over OSC
   7501. Reopen when a lifecycle report carries one.
 - **No service protocol version field.** CLI and service ship in one binary; a
@@ -29,25 +34,21 @@ Settled cutover decisions are recorded in [../log.md](../log.md).
   be distinguished from a silent healthy process. Reopen when every supported
   CLI reports startup/trust/sign-in conditions over OSC 7501.
 
-## Prompt delivery quirks across terminal CLIs
+## Built-in timers, conditional checkers, and external webhooks
 
-Standing instructions arrive from Bot home cwd files (`AGENTS.md`, `CLAUDE.md`)
-and wakes go through `herdr core`
-([collaboration.md](../architecture/collaboration.md#prompt-delivery-and-trust-framing)).
-Different CLIs still vary on multiline paste handling (for example Claude Code
-rejecting bare pasted blocks without a lead line) and startup update/trust
-menus. How much input adaptation belongs in `herdr core` versus Tearoom's
-adapter — without building a large per-agent catalog — remains open until
-multi-Agent runs expose concrete failures.
+Today Tearoom embeds no timer or event scheduler: external scripts, cron jobs,
+or webhooks check cheap conditions outside Tearoom and call
+`tearoom send --room <id> --to @bot --idempotency-key <key>` only when an event
+actually fires (zero LLM polling noise). Whether Tearoom should later add a
+built-in lightweight conditional checker (`--check "<cmd>"` + timer inside
+`tearoom-service`) stays open until real `Waiting` workflows show friction.
 
-## Recurring schedules and external webhooks
+## LAN phone face and mobile approvals
 
-Lightweight one-shot wakes (by target time/duration or another Room reaching
-`Delivered`, persisted in `wakes.json`) cover `Waiting` tasks and rolling
-follow-ups without leaking orphan jobs
-([collaboration.md](../architecture/collaboration.md#waiting-and-one-shot-wakes)).
-Full recurring cron schedules and external connector/webhook triggers stay out
-of scope until rolling one-shot wakes prove insufficient.
+The pre-cutover opt-in LAN HTTP face and iOS phone build
+([lan-face.md](../reference/lan-face.md)) are deferred outside the core
+format-5 cutover so core Bot/Room/Record work is not coupled to a second HTTP
+and iOS surface. Reopen once the desktop + CLI Bot model stabilizes.
 
 ## Structured owner decision cards and inline media previews
 
@@ -64,10 +65,12 @@ The same Bot working in two Rooms runs independent panels that share one
 `SOUL.md` diffs into running panels. Reopen if concurrent multi-Room runs
 corrupt memory or stall on stale instructions.
 
-## Serving beyond one machine (`device`)
+## Serving beyond one machine
 
-`device` in `bot.json` accepts only `local` today. Any future remote execution
-must state its own transport, remote `hc` boundary, and trust model without
+Local execution is implicit today, so Bot metadata carries no placeholder
+`device` field or `--device local` flag. When cross-machine execution is
+needed, add an optional execution target (defaulting to local when absent) and
+state its own transport, remote `hc` boundary, and trust model without
 reintroducing the removed v1 hosted control plane, owner tokens, or per-Actor
 bearer credentials (removed 2026-11-07; see [../log.md](../log.md)).
 

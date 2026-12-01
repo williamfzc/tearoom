@@ -20,8 +20,8 @@ Implementation gaps against the current binary live in
 
 Every Bot process Tearoom starts runs in its home directory (`bots/<id>/`)
 with `TEAROOM_ACTOR=<bot-id>` in its environment and launches the exact
-`command` argv from `bot.json` (plus the documented `model` flag mapping when
-set). Tearoom never binds a Room to a repository or task directory; a Bot
+`command` argv stored in `tearoom.sqlite` verbatim. Tearoom never appends
+hidden flags and never binds a Room to a repository or task directory; a Bot
 navigates to any repository named by a task on its own.
 
 Each Room-Bot pair maps to at most one live `hc` panel and one Agent
@@ -58,9 +58,8 @@ one cwd.
 ### Idle panel release on delivery
 
 When a task Room records `Delivered`, the service stops that Room's idle `hc`
-panels (and any owned child workhorse terminals under them) and expires any
-remaining one-shot wakes for that Room to prevent idle CLI processes and stale
-timers from accumulating across finished tasks. Room history remains durable
+panels (and any owned child `hc` terminals under them) to prevent idle CLI
+processes from accumulating across finished tasks. Room history remains durable
 in the Store; `Reopen` or a later assignment starts panels on demand.
 
 ## Prompt delivery and trust framing
@@ -77,7 +76,7 @@ Mechanism stays small in the runtime; policy stays in `SOUL.md` and `command`:
    state into `MEMORY.md`.
 2. **Launch flags stay explicit in `command` argv.** Unattended flags
    (skip-permissions/yolo), startup-dialog suppressors, and lifecycle
-   extensions live transparently in `bot.json`'s `command`, never hidden in a
+   extensions live transparently in the Bot's `command` argv, never hidden in a
    provider matrix.
 3. **Wakes are lightweight pointers under honest PTY semantics.** Each wake
    carries the addressed record's metadata, text, optional reply reference, and
@@ -125,30 +124,20 @@ Four anti-loop and anti-noise rules hold regardless of Room nesting depth:
   on lifecycle events (when busy, queued rather than spawning a second
   instance); if no coordinator is set, the event is recorded silently.
 
-## Waiting and one-shot wakes
+## Waiting without an internal scheduler
 
 When a task Room is waiting on something outside both Bots and the owner (such
-as teammate MR review, CI, permissions, or another Room finishing), it records
-a `waiting` progress Record carrying a non-blank `waiting_on` note rather than
-staying falsely `in_progress` or raising a human `Needs you` alert.
+as teammate MR review, CI, or external permissions), it records a `waiting`
+progress Record carrying a non-blank `waiting_on` note rather than staying
+falsely `in_progress` or raising a human `Needs you` alert.
 
-To keep `Waiting` tasks from becoming black holes without adding a fourth
-Store entity or an unbounded cron engine, `tearoom-service` maintains a
-persisted one-shot wake ledger (`wakes.json` beside `dispatch.json`):
-
-- **Two one-shot trigger kinds:** a target time/duration (`--at <ISO>` /
-  `--in <duration>`) or another Room reaching `Delivered`
-  (`--on-delivered <other-room>`).
-- **Idempotent fire-once semantics:** on each 500 ms pump pass (including after
-  restarts or machine sleep), any due wake appends one deterministic,
-  idempotent `tearoom`-authored wake Record (`key = wake:<wake-id>`) into the
-  target Room addressing the named Bot, then removes the wake entry.
-- **Rolling follow-ups without orphan jobs:** if the external dependency is
-  still pending when woken, the Bot schedules the next one-shot wake; once the
-  Room records `Delivered`, any remaining wakes for that Room expire cleanly
-  without waking anyone.
-- **Any addressed comment resumes immediately:** an owner or peer comment
-  addressing a Bot moves the Room from `waiting` back to `in_progress`.
+Tearoom embeds no timer daemon, cron engine, or external connector poller: any
+external checker script, cron job, webhook bridge, parent `coordinator`, or
+owner resumes a `waiting` Room by calling ordinary
+`tearoom send --room <id> --to @bot --idempotency-key <key>`, which moves
+projected progress back to `in_progress` and wakes the target Bot. Keeping
+cheap event polling outside Tearoom avoids LLM polling noise and keeps the
+runtime minimal.
 
 ## Delivery and recovery
 
@@ -193,13 +182,14 @@ flowchart TD
     cli -->|reads & appends| store[Single User Workspace Store]
     service --> store
     service <-->|terminal RPC| hc[hc runtime session]
-    hc --> bots[Room-scoped Bot panels in bots/id + ephemeral child workhorses]
-    herdr[Optional Herdr view] -.-> bots
+    hc --> bots[Room-scoped Bot panels in bots/id]
 ```
 
-- **Pump & locks:** the service pumps the workspace on a 500 ms interval under
-  the workspace dispatch lock (control timeout 10 s; `service stop` cleanup
-  timeout 300 s).
+- **Pump & serialization:** the service admits one active dispatcher via its
+  per-workspace socket/lock in `TEAROOM_SERVICE_DIR` and pumps the workspace on
+  a 500 ms interval while serializing dispatch state changes inside
+  `tearoom.sqlite` WAL transactions (control timeout 10 s; `service stop`
+  cleanup timeout 300 s).
 - **Stop & cleanup:** `service stop` stops Tearoom-owned Bot terminals carrying
   its identity-derived owner label, leaves shared `hc` and unrelated terminals
   untouched, preserves all Room history, and disables dispatch until any failed

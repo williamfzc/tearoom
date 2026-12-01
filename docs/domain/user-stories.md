@@ -23,15 +23,13 @@ names/configs, persistent homes, and editable `herdr core` launch commands.
 
 - On first launch with no Bots, the desktop guides creation of the first Bot
   using locally detected Agents to prefill defaults, saving nothing until the
-  owner confirms (no silent auto-generated Bots). Once the first Bot is saved,
-  Tearoom ensures the default `General` top-level management Room exists with
-  that Bot on its roster.
+  owner confirms (no silent auto-generated Bots and no hidden auto-created
+  Rooms).
 - Each Bot has an immutable `id` (`bots/<id>/`) and fully editable `name`,
-  `SOUL.md` (first paragraph shown as its purpose), `agent`, full `command`
-  argv (prefilled with unattended presets such as skip-permissions/yolo flags),
-  optional `model`, and `device` (`local` today). Renaming a Bot updates its
-  display name and `@name` address without breaking past records or Room
-  rosters.
+  `SOUL.md` (first paragraph shown as its purpose), and full `command` argv
+  (prefilled with unattended presets such as skip-permissions/yolo and model
+  flags, executed verbatim). Renaming a Bot updates its display name and
+  `@name` address without breaking past records or Room rosters.
 - Tearoom keeps generated cwd instruction files (`AGENTS.md`, `CLAUDE.md`)
   inside `bots/<id>/` pointing at `SOUL.md`, `MEMORY.md`, and Tearoom CLI
   conventions without overwriting `SOUL.md` or `MEMORY.md`. Generated guidance
@@ -40,7 +38,8 @@ names/configs, persistent homes, and editable `herdr core` launch commands.
 - Selecting a Bot in the desktop opens its **Bot Status** page showing its
   live active-work count and every task Room it belongs to grouped by status
   (`Needs you`, `In progress`, `Waiting`, `To do`, `Delivered`), plus a
-  **Files & Config** tab for `bot.json`, `SOUL.md`, `MEMORY.md`, and `memory/`.
+  **Files & Config** tab for editing `name`, `command` argv, `SOUL.md`,
+  `MEMORY.md`, and `memory/`.
 - Changing launch fields affects only newly started panels; missing or
   unavailable executables are reported clearly rather than silently substituted.
 
@@ -48,9 +47,9 @@ names/configs, persistent homes, and editable `herdr core` launch commands.
 
 **When** the owner works across distinct workstreams (for example different
 products, research tracks, or personal work), **they can** keep a top-level
-management Room per project (plus the default `General` fallback), break
-concrete work into child task Rooms underneath, and receive task-lifecycle
-summaries without child chatter polluting the management Room.
+management Room per project, break concrete work into child task Rooms
+underneath, and receive task-lifecycle summaries without child chatter
+polluting the management Room.
 
 **Accept when:**
 
@@ -94,14 +93,13 @@ reach recorded acceptance.
   same Room. An explicit `--to @self` assignment from a parent Room wakes the
   Bot's child Room panel normally.
 - When work is blocked on an external condition (such as teammate review, CI,
-  or another Room finishing), the Bot records `Waiting` with a `waiting_on`
-  note and registers a persisted one-shot wake (by time/duration or target
-  Room `Delivered`) so the service resumes it reliably without `sleep` polling
-  or false `Needs you` noise.
-- Recording explicit acceptance with evidence moves the task to **Delivered**,
-  stops its idle `hc` panels (along with owned child workhorse terminals), and
-  drops any remaining stale one-shot wakes; **History** finds the task by title
-  or outcome and jumps directly to the acceptance record even beneath newer
+  or external permissions), the Bot records `Waiting` with a `waiting_on` note;
+  any later addressed `tearoom send` (from the owner, a parent coordinator, or
+  an external checker script) moves it back to **In progress** and wakes the
+  Bot.
+- Recording explicit acceptance with evidence moves the task to **Delivered**
+  and stops its idle `hc` panels; **History** finds the task by title or
+  outcome and jumps directly to the acceptance record even beneath newer
   messages. Recording an explicit **Reopen** returns it to **In progress**.
 
 ## S4: Collaborate and review with multiple Bots in one Room
@@ -114,7 +112,7 @@ cycles without human relays.
 **Accept when:**
 
 - Bots can inspect the Room roster and workspace Bots with their `SOUL.md`
-  purposes and `agent` types to choose whom to address.
+  purposes and launch commands to choose whom to address.
 - All records in the Room are shared and validated against known authors; only
   explicit `@Bot` addressing wakes that Bot's Room-scoped panel (plain names in
   text never wake). Adding a Bot to the roster wakes nobody; removing the final

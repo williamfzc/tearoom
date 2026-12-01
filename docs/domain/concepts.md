@@ -26,12 +26,9 @@ grant.
 
 | Field | Rule |
 |---|---|
-| `id` | Required, unique, immutable directory identifier (`bots/<id>/`; no `/`, no leading dot, never `.` or `..`; `owner` and `tearoom` reserved). Anchors Room `roster`, `coordinator`, Record `author`, and `TEAROOM_ACTOR`. |
+| `id` | Required, unique, immutable identifier (`bots/<id>/`; no `/`, no leading dot, never `.` or `..`; `owner` and `tearoom` reserved). Anchors Room `roster`, `coordinator`, Record `author`, and `TEAROOM_ACTOR`. |
 | `name` | Required, editable display name and `@name` address. Must be unique among current Bots and disjoint from any Bot's `id` and reserved `owner`/`tearoom`. Renaming never breaks history or rosters. |
-| `agent` | Required, editable. Runtime identifier (for example `claude`, `codex`, `pi`, `agy`). Selects creation presets, launch checks (such as Codex `--no-daemon`), and `model` flag mapping. |
-| `command` | Required, editable non-empty argv; the sole launch mechanism over `herdr core`. Creation prefills the Agent preset (including unattended skip-permissions/yolo flags); the owner can edit every argument. |
-| `model` | Optional, editable trimmed string mapped to the Agent's own model flag at launch; blank uses the Agent's default. |
-| `device` | Required. Machine running the Bot. Only `local` is accepted today; any other value is refused. |
+| `command` | Required, editable non-empty argv; the sole launch mechanism over `herdr core`, executed verbatim (including any unattended skip-permissions/yolo flags and model flags). Creation UI may prefill presets from detected local CLIs; the owner can edit every argument. |
 
 ### Bot home and ephemeral workhorses
 
@@ -56,8 +53,8 @@ Each Bot owns one directory under `bots/<id>/` (exact file list in
   records directly. The parent Bot owns their lifecycle and writes synthesized
   results and evidence into the Room.
 
-Changing launch fields (`agent`, `command`, `model`) affects newly started
-panels only; running panels keep their process.
+Changing `command` affects newly started panels only; running panels keep their
+process.
 
 ## Room
 
@@ -65,9 +62,9 @@ A Room is one project management group or task conversation.
 
 | Field | Rule |
 |---|---|
-| `id` | Required, immutable directory identifier (no `/`, no leading dot, never `.` or `..`). References, rosters, and delivery state anchor to `id`. |
+| `id` | Required, immutable identifier (`rooms/<id>/files/`; no `/`, no leading dot, never `.` or `..`). References, rosters, and delivery state anchor to `id`. |
 | `title` | Required, editable human label. Changing `title` never breaks references. |
-| `parent` | Optional immutable reference to an existing Room `id`. Absent on top-level project/management Rooms (including default `General`); set on child task Rooms. Cycles are refused; the Store imposes no hard 2-level cap beyond a cycle/depth guardrail. |
+| `parent` | Optional immutable reference to an existing Room `id`. Absent on top-level project/management Rooms; set on child task Rooms. Cycles are refused; the Store imposes no hard 2-level cap beyond a cycle/depth guardrail. |
 | `roster` | Required non-empty list of existing Bot `id`s. Routing data only, never admission. Removing the final Bot is refused. |
 | `coordinator` | Optional Bot `id` belonging to `roster`. When set on a parent Room, receives wakes for propagated child-task lifecycle events. |
 | `created` | Creation timestamp assigned by the Store. |
@@ -105,12 +102,12 @@ plain read; nothing is pushed inside the Store.
 
 ## Write and read contract
 
-Every append targets one Room under the workspace lock: the Store validates
-that `author` is known (`owner`, existing Bot `id`, or `tearoom`), checks any
-idempotency key scoped by `(room, author, key)`, assigns the next dense `seq`,
-and appends the line. `read` is a pure, repeatable query taking a caller-owned
-`--after e<seq>` boundary; it saves no cursor and proves nothing about
-comprehension or completion.
+Every append targets one Room inside an atomic Store transaction: the Store
+validates that `author` is known (`owner`, existing Bot `id`, or `tearoom`),
+checks any idempotency key scoped by `(room, author, key)`, assigns the next
+dense `seq`, and commits the Record and idempotency entry together. `read` is a
+pure, repeatable query taking a caller-owned `--after e<seq>` boundary; it
+saves no cursor and proves nothing about comprehension or completion.
 
 ```text
 tearoom read --room <id> --after e42
@@ -126,9 +123,9 @@ variable, `author` defaults to `owner`.
 
 | Situation | Behaviour |
 |---|---|
-| Writers race in one Room | Workspace lock serializes appends into distinct dense sequences |
-| Writers race in different Rooms | Sequences are independent; workspace lock serializes writes |
-| Writer crashes mid-append | Keyed append replays pending intent under lock; no partial record lands |
+| Writers race in one Room | Store write transaction serializes appends into distinct dense sequences |
+| Writers race in different Rooms | Sequences are independent; Store write transactions serialize cleanly |
+| Writer crashes mid-append | SQLite transaction rolls back; no partial record or orphan idempotency row lands |
 | Identical retry with same key | Returns original record; different content with same key conflicts |
 | Unknown or empty `author` | Append refused; nothing written |
 | `parent` creates a cycle or exceeds depth guard | Room creation refused |
@@ -137,14 +134,15 @@ variable, `author` defaults to `owner`.
 | Child Room ordinary message | Stays strictly in child Room; never propagates to `parent` |
 | Child Room records `delivered` or `reopened` | Runtime emits one idempotent, coalesced `tearoom` event record to direct `parent` (no upward cascade); wakes parent `coordinator` if set |
 | Child panel hits `blocked`/`error` or `unknown` delivery | UI routes `Needs you` directly to the owner without waking a parent Room's Bot |
-| Child Room records `waiting` | Projected status becomes `waiting` (with `waiting_on` note); wakes nobody until a scheduled one-shot wake, dependency trigger, or addressed comment lands |
-| Task Room records `delivered` | Runtime stops idle `hc` panels (and owned child workhorse terminals) in that Room and drops stale one-shot wakes; history stays intact |
+| Child Room records `waiting` | Projected status becomes `waiting` (with `waiting_on` note); wakes nobody until an external checker, parent coordinator, or owner sends an addressed comment |
+| Task Room records `delivered` | Runtime stops idle `hc` panels in that Room; history stays intact |
 | Same Bot works in two Rooms | Two panels and two conversations share one Bot home and memory |
 | Bot launch fields change | Newly started panels use them; running panels keep their process |
 | Bot panel fails or disappears | History stays in Store; [delivery recovery](../architecture/collaboration.md#delivery-and-recovery) exposes ambiguity as `unknown` |
 
-**Platform rule:** the storage backend must provide a real cross-process lock
-primitive or reject concurrent operation on that platform.
+**Platform rule:** the storage backend must provide atomic cross-process
+serialization (`tearoom.sqlite` WAL transactions in format 5) or reject
+concurrent operation on that platform.
 
 ## Trust and security
 
@@ -165,8 +163,9 @@ primitive or reject concurrent operation on that platform.
   This guides Agents inside the local trust domain; it is not hard sandboxing.
 - **Append-only contract:** the public Store has no record edit/delete, though
   the local OS user can still alter files; tamper evidence is not implemented.
-- **Beyond one trusted machine:** out of scope until a remote trust model is
-  designed for non-`local` `device` values.
+- **Beyond one trusted machine:** local execution is implicit today; remote
+  execution is out of scope until a remote trust model and optional execution
+  target are designed ([open-questions.md](open-questions.md#serving-beyond-one-machine)).
 
 ## What the model does not promise
 

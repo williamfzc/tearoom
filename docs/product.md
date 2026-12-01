@@ -17,8 +17,8 @@ Historical behavior does not redefine this document.
 ## One sentence
 
 **Tearoom is a local workspace where a person first sets up a team of Bots —
-each with a name, standing instructions, a device, and an Agent launch command
-— organizes work into project management Rooms and child task Rooms, and shares
+each with a name, standing instructions, and an Agent launch command —
+organizes work into project management Rooms and child task Rooms, and shares
 every Room's durable conversation so any Bot or person can pick up work across
 Agents and process restarts.**
 
@@ -50,11 +50,10 @@ Today's product and desktop UI use two levels cleanly without adding a fourth
 entity:
 
 - **Top-level Room (`parent` absent) = Project / management Room.** A
-  long-lived Room for a workstream (for example `Tearoom`, `Harness`, or a
-  default `General` fallback for miscellaneous tasks). The owner and Bots
-  discuss direction here, break work into child task Rooms, and review
-  summaries. Top-level management Rooms do not carry a `To do → Delivered`
-  lifecycle.
+  long-lived Room for a workstream (for example `Tearoom`, `Harness`, or
+  `Personal`). The owner and Bots discuss direction here, break work into child
+  task Rooms, and review summaries. Top-level management Rooms do not carry a
+  `To do → Delivered` lifecycle.
 - **Child Room (`parent` set) = Task Room.** One concrete deliverable under its
   parent Room, carrying derived progress (**To do**, **In progress**,
   **Waiting** with an explicit `waiting_on` note for external dependencies,
@@ -71,9 +70,8 @@ task names on its own.
 
 **Set up the team first.** Before any task, the owner creates at least one Bot.
 On first launch the desktop opens Bot creation, prefilled from locally detected
-Agents; nothing is saved until confirmed. Once the first Bot exists, Tearoom
-ensures the default `General` top-level management Room exists with that Bot on
-its roster. Bots persist globally across every project and task.
+Agents; nothing is saved until confirmed. Bots persist globally across every
+project and task, and creating a Bot creates no hidden default Rooms.
 
 **Organize and hand out tasks.** Each project has its management Room and task
 list beneath it. Creating a task Room requires a title and at least one Bot;
@@ -88,20 +86,19 @@ and explicit outcome.
 ## Bots
 
 A Bot is defined by its immutable `id`, editable `name`, standing instructions
-(`SOUL.md`), `agent`, full `herdr core` launch `command` argv, optional
-`model`, and `device`. Field rules live in [concepts.md](domain/concepts.md#bot);
-on-disk layout lives in [storage-layout.md](reference/storage-layout.md). Five
-product rules hold:
+(`SOUL.md`), and full `herdr core` launch `command` argv. Field rules live in
+[concepts.md](domain/concepts.md#bot); on-disk layout lives in
+[storage-layout.md](reference/storage-layout.md). Five product rules hold:
 
 - **Identity is immutable; configuration is editable.** A Bot's `id` anchors
   its home directory (`bots/<id>/`), Room rosters, coordinator links, and
-  Record `author` values. Its display `name`, `SOUL.md`, `agent`, `command`,
-  and `model` can all change without breaking history or references.
+  Record `author` values. Its display `name`, `SOUL.md`, and `command` can all
+  change without breaking history or references.
 - **The launch command is the Bot's, in full.** Tearoom runs each Bot inside a
-  `herdr core` terminal by executing its `command` argv. Creation prefills the
-  chosen Agent's preset — including unattended skip-permissions/"yolo" flags —
-  and lets the owner edit every argument. Tearoom appends nothing silently
-  beyond the documented `model` flag mapping.
+  `herdr core` terminal by executing its `command` argv verbatim. Creation UI
+  may prefill presets from locally detected Agents — including unattended
+  skip-permissions/"yolo" flags and any model flag — and lets the owner edit
+  every argument. Tearoom appends nothing silently.
 - **The home is the working directory.** Every process Tearoom starts for a Bot
   runs in `bots/<id>/`. Tearoom generates the cwd instruction files each Agent
   loads natively (`AGENTS.md`, `CLAUDE.md`) pointing at `SOUL.md`, `MEMORY.md`,
@@ -113,11 +110,12 @@ product rules hold:
   directly, collects their output, and reports results into the Room under its
   own Bot identity. Internal workhorses are never a fourth Tearoom entity,
   never on a Room roster, and never given a persistent Bot home.
-- **The identity is known, not authenticated; `device` is reserved.** Every
-  record's `author` must be `owner`, an existing Bot `id`, or `tearoom`;
-  unknown or empty authors are refused on write, and Bot processes receive
-  `TEAROOM_ACTOR=<id>`. Only `device: local` is accepted today so a later
-  remote runtime does not change the Bot's shape.
+- **The identity is known, not authenticated; execution is local.** Every
+  record's `author` must be `owner`, an existing Bot `id`, or `tearoom`
+  (runtime-only for propagated events); unknown or empty authors are refused on
+  write, and Bot processes receive `TEAROOM_ACTOR=<id>`. Local execution is
+  implicit today without a placeholder device field; remote execution waits for
+  a future remote trust model ([open-questions.md](domain/open-questions.md#serving-beyond-one-machine)).
 
 ## Desktop workspace
 
@@ -127,19 +125,17 @@ asynchronous Agent work as left/right chat bubbles, Tearoom renders Rooms as
 structured **Task + Comments** views paired with a per-Bot **Status** home:
 
 - **Navigation rail:** global **Bots** list plus top-level **Projects**
-  (management Rooms, including default `General`). Selecting a Bot opens its
-  **Bot Status** page; selecting a project opens its management Room and
-  status-grouped task list (**Active**: `Needs you`, `In progress`, `Waiting`,
-  `To do`; **History**: `Delivered`).
+  (management Rooms). Selecting a Bot opens its **Bot Status** page; selecting
+  a project opens its management Room and status-grouped task list (**Active**:
+  `Needs you`, `In progress`, `Waiting`, `To do`; **History**: `Delivered`).
 - **Bot Status page (per-Bot home):** shows the Bot's avatar, editable display
   `name`, `SOUL.md` purpose, and live active-work count (for example `5 active`),
   with two tabs:
   - **Home (Status):** every task Room this Bot belongs to across all projects,
     grouped by status (`Needs you`, `In progress`, `Waiting`, `To do`,
     `Delivered`). Clicking any row opens that task Room directly.
-  - **Files & Config:** view and edit `bot.json` (including full `command`
-    argv, `agent`, `model`, `device: local`), `SOUL.md`, `MEMORY.md`, and
-    `memory/`.
+  - **Files & Config:** view and edit the Bot's `name` and full `command` argv
+    alongside its Markdown home files (`SOUL.md`, `MEMORY.md`, and `memory/`).
 - **Task Room view (Task + Comments):** each child task Room opens as a
   structured Issue/Item page rather than chat bubbles. The header holds the
   title, parent project link, derived progress stage, roster Bots with compact
@@ -214,17 +210,17 @@ Full delivery mechanics live in
   `collab restart` without losing state. A missing previously used panel
   becomes `unknown` and requires explicit reconciliation or `collab restart`,
   never silent replacement.
-- **Waiting and lightweight one-shot wakes:** a task Room blocked on an
-  external condition (outside both Bots and the owner — such as teammate MR
-  review, CI, or another Room finishing) records `Waiting` with a `waiting_on`
-  note naming what will wake it. The background service persists lightweight
-  one-shot wakes (by target time/duration or when another Room records
-  `Delivered`) outside the Store so `Waiting` tasks resume reliably across
-  restarts and sleep without orphan cron jobs or `sleep` polling.
+- **Waiting without an internal scheduler:** a task Room blocked on an external
+  condition (outside both Bots and the owner — such as teammate MR review, CI,
+  or external permissions) records `Waiting` with a `waiting_on` note so lists
+  distinguish it from active work and `Needs you`. Any external script, checker,
+  parent `coordinator`, or owner resumes it by sending an ordinary addressed
+  `tearoom send --to @bot --idempotency-key <key>`; Tearoom embeds no timer
+  scheduler or cron engine.
 - **Idle panel release on delivery:** once a task Room records `Delivered`, the
-  service stops that Room's idle `hc` panels (and cancels any remaining stale
-  one-shot wakes for it) to reclaim resources. Durable history remains in the
-  Store; `Reopen` or a later assignment starts panels on demand.
+  service stops that Room's idle `hc` panels to reclaim resources. Durable
+  history remains in the Store; `Reopen` or a later assignment starts panels on
+  demand.
 - **Prompt handoff and trust framing:** Tearoom delivers lightweight wakes with
   Room CLI pointers rather than stuffing history into a PTY. *PTY writes prove
   handoff, not consumption.* Generated instructions and wakes distinguish
@@ -247,17 +243,28 @@ Full delivery mechanics live in
   independent review; a different Bot records an evidence-based verdict in the
   same Room.
 - **Per-user local service:** short-lived CLI commands and one on-demand
-  background service per user handle dispatch. Only addressed sends (or
-  explicit `collab run`) start the service after the Record is safely saved.
-  Herdr remains an optional view.
+  background service per user handle dispatch over the embedded `herdr core`
+  runtime. Only addressed sends (or explicit `collab run`) start the service
+  after the Record is safely saved. External Herdr app session management and
+  remote/LAN faces are out of scope for the core cutover.
 
-## Command surface
+## Interfaces (App and CLI)
 
-The CLI supports creating, editing, listing, and deleting Bots; creating,
-listing, updating, and deleting Rooms (with optional `--parent`, roster, and
-`--coordinator`); sending and reading Records; and managing `collab`, `service`,
-and `hc`. [cli.md](reference/cli.md) owns the command contract, and
-[app.md](reference/app.md) owns the desktop and phone faces.
+The desktop app and the CLI are peer interfaces over the same **Bot, Room, and
+Record** core — serving humans and machines respectively:
+
+- **Intent parity, not interaction mirroring:** every workflow intent
+  achievable through desktop interaction must have equal first-class support in
+  the CLI (no desktop-only product capabilities). At the same time, the CLI
+  does not mechanically clone visual-only UI mechanics (such as drawers, hover
+  pickers, clipboard buttons, or wizard steps); each interface expresses the
+  same intent in the idiom natural to its audience.
+- **Single contract:** the CLI supports creating, editing, listing, and
+  deleting Bots; creating, listing (by parent, top-level, or Bot), updating,
+  and deleting Rooms (with optional `--parent`, roster, and `--coordinator`);
+  sending and reading Records; and managing `collab`, `service`, and `hc`.
+  [cli.md](reference/cli.md) owns the command contract, and
+  [app.md](reference/app.md) owns the desktop interface.
 
 ## What it refuses
 
@@ -273,7 +280,7 @@ and `hc`. [cli.md](reference/cli.md) owns the command contract, and
 - No mutable status tables or workflow state machines in the Store; status is
   projected from append-only Records.
 - No hosted control plane, owner tokens, or per-Actor bearer credentials.
-  Non-`local` devices wait for a future remote trust model.
+  Remote execution waits for a future remote trust model.
 - No silent compatibility layer beside Bot, Room, and Record.
 
 ## Completion standard

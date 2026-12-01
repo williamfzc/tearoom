@@ -1,13 +1,20 @@
 ---
 type: reference
 title: LAN face contract
-description: The opt-in HTTP face of the collaboration service — pairing, endpoints, token model, threat model, and limits.
+description: Deferred opt-in HTTP face for the pre-cutover iOS phone client (kept outside the core format-5 cutover).
 resource: src/lan.rs
-tags: [reference, lan, contract, network]
-timestamp: 2026-11-30
+tags: [reference, lan, contract, network, deferred]
+timestamp: 2026-12-01
 ---
 
-# LAN face contract
+# LAN face contract (deferred outside core cutover)
+
+> **Status:** Deferred outside the core format-5 Bot/Room/Record cutover so the
+> desktop + CLI core can cut over cleanly without maintaining a parallel HTTP
+> and iOS surface in lockstep (see
+> [open-questions.md](../domain/open-questions.md#lan-phone-face-and-mobile-approvals)
+> and [status.md](../architecture/status.md#bot-model-cutover)). The contract
+> below describes the pre-cutover LAN face shipped in `src/lan.rs`.
 
 The LAN face is the opt-in network view of the local user workspace, hosted
 inside the per-user collaboration service
