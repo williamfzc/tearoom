@@ -1,297 +1,155 @@
-/* Tearoom desktop face: tokens, layout, conversation list, rail, gate. */
-/* Styled after the native Messages window: dark panel, hairline separators, */
-/* initial avatars, bubble conversation. The composer lives in composer.css. */
-
+/* Tearoom Format-5 desktop tokens, rail, onboarding, and avatar states. */
 * { box-sizing: border-box; }
-/* The hidden attribute must win over any display rule below. */
 [hidden] { display: none !important; }
 :root {
   --bg: #0d0d0f;
-  --panel: #1d1d21;
-  --card-edge: rgba(255, 255, 255, 0.07);
+  --panel: #16161a;
+  --surface: #1e1e24;
+  --card-edge: rgba(255, 255, 255, 0.08);
   --ink: #f5f5f7;
-  --muted: #8e8e93;
-  --faint: #636366;
-  --line: #26262a;
-  --bubble-in: #3a3a3c;
-  --accent: #0a84ff; --accent-fill: #0068d6; --accent-ink: #ffffff;
-  --bubble-out: var(--accent-fill); --bubble-out-ink: var(--accent-ink);
-  --hover: #26262b;
-  --rail-muted: #b0b0b7;
-  --room-active: #1767c5;
-  /* The one attention amber: the rail's Needs-you marker, a Bot status that
-     needs the person, and any control that says a directory needs relocating. */
+  --muted: #98989f;
+  --faint: #686870;
+  --line: #27272e;
+  --accent: #0a84ff;
+  --accent-fill: #0068d6;
+  --accent-ink: #ffffff;
+  --hover: #25252c;
+  --rail-muted: #a6a6ae;
   --warn: #f5b82e;
   --danger: #ff6b57;
+  --ok: #34c759;
 }
 @media (prefers-color-scheme: light) {
   :root {
     --bg: #ffffff;
-    --panel: #e3e3e9;
-    --card-edge: rgba(0, 0, 0, 0.08);
-    --ink: #111111;
-    --muted: #595960;
-    /* Deeper grays than the dark theme so placeholders, the disabled send
-       button, and muted labels keep their contrast on white. */
-    --faint: #6d6d74;
-    --line: #e5e5ea;
-    --bubble-in: #e9e9eb;
+    --panel: #f4f4f7;
+    --surface: #ffffff;
+    --card-edge: rgba(0, 0, 0, 0.09);
+    --ink: #111114;
+    --muted: #5a5a63;
+    --faint: #787882;
+    --line: #e4e4ea;
     --accent: #0064d0;
-    --hover: #dcdce2;
-    --rail-muted: #48484f;
-    --warn: #855500;
+    --accent-fill: #0064d0;
+    --hover: #e7e7ee;
+    --rail-muted: #4c4c55;
+    --warn: #945d00;
     --danger: #c62828;
+    --ok: #1b8a3a;
   }
 }
-html, body { height: 100%; }
 
+html, body { height: 100%; }
 body {
   margin: 0; color: var(--ink); background: var(--bg);
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
-.sr-only { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); overflow: hidden; }
-
-.app { --rail-width: 300px; display: flex; height: 100vh; background: var(--panel); }
-/* Both composers share the suggestion styling and position it locally. */
-.mention-options {
-  list-style: none; margin: 0; padding: 4px; overflow: auto;
-  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
-  box-shadow: 0 6px 18px #0003;
+.muted { color: var(--muted); }
+.error { color: var(--danger); margin: 8px 0 0; font-size: 13px; }
+button, input, textarea { font: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.primary {
+  border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer;
+  background: var(--accent-fill); color: var(--accent-ink); font-weight: 600;
 }
-.mention-option { padding: 8px 10px; border-radius: 9px; cursor: pointer; overflow-wrap: anywhere; }
-.mention-purpose { display: block; color: var(--rail-muted); font-size: 11px; font-weight: 400; }
-.mention-option:hover, .mention-option[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); color: var(--ink); }
+.secondary {
+  border: 1px solid var(--card-edge); border-radius: 8px; padding: 7px 12px; cursor: pointer;
+  background: var(--surface); color: var(--ink);
+}
+.secondary:hover { background: var(--hover); }
+.danger-btn {
+  border: 1px solid color-mix(in srgb, var(--danger) 50%, var(--card-edge)); border-radius: 8px;
+  padding: 7px 12px; cursor: pointer; background: transparent; color: var(--danger);
+}
 
-/* Conversation list -------------------------------------------------------- */
+.app { --rail-width: 288px; display: flex; height: 100vh; background: var(--bg); }
 .rail {
   width: var(--rail-width); min-width: var(--rail-width);
   display: flex; flex-direction: column; min-height: 0;
-  background: var(--panel);
+  background: var(--panel); border-right: 1px solid var(--line);
 }
 .rail-head {
-  position: relative;
-  display: flex; align-items: center;
-  justify-content: space-between; gap: 12px;
-  padding: 14px 14px 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 16px 14px 10px;
 }
-.rail-brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.rail-brand-mark {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; color: var(--ink); flex: none;
+.rail-brand { display: flex; align-items: center; gap: 8px; }
+.rail-brand-mark svg { width: 24px; height: 24px; fill: currentColor; display: block; }
+.rail-title { font-size: 17px; font-weight: 650; letter-spacing: -0.02em; }
+.new-chat {
+  border: 1px solid var(--card-edge); border-radius: 8px; padding: 5px 10px;
+  background: var(--surface); font-size: 12px; font-weight: 600; cursor: pointer;
 }
-.rail-brand-mark svg { width: 25px; height: 25px; fill: currentColor; }
-.rail-head-actions { display: flex; align-items: center; gap: 5px; margin-left: auto; }
-.rail-head-actions .overflow { order: 1; }
-.rail-head-actions .overflow-items { top: calc(100% + 7px); }
-.rail-head-actions .overflow summary { width: 28px; height: 28px; }
+.new-chat:hover { background: var(--hover); }
+.rail-scroll { flex: 1; overflow-y: auto; padding: 4px 10px 16px; }
+.rail-group { margin-top: 10px; }
+.rail-group-head {
+  display: flex; align-items: center; justify-content: space-between; padding: 4px 6px;
+}
 .rail-section {
-  font-size: 11px; font-weight: 650; letter-spacing: 0.09em;
+  font-size: 11px; font-weight: 650; letter-spacing: 0.08em;
   text-transform: uppercase; color: var(--rail-muted);
 }
+.rail-add {
+  border: 0; background: transparent; color: var(--accent); font-size: 12px;
+  font-weight: 600; cursor: pointer; padding: 2px 6px; border-radius: 6px;
+}
+.rail-add:hover { background: var(--hover); }
+.rail-list { display: flex; flex-direction: column; gap: 2px; }
+.rail-item {
+  width: 100%; display: flex; align-items: center; gap: 8px; text-align: left;
+  border: 0; background: transparent; padding: 7px 8px; border-radius: 8px; cursor: pointer;
+}
+.rail-item:hover { background: var(--hover); }
+.rail-item[aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600;
+}
+.rail-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-meta { font-size: 11px; color: var(--muted); flex: none; }
+.rail-subhead {
+  padding: 6px 8px 2px 20px; font-size: 10px; font-weight: 650;
+  text-transform: uppercase; letter-spacing: 0.07em; color: var(--faint);
+}
+.rail-task { padding-left: 20px; font-size: 13px; }
+.needs-you-badge {
+  font-size: 11px; font-weight: 600; color: var(--warn);
+  padding: 1px 6px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+}
 
-.desktop-face .rail { background: color-mix(in srgb, var(--bg) 97%, var(--ink)); border-right: 1px solid var(--line); }
-.desktop-face .rail-head { padding: 18px 16px 12px; }
-.desktop-face .rail-brand-mark { width: 30px; height: 30px; } .desktop-face .rail-brand-mark svg { width: 27px; height: 27px; }
-.desktop-face .rail-section { color: var(--ink); font-size: 20px; font-weight: 650; letter-spacing: -0.02em; text-transform: none; }
-
-/* One <details> overflow menu serves the chat head and the rail head. */
-.overflow { position: relative; }
-.rail-head .overflow { margin-left: auto; }
-.overflow summary { list-style: none; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 6px; color: var(--rail-muted); font-size: 15px; cursor: pointer; user-select: none; }
-.overflow summary::-webkit-details-marker { display: none; }
-.overflow summary:hover, .overflow[open] summary { color: var(--ink); background: var(--hover); }
-.overflow-items { position: absolute; z-index: 5; right: 0; top: calc(100% + 6px); min-width: 180px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 10px 24px #0004; }
-.overflow-items button { border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; text-align: left; padding: 7px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
-.overflow-items button:hover { background: var(--hover); }
-.overflow-items button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.room-search { margin: 0 14px 8px; }
-.room-search-field {
-  display: flex; align-items: center; min-height: 32px; background: var(--bg);
-  border: 1px solid var(--card-edge); border-radius: 9px;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-.room-search-field:focus-within { border-color: color-mix(in srgb, var(--accent) 65%, var(--card-edge)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
-.search-glyph { width: 14px; height: 14px; margin-left: 9px; fill: var(--rail-muted); flex: none; }
-.room-search-field:focus-within .search-glyph { fill: var(--accent); }
-.room-search input {
-  flex: 1; min-width: 0; padding: 6px 7px;
-  background: none; color: var(--ink); border: none; font: inherit;
-}
-.room-search input::placeholder { color: var(--rail-muted); }
-.room-search input::-webkit-search-cancel-button { appearance: none; }
-.room-search input:focus { outline: none; }
-.room-search button {
-  align-self: stretch; padding: 0 9px; border: 0; border-radius: 6px;
-  background: transparent; color: var(--rail-muted); font-size: 19px; cursor: pointer;
-}
-.room-search button:hover { color: var(--ink); }
-.room-search-status { margin: 12px 8px 6px; color: var(--rail-muted); font-size: 12px; line-height: 1.4; }
-.room-search-status:not(:empty) { display: flex; align-items: center; gap: 8px; }
-.room-search-status:not(:empty)::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
-.room-search-status:empty { margin: 0; }
-.room-list { flex: 1; overflow-y: auto; padding: 0 10px 12px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--rail-muted) 42%, transparent) transparent; }
-.room-list::-webkit-scrollbar { width: 8px; }
-.room-list::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--rail-muted) 35%, transparent); border: 2px solid transparent; border-radius: 999px; background-clip: padding-box; }
-.room-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; }
-.room-toggle {
-  grid-column: 1; padding: 2px 0;
-  border: none; background: transparent; color: var(--rail-muted); border-radius: 6px;
-  cursor: pointer; font: inherit; font-size: 19px;
-}
-.room-toggle:hover { color: var(--ink); background: var(--hover); }
-.rail-chevron { display: inline-block; width: 1em; text-align: center; line-height: 1; }
-[aria-expanded="true"] > .rail-chevron { transform: rotate(90deg); }
-.room-item {
-  display: flex; align-items: flex-start; gap: 10px;
-  grid-column: 2; min-width: 0; text-align: left;
-  border: none; background: transparent; color: var(--ink);
-  font: inherit; padding: 8px; border-radius: 8px; cursor: pointer;
-}
-.room-item:hover { background: var(--hover); }
-/* The selection highlight is the whole grid row — a Needs-you marker on the
-   row is part of it, never floating outside the highlighted row. */
-.room-row.current { background: var(--room-active); color: var(--accent-ink); border-radius: 9px; }
-.room-row.current .room-item[aria-current] { background: transparent; }
-.room-item[aria-current] :is(.row-preview, .row-time) { color: inherit; }
-.desktop-face .room-row.current { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink); }
-.rail button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .avatar {
-  width: 30px; height: 30px; border-radius: 8px;
-  filter: saturate(0.35);
-  color: #fff; font-weight: 600; font-size: 15px;
-  display: flex; align-items: center; justify-content: center;
-  flex: none; user-select: none;
+  width: 26px; height: 26px; border-radius: 7px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 11px; font-weight: 700;
 }
-/* Bots keep their full hue; the desaturation is for people and rooms. */
-.avatar.vivid { filter: none; }
-.row-text { flex: 1; min-width: 0; padding: 1px 0; }
-.row-top { display: flex; align-items: baseline; gap: 8px; }
-.row-name {
-  font-size: 13.5px; font-weight: 600;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.avatar.working { animation: pulse-ring 1.8s ease-in-out infinite; }
+@keyframes pulse-ring {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 15%, transparent); }
 }
-.row-time { margin-left: auto; font-size: 11px; color: var(--rail-muted); flex: none; }
-.row-preview {
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: 12.5px; color: var(--rail-muted); margin-top: 1px;
-  overflow-wrap: anywhere;
-}
-/* The Needs-you marker: an amber dot on narrow screens, its short text at
-   desktop widths. The accessible name carries the full reason either way. */
-.room-attention {
-  grid-column: 3; width: 24px; height: 24px; margin-right: 4px;
-  border: none; border-radius: 50%; background: transparent;
-  color: transparent; font: inherit; font-size: 0; cursor: pointer;
-  position: relative;
-}
-.room-attention::before {
-  content: ""; position: absolute; inset: 0; margin: auto;
-  width: 8px; height: 8px; border-radius: 50%; background: var(--warn);
-}
-.room-attention:hover::before { box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
-.room-attention:focus-visible { outline: 2px solid var(--warn); outline-offset: 2px; }
-.desktop-face .room-attention {
-  width: auto; height: auto; margin: 0 2px 0 4px; padding: 2px 7px;
-  border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--warn);
-}
-.desktop-face .room-attention::before { content: none; }
-.desktop-face .room-attention:hover { background: color-mix(in srgb, var(--warn) 14%, transparent); }
-.progress-group { margin: 10px 0 3px; }
-.progress-head { display: flex; align-items: center; gap: 6px; margin: 4px 6px 3px; color: var(--rail-muted); font: inherit; font-size: 12px; font-weight: 650; letter-spacing: .01em; }
-.progress-rooms :is(.room-item > .avatar, .row-preview:not(.parent-context)) { display: none; }
-.progress-rooms { min-width: 0; }
-.desktop-face .progress-group { margin: 10px 0 0; }
-.desktop-face .progress-head { margin: 8px 8px 3px; color: var(--rail-muted); font-size: 13px; font-weight: 550; }
-.desktop-face .progress-rooms .room-row { grid-template-columns: 12px minmax(0, 1fr) auto; }
-.desktop-face .progress-rooms .room-row.current { border-radius: 7px; }
-.desktop-face .progress-rooms .room-item { width: 100%; gap: 0; min-height: 33px; padding: 5px 8px; border-radius: 7px; align-items: center; }
-.desktop-face .progress-rooms .row-text { padding: 0; }
-.desktop-face .progress-rooms .row-name { font-size: 14px; font-weight: 400; }
-.desktop-face .progress-rooms .row-preview { margin-top: 1px; color: var(--rail-muted); font-size: 11px; line-height: 1.25; }
-
-/* Workspace sections on the dashboard rail --------------------------------- */
-
-.ws { margin-bottom: 6px; }
-
-.ws-head {
-  display: flex; align-items: center; gap: 6px;
-  width: 100%; margin: 6px 0 2px;
-  border: none; background: transparent; color: var(--rail-muted);
-  font: inherit; font-size: 12px; font-weight: 650;
-  padding: 4px 6px; border-radius: 6px;
-  text-align: left;
-}
-button.ws-head { cursor: pointer; }
-button.ws-head:hover { color: var(--ink); background: var(--hover); }
-
-.desktop-face .ws { margin-bottom: 8px; }
-.desktop-face .ws-head { margin: 6px 0 2px; padding: 3px 5px; color: var(--rail-muted); font-size: 11px; font-weight: 500; }
-.desktop-face .ws-head .rail-chevron { font-size: 13px; }
-
-.ws-name {
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.ws-count { flex: none; margin-left: auto; font-size: 10px; color: var(--rail-muted); background: var(--hover); border-radius: 999px; padding: 1px 7px; }
-
-/* Conversation column ------------------------------------------------------ */
-
-/* The conversation is a rounded card on the window base; the drawer, when
-   open, is a sibling card — the boundary is tone plus a soft ring, never a
-   hard separator line. */
-.conversation {
-  flex: 1; display: flex; flex-direction: column; min-width: 0;
-  background: var(--bg);
-  border: 1px solid var(--card-edge);
-  border-right: none;
-  border-radius: 14px 0 0 14px;
-}
-
-.empty {
-  flex: 1; display: flex; flex-direction: column; gap: 2px;
-  align-items: center; justify-content: center;
-  color: var(--muted); font-size: 13px;
-}
-.empty .empty-hint { margin: 0; }
-.empty-actions { display: flex; gap: 8px; align-items: center; }
-
-.room-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-
-.chat-head {
-  display: flex; align-items: center; gap: 8px;
-  min-height: 52px; padding: 10px 16px;
-}
-
-.chat-title {
-  min-width: 0; margin: 0 auto 0 0; font-size: 15px; font-weight: 650;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-
-.stream-status { margin: 0 4px 0 0; color: var(--rail-muted); font-size: 11px; white-space: nowrap; }
-
-/* Room deletion stays quiet until armed; the overflow menu styles the rest. */
-.head-danger:hover, .head-danger.armed { color: var(--danger); }
-.head-danger.armed { background: color-mix(in srgb, var(--danger) 14%, transparent); }
-
-/* Composer: see composer.css. */
-
-.error { color: var(--danger); margin: 0; font-size: 12px; }
-.error.warn { color: var(--muted); }
-
-/* Workspace gate ----------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) { .avatar.working { animation: none; } }
 
 .gate {
-  height: 100vh; display: flex; align-items: center; justify-content: center;
-  background: var(--bg);
+  min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--panel);
 }
-
-.gate-card { max-width: 400px; text-align: center; padding: 24px; }
-.gate-card h1 { margin: 0 0 8px; font-size: 17px; }
-.gate-card p { color: var(--muted); margin: 0 0 20px; }
-
-.primary {
-  border: none; border-radius: 999px; background: var(--accent-fill);
-  color: var(--accent-ink); font: inherit; font-size: 13px;
-  padding: 8px 18px; cursor: pointer;
+.gate-card {
+  width: min(580px, 100%); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 14px; padding: 22px 24px; box-shadow: 0 12px 32px #0002;
 }
+.gate-card h1 { margin: 0 0 6px; font-size: 20px; }
+.field-label { display: block; margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.text-input, .text-area {
+  width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  background: var(--panel); color: var(--ink);
+}
+.text-area { min-height: 82px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.preset-chip {
+  border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
+  padding: 5px 10px; font-size: 12px; cursor: pointer;
+}
+.preset-chip[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.conversation { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.view-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.empty-stage { flex: 1; display: grid; place-items: center; padding: 24px; }
+.empty-card { text-align: center; max-width: 380px; }

@@ -1,496 +1,221 @@
-//! The dashboard aggregate: the task list and explicitly registered projects,
-//! with their Rooms, Roles, and latest activity.
-
+//! Single-workspace snapshot for the desktop rail, Bot Status pages, and projects.
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
+use tearoom::collab::bot_home::extract_purpose;
+use tearoom::collab::progress::{project_progress, ProgressStage};
+use tearoom::collab::{panel_name, terminal_report};
+use tearoom::hc::HcClient;
+use tearoom::store::dispatch_db::DeliveryState;
 use tearoom::store::Store;
-use tearoom::tasks;
 
-use crate::task_directory;
-use crate::workspace::{load_known, open_exact, recent_projects, recent_repositories};
-/// The task catalog and explicitly registered workspaces, ordered by activity.
-pub fn workspaces_json(config_path: &Path) -> Result<Value> {
-    let roots = load_known(config_path);
-    let recent = recent_projects(config_path, &roots);
-    let task_root = tasks::root()?;
-    let catalog = tasks::open()?;
-    // One best-effort runtime observation for the whole rail, without starting hc.
-    let attention_panels = if roots.is_empty() && catalog.is_none() {
-        HashSet::new()
-    } else {
-        attention_panels()
-    };
-    let detected = crate::agent_discovery::probe_configs();
-    let mut workspaces: Vec<Value> = roots
-        .iter()
-        .filter(|root| **root != task_root)
-        .filter_map(|root| workspace_json_with_attention(root, &attention_panels, &detected).ok())
-        .collect();
-    workspaces.sort_by_key(|workspace| std::cmp::Reverse(activity(workspace)));
-    let task_workspace = match catalog {
-        Some(store) => workspace_value(&task_root, &store, &attention_panels, &detected)?,
-        None => {
-            json!({ "root": task_root.display().to_string(), "name": "Tasks", "rooms": [], "roleOptions": [] })
-        }
-    };
-
-    let actor = ["TEAROOM_ACTOR", "USER", "LOGNAME"]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .map(|value| value.trim().to_owned())
-        .find(|value| !value.is_empty())
-        .unwrap_or_else(|| "me".into());
-    Ok(json!({
-        "actor": actor,
-        "workspaces": workspaces,
-        "taskWorkspace": task_workspace,
-        "recentProjects": recent,
-        "recentRepositories": recent_repositories(config_path),
-    }))
+#[tauri::command]
+pub async fn workspace_snapshot() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| snapshot_json().map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|e| format!("workspace snapshot failed: {e}"))?
 }
 
-fn activity(workspace: &Value) -> String {
-    workspace["rooms"]
-        .as_array()
-        .and_then(|rooms| {
-            rooms
+pub(crate) fn snapshot_json() -> Result<Value> {
+    let root = Store::workspace_root()?;
+    if !root.join("tearoom.sqlite").is_file() && !root.join("store.json").exists() {
+        return Ok(json!({
+            "initialized": false,
+            "home": root.display().to_string(),
+            "bots": [],
+            "projects": [],
+        }));
+    }
+    let store = Store::open(&root)?;
+    let bots = store.list_bots()?;
+    let rooms = store.list_rooms(&Default::default())?;
+    let deliveries = store.list_deliveries(None)?;
+    let live_blocked = blocked_panels();
+
+    let mut unknown_by_room_bot: BTreeSet<(String, String)> = BTreeSet::new();
+    for d in deliveries {
+        if d.state == DeliveryState::Unknown {
+            unknown_by_room_bot.insert((d.room_id, d.bot_id));
+        }
+    }
+
+    let mut room_titles = BTreeMap::new();
+    for r in &rooms {
+        room_titles.insert(r.id.clone(), r.title.clone());
+    }
+
+    let mut task_cards = Vec::new();
+    let mut bot_tasks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for r in &rooms {
+        if r.parent.is_none() {
+            continue;
+        }
+        let records = store.read(&r.id, 0, None)?;
+        let prog = project_progress(true, &records);
+        let stage = prog
+            .as_ref()
+            .map(|p| p.stage)
+            .unwrap_or(ProgressStage::Todo);
+        let updated_at = records
+            .last()
+            .map(|rec| rec.at.as_str())
+            .unwrap_or(&r.created);
+        let mut needs_you = false;
+        for bot_id in &r.roster {
+            let panel = panel_name(store.root(), &r.id, bot_id)?;
+            let bot_needs_you = live_blocked.contains(&panel)
+                || unknown_by_room_bot.contains(&(r.id.clone(), bot_id.clone()));
+            if bot_needs_you {
+                needs_you = true;
+            }
+            let card = task_card_json(
+                r,
+                &room_titles,
+                stage,
+                prog.as_ref(),
+                bot_needs_you,
+                updated_at,
+            );
+            bot_tasks.entry(bot_id.clone()).or_default().push(card);
+        }
+        task_cards.push(task_card_json(
+            r,
+            &room_titles,
+            stage,
+            prog.as_ref(),
+            needs_you,
+            updated_at,
+        ));
+    }
+
+    let bot_json: Vec<Value> = bots
+        .iter()
+        .map(|b| {
+            let home = store.bot_home_dir(&b.id);
+            let tasks = bot_tasks.remove(&b.id).unwrap_or_default();
+            let active_count = tasks
                 .iter()
-                .filter_map(|room| room["last"]["at"].as_str())
-                .max()
-                .map(str::to_owned)
-        })
-        .unwrap_or_default()
-}
-/// One workspace's dashboard entry: its rooms with roles and last activity.
-pub fn workspace_json(root: &Path) -> Result<Value> {
-    let detected = crate::agent_discovery::probe_configs();
-    workspace_json_with_attention(root, &HashSet::new(), &detected)
-}
-
-fn workspace_json_with_attention(
-    root: &Path,
-    attention_panels: &HashSet<String>,
-    detected: &[crate::agent_discovery::DetectedAgent],
-) -> Result<Value> {
-    let store = open_exact(root)?;
-    workspace_value(root, &store, attention_panels, detected)
-}
-
-fn workspace_value(
-    root: &Path,
-    store: &Store,
-    attention_panels: &HashSet<String>,
-    detected: &[crate::agent_discovery::DetectedAgent],
-) -> Result<Value> {
-    let config = tearoom::collab::Config::load(store.root())?;
-    let dispatch = tearoom::collab::state::DispatchState::load(store.root()).ok();
-    let catalog = tasks::is_catalog(store);
-    let rooms: Vec<Value> = store
-        .rooms()?
-        .into_iter()
-        .map(|room| {
-            room_value(
-                store,
-                &config,
-                dispatch.as_ref(),
-                &room,
-                attention_panels,
-                catalog,
-            )
+                .filter(|t| t["progress"] != "delivered")
+                .count();
+            let needs_you_count = tasks.iter().filter(|t| t["needsYou"] == true).count();
+            json!({
+                "id": b.id,
+                "name": b.name,
+                "command": b.command,
+                "home": home.display().to_string(),
+                "purpose": extract_purpose(&home),
+                "activeCount": active_count,
+                "needsYouCount": needs_you_count,
+                "tasks": tasks,
+            })
         })
         .collect();
-    let name = if catalog {
-        "Tasks".to_owned()
-    } else {
-        workspace_name(root)
-    };
-    let role_options: Vec<Value> = config
-        .roles
+
+    let projects: Vec<Value> = rooms
         .iter()
-        .map(|(name, role)| {
-            crate::agent_discovery::role_option_json(name, role, detected, catalog.then_some(store))
+        .filter(|r| r.parent.is_none())
+        .map(|p| {
+            let children: Vec<&Value> = task_cards
+                .iter()
+                .filter(|t| t["parentId"].as_str() == Some(p.id.as_str()))
+                .collect();
+            let mut active: Vec<Value> = children
+                .iter()
+                .filter(|t| t["progress"] != "delivered")
+                .map(|t| (*t).clone())
+                .collect();
+            let mut history: Vec<Value> = children
+                .iter()
+                .filter(|t| t["progress"] == "delivered")
+                .map(|t| (*t).clone())
+                .collect();
+            active.sort_by(|a, b| {
+                task_rank(a)
+                    .cmp(&task_rank(b))
+                    .then_with(|| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()))
+            });
+            history.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+            json!({
+                "id": p.id,
+                "title": p.title,
+                "roster": p.roster,
+                "coordinator": p.coordinator,
+                "created": p.created,
+                "counts": {
+                    "needsYou": active.iter().filter(|t| t["needsYou"] == true).count(),
+                    "inProgress": active.iter().filter(|t| t["progress"] == "in_progress").count(),
+                    "waiting": active.iter().filter(|t| t["progress"] == "waiting").count(),
+                    "todo": active.iter().filter(|t| t["progress"] == "todo").count(),
+                    "delivered": history.len(),
+                },
+                "active": active,
+                "history": history,
+            })
         })
         .collect();
+
     Ok(json!({
-        "root": root.display().to_string(),
-        "name": name,
-        "rooms": rooms,
-        "roleOptions": role_options,
+        "initialized": true,
+        "home": store.root().display().to_string(),
+        "bots": bot_json,
+        "projects": projects,
     }))
 }
 
-fn workspace_name(root: &Path) -> String {
-    match (root.parent(), root.file_name()) {
-        (Some(parent), Some(base))
-            if parent
-                != std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .as_deref()
-                    .unwrap_or(Path::new("")) =>
-        {
-            format!(
-                "{}/{}",
-                parent
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                base.to_string_lossy()
-            )
-        }
-        (Some(_), Some(base)) => base.to_string_lossy().into_owned(),
-        _ => root.display().to_string(),
-    }
-}
-
-/// The complete dashboard shape for one Room, used after CLI creation too.
-pub fn room_json(root: &Path, id: &str) -> Result<Value> {
-    let store = Store::open(root)?;
-    let config = tearoom::collab::Config::load(store.root())?;
-    let dispatch = tearoom::collab::state::DispatchState::load(store.root()).ok();
-    let room = store
-        .rooms()?
-        .into_iter()
-        .find(|room| room.id == id)
-        .ok_or_else(|| anyhow::anyhow!("room {id:?}: not found"))?;
-    Ok(room_value(
-        &store,
-        &config,
-        dispatch.as_ref(),
-        &room,
-        &HashSet::new(),
-        tasks::is_catalog(&store),
-    ))
-}
-
-fn room_value(
-    store: &Store,
-    config: &tearoom::collab::Config,
-    dispatch: Option<&tearoom::collab::state::DispatchState>,
-    room: &tearoom::core::Room,
-    attention_panels: &HashSet<String>,
-    catalog: bool,
+fn task_card_json(
+    r: &tearoom::core::Room,
+    titles: &BTreeMap<String, String>,
+    stage: ProgressStage,
+    prog: Option<&tearoom::collab::progress::RoomProgress>,
+    needs_you: bool,
+    updated_at: &str,
 ) -> Value {
-    let binding = config.rooms.get(&room.id);
-    let roles = binding
-        .map(|binding| binding.roles.clone())
-        .unwrap_or_default();
-    let coordinator = binding.and_then(|binding| binding.effective_mediator());
-    let (last, outcome, progress, handoff) = match store.read(&room.id, 0) {
-        Ok(records) => {
-            let last = records.last().map_or(Value::Null, |record| {
-                json!({
-                    "author": record.author,
-                    "text": tearoom::collab::preview_text(&record.content),
-                    "at": record.at,
-                })
-            });
-            let (progress, delivery) =
-                tearoom::collab::progress::room_progress_with_delivery(&records);
-            let outcome = delivery.map_or(Value::Null, |record| {
-                    let content = serde_json::from_str::<Value>(record.content.get()).unwrap_or_default();
-                    json!({ "author": record.author, "seq": record.seq, "text": content["text"], "at": record.at })
-                });
-            let handoff = records.iter().rev().find(|record| {
-                record.author != tearoom::collab::RUNTIME_AUTHOR
-                    && serde_json::from_str::<tearoom::collab::Message>(record.content.get())
-                        .is_ok_and(|message| !message.mentions.is_empty())
-            });
-            (
-                last,
-                outcome,
-                json!(progress),
-                handoff.map(|record| record.seq),
-            )
-        }
-        Err(_) => (Value::Null, Value::Null, Value::Null, None),
-    };
-    let attention_role = roles
-        .iter()
-        .find(|role| {
-            tearoom::collab::panel_name(store.root(), &room.id, role)
-                .ok()
-                .is_some_and(|panel| attention_panels.contains(&panel))
-        })
-        .or_else(|| {
-            dispatch.and_then(|state| {
-                roles.iter().find(|role| {
-                    state.intents.iter().any(|intent| {
-                        intent.room == room.id
-                            && intent.deliveries.iter().any(|delivery| {
-                                delivery.role == **role
-                                    && delivery.state
-                                        == tearoom::collab::state::DeliveryState::Unknown
-                            })
-                    })
-                })
-            })
-        });
-    let mut value = json!({
-        "id": room.id,
-        "name": room.name,
-        "parent": room.parent,
-        "description": room.description,
-        "created": room.created,
-        "roles": roles,
-        "coordinator": coordinator,
-        "last": last,
-        "outcome": outcome,
-        "handoffSeq": handoff,
-        "progress": progress,
-    });
-    if let Some(role) = attention_role {
-        value["attentionRole"] = json!(role);
-    }
-    if catalog {
-        match tasks::binding(store, &room.id) {
-            // A visible binding that a launch would refuse is a repairable
-            // condition. The launch's own refusal decides; nothing falls back.
-            Ok(Some(directory)) => {
-                value["directory"] = json!(directory);
-                match tasks::launch_binding(store, &room.id) {
-                    Ok(_) => {
-                        let managed = tasks::managed_directory_path(store, &room.id).ok();
-                        let (kind, branch) =
-                            task_directory::classify(&directory, managed.as_deref());
-                        value["directoryKind"] = json!(kind);
-                        value["directoryBranch"] = json!(branch);
-                    }
-                    Err(error) => {
-                        value["directoryMissing"] = json!(true);
-                        value["directoryError"] = json!(format!("{error:#}"));
-                    }
-                }
-            }
-            Ok(None) => value["directory"] = Value::Null,
-            Err(error) => {
-                value["directory"] = Value::Null;
-                value["directoryError"] = json!(format!("{error:#}"));
-            }
-        }
-    }
-    value
+    let parent_title = r.parent.as_deref().and_then(|pid| titles.get(pid)).cloned();
+    json!({
+        "id": r.id,
+        "title": r.title,
+        "parentId": r.parent,
+        "parentTitle": parent_title,
+        "roster": r.roster,
+        "progress": stage.as_str(),
+        "waitingOn": prog.and_then(|p| p.waiting_on.clone()),
+        "outcome": prog.and_then(|p| p.outcome_text.clone()),
+        "deliverySeq": prog.and_then(|p| p.delivery_seq),
+        "needsYou": needs_you,
+        "updatedAt": updated_at,
+    })
 }
-/// Return live panels whose runtime has explicitly reported a blockage.
-/// Missing/unknown status is intentionally not an attention signal.
-fn attention_panels() -> HashSet<String> {
-    let Ok(client) = tearoom::hc::HcClient::from_env() else {
-        return HashSet::new();
+
+fn task_rank(task: &Value) -> u8 {
+    if task["needsYou"] == true {
+        return 0;
+    }
+    match task["progress"].as_str() {
+        Some("in_progress") => 1,
+        Some("waiting") => 2,
+        Some("todo") => 3,
+        _ => 4,
+    }
+}
+
+fn blocked_panels() -> BTreeSet<String> {
+    let Ok(client) = HcClient::from_env() else {
+        return BTreeSet::new();
     };
-    let Ok(list) = client.call_existing("terminal.list", json!({}), Duration::from_millis(250))
-    else {
-        return HashSet::new();
+    let Ok(listed) = client.call_existing(
+        "terminal.list",
+        json!({"all": false}),
+        Duration::from_secs(2),
+    ) else {
+        return BTreeSet::new();
     };
-    list["terminals"]
+    listed["terminals"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|terminal| terminal["state"] == "live")
-        .filter(|terminal| {
-            matches!(
-                tearoom::collab::terminal_report(terminal).state,
-                Some("blocked" | "error")
-            )
-        })
-        .filter_map(|terminal| terminal["name"].as_str().map(str::to_owned))
+        .filter(|t| t["state"] == "live")
+        .filter(|t| matches!(terminal_report(t).state, Some("blocked" | "error")))
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn nested_workspaces_are_named_after_their_project() {
-        let dir = tempfile::tempdir().unwrap();
-        let nested = dir.path().join("cartridge").join("tacticsfront");
-        std::fs::create_dir_all(&nested).unwrap();
-        let store = Store::init(&nested).unwrap();
-        store.create_room("matches", "").unwrap();
-        let value = workspace_json(&nested).unwrap();
-        assert_eq!(value["name"], "cartridge/tacticsfront");
-    }
-
-    #[test]
-    fn dashboard_points_to_the_latest_handoff_under_newer_history() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::init(dir.path()).unwrap();
-        let room = store.create_room("task", "").unwrap();
-        let addressed = r#"{"text":"Review the change","mentions":["reviewer"]}"#;
-        for (author, content) in [
-            ("builder", addressed),
-            (tearoom::collab::RUNTIME_AUTHOR, addressed),
-            ("operator", r#""Later note for @reviewer""#),
-        ] {
-            store
-                .append(
-                    &room.id,
-                    author,
-                    tearoom::core::AppendRequest {
-                        content,
-                        idempotency_key: "",
-                    },
-                )
-                .unwrap();
-        }
-        let value = room_json(dir.path(), &room.id).unwrap();
-        assert_eq!(value["handoffSeq"], 1);
-    }
-
-    #[test]
-    fn workspace_lists_reusable_roles_with_descriptions() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::init(dir.path()).unwrap();
-        tearoom::collab::Config::update(store.root(), |config| {
-            config.roles.insert(
-                "reviewer".into(),
-                tearoom::collab::Role {
-                    description: "Checks the change".into(),
-                    agent_type: "probe".into(),
-                    command: vec!["true".into()],
-                    ..Default::default()
-                },
-            );
-            config.roles.insert(
-                "builder".into(),
-                tearoom::collab::Role {
-                    description: "Implements".into(),
-                    agent_type: "claude".into(),
-                    command: vec!["claude".into()],
-                    model: "example-model".into(),
-                    ..Default::default()
-                },
-            );
-            Ok(())
-        })
-        .unwrap();
-        let value = workspace_json(dir.path()).unwrap();
-        let builder = value["roleOptions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["name"] == "builder")
-            .unwrap();
-        assert_eq!(builder["description"], "Implements");
-        assert_eq!(builder["agentType"], "claude");
-        assert_eq!(builder["model"], "example-model");
-        let reviewer = value["roleOptions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["name"] == "reviewer")
-            .unwrap();
-        assert_eq!(reviewer["description"], "Checks the change");
-        assert_eq!(reviewer["agentType"], "probe");
-        assert!(reviewer.get("model").is_none());
-    }
-
-    #[test]
-    fn room_surfaces_unknown_delivery_as_attention_role() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::init(dir.path()).unwrap();
-        let room = store.create_room("solo", "").unwrap();
-        tearoom::collab::Config::update(store.root(), |config| {
-            config.roles.insert(
-                "builder".into(),
-                tearoom::collab::Role {
-                    agent_type: "probe".into(),
-                    command: vec!["true".into()],
-                    ..Default::default()
-                },
-            );
-            config.rooms.insert(
-                room.id.clone(),
-                tearoom::collab::RoomRoles {
-                    roles: vec!["builder".into()],
-                    ..Default::default()
-                },
-            );
-            Ok(())
-        })
-        .unwrap();
-        tearoom::collab::state::DispatchState {
-            intents: vec![tearoom::collab::state::Intent {
-                room: room.id.clone(),
-                seq: 1,
-                text: "check".into(),
-                deliveries: vec![tearoom::collab::state::Delivery {
-                    role: "builder".into(),
-                    panel: "tr-test".into(),
-                    state: tearoom::collab::state::DeliveryState::Unknown,
-                    error: "launch failed".into(),
-                }],
-            }],
-            ..Default::default()
-        }
-        .save(store.root())
-        .unwrap();
-        let value = room_json(dir.path(), &room.id).unwrap();
-        assert_eq!(value["attentionRole"], "builder");
-    }
-
-    #[test]
-    fn dashboard_ignores_legacy_swept_roots_and_unrelated_projects() {
-        let dir = tempfile::tempdir().unwrap();
-        let explicit = dir.path().join("explicit");
-        let legacy = dir.path().join("legacy-swept");
-        let unrelated = dir.path().join("unrelated");
-        Store::init(&explicit).unwrap();
-        Store::init(&legacy).unwrap();
-        Store::init(&unrelated).unwrap();
-        let config = dir.path().join("workspace.json");
-        std::fs::write(
-            &config,
-            serde_json::json!({ "explicit": [explicit], "known": [legacy] }).to_string(),
-        )
-        .unwrap();
-
-        let value = workspaces_json(&config).unwrap();
-        let roots: Vec<&str> = value["workspaces"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|workspace| workspace["root"].as_str())
-            .collect();
-        assert_eq!(roots, vec![explicit.to_str().unwrap()]);
-        assert!(!roots.contains(&legacy.to_str().unwrap()));
-        assert!(!roots.contains(&unrelated.to_str().unwrap()));
-    }
-
-    #[test]
-    fn dashboard_does_not_probe_legacy_history_when_no_explicit_roots_exist() {
-        let dir = tempfile::tempdir().unwrap();
-        let legacy = dir.path().join("legacy-swept");
-        Store::init(&legacy).unwrap();
-        let config = dir.path().join("workspace.json");
-        std::fs::write(
-            &config,
-            serde_json::json!({ "known": [legacy] }).to_string(),
-        )
-        .unwrap();
-
-        let value = workspaces_json(&config).unwrap();
-        assert_eq!(value["workspaces"], serde_json::json!([]));
-        assert_eq!(value["recentProjects"][0]["root"], legacy.to_str().unwrap());
-    }
-
-    #[test]
-    fn dashboard_does_not_follow_a_stale_root_into_a_parent_project() {
-        let dir = tempfile::tempdir().unwrap();
-        let parent = dir.path().join("parent");
-        let stale = parent.join("stale-child");
-        Store::init(&parent).unwrap();
-        std::fs::create_dir(&stale).unwrap();
-        let config = dir.path().join("workspace.json");
-        std::fs::write(
-            &config,
-            serde_json::json!({ "explicit": [stale] }).to_string(),
-        )
-        .unwrap();
-
-        let value = workspaces_json(&config).unwrap();
-        assert_eq!(value["workspaces"], serde_json::json!([]));
-    }
 }

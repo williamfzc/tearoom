@@ -1,300 +1,214 @@
-// Tearoom face controller: selection by workspace and Room, polling, and sending
-// for the local desktop and paired-Mac app.
-
-import { renderRoster, refreshRoster, initMenus } from "./ui.js";
-import { MessageList } from "./message-list.js";
-import { RoomList, rememberRoom, restoreRoom } from "./room-list.js";
-import { Composer } from "./composer.js";
+// Desktop app coordinator: single-workspace polling, view routing, and modal-free Bot/Project creation.
+import { createBotPage } from "./bot-page.js";
+import { renderBotOnboarding } from "./onboarding.js";
+import { createProjectView } from "./project-view.js";
+import { renderRail } from "./rail.js";
+import { createRoomView } from "./room-view.js";
+import { createTaskComposer } from "./task-composer.js";
 import { createTerminalDrawer } from "./terminal.js";
-import { initRoomDelete } from "./room-delete.js";
-import { initRoomLink } from "./room-link.js";
-import { initRoomRoster } from "./room-roster.js";
-import { initRoleSetup } from "./bot-setup.js";
-import { initRoomProgress } from "./room-progress.js";
-import { initTaskDirectory } from "./task-directory.js";
-import { initHome } from "./home.js";
 import { transport } from "./transport.js";
-import { initGates } from "./gate.js";
+import { element } from "./ui.js";
 
-const ui = {
+const els = {
+  onboarding: document.getElementById("onboarding"),
   app: document.getElementById("app"),
-  empty: document.getElementById("empty"),
-  panel: document.getElementById("room-panel"),
-  roomName: document.getElementById("room-name"),
-  roomRoles: document.getElementById("room-roles"),
-  status: document.getElementById("stream-status"),
-  records: document.getElementById("records"),
+  botsList: document.getElementById("rail-bots"),
+  projectsList: document.getElementById("rail-projects"),
+  botPage: document.getElementById("bot-page"),
+  projectView: document.getElementById("project-view"),
+  roomView: document.getElementById("room-view"),
+  taskComposer: document.getElementById("task-composer"),
+  emptyStage: document.getElementById("empty-workspace"),
+  newTaskBtn: document.getElementById("new-task-btn"),
+  addBotBtn: document.getElementById("add-bot-btn"),
+  addProjectBtn: document.getElementById("add-project-btn"),
+  emptyCreateProject: document.getElementById("empty-create-project"),
 };
-const drawer = transport.capabilities.terminal ? createTerminalDrawer(ui.records) : null;
-ui.app.classList.toggle("desktop-face", transport.kind === "desktop");
-if (transport.kind === "desktop") document.getElementById("rail-title").textContent = "Tasks";
-initMenus();
-const composer = new Composer({
-  composer: document.getElementById("composer"),
-  suggestions: document.getElementById("mention-options"),
-  selected: document.getElementById("selected-recipients"),
-  bar: document.getElementById("recipient-bar"),
-  context: document.getElementById("recipient-context"),
-  text: document.getElementById("text"),
-  error: document.getElementById("compose-error"),
-  send: document.getElementById("send"),
-  assign: document.getElementById("compose-assign"),
+
+const drawer = createTerminalDrawer();
+let snapshot = null;
+let route = null;
+let pollTimer = null;
+
+const botPage = createBotPage(els.botPage, {
+  onOpenRoom: (id) => openRoute({ kind: "room", id }),
+  onRefresh: () => refresh(true),
 });
-const state = { workspaces: [], workspacesKey: null, selected: null, request: 0, poll: 0, rolesKey: null, evidence: null, autoOpen: true };
-const messages = new MessageList(ui.records, ui.status, isRoleSender, openRolePanel);
-const roomList = new RoomList(document.getElementById("rooms"), document.getElementById("room-search"), selectRoom, (root, room, role) => {
-  selectRoom(root, room);
-  if (role) openRolePanel(role);
-  else document.getElementById("room-directory").focus({ preventScroll: true });
+
+const projectView = createProjectView(els.projectView, {
+  onNewTask: (projectId) => openTaskComposer(projectId),
+  onOpenRoom: (id) => openRoute({ kind: "room", id }),
+  onOpenTerminal: (roomId, botId, roster) => drawer.show(roomId, botId, roster),
+  onSend: (roomId, payload) => sendToRoom(roomId, payload),
 });
-const refreshRoomProgress = initRoomProgress(transport, () => {
-  const room = selectedRoom();
-  return room && { ...room, root: state.selected.root };
-}, () => composer.author, async () => { await refreshState(); await loadHistory(); });
-const taskDirectory = initTaskDirectory(transport, state, selectedRoom, refreshState);
-const roomDelete = initRoomDelete(document.getElementById("room-delete"), transport, {
-  status: (text) => messages.status(text),
-  onDeleted: () => { rememberRoom(null); closeRoom(); refreshState(); },
+
+const roomView = createRoomView(els.roomView, {
+  onOpenProject: (id) => openRoute({ kind: "project", id }),
+  onOpenRoom: (id) => openRoute({ kind: "room", id }),
+  onOpenTerminal: (roomId, botId, roster) => drawer.show(roomId, botId, roster),
+  onSend: (roomId, payload) => sendToRoom(roomId, payload),
+  onRefresh: () => refresh(true),
 });
-const roomLink = initRoomLink(document.getElementById("room-link"), transport, {
-  status: (text) => messages.status(text, false, 3500),
+
+const taskComposer = createTaskComposer(els.taskComposer, {
+  onCancel: (projectId) => openRoute({ kind: "project", id: projectId }),
+  onCreated: async (roomId) => { await refresh(true); await openRoute({ kind: "room", id: roomId }); },
 });
-const gates = initGates(transport, {
-  afterPick: async () => { state.workspacesKey = null; await refreshState(); },
-  pickError: (error) => messages.status(error),
-  afterConnect: async () => {
-    closeRoom();
-    composer.clearDrafts(); rememberRoom(null);
-    state.autoOpen = true; state.workspacesKey = null;
-    gates.showApp();
-    await refreshState();
-  },
-});
-initRoleSetup(transport, state, { changed: refreshState });
-initRoomRoster(transport, state, { room: selectedRoom, changed: async () => { await refreshState(); composer.focus(); } });
-const home = initHome(transport, state, {
-  onCreated: (workspace, details) => { openNewRoom(workspace, details); refreshState(); },
-  openDirectoryDraft: taskDirectory.openDraft,
-  author: () => composer.author,
-});
-const newTaskBtn = document.getElementById("new-chat");
-if (transport.capabilities.create && newTaskBtn) newTaskBtn.addEventListener("click", openHome);
-document.addEventListener("keydown", (event) => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && transport.capabilities.create && state.taskWorkspace) {
-    event.preventDefault(); openHome();
+
+async function sendToRoom(roomId, { text, to, joinIds, idempotencyKey }) {
+  if (joinIds?.length) {
+    await transport.roomBotsUpdate({ room: roomId, add: joinIds, remove: [], coordinator: null });
   }
-});
-function updateIdleSurface() {
-  const inRoom = Boolean(state.selected);
-  const showHome = !inRoom && Boolean(state.taskWorkspace);
-  if (newTaskBtn) newTaskBtn.hidden = !transport.capabilities.create || !state.taskWorkspace;
-  if (!showHome) ui.app.classList.remove("new-task-open");
-  ui.panel.hidden = !inRoom;
-  home.element.hidden = !showHome;
-  ui.empty.hidden = inRoom || showHome;
-  if (showHome) home.render();
-}
-function openHome() {
-  state.autoOpen = false;
-  closeRoom();
-  ui.app.classList.add("new-task-open");
-  rememberRoom(null);
-  roomList.render(state.workspaces, state.selected);
-  roomList.setTaskView("active"); home.focus();
-}
-function openNewRoom(workspace, { room, warning, draft }) {
-  const current = state.workspaces.find(({ root }) => root === workspace.root);
-  if (current) current.rooms = [...(current.rooms ?? []).filter(({ id }) => id !== room.id), room];
-  else state.workspaces.push({ ...workspace, rooms: [room] });
-  state.poll += 1; // An older workspace read cannot hide the newly created room.
-  gates.showApp();
-  roomList.clearSearch();
-  selectRoom(workspace.root, room);
-  if (draft) composer.restoreAssignment(draft); if (warning) composer.error(warning, true);
-}
-const totalRooms = () => state.workspaces.reduce((sum, workspace) => sum + (workspace.rooms?.length || 0), 0);
-function selectedRoom(selection = state.selected) {
-  const workspace = selection && state.workspaces.find((w) => w.root === selection.root);
-  return workspace?.rooms?.find((room) => room.id === selection.id) || null;
+  await transport.sendMessage({ room: roomId, text, to, author: null, replyTo: null, progress: null, idempotencyKey });
+  await refresh(true);
 }
 
-function updateComposer(room) {
-  const options = state.workspaces.find(({ root }) => root === state.selected.root)?.roleOptions ?? [];
-  composer.setRoom(state.selected, room, options);
-  messages.setHandoff(room.handoffSeq);
+function showPane(name) {
+  els.botPage.hidden = name !== "bot";
+  els.projectView.hidden = name !== "project";
+  els.roomView.hidden = name !== "room";
+  els.taskComposer.hidden = name !== "task-composer";
+  els.emptyStage.hidden = name !== "empty";
 }
-function updateRoomChrome(room) {
-  ui.roomName.textContent = room.name;
-  // The label span only: the button also carries the chip's inline icon.
-  document.querySelector("#room-people .chip-label").textContent =
-    state.selected.root === state.taskWorkspace?.root && !room.roles?.length
-      ? "Add participants" : "Participants";
-  renderRoster(ui.roomRoles, room, drawer ? openRolePanel : null);
-  drawer?.updateRoles(room.roles ?? []);
-  refreshSelectedRoster();
+
+function openTaskComposer(projectId) {
+  const proj = snapshot?.projects?.find((p) => p.id === projectId) || snapshot?.projects?.[0];
+  if (!proj) return createProjectInline();
+  route = { kind: "task-composer", id: proj.id };
+  renderRail(els, snapshot, route, railHandlers);
+  showPane("task-composer");
+  taskComposer.render(proj, snapshot.bots);
 }
-function isRoleSender(author) {
-  if (!drawer) return false;
-  const room = selectedRoom();
-  return Boolean(room?.roles?.includes(author));
+
+async function createProjectInline() {
+  if (!snapshot?.bots?.length) return;
+  showPane("empty");
+  const card = element("form", "gate-card");
+  const titleIn = Object.assign(document.createElement("input"), { className: "text-input", placeholder: "Project title (e.g. Tearoom)" });
+  const errEl = element("p", "error");
+  errEl.hidden = true;
+  const createBtn = element("button", "primary", "Create Project");
+  createBtn.type = "submit";
+  const cancelBtn = element("button", "secondary", "Cancel");
+  cancelBtn.type = "button";
+  cancelBtn.addEventListener("click", () => refresh(true));
+  const row = element("div", "inline-form");
+  row.append(createBtn, cancelBtn);
+  card.append(element("h2", "", "New Project Room"), titleIn, errEl, row);
+  card.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const created = await transport.roomCreate({
+        title: titleIn.value.trim(),
+        parent: null,
+        bots: [snapshot.bots[0].id],
+        coordinator: snapshot.bots[0].id,
+        note: null,
+        assignText: null,
+        idempotencyKey: null,
+      });
+      await refresh(true);
+      await openRoute({ kind: "project", id: created.id });
+    } catch (err) { errEl.textContent = String(err?.message || err); errEl.hidden = false; }
+  });
+  els.emptyStage.replaceChildren(card);
+  titleIn.focus();
 }
-function openRolePanel(role) {
-  if (!state.selected || !drawer) return;
-  drawer.show(state.selected.root, state.selected.id, role, selectedRoom()?.roles, state.selected.root === state.taskWorkspace?.root);
-}
-async function loadHistory() {
-  if (!state.selected) return;
-  const { root, id } = state.selected;
-  const request = ++state.request;
-  const stick =
-    ui.records.scrollHeight - ui.records.scrollTop - ui.records.clientHeight < 90;
-  try {
-    const data = await transport.records(root, id, messages.lastSeq);
-    if (state.selected?.id !== id || state.selected?.root !== root || request !== state.request) return;
-    for (const record of data.records || []) messages.append(record, composer.author);
-    if (!messages.count) messages.showEmpty(state.selected.root === state.taskWorkspace?.root && !selectedRoom()?.roles?.length);
-    messages.status("");
-    if (state.evidence !== null && messages.jumpTo(state.evidence, true)) state.evidence = null;
-    else if (stick) ui.records.scrollTop = ui.records.scrollHeight;
-  } catch {
-    if (request === state.request) messages.status("Read failed. Retrying…", true);
+
+const railHandlers = {
+  onOpenBot: (id) => openRoute({ kind: "bot", id }),
+  onOpenProject: (id) => openRoute({ kind: "project", id }),
+  onOpenRoom: (id) => openRoute({ kind: "room", id }),
+};
+
+async function openRoute(next) {
+  route = next;
+  renderRail(els, snapshot, route, railHandlers);
+  if (next.kind === "bot") {
+    const bot = snapshot.bots.find((b) => b.id === next.id);
+    if (!bot) return pickDefaultRoute();
+    showPane("bot");
+    await botPage.render(bot);
+  } else if (next.kind === "project") {
+    const proj = snapshot.projects.find((p) => p.id === next.id);
+    if (!proj) return pickDefaultRoute();
+    const [detail, recRes] = await Promise.all([
+      transport.roomDetail({ room: proj.id }),
+      transport.roomRecords({ room: proj.id, after: 0 }),
+    ]);
+    showPane("project");
+    projectView.render(proj, detail, recRes?.records || [], snapshot);
+  } else if (next.kind === "room") {
+    const [detail, recRes] = await Promise.all([
+      transport.roomDetail({ room: next.id }),
+      transport.roomRecords({ room: next.id, after: 0 }),
+    ]);
+    showPane("room");
+    roomView.render(detail, recRes?.records || [], snapshot);
   }
 }
 
-function selectRoom(root, room, evidence = null) {
-  state.autoOpen = false;
-  if (state.selected?.root === root && state.selected?.id === room.id) {
-    ui.app.classList.add("in-room");
-    if (evidence !== null) state.evidence = messages.jumpTo(evidence, true) ? null : evidence;
+function pickDefaultRoute() {
+  if (snapshot?.projects?.length) return openRoute({ kind: "project", id: snapshot.projects[0].id });
+  if (snapshot?.bots?.length) return openRoute({ kind: "bot", id: snapshot.bots[0].id });
+  showPane("empty");
+}
+
+async function refresh(force = false) {
+  snapshot = await transport.workspaceSnapshot();
+  if (!snapshot?.initialized || !snapshot.bots?.length) {
+    els.app.hidden = true;
+    els.onboarding.hidden = false;
+    await renderBotOnboarding(els.onboarding, {
+      cancelable: false,
+      onCreated: async (bot) => { await refresh(true); await openRoute({ kind: "bot", id: bot.id }); },
+    });
     return;
   }
-  drawer?.close();
-  state.selected = { root, id: room.id };
-  state.evidence = evidence;
-  refreshRoomProgress();
-  taskDirectory.refresh();
-  rememberRoom(state.selected);
-  state.request += 1;
-  state.rolesKey = JSON.stringify(room.roles || []);
-  messages.reset();
-  ui.app.classList.add("in-room");
-  updateIdleSurface();
-  updateRoomChrome(room);
-  updateComposer(room);
-  roomDelete.target({ root, id: room.id, name: room.name });
-  roomLink.target({ root, id: room.id, catalog: root === state.taskWorkspace?.root });
-  roomList.render(state.workspaces, state.selected);
-  messages.status("Reading…");
-  loadHistory();
-  if (evidence === null) composer.focus();
-}
-function closeRoom() {
-  drawer?.close();
-  state.selected = null;
-  state.evidence = null;
-  refreshRoomProgress();
-  taskDirectory.refresh();
-  roomDelete.target(null);
-  roomLink.target(null);
-  composer.setRoom(null);
-  state.request += 1;
-  messages.reset();
-  updateIdleSurface();
-  ui.app.classList.remove("in-room", "new-task-open");
+  els.onboarding.hidden = true;
+  els.app.hidden = false;
+  if (!route) return pickDefaultRoute();
+  renderRail(els, snapshot, route, railHandlers);
+
+  if (route.kind === "room" && roomView.currentId() === route.id && !force) {
+    const [detail, recRes] = await Promise.all([
+      transport.roomDetail({ room: route.id }),
+      transport.roomRecords({ room: route.id, after: roomView.lastAfter() }),
+    ]);
+    if (recRes?.records?.length) roomView.appendRecords(recRes.records, detail, snapshot.bots);
+  } else if (route.kind === "project" && projectView.currentId() === route.id && !force) {
+    const [detail, recRes] = await Promise.all([
+      transport.roomDetail({ room: route.id }),
+      transport.roomRecords({ room: route.id, after: projectView.lastAfter() }),
+    ]);
+    if (recRes?.records?.length) projectView.appendRecords(recRes.records, detail, snapshot.bots);
+  } else if (force && route.kind !== "task-composer") {
+    await openRoute(route);
+  }
 }
 
-async function refreshState() {
-  const request = ++state.poll;
-  if (transport.kind === "remote" && !transport.connected()) {
-    gates.showConnect();
-    return false;
-  }
-  let data;
-  try {
-    data = await transport.listWorkspaces();
-  } catch (error) {
-    if (request === state.poll) gates.showGate(String(error));
-    return false;
-  }
-  if (request !== state.poll) return false;
-  gates.setRecentProjects(data.recentProjects);
-  composer.setAuthor(data.actor);
-  state.recentRepositories = data.recentRepositories || [];
-  state.taskWorkspace = data.taskWorkspace && { ...data.taskWorkspace, catalog: true };
-  const projects = Array.isArray(data.workspaces) ? data.workspaces : [];
-  const workspaces = state.taskWorkspace ? [state.taskWorkspace, ...projects] : projects;
-  ui.app.classList.toggle("task-face", Boolean(state.taskWorkspace));
-  const key = JSON.stringify(workspaces);
-  if (key !== state.workspacesKey) {
-    state.workspacesKey = key;
-    state.workspaces = workspaces;
-    const room = selectedRoom();
-    refreshRoomProgress();
-    taskDirectory.refresh();
-    // The selected room may have vanished with its workspace.
-    if (state.selected && !room) closeRoom();
-    if (room) {
-      const rolesKey = JSON.stringify(room.roles || []);
-      if (rolesKey !== state.rolesKey) {
-        state.rolesKey = rolesKey;
-        updateRoomChrome(room);
-        // Re-read history so label affordances follow the new roster.
-        messages.reset();
-        loadHistory();
-      }
-      updateComposer(room);
-    }
-    roomList.render(state.workspaces, state.selected);
-    if (state.autoOpen) restoreRoom(state.workspaces, (root, room) => {
-      if (root === state.taskWorkspace?.root && room.progress === "delivered") roomList.setTaskView("history");
-      selectRoom(root, room, room.outcome?.seq);
-    });
-  }
-  if (!state.taskWorkspace && state.autoOpen && totalRooms() === 1) {
-    const first = state.workspaces.find((w) => w.rooms?.length);
-    if (first) selectRoom(first.root, first.rooms[0]);
-  }
-  updateIdleSurface();
-  if (state.taskWorkspace || totalRooms()) gates.showApp();
-  else gates.showGate("");
-  refreshSelectedRoster();
-  return true;
-}
-function refreshSelectedRoster() {
-  const selection = state.selected;
-  if (drawer && selection) refreshRoster(ui.roomRoles, selection, () => state.selected === selection,
-    (states) => composer.setRoleStates(states));
-}
-
-document.getElementById("home-back").addEventListener("click", backToTasks);
-document.getElementById("back").addEventListener("click", backToTasks);
-function backToTasks() {
-  const previous = state.selected;
-  closeRoom();
-  rememberRoom(null);
-  roomList.render(state.workspaces, state.selected);
-  if (previous) roomList.focus(previous);
-  else newTaskBtn.focus();
-}
-document.getElementById("composer").addEventListener("tearoom:send", async () => {
-  const selection = state.selected;
-  if (!selection) return;
-  messages.status("Sending…");
-  const outcome = await composer.send(selection, loadHistory);
-  if (outcome === "sent" || outcome === "warning") refreshState();
-  if (state.selected !== selection) return;
-  messages.status({ warning: "Saved; collaboration did not start", failed: "Not sent" }[outcome] || "");
+els.newTaskBtn.addEventListener("click", () => openTaskComposer(route?.kind === "project" ? route.id : snapshot?.projects?.[0]?.id));
+els.addProjectBtn.addEventListener("click", () => createProjectInline());
+els.emptyCreateProject.addEventListener("click", () => createProjectInline());
+els.addBotBtn.addEventListener("click", async () => {
+  els.app.hidden = true;
+  els.onboarding.hidden = false;
+  await renderBotOnboarding(els.onboarding, {
+    cancelable: true,
+    onCancel: () => refresh(true),
+    onCreated: async (bot) => { await refresh(true); await openRoute({ kind: "bot", id: bot.id }); },
+  });
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshState().then(() => loadHistory()); });
-let backgroundPoll;
-setInterval(() => {
-  if (document.hidden || backgroundPoll) return;
-  backgroundPoll = refreshState().then(loadHistory).finally(() => { backgroundPoll = null; });
-}, 2500);
-(async () => {
-  if (transport.kind === "remote" && !transport.connected()) { gates.showConnect(); return; }
-  gates.showApp();
-  if (transport.kind === "desktop") await transport.bootstrapAgents?.().catch(() => null);
-  await refreshState();
-  if (state.taskWorkspace && !state.selected) home.focus();
-})();
+
+window.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n" && snapshot?.projects?.length) {
+    e.preventDefault();
+    openTaskComposer(route?.kind === "project" ? route.id : snapshot.projects[0].id);
+  }
+});
+
+async function boot() {
+  await refresh(true);
+  pollTimer = setInterval(() => refresh(false).catch(() => {}), 2500);
+}
+boot();

@@ -6,7 +6,7 @@ RELEASE_TAG ?= v0.0.0-dev
 RELEASE_DIR ?= dist/releases/$(RELEASE_TAG)
 RELEASE_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 RELEASE_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
-.PHONY: all build cli app-build app-test app-fmt app-vet test target-room target-replay desktop-chat phone-poll check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
+.PHONY: all build cli app-build app-test app-fmt app-vet test target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
 
 all: build
 
@@ -65,10 +65,7 @@ target-replay: cli
 desktop-chat:
 	node scripts/desktop-chat.mjs "$(UI)"
 
-phone-poll:
-	node scripts/phone-poll-order.mjs "$(UI)"
-
-check-browser: desktop-chat phone-poll
+check-browser: desktop-chat
 
 fmt: app-fmt
 	$(CARGO) fmt --manifest-path $(RUST_MANIFEST) -- --check

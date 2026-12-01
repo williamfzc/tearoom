@@ -1,0 +1,203 @@
+//! Desktop IPC for Bot CRUD (via CLI) and scoped Bot-home Markdown file access.
+use crate::cli_runner::run_checked;
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use tearoom::store::Store;
+
+#[tauri::command]
+pub async fn bot_create(
+    name: String,
+    command: Vec<String>,
+    soul: Option<String>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        bot_create_impl(&name, &command, soul.as_deref()).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| format!("bot create task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn bot_update(
+    bot: String,
+    name: Option<String>,
+    command: Option<Vec<String>>,
+    soul: Option<String>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        bot_update_impl(&bot, name.as_deref(), command.as_deref(), soul.as_deref())
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| format!("bot update task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn bot_delete(bot: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_checked(&["bot", "delete", "--bot", &bot]).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| format!("bot delete task failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn bot_files_list(bot: String) -> Result<Value, String> {
+    bot_files_list_impl(&bot).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn bot_file_read(bot: String, path: String) -> Result<Value, String> {
+    bot_file_read_impl(&bot, &path).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn bot_file_write(bot: String, path: String, content: String) -> Result<Value, String> {
+    bot_file_write_impl(&bot, &path, &content).map_err(|e| format!("{e:#}"))
+}
+
+fn bot_create_impl(name: &str, command: &[String], soul: Option<&str>) -> Result<Value> {
+    let Some((prog, rest)) = command.split_first() else {
+        bail!("--command is required");
+    };
+    let mut args = vec![
+        "bot".to_owned(),
+        "init".to_owned(),
+        "--name".to_owned(),
+        name.to_owned(),
+        "--command".to_owned(),
+        prog.to_owned(),
+    ];
+    for arg in rest {
+        args.push("--arg".to_owned());
+        args.push(arg.to_owned());
+    }
+    if let Some(text) = soul {
+        args.push("--soul".to_owned());
+        args.push(text.to_owned());
+    }
+    run_checked(&args)
+}
+
+fn bot_update_impl(
+    bot: &str,
+    name: Option<&str>,
+    command: Option<&[String]>,
+    soul: Option<&str>,
+) -> Result<Value> {
+    let mut args = vec![
+        "bot".to_owned(),
+        "update".to_owned(),
+        "--bot".to_owned(),
+        bot.to_owned(),
+    ];
+    if let Some(n) = name {
+        args.push("--name".to_owned());
+        args.push(n.to_owned());
+    }
+    if let Some(cmd) = command {
+        let Some((prog, rest)) = cmd.split_first() else {
+            bail!("--command cannot be empty");
+        };
+        args.push("--command".to_owned());
+        args.push(prog.to_owned());
+        for a in rest {
+            args.push("--arg".to_owned());
+            args.push(a.to_owned());
+        }
+    }
+    if let Some(s) = soul {
+        args.push("--soul".to_owned());
+        args.push(s.to_owned());
+    }
+    run_checked(&args)
+}
+
+fn bot_files_list_impl(bot_ref: &str) -> Result<Value> {
+    let store = Store::open_default()?;
+    let bot = store.resolve_bot(bot_ref)?;
+    let home = store.bot_home_dir(&bot.id);
+    let mut files = Vec::new();
+    for (name, readonly) in [
+        ("SOUL.md", false),
+        ("MEMORY.md", false),
+        ("AGENTS.md", true),
+        ("CLAUDE.md", true),
+    ] {
+        if home.join(name).is_file() {
+            files.push(json!({ "path": name, "readonly": readonly }));
+        }
+    }
+    let mem_dir = home.join("memory");
+    if mem_dir.is_dir() {
+        let mut notes: Vec<String> = fs::read_dir(&mem_dir)?
+            .flatten()
+            .filter_map(|entry| {
+                let p = entry.path();
+                if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md") {
+                    Some(format!("memory/{}", entry.file_name().to_string_lossy()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        notes.sort();
+        for note in notes {
+            files.push(json!({ "path": note, "readonly": false }));
+        }
+    }
+    Ok(json!({ "botId": bot.id, "home": home.display().to_string(), "files": files }))
+}
+
+fn bot_file_read_impl(bot_ref: &str, rel: &str) -> Result<Value> {
+    let store = Store::open_default()?;
+    let bot = store.resolve_bot(bot_ref)?;
+    let home = store.bot_home_dir(&bot.id);
+    let (target, readonly) = resolve_bot_file(&home, rel)?;
+    let content =
+        fs::read_to_string(&target).with_context(|| format!("read {}", target.display()))?;
+    Ok(json!({ "path": rel, "readonly": readonly, "content": content }))
+}
+
+fn bot_file_write_impl(bot_ref: &str, rel: &str, content: &str) -> Result<Value> {
+    let store = Store::open_default()?;
+    let bot = store.resolve_bot(bot_ref)?;
+    let home = store.bot_home_dir(&bot.id);
+    let (target, readonly) = resolve_bot_file(&home, rel)?;
+    if readonly {
+        bail!("generated instruction files are read-only; edit SOUL.md instead");
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let canon_home = fs::canonicalize(&home)?;
+    let canon_parent = fs::canonicalize(target.parent().context("missing parent")?)?;
+    if !canon_parent.starts_with(&canon_home) {
+        bail!("path escapes Bot home directory");
+    }
+    fs::write(&target, content)?;
+    Ok(json!({ "path": rel, "saved": true }))
+}
+
+fn resolve_bot_file(home: &Path, rel: &str) -> Result<(PathBuf, bool)> {
+    if rel.contains(['\\', '\0']) || rel.starts_with('/') || rel.contains("..") {
+        bail!("invalid Bot file path {rel:?}");
+    }
+    match rel {
+        "SOUL.md" | "MEMORY.md" => Ok((home.join(rel), false)),
+        "AGENTS.md" | "CLAUDE.md" => Ok((home.join(rel), true)),
+        _ => {
+            let Some(name) = rel.strip_prefix("memory/") else {
+                bail!(
+                    "only SOUL.md, MEMORY.md, AGENTS.md, CLAUDE.md, or memory/*.md may be accessed"
+                );
+            };
+            if name.is_empty() || name.contains('/') || !name.ends_with(".md") {
+                bail!("invalid memory note path {rel:?}");
+            }
+            Ok((home.join("memory").join(name), false))
+        }
+    }
+}
