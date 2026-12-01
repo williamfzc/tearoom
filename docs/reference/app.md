@@ -97,6 +97,26 @@ attached to that Room-Bot's `hc` panel via framed `terminal.attach`
   `Waiting for ready`, `Needs you` (`blocked`/`error`/`unknown` — amber,
   still), `Not running`, `Status unknown`, `Status unavailable`.
 
+## Desktop IPC contract
+
+Desktop reads (`Store::open` + `hc`) never start the collaboration service;
+all invariant-bearing mutations invoke the `tearoom` CLI via
+`app/src/cli_runner.rs`. Pre-cutover multi-workspace (`workspaces`,
+`workspace_pick`, `workspace_open`, `rfd`), `bootstrap_agents`,
+task-directory/worktree IPC, and the deferred LAN/iOS face (`src/lan*`) are
+removed cleanly in the format-5 cutover.
+
+- **Reads:** `workspace_snapshot` (workspace status, `bots[]`, top-level
+  management `projects[]`, grouped child task Rooms), `available_agents`
+  (probes `agy`, `codex`, `claude`, `pi` and returns editable full-argv presets),
+  `room_detail`, `room_records`, `panel_info`.
+- **CLI-backed mutations:** `bot_create`, `bot_update`, `bot_delete`,
+  `room_create`, `room_update`, `room_delete`, `room_bots_update`, `send_message`.
+- **Scoped files & terminal drawer:** `bot_files_list`, `bot_file_read`,
+  `bot_file_write` (canonical containment strictly inside `bots/<id>/`;
+  generated `AGENTS.md`/`CLAUDE.md` read-only), `room_files_open`,
+  `attach_panel`, `terminal_write`, `terminal_resize`, `detach_panel`.
+
 ## Build and verification
 
 Needs Rust and Zig 0.16 ([building.md](../operations/building.md)):

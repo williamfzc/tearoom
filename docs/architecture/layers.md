@@ -4,25 +4,29 @@ title: Layers and dependency direction
 description: Package ownership and dependency direction for Bot, Room, and Record and the herdr-core runtime.
 resource: src/
 tags: [architecture, boundaries, layering, clean-break]
-timestamp: 2026-11-30
+timestamp: 2026-12-01
 ---
 
 # Layers and dependency direction
 
-Dependencies point strictly inward. Transitional pre-cutover modules still
-present in the current Rust tree (`src/tasks.rs`, `src/store/catalog.rs`,
-`src/cli/tasks.rs`, `src/cli/roles.rs`, `app/src/task_directory.rs`) are
-tracked for deletion in [status.md](status.md#bot-model-cutover).
+Dependencies point strictly inward, and every production source file obeys the
+300-line budget (`make line-budget` with an empty `scripts/line-baseline.txt`).
+Pre-cutover modules still present in the current tree (`src/tasks.rs`,
+`src/herdr/`, `src/lan/`, `src/store/{catalog,encoding,recovery}.rs`,
+`src/cli/{tasks,roles,room_roles,room_herdr}.rs`, `src/collab/{state,herdr}.rs`,
+`src/collab/dispatch/{mediation,task}.rs`,
+`app/src/{workspace,role_setup,room_creation,room_roles,task_directory}.rs`) are
+tracked for clean-break deletion in [status.md](status.md#bot-model-cutover).
 
 | Layer | Package or owner | Responsibility |
 |---|---|---|
 | Domain | `src/core.rs` | Bot, Room (optional acyclic `parent`), and Record types; known-author rule; content compaction and idempotency fingerprints |
-| Persistence | `src/store.rs`, `store/` | Single global workspace root, format-5 hybrid Store (`tearoom.sqlite` WAL + `bots/` & `rooms/<id>/files/`), atomic SQLite transactions |
-| Application | `src/collab.rs`, `collab/` | Bot-home cwd file generation (`AGENTS.md`/`CLAUDE.md`), `hc` panel lifecycle & idle release on delivery, prompt delivery & trust framing, one-hop child→parent state-event propagation, delivery recovery, progress projection (`src/collab/progress.rs`) |
+| Persistence | `src/store.rs`, `store/{bots,rooms,records,dispatch_db}.rs` | Single global workspace root, format-5 hybrid Store (`tearoom.sqlite` WAL + `bots/` & `rooms/<id>/files/`), atomic SQLite transactions |
+| Application | `src/collab.rs`, `collab/{bot_home,progress,runtime}.rs`, `collab/dispatch/{routing,propagate}.rs` | Bot-home cwd file generation (`AGENTS.md`/`CLAUDE.md`), `hc` panel lifecycle & idle release on delivery, prompt delivery & trust framing, one-hop child→parent state-event propagation, delivery recovery, progress projection |
 | Application | `src/mentions.rs` | Addressing parser and single owner of Bot-name validity |
 | Outside | `src/hc.rs` | Embedded `herdr-core` JSON-RPC client |
-| Outside | `src/cli.rs`, `cli/`, `app/`, `src/main.rs` | CLI parsing and output, optional desktop Tauri window, process entry |
-| Outside | `app/src/cli_runner.rs` | Single place the desktop locates and invokes the `tearoom` CLI |
+| Outside | `src/cli.rs`, `cli/{bots,rooms,room_info,room_bots,room_delete,send_read,collaboration,service*}.rs`, `src/main.rs` | CLI parsing and output, single-workspace service control, process entry |
+| Outside | `app/src/{lib,dashboard,bot_commands,room_commands,agent_discovery,terminal,cli_runner}.rs`, `app/ui/` | Optional desktop Tauri window; `cli_runner.rs` is the single place the desktop locates and invokes the `tearoom` CLI |
 
 ## Layer boundaries
 

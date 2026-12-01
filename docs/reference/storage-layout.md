@@ -44,38 +44,105 @@ outside the durable workspace under the per-user service directory
 
 ## Database contract (`tearoom.sqlite`)
 
-`tearoom.sqlite` runs in WAL mode (`journal_mode = WAL`, `foreign_keys = ON`,
-configured `busy_timeout`) and gates the workspace format with SQLite's built-in
-`PRAGMA user_version = 5` (no JSON config/metadata sidecar files or workspace
-`.lock` files).
+`tearoom.sqlite` lives at `<workspace>/tearoom.sqlite` (`~/.tearoom` or
+`$TEAROOM_HOME`), runs with `journal_mode = WAL`, `foreign_keys = ON`,
+`busy_timeout = 5000`, `synchronous = NORMAL`, and gates the workspace format
+with `PRAGMA user_version = 5` (no JSON config/metadata sidecar files or
+workspace `.lock` files).
 
-- **Format gate:** opening a workspace that contains a retired format —
+- **Open and init gate:** `Store::open` refuses missing workspaces (exit code 4);
+  `bot init` creates the workspace on first write (`0700` on Unix) with
+  `bots/`, `rooms/`, and `tearoom.sqlite`. Opening any retired format —
   format-4 `store.json` (`.tearoom` project trees or task-catalog Stores),
-  legacy SQLite `user_version` 2/3, or markerless legacy Room directories — is
-  refused on open with no in-place migration.
-- **`bots` table:** immutable `id` (PK; equal to the `bots/<id>/` directory
-  name; `owner` and `tearoom` reserved), editable `name` (`UNIQUE`, disjoint
-  from all Bot `id`s and reserved names), and required non-empty `command` JSON
-  argv (executed verbatim, including any model or yolo flags). Keeping Bot
-  metadata in `tearoom.sqlite` enforces name uniqueness, `bot delete` guards,
-  and known-author checks inside one atomic transaction alongside `rooms` and
-  `records`.
-- **`rooms` table:** immutable `id` (PK; no `/`, no leading dot, never `.` or
-  `..`), editable `title`, optional acyclic `parent` Room `id` (FK to
-  `rooms(id)`; `NULL` for top-level management Rooms), non-empty `roster` of
-  Bot `id`s, optional `coordinator` Bot `id` from `roster`, and `created`
-  timestamp. Child lists are queried via an index on `parent` and never cached
-  or denormalized.
-- **`records` table:** immutable append-only rows keyed by `(room, seq)` in
-  dense sequence order `1..n` per Room, with `author`, `at`, and JSON
-  `content`. `author` is validated on append against `owner`, rows in `bots`,
-  and `tearoom` (runtime-only).
-- **`idempotency` table:** keyed by `(room, author, key)` with `fingerprint`
-  and `seq`, inserted atomically in the same transaction as `records`.
-- **`dispatch_cursors` and `deliveries` tables:** per-Room scan cursors and
-  durable `hc` delivery intents keyed by `(room, seq, bot)`. Keeping them in
-  separate tables preserves the layer boundary so collaboration state never
-  enters the `records` stream.
+  legacy SQLite `user_version` 2/3, markerless legacy `rooms/` directories, or
+  unknown versions — is refused with exit code 4 and no in-place migration.
+- **IDs, names, and depth:** `Bot.id` and `Room.id` are immutable
+  `<ascii-slug>-<8hex>` tokens (fallback `bot-<8hex>` / `room-<8hex>`; no `/`,
+  `\`, `\0`, leading `.`, never `.` or `..`). `owner`, `tearoom`, and `all` are
+  reserved and invalid as `Bot.id` or `Bot.name`. `Bot.name` is unique and
+  disjoint from all `bots.id`. `rooms.parent` is guarded against cycles up to
+  `MAX_ROOM_DEPTH = 32`.
+
+```sql
+CREATE TABLE bots (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL UNIQUE,
+    command_json TEXT NOT NULL, -- non-empty JSON string array
+    created      TEXT NOT NULL
+);
+
+CREATE TABLE rooms (
+    id          TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    parent      TEXT NULL REFERENCES rooms(id) ON DELETE RESTRICT,
+    coordinator TEXT NULL REFERENCES bots(id)  ON DELETE RESTRICT,
+    created     TEXT NOT NULL
+);
+CREATE INDEX idx_rooms_parent ON rooms(parent);
+
+CREATE TABLE room_bots (
+    room_id  TEXT    NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    bot_id   TEXT    NOT NULL REFERENCES bots(id)  ON DELETE RESTRICT,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (room_id, bot_id)
+);
+CREATE INDEX idx_room_bots_bot ON room_bots(bot_id);
+
+CREATE TABLE records (
+    room_id TEXT    NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    seq     INTEGER NOT NULL,
+    author  TEXT    NOT NULL, -- 'owner', 'tearoom', or bot id (kept after bot delete)
+    at      TEXT    NOT NULL,
+    content TEXT    NOT NULL,
+    PRIMARY KEY (room_id, seq)
+);
+
+CREATE TABLE idempotency (
+    room_id     TEXT    NOT NULL,
+    author      TEXT    NOT NULL,
+    key         TEXT    NOT NULL,
+    fingerprint TEXT    NOT NULL,
+    seq         INTEGER NOT NULL,
+    PRIMARY KEY (room_id, author, key),
+    FOREIGN KEY (room_id, seq) REFERENCES records(room_id, seq) ON DELETE CASCADE
+);
+
+CREATE TABLE dispatch_cursors (
+    room_id  TEXT    PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
+    last_seq INTEGER NOT NULL
+);
+
+CREATE TABLE deliveries (
+    room_id           TEXT    NOT NULL,
+    seq               INTEGER NOT NULL,
+    bot_id            TEXT    NOT NULL,
+    panel             TEXT    NOT NULL,
+    state             TEXT    NOT NULL CHECK (state IN ('pending','submitting','submitted','completed','skipped','unknown')),
+    error             TEXT    NOT NULL DEFAULT '',
+    source_child_room TEXT    NULL,
+    PRIMARY KEY (room_id, seq, bot_id),
+    FOREIGN KEY (room_id, seq) REFERENCES records(room_id, seq) ON DELETE CASCADE
+);
+CREATE INDEX idx_deliveries_room_bot_state ON deliveries(room_id, bot_id, state);
+
+CREATE TABLE active_panels (
+    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    bot_id  TEXT NOT NULL,
+    PRIMARY KEY (room_id, bot_id)
+);
+```
+
+## Record content wire shapes
+
+`records.content` stores compact JSON; CLI-written text/message records escape
+`&`, `<`, `>`, `\u2028`, and `\u2029`.
+
+| Kind | Exact JSON shape | Rules |
+|---|---|---|
+| Plain unaddressed note | `"<text>"` | Written by `send --text` (no `--to`/`--reply-to`/`--progress`) or `room init --note` |
+| Structured message | `{"text":"...","mentions":["<bot-id>"],"reply_to":{"room":"<id>","seq":42}}` | `mentions` (canonical Bot IDs) and `reply_to` omitted when absent/empty |
+| Task progress (`--progress`) | `{"text":"<non-blank>","room_progress":"waiting"\|"delivered"\|"reopened"}` | Child task Rooms only; `waiting` projects `waiting_on` from `text.trim()` (or explicit `waiting_on` in `--json`) |
+| Propagated child event | `{"type":"child_progress","child_room":"<id>","child_title":"...","source_seq":12,"progress":"delivered"\|"reopened","text":"...","mentions":["<coord-id>"]}` | Written into direct `parent` Room with `author = "tearoom"` only; `mentions` omitted if parent has no `coordinator` |
 
 ## File contracts
 

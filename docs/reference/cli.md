@@ -55,8 +55,9 @@ tearoom --version
 - `bot init` inserts the Bot (`id`, `name`, `command`) into `tearoom.sqlite`,
   creates its pure Markdown home `bots/<id>/` (`SOUL.md`, `MEMORY.md`,
   `memory/`, and generated `AGENTS.md` / `CLAUDE.md`), and initializes the
-  workspace on first write without creating any hidden default Rooms. `owner`
-  and `tearoom` are reserved. `--command` (with repeatable `--arg`) defines the
+  workspace on first write without creating any hidden default Rooms. `id` is
+  generated as an immutable `<slug>-<8hex>` identifier; `owner`, `tearoom`, and
+  `all` are reserved. `--command` (with repeatable `--arg`) defines the
   complete launch argv executed verbatim (including any yolo or model flags).
 - `bot update --bot <bot>` resolves by immutable `id` first, then current
   `name`. All fields — `--name` (unique and disjoint from all Bot `id`s and
@@ -98,7 +99,8 @@ tearoom --version
   and states what would be removed. Running Agent panels are named with their
   `tearoom hc kill` commands rather than killed silently.
 - `--room <room>` resolves by immutable `id` first, then unique `title`; an
-  unknown reference fails with exit 1.
+  unknown or ambiguous reference fails with exit 1 (listing matching `id`s when
+  titles collide).
 
 ## Append, read, and progress records
 
@@ -119,11 +121,13 @@ tearoom --version
 - `read` prints JSONL (one Record per line, no envelope, no saved cursor).
   Empty results print nothing and exit 0. `--after e<seq>` sets an exclusive
   start boundary; `--tail <n>` prints the last `n` records (`0` prints none).
-- **Task progress (`--progress`):** a child task Room starts at `todo`, moves
-  to `in_progress` on its first addressed assignment, and transitions to
-  `waiting` (external dependency; non-blank `--text` becomes `waiting_on`),
-  `delivered`, or `reopened` (back to `in_progress`) through `--progress`
-  (unaddressed; combines with `--text` without hand-escaping JSON):
+- **Task progress (`--progress`):** valid on child task Rooms only (refused on
+  top-level management Rooms), cannot be combined with `--to`, and requires
+  non-blank `--text`. A child task Room starts at `todo`, moves to
+  `in_progress` on its first addressed assignment, and transitions to `waiting`
+  (external dependency; `waiting_on` is projected from trimmed `--text`),
+  `delivered`, or `reopened` (back to `in_progress`) via `--progress`
+  ([storage-layout.md](storage-layout.md#record-content-wire-shapes)):
 
 ```sh
 tearoom send --room <id> --progress waiting --text "Waiting for MR review from @alice."

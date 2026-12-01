@@ -3,7 +3,7 @@ type: architecture
 title: Room collaboration delivery
 description: Bot panels over herdr core, prompt delivery and trust framing, one-hop child-to-parent state-event propagation, delivery recovery, and local service.
 tags: [architecture, collaboration, hc, delivery, events]
-timestamp: 2026-11-30
+timestamp: 2026-12-01
 ---
 
 # Room collaboration delivery
@@ -18,11 +18,13 @@ Implementation gaps against the current binary live in
 
 ## Bots, Room panels, and ephemeral workhorses
 
-Every Bot process Tearoom starts runs in its home directory (`bots/<id>/`)
-with `TEAROOM_ACTOR=<bot-id>` in its environment and launches the exact
-`command` argv stored in `tearoom.sqlite` verbatim. Tearoom never appends
-hidden flags and never binds a Room to a repository or task directory; a Bot
-navigates to any repository named by a task on its own.
+Every Bot process Tearoom starts runs in its home directory (`bots/<id>/`),
+receiving `TEAROOM_ACTOR=<bot-id>` (and `TEAROOM_HOME=<root>` when
+non-default) via `/usr/bin/env`, and launches the exact `command` argv stored
+in `tearoom.sqlite` verbatim with `hc` labels `tearoom.workspace`,
+`tearoom.room`, and `tearoom.bot`. Tearoom never appends hidden flags and never
+binds a Room to a repository or task directory; a Bot navigates to any
+repository named by a task on its own.
 
 Each Room-Bot pair maps to at most one live `hc` panel and one Agent
 conversation. The same Bot in two Rooms gets two separate panels and two
@@ -58,9 +60,11 @@ one cwd.
 ### Idle panel release on delivery
 
 When a task Room records `Delivered`, the service stops that Room's idle `hc`
-panels (and any owned child `hc` terminals under them) to prevent idle CLI
-processes from accumulating across finished tasks. Room history remains durable
-in the Store; `Reopen` or a later assignment starts panels on demand.
+panels (and any live child `hc` terminals whose `address` begins with
+`<panel_address>/`) to prevent idle CLI processes from accumulating across
+finished tasks, and deletes their rows from `active_panels`. Room history
+remains durable in the Store; `Reopen` or a later assignment starts panels on
+demand.
 
 ## Prompt delivery and trust framing
 
@@ -101,7 +105,7 @@ propagate one hop upward; human-attention blockers stay routed to the owner:
 
 | Trigger in child Room | Action |
 |---|---|
-| Child records `delivered` or `reopened` | Dispatcher writes one deterministic, idempotent `tearoom`-authored state-event Record into the direct `parent` Room naming the child Room `id`, title, new state, and summary/evidence pointer. |
+| Child records `delivered` or `reopened` | Dispatcher writes one deterministic, idempotent `tearoom`-authored `child_progress` Record ([storage-layout.md](../reference/storage-layout.md#record-content-wire-shapes)) into the direct `parent` Room naming the child Room `id`, title, new state, and summary/evidence pointer. |
 | Child panel reports `blocked`/`error` or delivery becomes `unknown` | UI surfaces `Needs you` directly to the owner — never waking a parent Room's Bot for a human prompt. |
 | Child ordinary message or `todo` → `in_progress` chatter | No propagation. |
 
@@ -117,8 +121,10 @@ Four anti-loop and anti-noise rules hold regardless of Room nesting depth:
   parent.coordinator`. Loop safety rests strictly on the one-hop rule and
   deterministic idempotency.
 - **Deterministic idempotency & folding:** propagated events use a deterministic
-  idempotency key (`child_id + source_seq`); burst transitions for the same
-  child Room coalesce before waking a busy parent `coordinator`.
+  idempotency key (`propagate:<child_id>:<source_seq>`); before submitting to
+  a busy parent `coordinator`, older `pending` deliveries in the parent for the
+  same `source_child_room` are superseded as `skipped` so burst transitions
+  coalesce.
 - **Coordinator opt-in:** if the direct parent Room explicitly designates a
   `coordinator` from its roster, the runtime queues or wakes that coordinator
   on lifecycle events (when busy, queued rather than spawning a second
@@ -152,9 +158,14 @@ persists delivery intents before advancing the scan cursor.
 - `hc` supports an atomic `--if idle` guard but not `--if done`; rechecking
   `done` before sending without `--force` remains non-atomic and is an open
   reliability limit, not an exactly-once guarantee.
-- Delivery states are `pending`, `submitting`, `submitted`, `completed`, and
-  `unknown`. A finished turn or a matching Room reply (same Room, authored by
-  the target Bot, referencing the addressed record) completes a delivery and
+- Delivery states are `pending`, `submitting`, `submitted`, `completed`,
+  `skipped`, and `unknown`. Unexpected panel disappearance is tracked via
+  `active_panels` in `tearoom.sqlite`: a panel present in `active_panels` yet
+  missing in `hc` becomes `unknown` (never silently replaced), whereas an
+  absent row (never started, or cleanly removed by `Delivered` release,
+  `collab restart`, or `service stop`) launches fresh and inserts into
+  `active_panels`. A finished turn or a matching Room reply (same Room, authored
+  by the target Bot, referencing the addressed record) completes a delivery and
   releases the next queued item.
 - On restart or interruption, `submitted` deliveries become `unknown` and are
   reconciled against `hc` snapshots and Room records before any manual
@@ -163,9 +174,11 @@ persists delivery intents before advancing the scan cursor.
 ## Local collaboration service
 
 One background per-user service serves the single user workspace root
-(`~/.tearoom` / `TEAROOM_HOME`). It starts on demand only after an addressed
-CLI send (including desktop sends) saves its Record, or via explicit
-`collab run`. Reads, Room creation, and unaddressed notes never start it.
+(`~/.tearoom` / `TEAROOM_HOME`), identified by its canonical workspace path and
+directory `(dev, ino)` (no `store.json` hash, `workspaces.json`, or `service
+forget`). It starts on demand only after an addressed CLI send (including
+desktop sends) saves its Record, or via explicit `collab run`. Reads, Room
+creation, and unaddressed notes never start it.
 
 The service communicates over a user-only Unix socket under the service state
 directory (`XDG_STATE_HOME`-derived by default, overridable via
@@ -190,10 +203,11 @@ flowchart TD
   a 500 ms interval while serializing dispatch state changes inside
   `tearoom.sqlite` WAL transactions (control timeout 10 s; `service stop`
   cleanup timeout 300 s).
-- **Stop & cleanup:** `service stop` stops Tearoom-owned Bot terminals carrying
-  its identity-derived owner label, leaves shared `hc` and unrelated terminals
-  untouched, preserves all Room history, and disables dispatch until any failed
-  cleanup is retried.
+- **Stop & cleanup:** `service stop` stops Tearoom-owned Bot terminals (and
+  owned child `<panel_address>/` terminals) carrying its identity-derived
+  owner label, clears their `active_panels` rows, leaves shared `hc` and
+  unrelated terminals untouched, preserves all Room history, and disables
+  dispatch until any failed cleanup is retried.
 - **Limits:** no login-time supervisor restarts a crashed service; Linux,
   `hc`-server crashes, and deliberately detached descendants remain unverified.
 
