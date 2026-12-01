@@ -22,7 +22,6 @@ tauri = { version = "2", features = [] }
 # The desktop face reads the Store and shells out to the CLI; the iOS face
 # is a pure remote view and carries no workspace code at all.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
-rfd = "0.15"
 tearoom = { path = ".." }
 
 [dev-dependencies]

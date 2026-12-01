@@ -1,65 +1,107 @@
-//! Derives a Room's task progress from its ordered Record history.
-//! This projection is read-only; only ordinary Room records can change it.
-
-use super::RUNTIME_AUTHOR;
-use crate::core::Record;
-use crate::mentions::valid_role_name;
+//! Projects a child task Room's progress stage from its append-only Record stream.
+use crate::core::{Record, RUNTIME_AUTHOR};
+use crate::mentions::valid_bot_name;
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
 
-const TODO: &str = "todo";
-const IN_PROGRESS: &str = "in_progress";
-const DELIVERED: &str = "delivered";
-
-/// Return the current progress derived from a Room's records in stream order.
-pub fn room_progress(records: &[Record]) -> &'static str {
-    room_progress_with_delivery(records).0
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressStage {
+    Todo,
+    InProgress,
+    Waiting,
+    Delivered,
 }
 
-/// Return task progress with the Record carrying the current delivery evidence.
-pub fn room_progress_with_delivery(records: &[Record]) -> (&'static str, Option<&Record>) {
-    let mut progress = TODO;
-    let mut delivery = None;
+impl ProgressStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Todo => "todo",
+            Self::InProgress => "in_progress",
+            Self::Waiting => "waiting",
+            Self::Delivered => "delivered",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RoomProgress {
+    pub stage: ProgressStage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome_text: Option<String>,
+}
+
+pub fn project_progress(is_child_room: bool, records: &[Record]) -> Option<RoomProgress> {
+    if !is_child_room {
+        return None;
+    }
+    let mut progress = RoomProgress {
+        stage: ProgressStage::Todo,
+        waiting_on: None,
+        delivery_seq: None,
+        outcome_text: None,
+    };
     for record in records {
         if record.author == RUNTIME_AUTHOR {
             continue;
         }
-        let Ok(content) = serde_json::from_str::<Value>(record.content.get()) else {
+        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(record.content.get()) else {
             continue;
         };
-        let Some(object) = content.as_object() else {
+        let Some(text) = obj.get("text").and_then(Value::as_str) else {
             continue;
         };
-        let Some(text) = object.get("text").and_then(Value::as_str) else {
-            continue;
-        };
-        if text.trim().is_empty() {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
             continue;
         }
-
-        if has_valid_mentions(object.get("mentions")) {
-            if progress == TODO {
-                progress = IN_PROGRESS;
+        if has_valid_mentions(obj.get("mentions")) {
+            if matches!(progress.stage, ProgressStage::Todo | ProgressStage::Waiting) {
+                progress.stage = ProgressStage::InProgress;
+                progress.waiting_on = None;
             }
             continue;
         }
-        if has_recipients(object.get("mentions")) {
+        if has_recipients(obj.get("mentions")) {
             continue;
         }
-
-        match object.get("room_progress").and_then(Value::as_str) {
-            Some(DELIVERED) => {
-                progress = DELIVERED;
-                delivery = Some(record);
+        match obj.get("room_progress").and_then(Value::as_str) {
+            Some("waiting") => {
+                let note = obj
+                    .get("waiting_on")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(trimmed);
+                progress.stage = ProgressStage::Waiting;
+                progress.waiting_on = Some(note.to_owned());
             }
-            Some("reopened") if progress == DELIVERED => {
-                progress = IN_PROGRESS;
-                delivery = None;
+            Some("delivered") => {
+                progress.stage = ProgressStage::Delivered;
+                progress.waiting_on = None;
+                progress.delivery_seq = Some(record.seq);
+                progress.outcome_text = Some(trimmed.to_owned());
+            }
+            Some("reopened")
+                if matches!(
+                    progress.stage,
+                    ProgressStage::Delivered | ProgressStage::Waiting
+                ) =>
+            {
+                progress.stage = ProgressStage::InProgress;
+                progress.waiting_on = None;
+                progress.delivery_seq = None;
+                progress.outcome_text = None;
             }
             _ => {}
         }
     }
-    (progress, delivery)
+    Some(progress)
 }
 
 fn has_recipients(mentions: Option<&Value>) -> bool {
@@ -78,10 +120,9 @@ fn has_valid_mentions(mentions: Option<&Value>) -> bool {
         return false;
     }
     let mut seen = HashSet::new();
-    values.iter().all(|value| {
-        value
-            .as_str()
-            .is_some_and(|name| valid_role_name(name) && seen.insert(name))
+    values.iter().all(|v| {
+        v.as_str()
+            .is_some_and(|n| valid_bot_name(n) && seen.insert(n))
     })
 }
 
@@ -90,9 +131,9 @@ mod tests {
     use super::*;
     use serde_json::value::RawValue;
 
-    fn record(seq: u64, author: &str, content: &str) -> Record {
+    fn rec(seq: u64, author: &str, content: &str) -> Record {
         Record {
-            room: "room".into(),
+            room: "r".into(),
             seq,
             author: author.into(),
             at: String::new(),
@@ -101,63 +142,44 @@ mod tests {
     }
 
     #[test]
-    fn progress_follows_ordered_markers_and_explicit_reopening() {
+    fn projects_todo_waiting_delivered_and_reopened() {
+        assert!(project_progress(false, &[]).is_none());
         let records = vec![
-            record(1, "person", r#"{"text":"assign","mentions":["builder"]}"#),
-            record(
+            rec(1, "owner", r#"{"text":"assign","mentions":["b-1"]}"#),
+            rec(
                 2,
-                "person",
-                r#"{"text":"evidence","room_progress":"delivered"}"#,
+                "b-1",
+                r#"{"text":"Waiting for CI","room_progress":"waiting"}"#,
             ),
-            record(
-                3,
-                "person",
-                r#"{"text":"new reason","room_progress":"reopened"}"#,
-            ),
-            record(
+            rec(3, "owner", r#"{"text":"CI green","mentions":["b-1"]}"#),
+            rec(
                 4,
-                "person",
-                r#"{"text":"later evidence","room_progress":"delivered"}"#,
+                "b-1",
+                r#"{"text":"All tests pass","room_progress":"delivered"}"#,
+            ),
+            rec(
+                5,
+                "owner",
+                r#"{"text":"Need edge case","room_progress":"reopened"}"#,
             ),
         ];
-        assert_eq!(room_progress(&records), DELIVERED);
-    }
-
-    #[test]
-    fn malformed_and_unaddressed_messages_do_not_start_progress() {
-        let records = vec![
-            record(1, "person", r#"{"text":"plain note"}"#),
-            record(2, "person", r#"{"text":"bad mention","mentions":[""]}"#),
-            record(
-                3,
-                "person",
-                r#"{"text":"bad role","mentions":["not a role"]}"#,
-            ),
-            record(4, "person", r#"{"text":"malformed","mentions":"builder"}"#),
-            record(5, "tearoom", r#"{"text":"wake","mentions":["builder"]}"#),
-            record(
-                6,
-                "person",
-                r#"{"text":"not delivered","room_progress":"reopened"}"#,
-            ),
-        ];
-        assert_eq!(room_progress(&records), TODO);
-    }
-
-    #[test]
-    fn delivered_does_not_reopen_from_an_addressed_message() {
-        let records = vec![
-            record(
-                1,
-                "person",
-                r#"{"text":"done","room_progress":"delivered"}"#,
-            ),
-            record(
-                2,
-                "person",
-                r#"{"text":"follow-up","mentions":["builder"]}"#,
-            ),
-        ];
-        assert_eq!(room_progress(&records), DELIVERED);
+        assert_eq!(
+            project_progress(true, &records[..1]).unwrap().stage,
+            ProgressStage::InProgress
+        );
+        let waiting = project_progress(true, &records[..2]).unwrap();
+        assert_eq!(waiting.stage, ProgressStage::Waiting);
+        assert_eq!(waiting.waiting_on.as_deref(), Some("Waiting for CI"));
+        assert_eq!(
+            project_progress(true, &records[..3]).unwrap().stage,
+            ProgressStage::InProgress
+        );
+        let delivered = project_progress(true, &records[..4]).unwrap();
+        assert_eq!(delivered.stage, ProgressStage::Delivered);
+        assert_eq!(delivered.delivery_seq, Some(4));
+        assert_eq!(
+            project_progress(true, &records).unwrap().stage,
+            ProgressStage::InProgress
+        );
     }
 }

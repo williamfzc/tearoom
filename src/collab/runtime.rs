@@ -1,13 +1,13 @@
-//! The hc boundary: status observations and conservative task submission.
-use super::{terminal_report, Role};
+//! The hc runtime boundary: launching verbatim Bot commands, status queries, and child cleanup.
+use super::terminal_report;
+use crate::core::Bot;
 use crate::hc::HcClient;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
-/// Stable identifier used to limit runtime cleanup to one workspace.
 pub fn workspace_label(workspace: &Path) -> Result<String> {
     use sha2::{Digest, Sha256};
     let canonical = std::fs::canonicalize(workspace).context("resolve workspace root")?;
@@ -55,13 +55,6 @@ impl PanelStatus {
     }
 }
 
-#[derive(Clone)]
-pub struct BlockedPanel {
-    pub address: String,
-    pub episode: String,
-    pub reason: String,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct SubmitResult {
     pub accepted: bool,
@@ -69,30 +62,17 @@ pub struct SubmitResult {
     pub pending: bool,
 }
 
-pub struct PanelRequest<'a> {
-    pub name: &'a str,
-    pub room: &'a str,
-    pub role_name: &'a str,
-    pub role: &'a Role,
-    pub directory: &'a Path,
-    pub task: &'a str,
+#[derive(Default)]
+pub struct WorkspaceStop {
+    pub stopped: Vec<String>,
+    pub failed: Vec<String>,
 }
 
 pub trait Runtime {
     fn status(&self, panel: &str) -> Result<PanelStatus>;
-    fn blocked_panels(&self) -> Result<BTreeMap<String, BlockedPanel>> {
-        Ok(BTreeMap::new())
-    }
-    fn launch(
-        &self,
-        name: &str,
-        room: &str,
-        role_name: &str,
-        role: &Role,
-        directory: &Path,
-    ) -> Result<()>;
+    fn launch(&self, panel: &str, room_id: &str, bot: &Bot, workspace_root: &Path) -> Result<()>;
     fn stop(&self, panel: &str) -> Result<()>;
-    fn ensure(&self, request: &PanelRequest<'_>) -> Result<SubmitResult>;
+    fn stop_room(&self, room_id: &str) -> Result<Vec<String>>;
     fn submit(&self, panel: &str, task: &str, status: PanelStatus) -> Result<SubmitResult>;
 }
 
@@ -103,32 +83,16 @@ pub struct HcRuntime {
     pub caller: Option<String>,
 }
 
-#[derive(Default)]
-pub struct WorkspaceStop {
-    pub stopped: Vec<String>,
-    pub failed: Vec<String>,
-}
-
 impl HcRuntime {
     fn call(&self, method: &str, params: Value) -> Result<Value> {
         Ok(self.client.call(method, params, self.timeout)?)
     }
 
-    fn live_terminals(&self, filter: Value) -> Result<Vec<Value>> {
-        let mut list = self.call("terminal.list", filter)?;
-        serde_json::from_value(list["terminals"].take()).context("invalid hc terminal list")
-    }
-
-    /// Stop this workspace's live terminals, plus known terminals created before workspace labels.
-    pub fn stop_workspace(&self, known: &[String]) -> Result<WorkspaceStop> {
-        use std::collections::BTreeSet;
-        let Some(label) = self.workspace_label.as_deref() else {
-            bail!("workspace identity is unavailable; refusing broad terminal cleanup");
-        };
-        let listed =
+    fn live_terminals(&self) -> Result<Vec<Value>> {
+        let mut list =
             match self
                 .client
-                .call_existing("terminal.list", json!({"all":false}), self.timeout)
+                .call_existing("terminal.list", json!({"all": false}), self.timeout)
             {
                 Ok(listed) => listed,
                 Err(crate::hc::HcError::Connect(error))
@@ -137,28 +101,58 @@ impl HcRuntime {
                         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
                     ) =>
                 {
-                    return Ok(WorkspaceStop::default())
+                    return Ok(Vec::new())
                 }
                 Err(error) => return Err(error.into()),
             };
-        let terminals = listed["terminals"]
-            .as_array()
-            .context("invalid hc terminal list during workspace shutdown")?;
-        let known = known.iter().collect::<BTreeSet<_>>();
-        let names = terminals
+        serde_json::from_value(list["terminals"].take()).context("invalid hc terminal list")
+    }
+
+    pub fn stop_workspace(&self) -> Result<WorkspaceStop> {
+        let Some(label) = self.workspace_label.as_deref() else {
+            bail!("workspace identity is unavailable; refusing broad terminal cleanup");
+        };
+        let terminals = self.live_terminals()?;
+        let parents: Vec<&Value> = terminals
             .iter()
-            .filter_map(|terminal| {
-                let name = terminal["name"].as_str()?;
-                let owned = terminal["labels"]["tearoom.workspace"].as_str() == Some(label)
-                    || known.contains(&name.to_owned());
-                owned.then(|| name.to_owned())
-            })
-            .collect::<BTreeSet<_>>();
+            .filter(|t| t["labels"]["tearoom.workspace"].as_str() == Some(label))
+            .collect();
+        self.kill_panels_and_children(&terminals, &parents)
+    }
+
+    fn kill_panels_and_children(
+        &self,
+        all_live: &[Value],
+        parents: &[&Value],
+    ) -> Result<WorkspaceStop> {
+        let parent_addrs: Vec<&str> = parents
+            .iter()
+            .filter_map(|t| t["address"].as_str())
+            .collect();
+        let mut names = BTreeSet::new();
+        for t in parents {
+            if let Some(name) = t["name"].as_str() {
+                names.insert(name.to_owned());
+            }
+        }
+        for t in all_live {
+            let Some(addr) = t["address"].as_str() else {
+                continue;
+            };
+            if parent_addrs
+                .iter()
+                .any(|p| addr.starts_with(&format!("{p}/")))
+            {
+                if let Some(name) = t["name"].as_str() {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
         let mut result = WorkspaceStop::default();
         for panel in names {
             match self.client.call_existing(
                 "terminal.kill",
-                json!({"terminal":panel}),
+                json!({"terminal": panel}),
                 self.timeout,
             ) {
                 Ok(_) => result.stopped.push(panel),
@@ -172,65 +166,44 @@ impl HcRuntime {
 impl Runtime for HcRuntime {
     fn status(&self, panel: &str) -> Result<PanelStatus> {
         Ok(self
-            .live_terminals(json!({}))?
+            .live_terminals()?
             .iter()
-            .find(|terminal| terminal["name"] == panel && terminal["state"] == "live")
+            .find(|t| t["name"] == panel && t["state"] == "live")
             .map_or(PanelStatus::Missing, PanelStatus::reported))
     }
 
-    fn blocked_panels(&self) -> Result<BTreeMap<String, BlockedPanel>> {
-        let Some(label) = &self.workspace_label else {
-            return Ok(BTreeMap::new());
-        };
-        Ok(self
-            .live_terminals(json!({"labels":{"tearoom.workspace":label}}))?
-            .iter()
-            .filter_map(|terminal| {
-                let address = terminal["address"].as_str()?;
-                if address.contains('/') || PanelStatus::reported(terminal) != PanelStatus::Blocked
-                {
-                    return None;
-                }
-                // hc stamps each transition of the terminal's reported state.
-                let episode = format!(
-                    "{address}-{}-{}",
-                    terminal["created_ms"].as_u64()?,
-                    terminal["status_ms"].as_u64()?
-                );
-                let report = terminal_report(terminal);
-                let reason = report.kind.or(report.state)?;
-                let blockage = BlockedPanel {
-                    address: address.into(),
-                    episode,
-                    reason: reason.into(),
-                };
-                Some((terminal["name"].as_str()?.to_owned(), blockage))
-            })
-            .collect())
-    }
-
-    fn launch(
-        &self,
-        name: &str,
-        room: &str,
-        role_name: &str,
-        role: &Role,
-        directory: &Path,
-    ) -> Result<()> {
-        let argv = [role.command.as_slice(), &role.model_args()].concat();
-        if argv.is_empty() {
-            bail!("role has no command");
+    fn launch(&self, panel: &str, room_id: &str, bot: &Bot, workspace_root: &Path) -> Result<()> {
+        if bot.command.is_empty() {
+            bail!("bot {:?} has no command", bot.name);
         }
-        if role.agent_type == "codex" && !argv.iter().any(|a| a == "--no-daemon") {
+        let prog = Path::new(&bot.command[0])
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if prog == "codex" && !bot.command.iter().any(|a| a == "--no-daemon") {
             bail!("Codex command must include --no-daemon");
         }
-        let room_label = stable_label(room);
-        let mut labels = json!({"tearoom.room":room_label,"tearoom.role":role_name});
+        let mut argv = vec![
+            "/usr/bin/env".to_owned(),
+            format!("TEAROOM_ACTOR={}", bot.id),
+            format!("TEAROOM_HOME={}", workspace_root.display()),
+        ];
+        argv.extend(bot.command.iter().cloned());
+        let cwd = workspace_root.join("bots").join(&bot.id);
+        let mut labels = json!({
+            "tearoom.room": stable_label(room_id),
+            "tearoom.bot": stable_label(&bot.id)
+        });
         if let Some(workspace) = &self.workspace_label {
             labels["tearoom.workspace"] = json!(workspace);
         }
-        let mut params = json!({"argv":argv,"name":name,"cwd":directory,
-            "no_parent":self.caller.is_none(),"labels":labels});
+        let mut params = json!({
+            "argv": argv,
+            "name": panel,
+            "cwd": cwd,
+            "no_parent": self.caller.is_none(),
+            "labels": labels
+        });
         if let Some(caller) = &self.caller {
             params["caller"] = json!(caller);
         }
@@ -239,20 +212,25 @@ impl Runtime for HcRuntime {
     }
 
     fn stop(&self, panel: &str) -> Result<()> {
-        self.call("terminal.kill", json!({"terminal":panel}))?;
+        self.call("terminal.kill", json!({"terminal": panel}))?;
         Ok(())
     }
 
-    fn ensure(&self, request: &PanelRequest<'_>) -> Result<SubmitResult> {
-        self.launch(
-            request.name,
-            request.room,
-            request.role_name,
-            request.role,
-            request.directory,
-        )?;
-        let status = self.status(request.name)?;
-        self.submit(request.name, request.task, status)
+    fn stop_room(&self, room_id: &str) -> Result<Vec<String>> {
+        let Some(label) = self.workspace_label.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let room_lbl = stable_label(room_id);
+        let terminals = self.live_terminals()?;
+        let parents: Vec<&Value> = terminals
+            .iter()
+            .filter(|t| {
+                t["labels"]["tearoom.workspace"].as_str() == Some(label)
+                    && t["labels"]["tearoom.room"].as_str() == Some(room_lbl.as_str())
+            })
+            .collect();
+        let res = self.kill_panels_and_children(&terminals, &parents)?;
+        Ok(res.stopped)
     }
 
     fn submit(&self, panel: &str, task: &str, mut status: PanelStatus) -> Result<SubmitResult> {
@@ -265,15 +243,10 @@ impl Runtime for HcRuntime {
                 ..Default::default()
             });
         }
-        // hc 0.1.18 has no atomic done guard; another controller can race this send.
-        let guard = if status == PanelStatus::Idle {
-            Some("idle")
-        } else {
-            None
-        };
+        let guard = (status == PanelStatus::Idle).then_some("idle");
         let result = self.call(
             "terminal.send",
-            json!({"terminal":panel,"text":task,"if":guard}),
+            json!({"terminal": panel, "text": task, "if": guard}),
         )?;
         let started = result["started"].as_bool();
         Ok(SubmitResult {
@@ -293,8 +266,4 @@ fn stable_label(value: &str) -> String {
         "lbl-{}",
         hex::encode(&Sha256::digest(value.as_bytes())[..12])
     )
-}
-
-pub(super) fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
 }

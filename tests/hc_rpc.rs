@@ -2,11 +2,11 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
-use tearoom::collab::runtime::{HcRuntime, PanelRequest, PanelStatus, Runtime};
-use tearoom::collab::Role;
+use tearoom::collab::runtime::{HcRuntime, PanelStatus, Runtime};
+use tearoom::core::Bot;
 use tearoom::hc::{HcClient, HcError};
 
 struct HcSession {
@@ -42,18 +42,24 @@ fn direct_rpc_and_delivery_use_an_isolated_core() {
         String::from_utf8_lossy(&start.stderr)
     );
 
+    let bot_id = "worker-12345678";
+    fs::create_dir_all(temp.path().join("bots").join(bot_id)).unwrap();
     let script = temp.path().join("agent.sh");
-    fs::write(&script, "#!/bin/sh\nprintf '\\033]7501;state=idle\\007'\nwhile IFS= read -r line; do\n  printf '\\033]7501;state=working\\007'\n  sleep 1\n  printf '\\033]7501;state=done\\007'\ndone\n").unwrap();
+    fs::write(
+        &script,
+        "#!/bin/sh\nprintf '\\033]7501;state=idle\\007'\nwhile IFS= read -r line; do\n  printf '\\033]7501;state=working\\007'\n  sleep 1\n  printf '\\033]7501;state=done\\007'\ndone\n",
+    )
+    .unwrap();
     let client = HcClient::from_env().unwrap();
     let timeout = Duration::from_secs(15);
     let list = client
-        .call("terminal.list", serde_json::json!({"all":false}), timeout)
+        .call("terminal.list", serde_json::json!({"all": false}), timeout)
         .unwrap();
     assert!(list["terminals"].as_array().unwrap().is_empty());
     assert!(matches!(
         client.call(
             "terminal.get",
-            serde_json::json!({"terminal":"missing"}),
+            serde_json::json!({"terminal": "missing"}),
             timeout
         ),
         Err(HcError::Remote(_))
@@ -65,88 +71,46 @@ fn direct_rpc_and_delivery_use_an_isolated_core() {
         workspace_label: Some("isolated-rpc-test".into()),
         caller: None,
     };
-    let role = Role {
-        agent_type: "probe".into(),
+    let bot = Bot {
+        id: bot_id.into(),
+        name: "worker".into(),
         command: vec!["sh".into(), script.to_string_lossy().into_owned()],
-        ..Role::default()
+        created: String::new(),
     };
-    let request = PanelRequest {
-        name: "direct-probe",
-        room: "project",
-        role_name: "reviewer",
-        role: &role,
-        directory: Path::new("/tmp"),
-        task: "first task",
-    };
-    let result = runtime.ensure(&request).unwrap();
+    runtime
+        .launch("direct-probe", "project", &bot, temp.path())
+        .unwrap();
+    let deadline = Instant::now() + timeout;
+    while runtime.status("direct-probe").unwrap() != PanelStatus::Idle {
+        assert!(Instant::now() < deadline, "hc idle was not observed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let result = runtime
+        .submit("direct-probe", "first task", PanelStatus::Idle)
+        .unwrap();
     assert!(result.accepted);
     assert_eq!(result.started, Some(true));
     assert!(matches!(
         runtime.status("direct-probe").unwrap(),
         PanelStatus::Idle | PanelStatus::Working | PanelStatus::Done
     ));
-    runtime
-        .client
-        .call(
-            "terminal.kill",
-            serde_json::json!({"terminal":"direct-probe"}),
-            timeout,
-        )
-        .unwrap();
+    runtime.stop("direct-probe").unwrap();
 
-    let blocked = Role {
+    let blocked = Bot {
         command: vec![
             "sh".into(),
             "-c".into(),
             "printf 'Choose a release target.\\n\\033]7501;state=blocked:kind=question\\007'; sleep 30".into(),
         ],
-        ..role
+        ..bot
     };
     runtime
-        .launch(
-            "blocked-probe",
-            "project",
-            "worker",
-            &blocked,
-            Path::new("/tmp"),
-        )
+        .launch("blocked-probe", "project", &blocked, temp.path())
         .unwrap();
     let deadline = Instant::now() + timeout;
-    let observation = loop {
-        if let Some(panel) = runtime.blocked_panels().unwrap().remove("blocked-probe") {
-            break panel;
-        }
+    while runtime.status("blocked-probe").unwrap() != PanelStatus::Blocked {
         assert!(Instant::now() < deadline, "hc blockage was not observed");
         std::thread::sleep(Duration::from_millis(50));
-    };
-    assert_eq!(
-        runtime.status("blocked-probe").unwrap(),
-        PanelStatus::Blocked
-    );
-    let report = runtime
-        .client
-        .call(
-            "terminal.get",
-            serde_json::json!({"terminal":observation.address}),
-            timeout,
-        )
-        .unwrap();
-    assert_eq!(report["name"], "blocked-probe");
-    assert!(report["status_ms"].is_u64());
-    assert_eq!(observation.reason, "question");
-    let screen = runtime
-        .client
-        .call(
-            "terminal.read",
-            serde_json::json!({"terminal":observation.address, "lines":80}),
-            timeout,
-        )
-        .unwrap();
-    assert!(screen["text"]
-        .as_str()
-        .unwrap()
-        .contains("Choose a release target."));
-    let same = runtime.blocked_panels().unwrap();
-    assert_eq!(same["blocked-probe"].episode, observation.episode);
+    }
     runtime.stop("blocked-probe").unwrap();
 }

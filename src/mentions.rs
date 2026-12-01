@@ -1,4 +1,5 @@
-// mentions.rs parses and validates explicit Room-role addresses at the CLI boundary.
+//! Explicit Bot-mention parsing and Bot-name validation at the CLI boundary.
+use crate::core::is_reserved_name;
 use std::collections::HashSet;
 use unicode_general_category::{get_general_category, GeneralCategory};
 
@@ -18,7 +19,10 @@ fn name_char(ch: char) -> bool {
     letter_or_digit(ch) || ch == '_' || ch == '-'
 }
 
-pub fn valid_role_name(name: &str) -> bool {
+pub fn valid_bot_name(name: &str) -> bool {
+    if is_reserved_name(name) {
+        return false;
+    }
     let mut chars = name.chars();
     matches!(chars.next(), Some(ch) if letter_or_digit(ch)) && chars.all(name_char)
 }
@@ -30,37 +34,18 @@ pub fn parse_explicit(value: &str) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();
     for item in value.split(',') {
-        let name = item.trim().strip_prefix('@').unwrap_or(item.trim());
-        if !valid_role_name(name) {
-            return Err(format!("invalid role mention {item:?}"));
+        let raw = item.trim();
+        let token = raw.strip_prefix('@').unwrap_or(raw);
+        if token == "all" {
+            return Err("@all is not supported; address an explicit Bot".into());
         }
-        if !seen.insert(name) {
-            return Err(format!("role {name:?} mentioned more than once"));
+        if !valid_bot_name(token) {
+            return Err(format!("invalid bot mention {item:?}"));
         }
-        names.push(name.to_owned());
-    }
-    Ok(names)
-}
-
-// Message bodies are shared Room text; only explicit CLI targets route delivery.
-pub fn resolve(
-    _text: &str,
-    to: &str,
-    room: &str,
-    available: Option<&[String]>,
-) -> Result<Vec<String>, String> {
-    let names = parse_explicit(to)?;
-    if names.iter().any(|name| name == "all") {
-        return Err("@all is not supported; mention a configured role explicitly".into());
-    }
-    if !names.is_empty() {
-        let available = available
-            .ok_or_else(|| format!("room {room:?} has no collaborator roles configured"))?;
-        for name in &names {
-            if !available.contains(name) {
-                return Err(format!("role {name:?} is not configured in room {room:?}"));
-            }
+        if !seen.insert(token) {
+            return Err(format!("bot {token:?} mentioned more than once"));
         }
+        names.push(token.to_owned());
     }
     Ok(names)
 }
@@ -70,49 +55,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn role_names_follow_unicode_letter_and_decimal_categories() {
-        assert!(valid_role_name("审查١_2"));
-        assert!(!valid_role_name("_role"));
-        assert!(!valid_role_name("role\u{301}"));
-        assert!(!valid_role_name("role²"));
+    fn bot_names_follow_unicode_rules_and_reject_reserved() {
+        assert!(valid_bot_name("审查١_2"));
+        assert!(valid_bot_name("builder-a1b2c3d4"));
+        assert!(!valid_bot_name("_bot"));
+        assert!(!valid_bot_name("bot\u{301}"));
+        assert!(!valid_bot_name("owner"));
+        assert!(!valid_bot_name("tearoom"));
+        assert!(!valid_bot_name("all"));
     }
 
     #[test]
-    fn explicit_mentions_are_ordered_and_duplicates_rejected() {
+    fn explicit_mentions_reject_all_and_duplicates() {
         assert_eq!(parse_explicit(" @alice, bob ").unwrap(), ["alice", "bob"]);
+        assert!(parse_explicit("@all").unwrap_err().contains("@all"));
         assert!(parse_explicit("@alice,alice")
             .unwrap_err()
             .contains("more than once"));
         assert!(parse_explicit("alice,")
             .unwrap_err()
-            .contains("invalid role mention"));
-    }
-
-    #[test]
-    fn resolve_uses_only_explicit_targets() {
-        let roles = vec!["alice".to_owned(), "bob".to_owned()];
-        assert_eq!(
-            resolve("@alice", "@bob,@alice", "work", Some(&roles)).unwrap(),
-            ["bob", "alice"]
-        );
-        assert_eq!(
-            resolve("@alice", "@bob", "work", Some(&roles)).unwrap(),
-            ["bob"]
-        );
-        assert!(resolve("@alice then @bob", "", "work", Some(&roles))
-            .unwrap()
-            .is_empty());
-        assert!(resolve("@all", "", "work", Some(&roles))
-            .unwrap()
-            .is_empty());
-        assert_eq!(
-            resolve("@all", "@alice", "work", Some(&roles)).unwrap(),
-            ["alice"]
-        );
-        assert!(resolve("@unknown", "", "work", Some(&roles))
-            .unwrap()
-            .is_empty());
-        assert!(resolve("@alice", "", "work", None).unwrap().is_empty());
-        assert!(resolve("ordinary", "", "work", None).unwrap().is_empty());
+            .contains("invalid bot mention"));
     }
 }

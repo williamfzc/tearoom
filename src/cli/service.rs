@@ -1,5 +1,4 @@
-//! Per-user collaboration service control and persistent workspace identity.
-//! Dispatch policy remains in collab::dispatch; the service owns activation.
+//! Per-user collaboration service control and single-workspace identity.
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,29 +12,25 @@ use std::os::unix::net::UnixStream;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(super) struct Identity {
-    dir_dev: u64,
-    dir_ino: u64,
-    store_dev: u64,
-    store_ino: u64,
-    store_hash: String,
+    pub dir_dev: u64,
+    pub dir_ino: u64,
+    pub db_dev: u64,
+    pub db_ino: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(super) struct Workspace {
+pub(super) struct WorkspaceEntry {
     pub root: PathBuf,
     pub identity: Identity,
-    #[serde(default)]
     pub owner_label: String,
-    #[serde(default)]
-    pub legacy_warning: String,
     #[serde(default)]
     pub error: String,
 }
 
 #[derive(Default, Deserialize, Serialize)]
-pub(super) struct Registry {
+pub(super) struct ServiceState {
     #[serde(default)]
-    pub workspaces: Vec<Workspace>,
+    pub workspace: Option<WorkspaceEntry>,
     #[serde(default)]
     pub stopping: bool,
 }
@@ -52,11 +47,9 @@ pub(super) struct Request {
     #[serde(default)]
     pub room: Option<String>,
     #[serde(default)]
-    pub role: Option<String>,
+    pub bot: Option<String>,
     #[serde(default)]
     pub confirm: bool,
-    #[serde(default)]
-    pub port: Option<u16>,
 }
 
 pub(super) fn dir() -> Result<PathBuf> {
@@ -75,8 +68,8 @@ pub(super) fn socket() -> Result<PathBuf> {
     Ok(dir()?.join("service.sock"))
 }
 
-fn registry_path() -> Result<PathBuf> {
-    Ok(dir()?.join("workspaces.json"))
+fn state_path() -> Result<PathBuf> {
+    Ok(dir()?.join("service-state.json"))
 }
 
 #[cfg(unix)]
@@ -109,28 +102,16 @@ pub(super) fn secure_state_dir() -> Result<PathBuf> {
 
 #[cfg(unix)]
 pub(super) fn identity(root: &Path) -> Result<Identity> {
-    use sha2::{Digest, Sha256};
     let root = fs::canonicalize(root)?;
     let dir_meta = fs::metadata(&root)?;
-    let marker = root.join("store.json");
-    let store_meta = fs::metadata(&marker).context("workspace marker store.json is missing")?;
-    let bytes = fs::read(&marker)?;
+    let db_meta = fs::metadata(root.join("tearoom.sqlite"))
+        .context("workspace database tearoom.sqlite is missing")?;
     Ok(Identity {
         dir_dev: dir_meta.dev(),
         dir_ino: dir_meta.ino(),
-        store_dev: store_meta.dev(),
-        store_ino: store_meta.ino(),
-        store_hash: hex::encode(Sha256::digest(bytes)),
+        db_dev: db_meta.dev(),
+        db_ino: db_meta.ino(),
     })
-}
-
-pub(super) fn owner_label(identity: &Identity) -> Result<String> {
-    use sha2::{Digest, Sha256};
-    let bytes = serde_json::to_vec(identity)?;
-    Ok(format!(
-        "tearoom-{}",
-        hex::encode(&Sha256::digest(bytes)[..12])
-    ))
 }
 
 pub(super) fn canonical_hc_socket(path: &Path) -> Result<PathBuf> {
@@ -148,16 +129,16 @@ pub(super) fn canonical_hc_socket(path: &Path) -> Result<PathBuf> {
         .join(name))
 }
 
-pub(super) fn read_registry() -> Result<Registry> {
-    match fs::read(registry_path()?) {
-        Ok(data) => Ok(serde_json::from_slice(&data).context("read service workspace registry")?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Registry::default()),
+pub(super) fn read_state() -> Result<ServiceState> {
+    match fs::read(state_path()?) {
+        Ok(data) => Ok(serde_json::from_slice(&data).context("read service state")?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(ServiceState::default()),
         Err(error) => Err(error.into()),
     }
 }
 
-pub(super) fn write_registry(registry: &Registry) -> Result<()> {
-    let path = registry_path()?;
+pub(super) fn write_state(state: &ServiceState) -> Result<()> {
+    let path = state_path()?;
     fs::create_dir_all(path.parent().context("service state path has no parent")?)?;
     let tmp = path.with_extension("tmp");
     let mut file = fs::OpenOptions::new()
@@ -165,7 +146,7 @@ pub(super) fn write_registry(registry: &Registry) -> Result<()> {
         .truncate(true)
         .write(true)
         .open(&tmp)?;
-    serde_json::to_writer_pretty(&mut file, registry)?;
+    serde_json::to_writer_pretty(&mut file, state)?;
     file.sync_all()?;
     drop(file);
     fs::rename(tmp, path)?;
@@ -220,7 +201,7 @@ pub(super) fn read_line(stream: &mut UnixStream, timeout: std::time::Duration) -
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if std::time::Instant::now() >= deadline {
+                if Instant::now() >= deadline {
                     bail!("timed out waiting for local service response");
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -229,10 +210,7 @@ pub(super) fn read_line(stream: &mut UnixStream, timeout: std::time::Duration) -
             Err(error) => return Err(error.into()),
         }
     }
-    let line = bytes
-        .split(|byte| *byte == b'\n')
-        .next()
-        .unwrap_or_default();
+    let line = bytes.split(|b| *b == b'\n').next().unwrap_or_default();
     Ok(std::str::from_utf8(line)?.to_owned())
 }
 
@@ -245,3 +223,20 @@ mod server;
 
 #[cfg(unix)]
 pub(super) use control::{activate, restart, run_service, service_command};
+
+#[cfg(not(unix))]
+pub(super) fn activate(_root: &Path) -> Result<()> {
+    bail!("local collaboration service requires Unix")
+}
+#[cfg(not(unix))]
+pub(super) fn restart(_root: &Path, _room: &str, _bot: &str, _confirm: bool) -> Result<()> {
+    bail!("local collaboration service requires Unix")
+}
+#[cfg(not(unix))]
+pub(super) fn run_service() -> Result<()> {
+    bail!("local collaboration service requires Unix")
+}
+#[cfg(not(unix))]
+pub(super) fn service_command(_args: &[String]) -> Result<()> {
+    bail!("local collaboration service requires Unix")
+}

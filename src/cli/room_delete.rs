@@ -1,74 +1,42 @@
-//! Destructive Room removal guarded by tree, delivery, and confirmation checks.
-
-use super::{open, parse, print_json, resolve, room_display};
+//! Guarded Room deletion (`tearoom room delete --room <room> [--confirm]`).
+use super::{open_store, parse, print_json};
 use crate::collab::panel_name;
-use crate::collab::state::{dispatch_lock, DeliveryState, DispatchState};
 use anyhow::{bail, Result};
+use serde_json::json;
 
 pub(super) fn delete_room_command(args: &[String]) -> Result<()> {
     let args = parse(args, &["room"], &["confirm"])?;
-    if args.help("Usage: tearoom room delete --room <name> [--confirm]") {
+    if args.help("Usage: tearoom room delete --room <room> [--confirm]") {
         return Ok(());
     }
     args.no_positional()?;
-    let name = args.get("room");
-    if name.trim().is_empty() {
+    let room_ref = args.get("room").trim();
+    if room_ref.is_empty() {
         bail!("--room is required");
     }
-    let store = open()?;
-    let id = resolve(&store, name)?;
-    let display = room_display(&store, &id);
-    let root = store.root();
-    let _lock = dispatch_lock(root)?;
-    let state = DispatchState::load(root)?;
-    if state.intents.iter().any(|intent| {
-        intent.room == id
-            && intent.deliveries.iter().any(|delivery| {
-                !matches!(
-                    delivery.state,
-                    DeliveryState::Completed | DeliveryState::Skipped
-                )
-            })
-    }) {
-        bail!("room {display:?} has unresolved deliveries; resolve them before deleting it");
-    }
-    let removal = store.room_removal_plan(&id)?;
-    if !args.switches.contains("confirm") {
+    let confirm = args.switches.contains("confirm");
+    let store = open_store()?;
+    let preview = store.delete_room(room_ref, confirm)?;
+    if !confirm {
         bail!(
-            "deleting room {display:?} removes its {} record(s) permanently and cannot be undone; repeat with --confirm",
-            removal.records
+            "deleting room {:?} ({}) removes {} record(s) and {} permanently; repeat with --confirm",
+            preview.room.title,
+            preview.room.id,
+            preview.record_count,
+            preview.files_dir.display()
         );
     }
-    let roster = crate::collab::Config::load(root)?
-        .rooms
-        .get(&id)
-        .map_or_else(Vec::new, |binding| binding.roles.clone());
-    let mut state = DispatchState::load(root)?;
-    state.intents.retain(|intent| intent.room != id);
-    state.cursor.remove(&id);
-    state.fresh.remove(&id);
-    state.save(root)?;
-    crate::collab::Config::update(root, |config| {
-        config.rooms.remove(&id);
-        Ok(())
-    })?;
-    match crate::herdr::forget_room(root, &id) {
-        Ok(Some(session)) => {
-            if let Err(error) = crate::herdr::stop_session(&session) {
-                eprintln!(
-                    "Herdr session {session} for room {display:?} is still running: {error:#}"
-                );
-            }
-        }
-        Ok(None) => {}
-        Err(error) => eprintln!("Herdr binding for room {display:?} is still present: {error:#}"),
-    }
-    let records = store.delete_room(&id)?;
-    for role in &roster {
-        if let Ok(panel) = panel_name(root, &id, role) {
-            eprintln!("panel {panel} (role {role}) keeps its running Agent; stop it with: tearoom hc kill {panel}");
+    for bot_id in &preview.room.roster {
+        if let Ok(panel) = panel_name(store.root(), &preview.room.id, bot_id) {
+            eprintln!(
+                "if Bot {bot_id} panel {panel} is still running, stop it with: tearoom hc kill {panel}"
+            );
         }
     }
-    eprintln!("room {display:?} deleted; {records} record(s) removed");
-    print_json(&serde_json::json!({"name":display,"id":id,"deleted":true,"records":records}))
+    print_json(&json!({
+        "id": preview.room.id,
+        "title": preview.room.title,
+        "deleted": true,
+        "records": preview.record_count,
+    }))
 }
