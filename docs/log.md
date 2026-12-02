@@ -8,6 +8,71 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-02 — Consolidate CLI hierarchy, add Room tags and filtering, inline rename, and review/context ergonomics
+
+A product and CLI design review closed four friction points without expanding
+the three-entity budget (**Bot**, **Room**, and **Record**):
+
+- **Consolidated CLI hierarchy (retired top-level `collab` and `room bots`):**
+  top-level `collab` leaked an internal module boundary and split service
+  lifecycle across `collab run` vs `service status|stop` while making
+  `collab restart` sound like a service restart rather than a single Room-Bot
+  panel replacement. Under the clean-break contract
+  ([cli.md](reference/cli.md)):
+  - Creation verbs standardize on `bot create` and `room create` (replacing
+    `init`).
+  - `room update` unifies `--title`, `--add-bot`/`--remove-bot`,
+    `--coordinator`, and `--add-tag`/`--remove-tag`, while `room show --observe`
+    replaces `room bots --observe`.
+  - Panel replacement moves to `room restart --room <room> --bot <bot> [--confirm]`.
+  - Local service lifecycle and delivery reconciliation consolidate under
+    `service start|status|stop|deliveries|resolve`.
+- **Linear-style `Room.tags` and composable task filtering:** added mutable,
+  normalized lowercase `tags` on `Room` (`room_tags(room_id, tag)` in format-5
+  `tearoom.sqlite`, supporting optional `prefix:value` conventions and
+  workspace/project autocomplete) plus `--status`, repeatable `--tag` (AND),
+  and `--query` on `room list`, mirrored by clickable status summary chips and
+  composable filters in desktop Project and Bot Status views
+  ([storage-layout.md](reference/storage-layout.md),
+  [app.md](reference/app.md#desktop-behavior)). Refused: a fourth `Tag`/`Label`
+  catalog entity with CRUD/custom-color management, label-group tables,
+  sprints/cycles, story points, and persisted custom views. Reopen tag catalog
+  metadata only if bulk tag renaming or descriptions become a real daily need.
+- **Inline Room renaming, workspace short numbers (`#N`), and optional starter
+  titles:** added an immutable workspace-monotonic integer `number` (`#1`,
+  `#2`, ..., stored in `rooms.number` via `counters`, never reused on delete)
+  so humans and Agents can reference non-ASCII Rooms as `--room #108` without
+  per-project prefix configuration; wired owner inline title editing in desktop
+  Project and Task Room headers; documented `room update --title` in generated
+  Bot instructions so Agents can refine vague titles once scope is clear; and
+  allowed omitting `--title` on task creation when a brief/note is provided
+  (deriving a starter title from the brief's first line). Refused a separate
+  `done_means`/`goal` column on `Room` for now to keep Room fields minimal.
+- **Explicit `--to @owner` asks and `--progress canceled`:** extended `--to` to
+  accept `@owner` in any Room — raising `Needs you` directly to the owner
+  without starting the service or creating a Bot delivery, and clearing when
+  `owner` replies (or a task closes) — avoiding a separate `--progress needs_you`
+  enum. Added `--progress canceled` for child task Rooms so abandoned work
+  keeps full audit history with an explicit reason, releases idle panels,
+  propagates one hop to `parent`, appears distinctly under **History**, and
+  remains reopenable.
+- **Parent context pointers, 1-minute review previews, fresh panel restarts,
+  and sibling task duplication:** child task Room wakes now carry lightweight
+  `parent` Room ID and `TEAROOM_PARENT_FILES` (`rooms/<parent-id>/files/`)
+  pointers without stuffing transcripts; desktop comment cards render native
+  inline image/video previews and one-click local `.html` walkthrough previews
+  strictly contained inside `rooms/<id>/files/`; the terminal drawer exposes
+  **Fresh restart** (`room restart`) alongside elapsed activity signals; and
+  Task Rooms add **Duplicate as sibling task** plus compact Agent CLI badges
+  for low-friction heterogeneous multi-Bot comparison/racing
+  ([collaboration.md](architecture/collaboration.md),
+  [app.md](reference/app.md)). Structured interactive owner decision cards and
+  separate post-delivery owner `Ack` stay open in
+  [open-questions.md](domain/open-questions.md#structured-owner-decision-cards-and-post-delivery-owner-ack).
+
+Pending code implementation against the shipped format-5 baseline is tracked
+in [status.md](architecture/status.md#bot-model-cutover).
+
 ## 2026-12-01 — Move Bot metadata into SQLite and remove redundant fields/side effects
 
 A final schema audit before implementation closed the remaining split-source
@@ -627,7 +692,7 @@ Reopen when an Agent-independent way to bind and verify a conversation
 identity exists and is proven with two roles in one workspace; per-Agent
 session flags alone do not cover every Agent used here. The contract is in
 [collaboration delivery](architecture/collaboration.md#conversation-continuity-context-hygiene-and-replacement)
-and [cli.md](reference/cli.md#collaboration-service-and-runtime-commands); evidence is in
+and [cli.md](reference/cli.md#service-and-runtime-commands); evidence is in
 [evaluations](evaluations.md).
 
 ## 2026-11-10 — Replace a Room-role panel explicitly
@@ -645,7 +710,7 @@ A terminal UI can report `idle` before its own setup ends, so the first
 delivery to a replaced panel may be uncertain; that limit is recorded rather
 than papered over. The contract is in
 [collaboration delivery](architecture/collaboration.md#conversation-continuity-context-hygiene-and-replacement)
-and [cli.md](reference/cli.md#collaboration-service-and-runtime-commands); evidence is in
+and [cli.md](reference/cli.md#service-and-runtime-commands); evidence is in
 [evaluations](evaluations.md).
 
 ## 2026-11-10 — Continue a Room-role conversation across wakes

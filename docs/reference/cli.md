@@ -4,14 +4,13 @@ title: CLI reference
 description: Authoritative command contract for the tearoom CLI under the Bot, Room, and Record model.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-12-01
+timestamp: 2026-12-02
 ---
 
 # CLI reference
 
 The CLI is Tearoom's top-level automation interface and sole command contract.
-Implementation gaps against the currently shipped pre-cutover binary (`role`,
-`task`, `--task-list`, `room move`, `tree`, `collab pair`) are tracked in
+Implementation gaps against the currently shipped binary are tracked in
 [status.md](../architecture/status.md#bot-model-cutover); executable proof
 belongs in [evaluations.md](../evaluations.md).
 
@@ -21,29 +20,28 @@ via `TEAROOM_HOME`).
 ## Command surface
 
 ```text
-tearoom bot init --name <name> --command <program> [--arg <arg>...] [--soul <text>]
+tearoom bot create --name <name> --command <program> [--arg <arg>...] [--soul <text>]
 tearoom bot update --bot <bot> [--name <new-name>] [--command <program> [--arg <arg>...]] [--soul <text>]
 tearoom bot delete --bot <bot>
 tearoom bot list
 tearoom bot show --bot <bot>
 
-tearoom room init --title <title> --bot <bot,...> [--parent <room>] [--coordinator <bot>] [--note <text>]
-tearoom room update --room <room> [--title <new-title>]
-tearoom room list [--parent <room> | --top-level] [--bot <bot>]
-tearoom room show --room <room>
+tearoom room create [--title <title>] --bot <bot,...> [--parent <room>] [--coordinator <bot>] [--tag <tag>...] [--note <text>]
+tearoom room update --room <room> [--title <new-title>] [--add-bot <bot,...>] [--remove-bot <bot,...>] [--coordinator <bot>] [--add-tag <tag>...] [--remove-tag <tag>...]
+tearoom room list [--parent <room> | --top-level] [--bot <bot>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
+tearoom room show --room <room> [--observe]
 tearoom room delete --room <room> [--confirm]
-tearoom room bots --room <room> [--add <bot,...>] [--remove <bot,...>] [--coordinator <bot>] [--observe]
+tearoom room restart --room <room> --bot <bot> [--confirm]
 
-tearoom send --room <room> --text <text> [--as <author>] [--to @<bot>,...] [--reply-to <room>#<seq>] [--progress <waiting|delivered|reopened>] [--idempotency-key <key>]
+tearoom send --room <room> --text <text> [--as <author>] [--to @<bot|owner>,...] [--reply-to <room>#<seq>] [--progress <waiting|delivered|canceled|reopened>] [--idempotency-key <key>]
 tearoom send --room <room> --json <json> [--as <author>] [--idempotency-key <key>]
 tearoom read --room <room> [--after e<seq>] [--tail <n>]
 
-tearoom collab run
-tearoom collab deliveries [--room <room>]
-tearoom collab resolve --room <room> --seq <seq> --bot <bot> --outcome <delivered|skip|retry> [--confirm]
-tearoom collab restart --room <room> --bot <bot> [--confirm]
+tearoom service start
 tearoom service status
 tearoom service stop
+tearoom service deliveries [--room <room>]
+tearoom service resolve --room <room> --seq <seq> --bot <bot> --outcome <delivered|skip|retry> [--confirm]
 
 tearoom hc [args...]
 tearoom skill [--pi-extension]
@@ -52,7 +50,7 @@ tearoom --version
 
 ## Bots
 
-- `bot init` inserts the Bot (`id`, `name`, `command`) into `tearoom.sqlite`,
+- `bot create` inserts the Bot (`id`, `name`, `command`) into `tearoom.sqlite`,
   creates its pure Markdown home `bots/<id>/` (`SOUL.md`, `MEMORY.md`,
   `memory/`, and generated `AGENTS.md` / `CLAUDE.md`), and initializes the
   workspace on first write without creating any hidden default Rooms. `id` is
@@ -74,33 +72,48 @@ tearoom --version
 
 ## Rooms
 
-- `room init` creates a Room with an immutable `id`, editable `--title`, and at
-  least one existing Bot (`--bot`). Without `--parent`, it creates a top-level
-  project/management Room; with `--parent <room>`, it creates a child task Room
-  under that existing Room (cycles and depth-guard violations are refused).
-  `--note` appends an optional unaddressed first Record; creation wakes nobody.
-- `room update` edits only `--title`; `id`, records, `parent`, roster, and
-  `room#seq` references stay intact.
-- `room list` prints Rooms as JSON (including `id`, `title`, `parent`, `roster`,
-  `coordinator`, and projected `progress` with `waiting_on` or latest outcome
-  note for child task Rooms). `--parent <room>` lists direct children of one
-  management Room; `--top-level` lists top-level management Rooms; `--bot
-  <bot>` filters to Rooms whose roster includes that Bot (matching the desktop
-  Bot Status view).
-- `room show` prints one Room's metadata, roster, coordinator, `files` path,
-  and (for task Rooms) derived `progress` (`todo`, `in_progress`, `waiting`
-  with `waiting_on`, or `delivered`) without starting the collaboration service.
-- `room bots` lists or edits a Room's roster and optional `--coordinator`
-  (`--coordinator ""` clears it). Removing the final Bot is always refused.
-  `--observe` queries `hc` for each Bot's live panel status (`unknown` on
-  lookup failure).
+- `room create` creates a Room with an immutable `id`, an immutable
+  workspace-monotonic `number` (`#1`, `#2`, ...), an editable `--title`,
+  optional repeatable `--tag`s (normalized lowercase `^[a-z0-9][a-z0-9:_-]{0,31}$`),
+  and at least one existing Bot (`--bot`). Without `--parent`, it creates a
+  top-level project/management Room; with `--parent <room>`, it creates a child
+  task Room under that existing Room (cycles and depth-guard violations are
+  refused). `--note` appends an optional unaddressed first Record; creation
+  wakes nobody. When `--title` is omitted and `--note` is non-blank, Tearoom
+  derives a starter title from the first trimmed line of `--note` (otherwise
+  `--title` is required).
+- `room update --room <room>` edits any combination of `--title`, roster
+  (`--add-bot`, `--remove-bot`), `--coordinator` (`""` clears it), and tags
+  (`--add-tag`, `--remove-tag`). Removing the final Bot is always refused, and
+  `id`, `number`, records, `parent`, and `room#seq` references stay intact.
+  Both the owner and Bots may refine a Room's `--title` or tags as work evolves.
+- `room list` prints Rooms as JSON (including `id`, `number`, `title`,
+  `parent`, `roster`, `coordinator`, `tags`, and projected `progress` with
+  `waiting_on` or latest outcome note for child task Rooms). `--parent <room>`
+  lists direct children of one management Room; `--top-level` lists top-level
+  management Rooms; `--bot <bot>` filters to Rooms whose roster includes that
+  Bot (matching the desktop Bot Status view); `--status` filters child task
+  Rooms by projected progress (`todo`, `in_progress`, `waiting`, `delivered`,
+  `canceled`, or `needs_you`); repeatable `--tag` filters to Rooms carrying all
+  listed tags (AND semantics); and `--query <text>` filters case-insensitively
+  across `#number`, `title`, `tags`, and `waiting_on`.
+- `room show` prints one Room's metadata (`id`, `number`, `title`, `parent`,
+  `roster`, `coordinator`, `tags`, `files` path) and (for task Rooms) derived
+  `progress` (`todo`, `in_progress`, `waiting` with `waiting_on`, `delivered`,
+  or `canceled`) without starting the collaboration service. Passing
+  `--observe` also queries `hc` for each roster Bot's live panel status
+  (`unknown` on lookup failure).
+- `room restart --room <room> --bot <bot> [--confirm]` explicitly replaces one
+  Room-Bot `hc` panel with a fresh conversation in `bots/<id>/`, refusing while
+  working and refusing without `--confirm` while a `submitted` or `unknown`
+  delivery awaits reconciliation. Room history stays intact in the Store.
 - `room delete` removes a Room (including its `files/` directory) when it has
   no child Rooms and no unresolved deliveries; without `--confirm` it refuses
   and states what would be removed. Running Agent panels are named with their
   `tearoom hc kill` commands rather than killed silently.
-- `--room <room>` resolves by immutable `id` first, then unique `title`; an
-  unknown or ambiguous reference fails with exit 1 (listing matching `id`s when
-  titles collide).
+- `--room <room>` resolves by immutable `id` first, then short Room number
+  (`#108` or `108`), then unique `title`; an unknown or ambiguous reference
+  fails with exit 1 (listing matching `id`s when titles collide).
 
 ## Append, read, and progress records
 
@@ -110,11 +123,15 @@ tearoom --version
   (resolved and stored as canonical `id`), falling back to `TEAROOM_ACTOR`,
   then `owner`. `tearoom` is reserved strictly for runtime-written state events
   and is refused on CLI `send`. Unknown or empty authors are refused (exit 1).
-- **Addressing:** only explicit `--to @<bot>,...` targets (resolved by `id` or
-  current `name` and stored by immutable `id`) wake Bots; names in message text
-  stay ordinary text. Addressed sends store structured JSON (`text`,
-  `mentions`) and activate the background service only after the Record is
-  saved. Unknown Bots, `@all`, and empty `--to` are refused.
+- **Addressing:** only explicit `--to @<bot|owner>,...` targets take effect;
+  names in message text stay ordinary text. Bot targets (resolved by `id` or
+  current `name`, stored by immutable `id`) wake their Room-scoped panels and
+  activate the background service only after the Record is saved. Explicit
+  `--to @owner` is valid in any Room (requiring no roster membership), starts
+  no service or Bot panel when no Bot is also mentioned, and surfaces
+  `Needs you` directly to the owner until `owner` replies in that Room (or a
+  task Room records `delivered` or `canceled`). Unknown recipients, `@all`,
+  and empty `--to` are refused.
 - `--reply-to <room>#<seq>` records a structured `reply_to` reference anchored
   to immutable Room `id`. `--idempotency-key <key>` is scoped per
   `(room, author, key)`.
@@ -126,30 +143,33 @@ tearoom --version
   non-blank `--text`. A child task Room starts at `todo`, moves to
   `in_progress` on its first addressed assignment, and transitions to `waiting`
   (external dependency; `waiting_on` is projected from trimmed `--text`),
-  `delivered`, or `reopened` (back to `in_progress`) via `--progress`
+  `delivered`, `canceled` (abandoned with explicit reason, keeping full Room
+  history), or `reopened` (back to `in_progress`) via `--progress`
   ([storage-layout.md](storage-layout.md#record-content-wire-shapes)):
 
 ```sh
-tearoom send --room <id> --progress waiting --text "Waiting for MR review from @alice."
-tearoom send --room <id> --progress delivered --text "Checks passed. Commit abc123."
-tearoom send --room <id> --progress reopened --text "Cover the restart case."
+tearoom send --room #108 --to @owner --text "Proceed with live device test or stop at dry-run?"
+tearoom send --room #108 --progress waiting --text "Waiting for MR review from @alice."
+tearoom send --room #108 --progress delivered --text "Checks passed. Commit abc123."
+tearoom send --room #108 --progress canceled --text "Superseded by #112; keeping audit trail."
+tearoom send --room #108 --progress reopened --text "Cover the restart case."
 ```
 
 Any later addressed `send --to @<bot>` (from the owner, parent coordinator, or
 an external checker) moves a `waiting` Room back to `in_progress` and wakes the
-target Bot. Recording `delivered` triggers idle panel release and one-hop
-lifecycle event propagation to the direct `parent` Room
+target Bot. Recording `delivered` or `canceled` triggers idle panel release and
+one-hop lifecycle event propagation to the direct `parent` Room
 ([collaboration.md](../architecture/collaboration.md#child-to-parent-state-event-propagation)).
 
-## Collaboration, service, and runtime commands
+## Service and runtime commands
 
-- `collab run` ensures the per-user collaboration service is running.
-- `collab deliveries` prints durable delivery intents; `collab resolve` settles
-  only `unknown` deliveries (`delivered`, `skip`, or `retry --confirm`);
-  `collab restart` explicitly replaces one Room-Bot panel.
-- `service status` reports service state; `service stop` stops Tearoom-owned
+- `service start` ensures the per-user collaboration service is running;
+  `service status` reports service state; `service stop` stops Tearoom-owned
   Bot terminals and the service while preserving Room history and unrelated
   `hc` terminals.
+- `service deliveries [--room <room>]` prints durable delivery intents;
+  `service resolve` settles only `unknown` deliveries (`delivered`, `skip`, or
+  `retry --confirm`).
 - `tearoom hc` exposes the embedded `herdr-core` CLI (`tearoom hc update` is
   disabled). `tearoom skill` prints the Agent guide (`--pi-extension` prints
   the bundled Pi status extension).

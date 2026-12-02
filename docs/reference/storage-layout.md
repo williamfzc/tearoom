@@ -4,7 +4,7 @@ title: Storage layout
 description: Authoritative format-5 single-workspace hybrid layout — tearoom.sqlite (WAL) for Rooms/Records/dispatch and plain files for Bot homes and Room attachments.
 resource: src/store.rs
 tags: [reference, storage, sqlite, migration]
-timestamp: 2026-12-01
+timestamp: 2026-12-02
 ---
 
 # Storage layout
@@ -51,7 +51,7 @@ with `PRAGMA user_version = 5` (no JSON config/metadata sidecar files or
 workspace `.lock` files).
 
 - **Open and init gate:** `Store::open` refuses missing workspaces (exit code 4);
-  `bot init` creates the workspace on first write (`0700` on Unix) with
+  `bot create` creates the workspace on first write (`0700` on Unix) with
   `bots/`, `rooms/`, and `tearoom.sqlite`. Opening any retired format —
   format-4 `store.json` (`.tearoom` project trees or task-catalog Stores),
   legacy SQLite `user_version` 2/3, markerless legacy `rooms/` directories, or
@@ -71,12 +71,18 @@ CREATE TABLE bots (
     created      TEXT NOT NULL
 );
 
+CREATE TABLE counters (
+    name  TEXT    PRIMARY KEY,
+    value INTEGER NOT NULL
+);
+
 CREATE TABLE rooms (
-    id          TEXT PRIMARY KEY,
-    title       TEXT NOT NULL,
-    parent      TEXT NULL REFERENCES rooms(id) ON DELETE RESTRICT,
-    coordinator TEXT NULL REFERENCES bots(id)  ON DELETE RESTRICT,
-    created     TEXT NOT NULL
+    id          TEXT    PRIMARY KEY,
+    number      INTEGER NOT NULL UNIQUE, -- workspace-monotonic (#1, #2, ...), never reused on delete
+    title       TEXT    NOT NULL,
+    parent      TEXT    NULL REFERENCES rooms(id) ON DELETE RESTRICT,
+    coordinator TEXT    NULL REFERENCES bots(id)  ON DELETE RESTRICT,
+    created     TEXT    NOT NULL
 );
 CREATE INDEX idx_rooms_parent ON rooms(parent);
 
@@ -87,6 +93,13 @@ CREATE TABLE room_bots (
     PRIMARY KEY (room_id, bot_id)
 );
 CREATE INDEX idx_room_bots_bot ON room_bots(bot_id);
+
+CREATE TABLE room_tags (
+    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    tag     TEXT NOT NULL, -- normalized lowercase ^[a-z0-9][a-z0-9:_-]{0,31}$
+    PRIMARY KEY (room_id, tag)
+);
+CREATE INDEX idx_room_tags_tag ON room_tags(tag);
 
 CREATE TABLE records (
     room_id TEXT    NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -139,10 +152,10 @@ CREATE TABLE active_panels (
 
 | Kind | Exact JSON shape | Rules |
 |---|---|---|
-| Plain unaddressed note | `"<text>"` | Written by `send --text` (no `--to`/`--reply-to`/`--progress`) or `room init --note` |
-| Structured message | `{"text":"...","mentions":["<bot-id>"],"reply_to":{"room":"<id>","seq":42}}` | `mentions` (canonical Bot IDs) and `reply_to` omitted when absent/empty |
-| Task progress (`--progress`) | `{"text":"<non-blank>","room_progress":"waiting"\|"delivered"\|"reopened"}` | Child task Rooms only; `waiting` projects `waiting_on` from `text.trim()` (or explicit `waiting_on` in `--json`) |
-| Propagated child event | `{"type":"child_progress","child_room":"<id>","child_title":"...","source_seq":12,"progress":"delivered"\|"reopened","text":"...","mentions":["<coord-id>"]}` | Written into direct `parent` Room with `author = "tearoom"` only; `mentions` omitted if parent has no `coordinator` |
+| Plain unaddressed note | `"<text>"` | Written by `send --text` (no `--to`/`--reply-to`/`--progress`) or `room create --note` |
+| Structured message | `{"text":"...","mentions":["<bot-id>\|owner"],"reply_to":{"room":"<id>","seq":42}}` | `mentions` (canonical Bot IDs and/or `"owner"`) and `reply_to` omitted when absent/empty; `"owner"` raises `Needs you` without waking a Bot |
+| Task progress (`--progress`) | `{"text":"<non-blank>","room_progress":"waiting"\|"delivered"\|"canceled"\|"reopened"}` | Child task Rooms only; `waiting` projects `waiting_on` from `text.trim()` (or explicit `waiting_on` in `--json`) |
+| Propagated child event | `{"type":"child_progress","child_room":"<id>","child_number":108,"child_title":"...","source_seq":12,"progress":"delivered"\|"canceled"\|"reopened","text":"...","mentions":["<coord-id>"]}` | Written into direct `parent` Room with `author = "tearoom"` only; `mentions` omitted if parent has no `coordinator` |
 
 ## File contracts
 
@@ -150,10 +163,13 @@ CREATE TABLE active_panels (
   stay 100% plain Markdown files (no `bot.json`) because the owner edits
   `SOUL.md` directly and every Agent CLI runs with `cwd = bots/<id>/` and
   reads/edits `MEMORY.md` natively.
-- **`rooms/<id>/files/`** holds task-scoped scratch, logs, screenshots, and
-  review artifacts shared by every Bot in that Room (exposed to Bots as
-  `TEAROOM_ROOM_FILES` on wake) and removed on `room delete`. Keeping task files
-  here prevents temporary files from cluttering `bots/<id>/`.
+- **`rooms/<id>/files/`** holds task-scoped scratch, logs, screenshots,
+  walkthrough HTML reports, and review artifacts shared by every Bot in that
+  Room (exposed to Bots as `TEAROOM_ROOM_FILES` on wake) and removed on
+  `room delete`. For top-level project management Rooms, `rooms/<parent-id>/files/`
+  also serves as the project's shared context directory (exposed to child task
+  Room wakes as a lightweight `TEAROOM_PARENT_FILES` pointer). Keeping task and
+  project files here prevents temporary files from cluttering `bots/<id>/`.
 
 ## Serialization and portability
 

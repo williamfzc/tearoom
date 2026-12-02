@@ -3,7 +3,7 @@ type: reference
 title: Agent integration guide
 description: Operator setup for Agent CLIs over embedded herdr core, OSC 7501 readiness, and review independence limits.
 tags: [reference, agents, integration, cli, hc]
-timestamp: 2026-12-01
+timestamp: 2026-12-02
 ---
 
 # Agent integration guide
@@ -78,14 +78,14 @@ Smoke-test a new Bot in a test Room: send a short addressed task, verify `hc`
 reports readiness, accepts the turn, and returns to a state accepting a second
 addressed turn in the same panel.
 
-When `tearoom collab deliveries` shows a task stuck `pending` or `unknown`:
+When `tearoom service deliveries` shows a task stuck `pending` or `unknown`:
 
-- Inspect the panel with `tearoom room bots --room <room> --observe`,
+- Inspect the panel with `tearoom room show --room <room> --observe`,
   `tearoom hc get <terminal>`, and `tearoom hc read <terminal> --lines 80`
   (full-screen TUIs may return only the active screen).
 - Read canonical history with `tearoom read --room <room>`.
 - Resolve `unknown` deliveries only after reconciling both `hc` and the Room:
-  `tearoom collab resolve --room <room> --seq <seq> --bot <name> --outcome <delivered|skip|retry [--confirm]>`.
+  `tearoom service resolve --room <room> --seq <seq> --bot <name> --outcome <delivered|skip|retry [--confirm]>`.
   Never retry ambiguously without checking whether the turn already executed.
 
 ## Identity and independent review limits

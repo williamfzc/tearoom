@@ -3,7 +3,7 @@ type: evaluations
 title: Evaluation set
 description: The seven acceptance journeys (S1–S7), staged proof (E1–E8), and supporting hand-run evidence.
 tags: [evaluations, stories, testing, registry]
-timestamp: 2026-11-30
+timestamp: 2026-12-02
 ---
 
 # Evaluation set
@@ -54,7 +54,7 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 | E4 | Top-level management Room, child task creation from management Room via CLI, local-only child chatter, one-hop deterministic/coalesced `delivered`/`reopened` lifecycle event propagation to direct `parent`, and optional `coordinator` wake | hand-run | — | planned |
 | E5 | Staffed solo task lifecycle (`Save as To do` quiet, `Assign` → Bot home cwd + task artifacts in `rooms/<id>/files/` + `--progress waiting` resumed via external `tearoom send` → evidence → `--progress delivered` with idle panel release → History jump → `--progress reopened`) plus Task + Comments view, Bot Status home, live `hc` terminal drawer, and owner-routed `Needs you` intervention | hand-run | — | planned |
 | E6 | Multi-Bot collaboration and independent review in one Room across distinct Agent CLIs: roster/purpose discovery, known-author enforcement, broadcast vs explicit `@Bot` wakes, revision loop, and per-Room panel isolation for reused Bots | hand-run | — | planned |
-| E7 | Next-day resume (including swapping the Agent behind a Bot) from Room history alone, plus runtime/panel interruption reconciliation (`unknown` → `collab resolve` / `collab restart`) without blind duplicate side effects | hand-run | — | planned |
+| E7 | Next-day resume (including swapping the Agent behind a Bot) from Room history alone, plus runtime/panel interruption reconciliation (`unknown` → `service resolve` / `room restart`) without blind duplicate side effects | hand-run | — | planned |
 | E8 | External assistant takes over a Room from the single workspace using only the copied CLI link, registers/uses a known Bot identity, updates the roster, and wakes worker Bots while desktop stays in sync | hand-run | — | planned |
 
 ## Story → evaluation

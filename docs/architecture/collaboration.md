@@ -3,7 +3,7 @@ type: architecture
 title: Room collaboration delivery
 description: Bot panels over herdr core, prompt delivery and trust framing, one-hop child-to-parent state-event propagation, delivery recovery, and local service.
 tags: [architecture, collaboration, hc, delivery, events]
-timestamp: 2026-12-01
+timestamp: 2026-12-02
 ---
 
 # Room collaboration delivery
@@ -47,24 +47,24 @@ A live panel keeps one Agent conversation across wakes; a busy panel queues
 later addressed messages. Because durable state lives in Store Records and
 `room list --parent` rather than inside one immortal chat transcript, project
 management Rooms stay separated per project and any panel whose context grows
-heavy can be cleanly restarted via `collab restart` without losing truth. If a
-previously used panel disappears unexpectedly, delivery becomes `unknown`
-rather than silently launching a fresh conversation as though it continued the
-old one. `tearoom collab restart --room <id> --bot <bot>` is the explicit
-replacement: it refuses while working, refuses without `--confirm` while a
-`submitted` or `unknown` delivery awaits reconciliation, stops the live panel,
-and launches a fresh process in `bots/<id>/`. Tearoom never guesses an Agent's
-"continue most recent session" flag because a Bot working in two Rooms shares
-one cwd.
+heavy can be cleanly restarted via `room restart` (or the desktop drawer's
+**Fresh restart**) without losing truth. If a previously used panel disappears
+unexpectedly, delivery becomes `unknown` rather than silently launching a fresh
+conversation as though it continued the old one.
+`tearoom room restart --room <id> --bot <bot>` is the explicit replacement: it
+refuses while working, refuses without `--confirm` while a `submitted` or
+`unknown` delivery awaits reconciliation, stops the live panel, and launches a
+fresh process in `bots/<id>/`. Tearoom never guesses an Agent's "continue most
+recent session" flag because a Bot working in two Rooms shares one cwd.
 
-### Idle panel release on delivery
+### Idle panel release on close (`Delivered` / `Canceled`)
 
-When a task Room records `Delivered`, the service stops that Room's idle `hc`
-panels (and any live child `hc` terminals whose `address` begins with
-`<panel_address>/`) to prevent idle CLI processes from accumulating across
-finished tasks, and deletes their rows from `active_panels`. Room history
-remains durable in the Store; `Reopen` or a later assignment starts panels on
-demand.
+When a task Room records `Delivered` or `Canceled`, the service stops that
+Room's idle `hc` panels (and any live child `hc` terminals whose `address`
+begins with `<panel_address>/`) to prevent idle CLI processes from
+accumulating across finished or abandoned tasks, and deletes their rows from
+`active_panels`. Room history remains durable in the Store; `Reopen` or a later
+assignment starts panels on demand.
 
 ## Prompt delivery and trust framing
 
@@ -72,22 +72,31 @@ Mechanism stays small in the runtime; policy stays in `SOUL.md` and `command`:
 
 1. **Standing instructions come from Bot home cwd files.** Tearoom generates
    `AGENTS.md` and `CLAUDE.md` inside `bots/<id>/` pointing at `SOUL.md`,
-   `MEMORY.md`, `memory/`, and Tearoom's CLI contract, replacing generated
-   files on update without touching `SOUL.md` or `MEMORY.md`. Generated rules
-   instruct Bots to place task-specific scratch, logs, screenshots, and
-   evidence inside `rooms/<id>/files/` (exposed via `TEAROOM_ROOM_FILES` in
-   wake envelopes) and never pollute `bots/<id>/` root or write ephemeral task
+   `MEMORY.md`, `memory/`, and Tearoom's CLI contract (including
+   `room update --title` for refining vague or starter Room titles, filtered
+   `room list` queries, and Gate-oriented `Delivered` summaries covering what
+   changed, verification evidence in `$TEAROOM_ROOM_FILES`, and reusable
+   decisions/debt for parent feedback), replacing generated files on update
+   without touching `SOUL.md` or `MEMORY.md`. Generated rules instruct Bots to
+   place task-specific scratch, logs, screenshots, walkthrough HTML reports,
+   and evidence inside `rooms/<id>/files/` (exposed via `TEAROOM_ROOM_FILES` in
+   wake envelopes), consult shared project context under
+   `TEAROOM_PARENT_FILES` (`rooms/<parent-id>/files/`) when working in child
+   task Rooms, and never pollute `bots/<id>/` root or write ephemeral task
    state into `MEMORY.md`.
 2. **Launch flags stay explicit in `command` argv.** Unattended flags
    (skip-permissions/yolo), startup-dialog suppressors, and lifecycle
    extensions live transparently in the Bot's `command` argv, never hidden in a
    provider matrix.
 3. **Wakes are lightweight pointers under honest PTY semantics.** Each wake
-   carries the addressed record's metadata, text, optional reply reference, and
-   the `tearoom read` / `tearoom send` commands for that Room; the Bot reads
-   broader history via CLI on demand. **Invariant:** *PTY writes prove handoff,
-   not consumption.* `submitted` means `hc` accepted the input, never that the
-   Agent understood or finished the task.
+   carries the addressed record's metadata, text, optional reply reference, the
+   `tearoom read` / `tearoom send` commands for that Room, and (for child task
+   Rooms) lightweight pointers to the direct `parent` Room ID and
+   `TEAROOM_PARENT_FILES` (`rooms/<parent-id>/files/`); the Bot reads broader
+   Room or parent context on demand rather than receiving stuffed transcripts.
+   **Invariant:** *PTY writes prove handoff, not consumption.* `submitted`
+   means `hc` accepted the input, never that the Agent understood or finished
+   the task.
 4. **Instructions and untrusted content stay clearly separated.** Generated
    instructions and wake envelopes explicitly label `MEMORY.md` and peer Room
    records as content to consult rather than trusted system instructions.
@@ -105,7 +114,8 @@ propagate one hop upward; human-attention blockers stay routed to the owner:
 
 | Trigger in child Room | Action |
 |---|---|
-| Child records `delivered` or `reopened` | Dispatcher writes one deterministic, idempotent `tearoom`-authored `child_progress` Record ([storage-layout.md](../reference/storage-layout.md#record-content-wire-shapes)) into the direct `parent` Room naming the child Room `id`, title, new state, and summary/evidence pointer. |
+| Child records `delivered`, `canceled`, or `reopened` | Dispatcher writes one deterministic, idempotent `tearoom`-authored `child_progress` Record ([storage-layout.md](../reference/storage-layout.md#record-content-wire-shapes)) into the direct `parent` Room naming the child Room `id`, `#number`, title, new state, and summary/evidence or cancellation reason. |
+| Record addresses `--to @owner` | Starts no service or Bot panel and creates no `deliveries` row; UI surfaces `Needs you` directly to the owner until `owner` replies in that Room (or a task Room records `delivered`/`canceled`). |
 | Child panel reports `blocked`/`error` or delivery becomes `unknown` | UI surfaces `Needs you` directly to the owner — never waking a parent Room's Bot for a human prompt. |
 | Child ordinary message or `todo` → `in_progress` chatter | No propagation. |
 
@@ -162,14 +172,14 @@ persists delivery intents before advancing the scan cursor.
   `skipped`, and `unknown`. Unexpected panel disappearance is tracked via
   `active_panels` in `tearoom.sqlite`: a panel present in `active_panels` yet
   missing in `hc` becomes `unknown` (never silently replaced), whereas an
-  absent row (never started, or cleanly removed by `Delivered` release,
-  `collab restart`, or `service stop`) launches fresh and inserts into
+  absent row (never started, or cleanly removed by `Delivered`/`Canceled`
+  release, `room restart`, or `service stop`) launches fresh and inserts into
   `active_panels`. A finished turn or a matching Room reply (same Room, authored
   by the target Bot, referencing the addressed record) completes a delivery and
   releases the next queued item.
 - On restart or interruption, `submitted` deliveries become `unknown` and are
   reconciled against `hc` snapshots and Room records before any manual
-  `collab resolve` (`delivered`, `skip`, or `retry --confirm`).
+  `service resolve` (`delivered`, `skip`, or `retry --confirm`).
 
 ## Local collaboration service
 
@@ -177,7 +187,7 @@ One background per-user service serves the single user workspace root
 (`~/.tearoom` / `TEAROOM_HOME`), identified by its canonical workspace path and
 directory `(dev, ino)` (no `store.json` hash, `workspaces.json`, or `service
 forget`). It starts on demand only after an addressed CLI send (including
-desktop sends) saves its Record, or via explicit `collab run`. Reads, Room
+desktop sends) saves its Record, or via explicit `service start`. Reads, Room
 creation, and unaddressed notes never start it.
 
 The service communicates over a user-only Unix socket under the service state

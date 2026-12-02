@@ -3,7 +3,7 @@ type: domain
 title: Collaboration journeys
 description: The seven user-facing journeys (S1–S7) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, and hc delivery.
 tags: [user-stories, collaboration, acceptance]
-timestamp: 2026-11-30
+timestamp: 2026-12-02
 ---
 
 # Collaboration journeys
@@ -54,18 +54,25 @@ polluting the management Room.
 **Accept when:**
 
 - The owner can create top-level management Rooms (each staffed with at least
-  one Bot and an optional `coordinator`) and view each project's child task
-  list (`Active` / `History`) directly beneath it — with no Git repository or
-  directory binding.
-- From a management Room, a Bot can list child task Rooms
-  (`room list --parent <id>`), create a child task Room staffed with chosen
-  Bots, and send its first addressed assignment through the CLI.
-- Ordinary discussion inside a child task Room stays strictly local and never
-  appears in the parent management Room.
-- When a child task Room explicitly records `Delivered` or `Reopened`, the
-  runtime writes one deterministic, coalesced `tearoom`-authored state event
-  into the direct parent Room (never cascading further upward) and wakes the
-  parent's `coordinator` if one is designated.
+  one Bot and an optional `coordinator`), reference any Room by its short
+  workspace `#number` (`#108`), rename any Room inline in desktop or via
+  `room update --title`, and filter each project's child task list by status
+  (`Needs you`, `In progress`, `Waiting`, `To do`, `Delivered`, `Canceled`),
+  `tags`, Bot, and keyword — with no Git repository or directory binding.
+- From a management Room, a Bot can list and filter child task Rooms
+  (`room list --parent <id> [--status ...] [--tag ...] [--query ...]`), create
+  a child task Room staffed with chosen Bots and optional `--tag`s, and send
+  its first addressed assignment through the CLI.
+- Child task Room wakes include lightweight pointers to the direct `parent`
+  Room ID and `TEAROOM_PARENT_FILES` (`rooms/<parent-id>/files/`) so Bots can
+  consult shared project context without stuffing parent history into the PTY;
+  ordinary discussion inside a child task Room still stays strictly local and
+  never appears in the parent management Room.
+- When a child task Room explicitly records `Delivered`, `Canceled`, or
+  `Reopened`, the runtime writes one deterministic, coalesced
+  `tearoom`-authored state event into the direct parent Room (never cascading
+  further upward) carrying the summary/reason and wakes the parent's
+  `coordinator` if one is designated.
 
 ## S3: Start and deliver a task with one Bot
 
@@ -78,13 +85,18 @@ reach recorded acceptance.
 **Accept when:**
 
 - Creating a task Room from desktop (`@` Bot selection) or CLI requires at
-  least one Bot. **Save as To do** creates the Room and optional first brief
-  without waking any Bot and returns a stable Room `id`; **Assign** appends the
-  first addressed assignment and moves projected progress to **In progress**.
+  least one Bot and accepts an optional title (when omitted with a brief/note,
+  derives a starter title from the brief's first line) and optional `tags`;
+  both owner and Bots can refine the title later without breaking references.
+  **Save as To do** creates the Room and optional first brief without waking
+  any Bot and returns a stable Room `id`; **Assign** appends the first
+  addressed assignment and moves projected progress to **In progress**.
 - The task Room opens as a structured **Task + Comments** view (header with
-  title, parent link, progress stage, roster Bots, and initial brief; full-width
-  Markdown comments below), so single-Bot parallel execution reads cleanly
-  without chat-bubble self-talk.
+  inline-editable title, parent link, progress stage, inline tag pills/editor,
+  roster Bots, and initial brief; full-width Markdown comments below), so
+  single-Bot parallel execution reads cleanly without chat-bubble self-talk.
+  The Room menu also offers **Duplicate as sibling task** to spin up a parallel
+  comparison/racing task under the same project with another Bot.
 - The Bot starts in `bots/<id>/` with `TEAROOM_ACTOR=<bot-id>`, reads the Room,
   stores task-scoped scratch and evidence in `rooms/<id>/files/` (keeping
   `bots/<id>/` clean), does the work (using any direct child processes,
@@ -98,9 +110,14 @@ reach recorded acceptance.
   an external checker script) moves it back to **In progress** and wakes the
   Bot.
 - Recording explicit acceptance with evidence moves the task to **Delivered**
-  and stops its idle `hc` panels; **History** finds the task by title or
-  outcome and jumps directly to the acceptance record even beneath newer
-  messages. Recording an explicit **Reopen** returns it to **In progress**.
+  (and recording `--progress canceled` with a reason moves an abandoned task to
+  **Canceled** without deleting its history); both stop idle `hc` panels.
+  Comment cards render native inline previews for images/videos and one-click
+  local previews for `.html` walkthrough files inside `rooms/<id>/files/` so
+  the owner can review delivery in under a minute. **History** / status filters
+  find tasks by `#number`, title, tag, or outcome and jump directly to the
+  acceptance/cancellation record even beneath newer messages. Recording an
+  explicit **Reopen** returns either state to **In progress**.
 
 ## S4: Collaborate and review with multiple Bots in one Room
 
@@ -132,16 +149,19 @@ conversation and intervene directly in the Bot's live terminal.
 
 **Accept when:**
 
-- Each Bot's status pill shows only observed lifecycle/activity states; working
-  animations stop when work stops and respect reduced motion.
-- `Needs you` surfaces directly to the owner in the UI for a live
-  `blocked`/`error` panel or an `unknown` delivery (never waking a parent Bot
-  to handle a human prompt) and opens the affected Bot's terminal or Room
-  record.
+- Each Bot's status pill shows only observed lifecycle/activity states plus
+  elapsed/freshness signals (without deriving `Needs you` from silence);
+  working animations stop when work stops and respect reduced motion.
+- `Needs you` surfaces directly to the owner in the UI for an unresolved
+  explicit `--to @owner` ask (cleared when `owner` replies in that Room or the
+  task closes), a live `blocked`/`error` panel, or an `unknown` delivery (never
+  waking a parent Bot to handle a human prompt) and opens the asking Room
+  record or affected Bot's terminal.
 - Clicking a Bot's avatar opens its interactive `hc` terminal drawer (showing
-  actual cwd and Git branch when available), lets the owner clear interactive
-  prompts, switch between Bots in the Room, and close the drawer without losing
-  composer drafts, scroll position, or running Agents.
+  actual cwd, Git branch when available, and an explicit **Fresh restart**
+  action backed by `room restart`), lets the owner clear interactive prompts,
+  switch between Bots in the Room, and close the drawer without losing composer
+  drafts, scroll position, or running Agents.
 
 ## S6: Resume across sessions, Agents, and interruptions
 
@@ -157,8 +177,8 @@ without silent data loss or blind duplicate side effects.**
 - After a runtime or panel interruption, durable dispatch state reconciles
   Room records against `hc` snapshots before retrying: previously used missing
   panels and interrupted submissions surface as `unknown` for explicit
-  resolution (`delivered` / `skip` / `retry --confirm`) or `collab restart`,
-  never silently repeating uncertain side effects.
+  resolution (`service resolve`: `delivered` / `skip` / `retry --confirm`) or
+  `room restart`, never silently repeating uncertain side effects.
 
 ## S7: External assistant joins a Room from the CLI
 

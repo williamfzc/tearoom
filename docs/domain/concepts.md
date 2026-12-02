@@ -4,7 +4,7 @@ title: Domain concepts
 description: Bot, Room, and Record — immutable IDs, mutable configs, Bot homes, ephemeral workhorses, write/read contract, and trust model.
 resource: docs/product.md
 tags: [domain, concepts, invariants]
-timestamp: 2026-11-30
+timestamp: 2026-12-02
 ---
 
 # Domain concepts
@@ -63,7 +63,9 @@ A Room is one project management group or task conversation.
 | Field | Rule |
 |---|---|
 | `id` | Required, immutable identifier (`rooms/<id>/files/`; no `/`, no leading dot, never `.` or `..`). References, rosters, and delivery state anchor to `id`. |
-| `title` | Required, editable human label. Changing `title` never breaks references. |
+| `number` | Required, unique, immutable workspace-monotonic positive integer (`#1`, `#2`, ..., never reused on delete) for short human and Agent references (`--room #108` or `108`). |
+| `title` | Required on persisted Rooms, editable human label (`room update --title`, usable by owner or Bots). When creating a Room with an initial brief/note and an omitted title, callers may derive a starter title from the brief's first line. Changing `title` never breaks references. |
+| `tags` | Optional set of normalized lowercase classification tags (`^[a-z0-9][a-z0-9:_-]{0,31}$`, supporting optional `prefix:value` convention such as `p0`, `bug`, `race`, `area:ui`). Mutable Room metadata (never a fourth entity, never emitted into the Record stream). |
 | `parent` | Optional immutable reference to an existing Room `id`. Absent on top-level project/management Rooms; set on child task Rooms. Cycles are refused; the Store imposes no hard 2-level cap beyond a cycle/depth guardrail. |
 | `roster` | Required non-empty list of existing Bot `id`s. Routing data only, never admission. Removing the final Bot is refused. |
 | `coordinator` | Optional Bot `id` belonging to `roster`. When set on a parent Room, receives wakes for propagated child-task lifecycle events. |
@@ -76,9 +78,10 @@ explicitly addressed recipients (`--to @name` or `id`) wake; names in text stay
 text.
 
 Task progress (`todo`, `in_progress`, `waiting` with required `waiting_on`
-note, `delivered`, and `reopened` → `in_progress`) is **projected from the
-Room's Record stream**, never stored as a separate mutable table. Top-level
-management Rooms carry no delivery lifecycle.
+note, `delivered`, `canceled` with required reason, and `reopened` →
+`in_progress`) is **projected from the Room's Record stream**, never stored as
+a separate mutable table. Top-level management Rooms carry no delivery
+lifecycle.
 
 Each Room owns `rooms/<id>/files/` for task-scoped scratch, logs, screenshots,
 and review artifacts shared across its Bots and inspectable from the UI. This
@@ -129,13 +132,14 @@ variable, `author` defaults to `owner`.
 | Identical retry with same key | Returns original record; different content with same key conflicts |
 | Unknown or empty `author` | Append refused; nothing written |
 | `parent` creates a cycle or exceeds depth guard | Room creation refused |
-| Bot `name` or Room `title` edited | Immutable `id`, records, references, `parent`, and rosters stay intact |
+| Bot `name`, Room `title`, or Room `tags` edited | Immutable `id`, records, references, `parent`, and rosters stay intact |
 | Removing a Room's last Bot | Refused; add a replacement first |
 | Child Room ordinary message | Stays strictly in child Room; never propagates to `parent` |
-| Child Room records `delivered` or `reopened` | Runtime emits one idempotent, coalesced `tearoom` event record to direct `parent` (no upward cascade); wakes parent `coordinator` if set |
+| Child Room records `delivered`, `canceled`, or `reopened` | Runtime emits one idempotent, coalesced `tearoom` event record to direct `parent` (no upward cascade); wakes parent `coordinator` if set |
+| Record addresses `--to @owner` | Starts no service or Bot panel; raises `Needs you` directly to the owner until `owner` replies in that Room (or a task Room closes via `delivered`/`canceled`) |
 | Child panel hits `blocked`/`error` or `unknown` delivery | UI routes `Needs you` directly to the owner without waking a parent Room's Bot |
 | Child Room records `waiting` | Projected status becomes `waiting` (with `waiting_on` note); wakes nobody until an external checker, parent coordinator, or owner sends an addressed comment |
-| Task Room records `delivered` | Runtime stops idle `hc` panels in that Room; history stays intact |
+| Task Room records `delivered` or `canceled` | Runtime stops idle `hc` panels in that Room; history stays intact |
 | Same Bot works in two Rooms | Two panels and two conversations share one Bot home and memory |
 | Bot launch fields change | Newly started panels use them; running panels keep their process |
 | Bot panel fails or disappears | History stays in Store; [delivery recovery](../architecture/collaboration.md#delivery-and-recovery) exposes ambiguity as `unknown` |

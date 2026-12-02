@@ -3,7 +3,7 @@ type: decision
 title: Open questions
 description: Unsettled design and runtime questions under the Bot, Room, and Record model, with reopening conditions.
 tags: [domain, decision, open]
-timestamp: 2026-11-30
+timestamp: 2026-12-02
 ---
 
 # Open questions
@@ -31,8 +31,15 @@ Settled cutover decisions are recorded in [../log.md](../log.md).
   ([collaboration.md](../architecture/collaboration.md#local-collaboration-service)).
   Reopen on a second report of a silent desktop.
 - **No `Needs you` derived from silence.** An agent that emits no status cannot
-  be distinguished from a silent healthy process. Reopen when every supported
-  CLI reports startup/trust/sign-in conditions over OSC 7501.
+  be distinguished from a silent healthy process (the UI may still display
+  elapsed activity/freshness signals for human judgment). Reopen when every
+  supported CLI reports startup/trust/sign-in conditions over OSC 7501.
+- **No separate `Tag`/`Label` catalog entity.** `Room.tags` uses free-form
+  normalized lowercase tags (with optional `prefix:value` convention,
+  deterministic muted colors, and autocomplete from existing tags) rather than
+  a fourth `Tag` catalog with CRUD, custom colors, or label-group tables.
+  Reopen only if bulk tag renaming or custom tag descriptions become a real
+  daily pain point.
 
 ## Built-in timers, conditional checkers, and external webhooks
 
@@ -50,13 +57,18 @@ The pre-cutover opt-in LAN HTTP face and iOS phone build
 format-5 cutover so core Bot/Room/Record work is not coupled to a second HTTP
 and iOS surface. Reopen once the desktop + CLI Bot model stabilizes.
 
-## Structured owner decision cards and inline media previews
+## Structured owner decision cards and post-delivery owner Ack
 
-Task Rooms already store attachments under `rooms/<id>/files/` and route
-`Needs you` directly to the owner. Whether to add first-class interactive
-choice buttons on `Needs you` prompts (similar to Orca's `--ask` / `--option`
-cards) and inline image/log previews in comment cards stays open until real
-Task + Comments usage shows where markdown links fall short.
+Inline previews for images, videos, and local `.html` walkthrough reports under
+`rooms/<id>/files/` are now part of the target desktop contract
+([app.md](../reference/app.md#desktop-behavior)). Two narrower owner-review
+questions stay open until real Task + Comments usage proves need:
+
+- Whether to add interactive choice buttons on `Needs you` prompts (similar to
+  Orca's `--ask` / `--option` cards);
+- Whether to distinguish "Bot recorded `Delivered`, awaiting owner 1-minute
+  review" from "owner acknowledged/closed" without reintroducing a separate
+  mutable workflow state machine.
 
 ## Shared Bot home memory across concurrent Rooms
 
