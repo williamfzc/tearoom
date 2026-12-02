@@ -1,16 +1,14 @@
 //! One-hop child-to-parent lifecycle propagation and idle panel release on Delivered.
-use crate::collab::runtime::Runtime;
+use crate::collab::panel_name;
+use crate::collab::progress::{project_progress, ProgressStage};
+use crate::collab::runtime::{PanelStatus, Runtime};
 use crate::core::{escape_json, AppendRequest, Record, Room, RUNTIME_AUTHOR};
+use crate::store::dispatch_db::DeliveryState;
 use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
 
-pub(super) fn handle_progress<R: Runtime>(
-    store: &Store,
-    runtime: &R,
-    room: &Room,
-    record: &Record,
-) -> Result<()> {
+pub(super) fn handle_progress(store: &Store, room: &Room, record: &Record) -> Result<()> {
     let Some(parent_id) = room.parent.as_deref() else {
         return Ok(());
     };
@@ -67,9 +65,49 @@ pub(super) fn handle_progress<R: Runtime>(
         )?;
     }
 
-    if stage == "delivered" {
-        let _ = runtime.stop_room(&room.id);
-        store.clear_room_active_panels(&room.id)?;
+    Ok(())
+}
+
+pub(super) fn release_delivered_idle_panels<R: Runtime>(store: &Store, runtime: &R) -> Result<()> {
+    for room in store.list_rooms(&Default::default())? {
+        if room.parent.is_none() {
+            continue;
+        }
+        let mut active_panels = Vec::new();
+        for bot_id in &room.roster {
+            if store.is_active_panel(&room.id, bot_id)? {
+                active_panels.push(panel_name(store.root(), &room.id, bot_id)?);
+            }
+        }
+        if active_panels.is_empty() {
+            continue;
+        }
+        let records = store.read(&room.id, 0, None)?;
+        if !matches!(
+            project_progress(true, &records).map(|p| p.stage),
+            Some(ProgressStage::Delivered)
+        ) {
+            continue;
+        }
+        let in_flight = store.list_deliveries(Some(&room.id))?.into_iter().any(|d| {
+            matches!(
+                d.state,
+                DeliveryState::Pending | DeliveryState::Submitting | DeliveryState::Submitted
+            )
+        });
+        if in_flight {
+            continue;
+        }
+        let busy = active_panels.iter().any(|panel| {
+            matches!(
+                runtime.status(panel),
+                Ok(PanelStatus::Working | PanelStatus::Blocked)
+            )
+        });
+        if !busy {
+            let _ = runtime.stop_room(&room.id);
+            store.clear_room_active_panels(&room.id)?;
+        }
     }
     Ok(())
 }
@@ -196,13 +234,8 @@ mod tests {
             .iter()
             .any(|c| c.starts_with(&format!("launch:{}", child.id))));
 
-        // Child delivers -> propagates one hop to parent (not grand!), stops child room, clears active_panels.
+        // Delivered mid-turn while Working/Submitted must NOT kill panel prematurely; releases once Done.
         let panel = panel_name(store.root(), &child.id, &bot.id).unwrap();
-        dispatcher
-            .runtime
-            .statuses
-            .borrow_mut()
-            .insert(panel.clone(), PanelStatus::Done);
         store
             .append(
                 &child.id,
@@ -217,7 +250,19 @@ mod tests {
         dispatcher.pump().unwrap();
         assert_eq!(store.read(&parent.id, 0, None).unwrap().len(), 1);
         assert_eq!(store.read(&grand.id, 0, None).unwrap().len(), 0);
+        assert!(store.is_active_panel(&child.id, &bot.id).unwrap());
+        dispatcher
+            .runtime
+            .statuses
+            .borrow_mut()
+            .insert(panel.clone(), PanelStatus::Done);
+        dispatcher.pump().unwrap();
         assert!(!store.is_active_panel(&child.id, &bot.id).unwrap());
+        assert!(dispatcher
+            .deliveries(Some(&child.id))
+            .unwrap()
+            .iter()
+            .all(|d| d.state == DeliveryState::Completed));
 
         // Unexpected disappearance while active triggers unknown.
         store

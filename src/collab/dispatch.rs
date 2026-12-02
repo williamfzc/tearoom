@@ -28,7 +28,8 @@ impl<R: Runtime> Dispatcher<R> {
     pub fn pump(&self) -> Result<()> {
         self.store.recover_submitting()?;
         self.reconcile_submitted()?;
-        routing::scan(&self.store, &self.runtime)?;
+        routing::scan(&self.store)?;
+        propagate::release_delivered_idle_panels(&self.store, &self.runtime)?;
         for row in self.store.list_deliveries(None)? {
             if row.state != DeliveryState::Pending
                 || !self
@@ -46,7 +47,7 @@ impl<R: Runtime> Dispatcher<R> {
         for row in self.store.list_deliveries(None)? {
             if row.state == DeliveryState::Submitted {
                 match self.runtime.status(&row.panel) {
-                    Ok(PanelStatus::Done) => {
+                    Ok(PanelStatus::Done | PanelStatus::Idle) => {
                         self.store.update_delivery_state(
                             &row.room_id,
                             row.seq,

@@ -1,7 +1,6 @@
 //! Scans Room records from dispatch cursors, completes replies, and queues deliveries.
 use super::super::{panel_name, Message};
 use super::propagate::handle_progress;
-use crate::collab::runtime::Runtime;
 use crate::core::{Record, Room, Room as CoreRoom, RUNTIME_AUTHOR};
 use crate::store::dispatch_db::{DeliveryRow, DeliveryState};
 use crate::store::Store;
@@ -9,7 +8,7 @@ use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub(super) fn scan<R: Runtime>(store: &Store, runtime: &R) -> Result<()> {
+pub(super) fn scan(store: &Store) -> Result<()> {
     let rooms = store.list_rooms(&Default::default())?;
     for room in rooms {
         let cursor = store.dispatch_cursor(&room.id)?;
@@ -23,7 +22,7 @@ pub(super) fn scan<R: Runtime>(store: &Store, runtime: &R) -> Result<()> {
             mark_reply(store, &record)?;
             if record.seq > cursor {
                 record_intent(store, &room, &record)?;
-                handle_progress(store, runtime, &room, &record)?;
+                handle_progress(store, &room, &record)?;
                 store.set_dispatch_cursor(&room.id, record.seq)?;
             }
         }
