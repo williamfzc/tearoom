@@ -1,5 +1,5 @@
 // New Task composer (Cmd/Ctrl+N): creates a child task Room under a Project,
-// requires >= 1 Bot chosen via @, and offers Save as To do vs Assign.
+// requires >= 1 Bot chosen via clickable pills or @ mention, and offers Save as To do vs Assign.
 import { initMentionInput } from "./mention.js";
 import { transport } from "./transport.js";
 import { element } from "./ui.js";
@@ -31,14 +31,19 @@ export function createTaskComposer(container, handlers) {
     form.autocomplete = "off";
 
     const titleIn = Object.assign(document.createElement("input"), {
-      className: "text-input", placeholder: "Short task title (e.g. Build SQLite store)",
+      className: "text-input",
+      name: "task_title",
+      autocomplete: "off",
+      placeholder: "Short task title (e.g. Implement SQLite WAL store)…",
     });
-    const chips = element("div", "chip-row");
+    const botToggles = element("div", "chip-row");
     const promptWrap = element("div");
     promptWrap.style.position = "relative";
     const promptIn = Object.assign(document.createElement("textarea"), {
-      className: "text-area", rows: 4,
-      placeholder: "Describe the task and type @ to choose Bots (at least 1 required)…",
+      className: "text-area",
+      name: "task_brief",
+      rows: 5,
+      placeholder: "Describe the goal and acceptance criteria. Type @ to add a Bot…",
     });
     const mentionList = element("ul", "mention-options");
     mentionList.id = "new-task-mentions";
@@ -46,25 +51,27 @@ export function createTaskComposer(container, handlers) {
     mentionList.hidden = true;
     promptWrap.append(promptIn, mentionList);
 
-    const pickBtn = element("button", "secondary", "@ Choose Bots");
-    pickBtn.type = "button";
     const errEl = element("p", "error");
+    errEl.setAttribute("role", "alert");
     errEl.hidden = true;
 
-    const renderChips = () => {
-      const botMap = new Map(allBots.map((b) => [b.id, b.name]));
-      chips.replaceChildren(
-        ...selectedIds.map((id) => {
-          const c = element("button", "address-chip", `@${botMap.get(id) || id} ×`);
-          c.type = "button";
-          c.addEventListener("click", () => {
-            selectedIds = selectedIds.filter((x) => x !== id);
-            renderChips();
+    const syncBotToggles = () => {
+      botToggles.replaceChildren(
+        ...allBots.map((bot) => {
+          const active = selectedIds.includes(bot.id);
+          const pill = element("button", "toggle-pill", `@${bot.name}`);
+          pill.type = "button";
+          pill.setAttribute("aria-pressed", String(active));
+          pill.title = bot.purpose || "Bot";
+          pill.addEventListener("click", () => {
+            selectedIds = active ? selectedIds.filter((x) => x !== bot.id) : [...selectedIds, bot.id];
+            syncBotToggles();
           });
-          return c;
+          return pill;
         }),
       );
     };
+    syncBotToggles();
 
     const mentions = initMentionInput({
       input: promptIn,
@@ -74,11 +81,10 @@ export function createTaskComposer(container, handlers) {
         const bot = allBots.find((b) => b.name === name);
         if (bot && !selectedIds.includes(bot.id)) {
           selectedIds.push(bot.id);
-          renderChips();
+          syncBotToggles();
         }
       },
     });
-    pickBtn.addEventListener("click", () => mentions.open());
     promptIn.addEventListener("keydown", (e) => {
       if (mentions.keydown(e)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -89,29 +95,37 @@ export function createTaskComposer(container, handlers) {
 
     const todoBtn = element("button", "secondary", "Save as To do");
     todoBtn.type = "button";
+    todoBtn.title = "Creates the task Room without waking any Bot";
     todoBtn.addEventListener("click", () => submit(false));
     const assignBtn = element("button", "primary", "Assign");
     assignBtn.type = "button";
+    assignBtn.title = "Sends the first addressed assignment and starts work";
     assignBtn.addEventListener("click", () => submit(true));
 
     const actions = element("div", "inline-form");
-    actions.append(pickBtn, todoBtn, assignBtn);
+    actions.append(assignBtn, todoBtn);
+    const help = element(
+      "p",
+      "helper-text",
+      "Assign sends the brief to the selected Bots immediately; Save as To do keeps the task quiet until assigned.",
+    );
     form.append(
       element("span", "field-label", "Title"), titleIn,
-      element("span", "field-label", "Assigned Bots (@)"), chips,
-      element("span", "field-label", "Brief"), promptWrap,
-      errEl, actions,
+      element("span", "field-label", "Assign to (select at least one Bot or type @ below)"), botToggles,
+      element("span", "field-label", "Task brief"), promptWrap,
+      help, errEl, actions,
     );
 
     async function submit(assign) {
       errEl.hidden = true;
       const title = titleIn.value.trim();
       const body = promptIn.value.trim();
-      if (!title) { errEl.textContent = "Title is required"; errEl.hidden = false; return; }
-      if (!selectedIds.length) { errEl.textContent = "Choose at least one Bot via @"; errEl.hidden = false; return; }
-      if (assign && !body) { errEl.textContent = "Brief is required when assigning"; errEl.hidden = false; return; }
+      if (!title) { errEl.textContent = "Please enter a task title."; errEl.hidden = false; titleIn.focus(); return; }
+      if (!selectedIds.length) { errEl.textContent = "Select at least one Bot to staff this task."; errEl.hidden = false; return; }
+      if (assign && !body) { errEl.textContent = "Write a brief before assigning, or use Save as To do."; errEl.hidden = false; promptIn.focus(); return; }
       if (!pendingKey) pendingKey = `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       todoBtn.disabled = true; assignBtn.disabled = true;
+      assignBtn.textContent = assign ? "Assigning…" : "Assign";
       try {
         const created = await transport.roomCreate({
           title,
@@ -128,6 +142,7 @@ export function createTaskComposer(container, handlers) {
         errEl.hidden = false;
       } finally {
         todoBtn.disabled = false; assignBtn.disabled = false;
+        assignBtn.textContent = "Assign";
       }
     }
 

@@ -112,7 +112,7 @@ fn default_command(id: &str, binary: Option<&Path>, model: Option<&str>) -> Vec<
             cmd.push("--dangerously-skip-permissions".into());
         }
         "agy" => {
-            cmd.push("--yolo".into());
+            cmd.push("--dangerously-skip-permissions".into());
         }
         _ => {}
     }

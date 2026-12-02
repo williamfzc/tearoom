@@ -1,18 +1,18 @@
-// Chronological full-width Markdown comment cards (no chat bubbles).
+// Chronological full-width Markdown comment cards (supports brief-card styling on record #1).
 import { avatarFill, element, formatTime, renderRichText } from "./ui.js";
 
-export function createCommentList(container, { onJump, onOpenRoom }) {
+export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBrief = false }) {
   const cardsBySeq = new Map();
 
   function render(records, detail, allBots) {
     cardsBySeq.clear();
-    container.replaceChildren(...records.map((r) => buildCard(r, detail, allBots)));
+    container.replaceChildren(...records.map((r, idx) => buildCard(r, allBots, markFirstAsBrief && idx === 0)));
   }
 
   function append(records, detail, allBots) {
     for (const r of records) {
       if (!cardsBySeq.has(r.seq)) {
-        container.append(buildCard(r, detail, allBots));
+        container.append(buildCard(r, allBots, false));
       }
     }
   }
@@ -25,12 +25,16 @@ export function createCommentList(container, { onJump, onOpenRoom }) {
     setTimeout(() => card.classList.remove("flash"), 1400);
   }
 
-  function buildCard(record, detail, allBots) {
+  function buildCard(record, allBots, isBrief) {
     const content = record.content;
     const isObj = content && typeof content === "object";
     const isChildEvent = record.author === "tearoom" && isObj && content.type === "child_progress";
 
-    const card = element("article", isChildEvent ? "comment-card child-event" : "comment-card");
+    let cls = "comment-card";
+    if (isBrief) cls += " brief-card";
+    else if (isChildEvent) cls += " child-event";
+
+    const card = element("article", cls);
     card.dataset.seq = String(record.seq);
     cardsBySeq.set(record.seq, card);
 
@@ -41,13 +45,14 @@ export function createCommentList(container, { onJump, onOpenRoom }) {
     const av = element("span", "avatar");
     avatarFill(av, authorName, record.author !== "owner");
     head.append(av, element("span", "comment-author", authorName), element("span", "", `#${record.seq} · ${formatTime(record.at)}`));
+    if (isBrief) head.append(element("span", "progress-tag", "Brief"));
 
     if (isObj && Array.isArray(content.mentions) && content.mentions.length) {
       const names = content.mentions.map((id) => `@${botMap.get(id) || id}`).join(", ");
       head.append(element("span", "wake-badge", `→ ${names}`));
     }
     if (isObj && content.room_progress) {
-      head.append(element("span", "progress-tag", String(content.room_progress).toUpperCase()));
+      head.append(element("span", "progress-tag", String(content.room_progress)));
     }
     if (isObj && content.reply_to?.seq) {
       const jump = element("button", "reply-jump", `↩ #${content.reply_to.seq}`);

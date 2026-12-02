@@ -1,5 +1,4 @@
-// Room comment composer with @ Bot autocomplete (Room Bots + other saved Bots "Joins on send")
-// and single idempotency-key reuse on retry.
+// Self-explanatory Room composer: distinguishes "Save note" (quiet) from "Send to @Bot" (wakes).
 import { initMentionInput } from "./mention.js";
 import { element } from "./ui.js";
 
@@ -18,20 +17,25 @@ export function createComposer(host, { onSend }) {
   const draftWrap = element("div", "draft");
   const input = document.createElement("textarea");
   input.id = "text";
+  input.name = "comment";
   input.rows = 1;
-  input.placeholder = "Write a comment, or type @ to wake a Bot…";
+  input.setAttribute("aria-label", "Write a comment");
+  input.placeholder = "Write a note or @Bot instruction…";
   draftWrap.append(input);
 
   const assignBtn = element("button", "send-assign", "@");
   assignBtn.type = "button";
-  assignBtn.title = "Address a Bot";
-  const sendBtn = element("button", "send", "Send");
+  assignBtn.setAttribute("aria-label", "Mention a Bot");
+  assignBtn.title = "Wake a Bot with @";
+  const sendBtn = element("button", "send", "Save note");
   sendBtn.type = "submit";
   shell.append(draftWrap, assignBtn, sendBtn);
 
+  const hintEl = element("p", "composer-hint", "Shared note · wakes nobody. Type @ to wake a Bot.");
   const errEl = element("p", "error");
+  errEl.setAttribute("role", "alert");
   errEl.hidden = true;
-  inner.append(recipientsBar, mentionList, shell, errEl);
+  inner.append(recipientsBar, mentionList, shell, hintEl, errEl);
   el.append(inner);
   host.replaceChildren(el);
 
@@ -50,23 +54,38 @@ export function createComposer(host, { onSend }) {
     }));
   };
 
-  const renderChips = () => {
+  const syncModeUI = () => {
     const botMap = new Map(allBots.map((b) => [b.id, b.name]));
     const rosterSet = new Set((detail?.roster || []).map((b) => b.id));
     recipientsBar.hidden = selectedIds.length === 0;
     recipientsBar.replaceChildren(
       ...selectedIds.map((id) => {
         const name = botMap.get(id) || id;
-        const suffix = rosterSet.has(id) ? "" : " · Joins on send";
+        const suffix = rosterSet.has(id) ? "" : " · joins Room";
         const chip = element("button", "address-chip", `@${name}${suffix} ×`);
         chip.type = "button";
         chip.addEventListener("click", () => {
           selectedIds = selectedIds.filter((x) => x !== id);
-          renderChips();
+          syncModeUI();
         });
         return chip;
       }),
     );
+
+    if (selectedIds.length === 0) {
+      sendBtn.textContent = "Save note";
+      sendBtn.classList.remove("addressed");
+      hintEl.textContent = "Shared note · wakes nobody. Type @ to wake a Bot.";
+    } else if (selectedIds.length === 1) {
+      const name = botMap.get(selectedIds[0]) || selectedIds[0];
+      sendBtn.textContent = `Send to @${name}`;
+      sendBtn.classList.add("addressed");
+      hintEl.textContent = `Wakes @${name} in this Room · Enter to send, Shift+Enter for new line.`;
+    } else {
+      sendBtn.textContent = `Send to ${selectedIds.length} Bots`;
+      sendBtn.classList.add("addressed");
+      hintEl.textContent = `Wakes ${selectedIds.length} Bots in this Room · Enter to send, Shift+Enter for new line.`;
+    }
   };
 
   const mentions = initMentionInput({
@@ -77,7 +96,7 @@ export function createComposer(host, { onSend }) {
       const bot = allBots.find((b) => b.name === name);
       if (bot && !selectedIds.includes(bot.id)) {
         selectedIds.push(bot.id);
-        renderChips();
+        syncModeUI();
       }
     },
   });
@@ -110,7 +129,7 @@ export function createComposer(host, { onSend }) {
       selectedIds = [];
       pendingKey = null;
       lastPayloadSig = "";
-      renderChips();
+      syncModeUI();
     } catch (err) {
       errEl.textContent = String(err?.message || err);
       errEl.hidden = false;
@@ -119,12 +138,13 @@ export function createComposer(host, { onSend }) {
     }
   });
 
+  syncModeUI();
   return {
     el,
     setContext(nextDetail, bots) {
       detail = nextDetail;
       allBots = bots || [];
-      renderChips();
+      syncModeUI();
     },
   };
 }

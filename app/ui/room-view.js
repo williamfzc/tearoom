@@ -1,6 +1,7 @@
-// Child Task Room view: Task + Comments layout with header, brief, roster pills, and overflow menu.
+// Child Task Room view: Task brief + activity stream (no duplicated #1), Participants, Waiting, Needs you.
 import { createCommentList } from "./comment-list.js";
 import { createComposer } from "./composer.js";
+import { renderParticipantsPanel } from "./participants.js";
 import { transport } from "./transport.js";
 import { avatarFill, copyText, element, roleStatus, stageLabel } from "./ui.js";
 
@@ -9,11 +10,15 @@ export function createRoomView(container, handlers) {
   let lastAfter = 0;
   let comments = null;
   let composer = null;
+  let showParticipants = false;
+  let showWaitingPrompt = false;
   let errorText = "";
+  let noticeText = "";
 
   function render(detail, records, snapshot) {
     const isNewRoom = activeRoomId !== detail.id;
     activeRoomId = detail.id;
+    if (isNewRoom) { showParticipants = false; showWaitingPrompt = false; errorText = ""; noticeText = ""; }
 
     const head = element("header", "room-head");
     const top = element("div", "room-head-top");
@@ -29,10 +34,14 @@ export function createRoomView(container, handlers) {
     top.append(pill);
 
     const actions = element("div", "head-actions");
+    const partBtn = element("button", "secondary", "Participants");
+    partBtn.type = "button";
+    partBtn.setAttribute("aria-expanded", String(showParticipants));
+    partBtn.addEventListener("click", () => { showParticipants = !showParticipants; render(detail, records, snapshot); });
     const stageBtn = element("button", "secondary", detail.progress === "delivered" ? "Reopen" : "Mark delivered");
     stageBtn.type = "button";
     stageBtn.addEventListener("click", () => toggleStage(detail));
-    actions.append(stageBtn, buildMenu(detail));
+    actions.append(partBtn, stageBtn, buildMenu(detail, records, snapshot));
     top.append(actions);
 
     const roster = element("div", "roster-strip");
@@ -40,6 +49,7 @@ export function createRoomView(container, handlers) {
       const btn = element("button", "roster-pill");
       btn.type = "button";
       btn.dataset.botId = member.id;
+      btn.title = "Open live Bot terminal";
       const av = element("span", "avatar");
       avatarFill(av, member.name, true);
       const status = element("span", "roster-pill-status", "Checking…");
@@ -49,29 +59,62 @@ export function createRoomView(container, handlers) {
       roster.append(btn);
     }
     head.append(top, roster);
+    if (noticeText) head.append(element("p", "helper-text", noticeText));
     if (errorText) head.append(element("p", "error", errorText));
 
     const scroll = element("div", "view-scroll");
     const inner = element("div", "view-inner");
-    if (records.length) {
-      const brief = element("div", "brief-card");
-      const firstText = typeof records[0].content === "string"
-        ? records[0].content
-        : (records[0].content?.text || "");
-      brief.append(element("div", "muted", "Task brief"), element("div", "", firstText));
-      inner.append(brief);
+
+    if (detail.unresolvedDeliveries?.length) {
+      const first = detail.unresolvedDeliveries[0];
+      const botName = (detail.roster || []).find((b) => b.id === first.botId)?.name
+        || (snapshot.bots || []).find((b) => b.id === first.botId)?.name
+        || first.botId;
+      const banner = element("div", "status-banner");
+      banner.append(element("span", "", `Needs you: delivery #${first.seq} for @${botName} is uncertain (${first.error || "check terminal"}).`));
+      const openBtn = element("button", "secondary", "Open terminal");
+      openBtn.type = "button";
+      openBtn.addEventListener("click", () => handlers.onOpenTerminal(detail.id, first.botId, detail.roster));
+      banner.append(openBtn);
+      inner.append(banner);
     }
+
+    if (showParticipants) {
+      inner.append(renderParticipantsPanel(detail, snapshot.bots, {
+        allowCoordinator: false,
+        onChanged: () => handlers.onRefresh?.(),
+        onClose: () => { showParticipants = false; render(detail, records, snapshot); },
+      }));
+    }
+    if (showWaitingPrompt) inner.append(buildWaitingBox(detail, records, snapshot));
+
+    if (detail.files?.length) {
+      const strip = element("div", "files-strip");
+      strip.append(element("span", "", "Room files:"));
+      for (const f of detail.files.slice(0, 6)) strip.append(element("span", "file-chip", f));
+      if (detail.files.length > 6) strip.append(element("span", "muted", `+${detail.files.length - 6} more`));
+      inner.append(strip);
+    }
+
     const listHost = element("div");
-    comments = createCommentList(listHost, { onJump: (seq) => comments.flash(seq), onOpenRoom: handlers.onOpenRoom });
+    listHost.style.display = "flex";
+    listHost.style.flexDirection = "column";
+    listHost.style.gap = "10px";
+    comments = createCommentList(listHost, {
+      onJump: (seq) => comments.flash(seq),
+      onOpenRoom: handlers.onOpenRoom,
+      markFirstAsBrief: true,
+    });
     comments.render(records, detail, snapshot.bots);
     inner.append(listHost);
+    if (records.length <= 1) {
+      inner.append(element("p", "helper-text", "No replies yet. Write a note below or type @ to wake a Bot."));
+    }
     scroll.append(inner);
 
     if (isNewRoom || !composer) {
       const composeHost = element("div");
-      composer = createComposer(composeHost, {
-        onSend: (payload) => handlers.onSend(detail.id, payload),
-      });
+      composer = createComposer(composeHost, { onSend: (payload) => handlers.onSend(detail.id, payload) });
       container.replaceChildren(head, scroll, composeHost);
     } else {
       container.replaceChildren(head, scroll, composer.el);
@@ -79,6 +122,32 @@ export function createRoomView(container, handlers) {
     composer.setContext(detail, snapshot.bots);
     lastAfter = records.length ? records[records.length - 1].seq : 0;
     refreshStatuses(detail, roster);
+  }
+
+  function buildWaitingBox(detail, records, snapshot) {
+    const box = element("form", "panel-box");
+    const reasonIn = Object.assign(document.createElement("input"), {
+      className: "text-input", placeholder: "What external condition is this waiting on? (e.g. CI checks, PR review)…",
+    });
+    const save = element("button", "primary", "Mark waiting");
+    save.type = "submit";
+    const cancel = element("button", "secondary", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => { showWaitingPrompt = false; render(detail, records, snapshot); });
+    const row = element("div", "inline-form");
+    row.append(save, cancel);
+    box.append(element("span", "field-label", "Waiting reason"), reasonIn, row);
+    box.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = reasonIn.value.trim();
+      if (!text) return;
+      try {
+        await transport.sendMessage({ room: detail.id, text, to: [], author: null, replyTo: null, progress: "waiting", idempotencyKey: null });
+        showWaitingPrompt = false;
+        await handlers.onRefresh();
+      } catch (err) { errorText = String(err?.message || err); render(detail, records, snapshot); }
+    });
+    return box;
   }
 
   async function toggleStage(detail) {
@@ -91,13 +160,12 @@ export function createRoomView(container, handlers) {
     } catch (e) { errorText = String(e?.message || e); }
   }
 
-  function buildMenu(detail) {
+  function buildMenu(detail, records, snapshot) {
     const details = element("details", "overflow");
     const summary = document.createElement("summary");
     summary.textContent = "⋯";
     summary.setAttribute("aria-label", "Room actions");
     const menu = element("div", "overflow-items");
-
     const addItem = (label, fn) => {
       const b = element("button", "", label);
       b.type = "button";
@@ -105,16 +173,21 @@ export function createRoomView(container, handlers) {
       menu.append(b);
     };
     if (detail.deliverySeq) addItem("Latest handoff", () => comments?.flash(detail.deliverySeq));
-    addItem("Copy room link", () => copyText(detail.copyLink || ""));
+    addItem("Mark waiting…", () => { showWaitingPrompt = true; render(detail, records, snapshot); });
+    addItem("Copy room link", async () => {
+      await copyText(detail.copyLink || "");
+      noticeText = "Copied CLI room link.";
+      render(detail, records, snapshot);
+    });
     addItem("Open Room files", () => transport.roomFilesOpen({ room: detail.id }));
     let armedDelete = false;
-    const delBtn = element("button", "", "Delete task Room");
+    const delBtn = element("button", "danger-item", "Delete task Room");
     delBtn.type = "button";
     delBtn.addEventListener("click", async () => {
       if (!armedDelete) { armedDelete = true; delBtn.textContent = "Confirm delete"; return; }
       details.open = false;
-      await transport.roomDelete({ room: detail.id, confirm: true });
-      await handlers.onRefresh();
+      try { await transport.roomDelete({ room: detail.id, confirm: true }); await handlers.onRefresh(); }
+      catch (e) { errorText = String(e?.message || e); render(detail, records, snapshot); }
     });
     menu.append(delBtn);
     details.append(summary, menu);
@@ -123,7 +196,9 @@ export function createRoomView(container, handlers) {
 
   async function refreshStatuses(detail, roster) {
     for (const member of detail.roster || []) {
+      const pill = roster.querySelector(`[data-bot-id="${member.id}"]`);
       const label = roster.querySelector(`[data-bot-status="${member.id}"]`);
+      const av = pill?.querySelector(".avatar");
       if (!label) continue;
       try {
         const info = await transport.panelInfo({ room: detail.id, bot: member.id, includeContext: false });
@@ -131,6 +206,8 @@ export function createRoomView(container, handlers) {
         const text = roleStatus(info);
         label.textContent = text;
         label.dataset.needsYou = String(text === "Needs you");
+        label.dataset.working = String(text === "Working");
+        av?.classList.toggle("working", text === "Working");
       } catch {
         label.textContent = "Status unavailable";
       }

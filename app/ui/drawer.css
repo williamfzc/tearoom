@@ -1,41 +1,29 @@
-/* Tearoom desktop face: the role-panel drawer and its placement beside or
-   over the conversation. terminal.js attaches to the role's live hc panel. */
-
+/* Live Bot-panel terminal drawer and resize edge. */
 .drawer {
   position: relative;
   flex: none;
-  width: max(320px, var(--drawer-width, min(38vw, 660px)));
+  width: max(320px, var(--drawer-width, min(38vw, 620px)));
   max-width: calc(100% - var(--rail-width) - 400px);
-  display: flex; flex-direction: column;
-  min-height: 0;
+  display: flex; flex-direction: column; min-height: 0;
   background: var(--bg);
-  border: 1px solid var(--card-edge);
-  border-right: none;
-  border-radius: 14px 0 0 14px;
+  border-left: 1px solid var(--border-strong);
 }
 
-/* Below the rail (300px), readable chat (400px), and terminal (320px) total,
-   give the whole conversation column to the drawer until it closes. */
 @media (width < 1020px) {
   .app { position: relative; }
   .app:has(.drawer:not([hidden])) .conversation { visibility: hidden; }
   .drawer {
-    position: absolute; z-index: 3; inset: 0 0 0 var(--rail-width);
+    position: absolute; z-index: 4; inset: 0 0 0 var(--rail-width);
     width: auto; max-width: none;
   }
   .drawer-resize { display: none; }
 }
+@media (max-width: 768px) { .app.in-room .drawer { left: 0; } }
 
-@media (max-width: 768px) {
-  .app.in-room .drawer { left: 0; }
-}
-
-/* Drag this edge to resize; the width is remembered. */
 .drawer-resize {
   position: absolute; left: -3px; top: 0; bottom: 0; width: 7px;
   cursor: col-resize; touch-action: none;
 }
-
 .drawer-resize::after {
   content: ""; position: absolute; inset: 0;
   background: var(--accent); opacity: 0; pointer-events: none;
@@ -44,75 +32,55 @@
 }
 .drawer-resize:hover::after, .drawer-resize.dragging::after { opacity: 0.35; }
 .drawer-resize.dragging::after { transition: none; }
+@media (prefers-reduced-motion: reduce) { .drawer-resize::after { transform: none; transition: none; } }
 
-@media (prefers-reduced-motion: reduce) {
-  .drawer-resize::after { transform: none; transition: none; }
-}
-
-.drawer-head {
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 14px 8px;
-}
-
-.drawer-roles {
-  display: flex; gap: 4px; overflow-x: auto;
-  padding: 0 14px; border-bottom: 1px solid var(--line);
-}
+.drawer-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 8px; }
+.drawer-roles { display: flex; gap: 4px; overflow-x: auto; padding: 0 14px; border-bottom: 1px solid var(--border); }
 .drawer-role {
   flex: none; padding: 6px 10px 7px; border: 0; border-bottom: 2px solid transparent;
   background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
 }
 .drawer-role:hover, .drawer-role[aria-pressed="true"] { color: var(--ink); }
-.drawer-role[aria-pressed="true"] { border-bottom-color: var(--accent); }
+.drawer-role[aria-pressed="true"] { border-bottom-color: var(--accent); font-weight: 500; }
 .drawer-role:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-/* Context lines sit apart from the output: labels in the interface's
-   sans-serif muted style, values in the terminal's monospace at normal text
-   contrast, and the divider carrying the block's own spacing. terminal.js
-   renders the rows; the value may carry the full path in its title. */
 .drawer-context {
-  padding: 8px 16px 10px; border-bottom: 1px solid var(--line);
-  overflow-wrap: anywhere;
+  padding: 8px 16px 10px; border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere; background: var(--surface-subtle);
 }
 .drawer-context-row { display: flex; align-items: baseline; gap: 10px; }
-.ctx-label { flex: none; min-width: 78px; color: var(--muted); font-size: 12px; }
+.ctx-label { flex: none; min-width: 72px; color: var(--muted); font-size: 11.5px; }
 .ctx-value {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--ink); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--ink); font: 11.5px/1.6 var(--font-mono);
 }
 
-.drawer-avatar { width: 28px; height: 28px; font-size: 13px; }
-
-.drawer-name { font-size: 13px; font-weight: 650; }
-
+.drawer-avatar { width: 24px; height: 24px; font-size: 11px; }
+.drawer-name { font-size: 13px; font-weight: 600; }
 .drawer-status {
-  margin-left: auto; font-size: 11px; color: var(--muted);
+  margin-left: auto; font-size: 11.5px; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.drawer-status:is([data-state="working"], [data-state="starting"]) { color: color-mix(in srgb, var(--accent) 70%, var(--ink)); }
-.drawer-status:is([data-state="blocked"], [data-state="error"]) { color: var(--warn); }
-
+.drawer-status:is([data-state="working"], [data-state="starting"]) { color: var(--accent); }
+.drawer-status:is([data-state="blocked"], [data-state="error"]) { color: var(--warn); font-weight: 500; }
 .drawer-close {
   border: none; background: transparent; color: var(--muted);
-  font-size: 14px; cursor: pointer; padding: 4px 8px; border-radius: 6px;
+  font-size: 13px; cursor: pointer; padding: 4px 8px; border-radius: 6px;
 }
-.drawer-close:hover { color: var(--ink); }
+.drawer-close:hover { background: var(--hover); color: var(--ink); }
 
 .drawer-feedback {
-  flex: none; margin: 0 12px 4px; padding: 7px 10px;
-  border: 1px solid var(--line); border-radius: 8px;
-  overflow-wrap: anywhere; color: color-mix(in srgb, var(--ink) 72%, var(--bg));
-  font-size: 12px; line-height: 1.4;
+  flex: none; margin: 10px 12px 4px; padding: 8px 11px;
+  border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-subtle);
+  overflow-wrap: anywhere; color: var(--ink); font-size: 12px; line-height: 1.45;
 }
 .drawer-feedback p { margin: 0; }
 .drawer-copy {
-  margin-top: 6px; padding: 3px 8px;
-  border: 1px solid var(--card-edge); border-radius: 6px;
-  background: var(--panel); color: var(--ink);
-  font: inherit; font-size: 11px; cursor: pointer;
+  margin-top: 7px; padding: 4px 9px;
+  border: 1px solid var(--border-strong); border-radius: 5px;
+  background: var(--surface); color: var(--ink);
+  font: inherit; font-size: 11.5px; cursor: pointer;
 }
 .drawer-copy:hover { background: var(--hover); }
-.drawer-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-.drawer-term { flex: 1; min-height: 0; padding: 4px 8px 8px; }
+.drawer-term { flex: 1; min-height: 0; padding: 6px 10px 10px; }
 .drawer-term .xterm { height: 100%; }

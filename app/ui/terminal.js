@@ -4,8 +4,8 @@ import { avatarFill, element, renderDeliveryGuidance, roleActivity } from "./ui.
 import { wireDrawerResize, restoreDrawerWidth } from "./drawer-resize.js";
 
 const encoder = new TextEncoder();
-const DARK = { background: "#0c0c0d", foreground: "#f5f5f7", cursor: "#f5f5f7" };
-const LIGHT = { background: "#ffffff", foreground: "#111111", cursor: "#111111" };
+const DARK = { background: "#111110", foreground: "#F2F0EA", cursor: "#F2F0EA" };
+const LIGHT = { background: "#FAF9F5", foreground: "#141413", cursor: "#141413" };
 
 function toBase64(text) {
   let string = "";
@@ -98,7 +98,7 @@ export class TerminalDrawer {
         this.deliveryUncertain = uncertain;
         if (!uncertain && !info.live) {
           this.#feedback(info.launchError || (info.deliveryState === "pending" || info.deliveryState === "submitting"
-            ? "Starting terminal for queued wake…" : "Use @ in the Room to wake this Bot."));
+            ? "Starting terminal for queued wake…" : "This Bot is idle here. Type @ in the Room to wake it."));
         }
         if (info.live && !this.term) {
           if (!uncertain) this.#feedback("Waiting for terminal output…");

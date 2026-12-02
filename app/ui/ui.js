@@ -1,4 +1,4 @@
-// Shared DOM primitives, Markdown-safe text rendering, avatars, and observed Bot status labels.
+// Shared DOM primitives, Markdown-safe text rendering, monograms, command formatting, and Bot statuses.
 export function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -6,26 +6,37 @@ export function element(tag, className, text) {
   return node;
 }
 
-export function senderHue(name) {
+const MONOGRAM_TONES = ["#64748B", "#4D7C5B", "#C6613F", "#9A6B2F", "#3F6E7A", "#6D6A63"];
+
+export function senderTone(name) {
   let hash = 0;
   for (const ch of String(name || "?")) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
-  return hash % 360;
+  return MONOGRAM_TONES[hash % MONOGRAM_TONES.length];
 }
 
 export function avatarFill(node, name, vivid = true) {
   const clean = String(name || "?").trim();
-  const hue = senderHue(clean);
-  node.textContent = clean.length > 1
+  const initials = clean.length > 1
     ? clean[0].toUpperCase() + clean[1].toLowerCase()
     : clean.slice(0, 1).toUpperCase();
-  node.style.background = `hsl(${hue} ${vivid ? 60 : 28}% ${vivid ? 46 : 40}%)`;
+  node.textContent = initials || "?";
+  if (!vivid) {
+    node.style.background = "var(--surface-subtle)";
+    node.style.color = "var(--muted)";
+    node.style.borderColor = "var(--border-strong)";
+    return;
+  }
+  const tone = senderTone(clean);
+  node.style.background = `color-mix(in srgb, ${tone} 16%, var(--surface))`;
+  node.style.color = "var(--ink)";
+  node.style.borderColor = `color-mix(in srgb, ${tone} 34%, var(--border))`;
 }
 
 export function formatTime(iso) {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(d);
 }
 
 export function stageLabel(stage, waitingOn) {
@@ -33,6 +44,54 @@ export function stageLabel(stage, waitingOn) {
   if (stage === "in_progress") return "In progress";
   if (stage === "delivered") return "Delivered";
   return "To do";
+}
+
+export function stageDotClass(stage, needsYou) {
+  if (needsYou) return "status-dot needs-you";
+  if (stage === "in_progress") return "status-dot in-progress";
+  if (stage === "waiting") return "status-dot waiting";
+  if (stage === "delivered") return "status-dot delivered";
+  return "status-dot";
+}
+
+export function formatCommandArgv(argv) {
+  if (!Array.isArray(argv) || !argv.length) return "";
+  return argv.map((arg) => (/[\s"'\\]/.test(arg) ? JSON.stringify(arg) : arg)).join(" ");
+}
+
+export function parseCommandArgv(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) throw new Error("Command cannot be empty");
+  if (trimmed.startsWith("[")) {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed) || !parsed.length || parsed.some((x) => typeof x !== "string" || !x)) {
+      throw new Error("Command JSON must be a non-empty array of strings");
+    }
+    return parsed;
+  }
+  const tokens = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < trimmed.length) { cur += trimmed[++i]; }
+      else if (ch === quote) { quote = null; }
+      else { cur += ch; }
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (cur) { tokens.push(cur); cur = ""; }
+    } else if (ch === "\\" && i + 1 < trimmed.length) {
+      cur += trimmed[++i];
+    } else {
+      cur += ch;
+    }
+  }
+  if (quote) throw new Error("Unclosed quote in command");
+  if (cur) tokens.push(cur);
+  if (!tokens.length) throw new Error("Command cannot be empty");
+  return tokens;
 }
 
 export function renderRichText(container, raw) {
@@ -83,14 +142,7 @@ export function roleStatus(info) {
   if (state === "unreported" && (info.deliveryState === "pending" || info.deliveryState === "submitting")) {
     return "Waiting for ready";
   }
-  const labels = {
-    working: "Working",
-    idle: "Ready",
-    done: "Finished",
-    blocked: "Needs you",
-    error: "Needs you",
-    unreported: "Status unknown",
-  };
+  const labels = { working: "Working", idle: "Ready", done: "Finished", blocked: "Needs you", error: "Needs you", unreported: "Status unknown" };
   return Object.hasOwn(labels, state) ? labels[state] : "Status unknown";
 }
 
@@ -104,7 +156,8 @@ export function roleActivity(info) {
 
 export function deliveryGuidance(info) {
   if (info?.deliveryState !== "unknown") return "";
-  const reason = String(info.deliveryError || info.launchError || "Delivery outcome is uncertain.").trim();
+  const raw = String(info.deliveryError || info.launchError || "Delivery outcome is uncertain.").trim();
+  const reason = /[.!?]$/.test(raw) ? raw : `${raw}.`;
   return `${reason} Inspect the Room and terminal before resolving.`;
 }
 
@@ -118,7 +171,7 @@ export function renderDeliveryGuidance(node, info, context) {
     const cmd = [
       "tearoom collab deliveries",
       `tearoom collab resolve --room '${context.room}' --seq ${info.deliverySeq} --bot '${context.bot}' --outcome delivered`,
-      `# or --outcome skip / --outcome retry --confirm`,
+      "# or --outcome skip / --outcome retry --confirm",
     ].join("\n");
     await copyText(cmd);
     copy.textContent = "Copied";

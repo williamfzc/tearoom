@@ -1,5 +1,7 @@
-// Navigation rail: global Bots list and Projects (management Rooms + grouped Active/History child tasks).
-import { avatarFill, element } from "./ui.js";
+// Navigation rail: global Bots list and Projects (management Rooms + Active + collapsible History).
+import { avatarFill, element, stageDotClass } from "./ui.js";
+
+const openHistoryProjects = new Set();
 
 export function renderRail(els, snapshot, route, handlers) {
   const bots = snapshot?.bots || [];
@@ -20,7 +22,7 @@ export function renderRail(els, snapshot, route, handlers) {
       if (bot.needsYouCount > 0) {
         btn.append(element("span", "needs-you-badge", `${bot.needsYouCount} Needs you`));
       } else if (bot.activeCount > 0) {
-        btn.append(element("span", "rail-meta", `${bot.activeCount} active`));
+        btn.append(element("span", "rail-meta", `${bot.activeCount}`));
       }
       btn.addEventListener("click", () => handlers.onOpenBot(bot.id));
       return btn;
@@ -35,20 +37,28 @@ export function renderRail(els, snapshot, route, handlers) {
     if (route?.kind === "project" && route.id === proj.id) pBtn.setAttribute("aria-current", "page");
     pBtn.append(element("span", "rail-item-title", proj.title));
     if (proj.counts.needsYou > 0) {
-      pBtn.append(element("span", "needs-you-badge", "Needs you"));
+      pBtn.append(element("span", "needs-you-badge", `${proj.counts.needsYou} Needs you`));
     } else if (proj.active.length > 0) {
       pBtn.append(element("span", "rail-meta", String(proj.active.length)));
     }
     pBtn.addEventListener("click", () => handlers.onOpenProject(proj.id));
     projNodes.push(pBtn);
 
-    if (proj.active.length) {
-      projNodes.push(element("div", "rail-subhead", "Active"));
-      for (const task of proj.active) projNodes.push(taskRow(task, route, handlers));
+    for (const task of proj.active) {
+      projNodes.push(taskRow(task, route, handlers));
     }
+
     if (proj.history.length) {
-      projNodes.push(element("div", "rail-subhead", "History"));
-      for (const task of proj.history) projNodes.push(taskRow(task, route, handlers));
+      const details = element("details", "rail-history");
+      const hasCurrentHistory = route?.kind === "room" && proj.history.some((t) => t.id === route.id);
+      details.open = openHistoryProjects.has(proj.id) || hasCurrentHistory;
+      details.append(element("summary", "", `History (${proj.history.length})`));
+      for (const task of proj.history) details.append(taskRow(task, route, handlers));
+      details.addEventListener("toggle", () => {
+        if (details.open) openHistoryProjects.add(proj.id);
+        else openHistoryProjects.delete(proj.id);
+      });
+      projNodes.push(details);
     }
   }
   els.projectsList.replaceChildren(...projNodes);
@@ -59,7 +69,10 @@ function taskRow(task, route, handlers) {
   btn.type = "button";
   btn.dataset.roomId = task.id;
   if (route?.kind === "room" && route.id === task.id) btn.setAttribute("aria-current", "page");
-  btn.append(element("span", "rail-item-title", task.title));
+  btn.append(
+    element("span", stageDotClass(task.progress, task.needsYou)),
+    element("span", "rail-item-title", task.title),
+  );
   if (task.needsYou) {
     btn.append(element("span", "needs-you-badge", "Needs you"));
   } else if (task.progress === "waiting") {

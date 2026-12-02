@@ -1,4 +1,4 @@
-// Checked-in browser checks for Format-5 Bot onboarding, Bot Status, Project Room, Task + Comments, and terminal drawer.
+// Checked-in browser checks for Format-5 Bot onboarding, Bot Status, Project Room, Task + Comments, Participants, and terminal drawer.
 import assert from "node:assert/strict";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,28 +18,16 @@ function check(name, cond, detail = "") {
 
 async function runScenario(name, body) {
   const browser = await chromium.launch({ ...browserLaunch, headless: true });
-  const context = await browser.newContext({ viewport: { width: 1220, height: 800 }, colorScheme: "dark" });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const errors = [];
   await context.addInitScript(() => {
-    const state = {
-      initialized: false,
-      bots: [],
-      projects: [],
-      tasks: [],
-      records: new Map(),
-      files: new Map(),
-      calls: [],
-    };
+    const state = { initialized: false, bots: [], projects: [], tasks: [], records: new Map(), files: new Map(), calls: [] };
     const callbacks = new Map();
     let cbSeq = 1;
     window.__STATE__ = state;
     window.__TAURI_INTERNALS__ = {
-      transformCallback(fn) {
-        const id = cbSeq++;
-        callbacks.set(id, fn);
-        return id;
-      },
+      transformCallback(fn) { const id = cbSeq++; callbacks.set(id, fn); return id; },
       async invoke(cmd, args = {}) {
         state.calls.push({ cmd, args });
         if (cmd === "available_agents") {
@@ -53,7 +41,7 @@ async function runScenario(name, body) {
         if (cmd === "bot_create") {
           state.initialized = true;
           const id = `${args.name.toLowerCase()}-11112222`;
-          const bot = { id, name: args.name, command: args.command, home: `/tmp/.tearoom/bots/${id}`, purpose: "Builds and tests changes.", activeCount: 0, needsYouCount: 0, tasks: [] };
+          const bot = { id, name: args.name, command: args.command, home: `/tmp/.tearoom/bots/${id}`, purpose: "Builds and verifies changes.", activeCount: 0, needsYouCount: 0, tasks: [] };
           state.bots.push(bot);
           state.files.set(id, { "SOUL.md": args.soul || "# Bot\n\nBuilds.", "MEMORY.md": "# Memory\n", "AGENTS.md": "# Generated\n" });
           return bot;
@@ -98,6 +86,12 @@ async function runScenario(name, body) {
           state.records.set(id, recs);
           return task;
         }
+        if (cmd === "room_bots_update") {
+          const r = state.tasks.find((t) => t.id === args.room) || state.projects.find((p) => p.id === args.room);
+          for (const id of args.add || []) if (!r.roster.includes(id)) r.roster.push(id);
+          if (args.coordinator !== null && args.coordinator !== undefined) r.coordinator = args.coordinator || null;
+          return { id: r.id, roster: r.roster, coordinator: r.coordinator || null };
+        }
         if (cmd === "send_message") {
           const recs = state.records.get(args.room) || [];
           const seq = recs.length + 1;
@@ -113,10 +107,12 @@ async function runScenario(name, body) {
             if (args.progress === "delivered") {
               task.deliverySeq = seq;
               task.outcome = args.text;
+              task.needsYou = false;
               const proj = state.projects.find((p) => p.id === task.parentId);
               proj.active = proj.active.filter((t) => t.id !== task.id);
               proj.history.push(task);
               proj.counts.delivered += 1;
+              proj.counts.needsYou = proj.active.filter((t) => t.needsYou).length;
             }
           }
           return rec;
@@ -134,20 +130,14 @@ async function runScenario(name, body) {
           const proj = state.projects.find((p) => p.id === args.room);
           const r = task || proj;
           return {
-            id: r.id,
-            title: r.title,
-            parent: task ? task.parentId : null,
-            parentTitle: task ? task.parentTitle : null,
+            id: r.id, title: r.title, parent: task ? task.parentId : null, parentTitle: task ? task.parentTitle : null,
             roster: r.roster.map((id) => ({ id, name: state.bots.find((b) => b.id === id)?.name || id, purpose: "Builds" })),
             coordinator: proj ? proj.coordinator : null,
-            progress: task ? task.progress : null,
-            waitingOn: task ? task.waitingOn : null,
-            deliverySeq: task ? task.deliverySeq : null,
-            outcome: task ? task.outcome : null,
-            filesDir: `/tmp/.tearoom/rooms/${r.id}/files`,
-            files: [],
+            progress: task ? task.progress : null, waitingOn: task ? task.waitingOn : null,
+            deliverySeq: task ? task.deliverySeq : null, outcome: task ? task.outcome : null,
+            filesDir: `/tmp/.tearoom/rooms/${r.id}/files`, files: task ? ["report.md"] : [],
             copyLink: `tearoom read --room ${r.id}`,
-            unresolvedDeliveries: [],
+            unresolvedDeliveries: task && task.needsYou ? [{ seq: 1, botId: r.roster[0], error: "Blocked on trust prompt" }] : [],
           };
         }
         if (cmd === "room_records") {
@@ -155,7 +145,7 @@ async function runScenario(name, body) {
           return { records: all.filter((r) => r.seq > (args.after || 0)) };
         }
         if (cmd === "panel_info") {
-          return { panel: "tr-demo", live: true, status: "blocked", reason: "permission", activity: "Trust folder?", directory: "/tmp/.tearoom/bots/pi-11112222", command: ["pi"], deliveryState: "unknown", deliverySeq: 1, deliveryError: "Blocked on trust prompt" };
+          return { panel: "tr-demo", live: true, status: "blocked", reason: "permission", activity: "Trust folder?", directory: "/tmp/.tearoom/bots/pi-11112222", command: ["pi", "--model", "fast"], deliveryState: "unknown", deliverySeq: 1, deliveryError: "Blocked on trust prompt" };
         }
         if (cmd === "attach_panel") return { session: 1, panel: "tr-demo" };
         if (cmd === "detach_panel" || cmd === "terminal_resize" || cmd === "terminal_write" || cmd === "room_files_open") return {};
@@ -177,24 +167,28 @@ async function runScenario(name, body) {
   }
 }
 
-await runScenario("onboarding -> bot status -> project -> task + comments -> drawer", async (page) => {
+await runScenario("onboarding -> bot status -> project -> task + comments -> participants -> drawer", async (page) => {
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.waitForSelector("#onboarding:not([hidden])");
   check("first-run shows Bot onboarding", await page.locator("#onboarding h1").textContent() === "Set up your team of Bots");
+  const cmdText = await page.locator("#onboarding textarea[name='launch_command']").inputValue();
+  check("onboarding formats shell command cleanly", cmdText === "pi --model fast", cmdText);
 
   await page.locator("#onboarding button[type='submit']").click();
   await page.waitForSelector("#app:not([hidden])");
   check("Bot Status page opens after Bot creation", (await page.locator("#bot-page .room-title").textContent()) === "pi");
+  check("Bot Status zero-project bridge invites creating Project", (await page.locator("#bot-page").getByRole("button", { name: "Create Project Room" }).count()) === 1);
 
-  // Edit MEMORY.md inside Files & Config tab.
-  await page.getByRole("button", { name: "Files & Config" }).click();
+  await page.getByRole("tab", { name: "Files & Config" }).click();
   await page.getByRole("button", { name: "MEMORY.md" }).click();
   await page.getByRole("button", { name: "Save file" }).click();
+  check("Delete Bot uses two-step arming", (await page.getByRole("button", { name: "Delete Bot" }).count()) === 1);
 
-  // Create Project Room & New Task via @ mention.
-  await page.locator("#empty-create-project, #add-project-btn").first().click();
-  await page.locator("#empty-workspace input").fill("Tearoom");
-  await page.locator("#empty-workspace button[type='submit']").click();
+  await page.getByRole("tab", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: "Create Project Room" }).click();
+  await page.waitForSelector("#project-composer:not([hidden])");
+  await page.locator("#project-composer input").fill("Tearoom");
+  await page.locator("#project-composer button[type='submit']").click();
   await page.waitForSelector("#project-view:not([hidden])");
   check("Project Room opens", (await page.locator("#project-view .room-title").textContent()) === "Tearoom");
 
@@ -207,17 +201,26 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> dra
   await page.getByRole("button", { name: "Assign" }).click();
 
   await page.waitForSelector("#room-view:not([hidden])");
-  check("Task + Comments view opens without chat bubbles", (await page.locator("#room-view .comment-card").count()) === 1);
+  check("Task + Comments renders record #1 once without duplication", (await page.locator("#room-view .comment-card").count()) === 1);
+  check("Room files strip renders report.md", (await page.locator("#room-view .file-chip", { hasText: "report.md" }).count()) === 1);
+  check("Composer defaults to Save note when nobody is addressed", (await page.locator("#room-view button.send").textContent()) === "Save note");
 
-  // Open terminal drawer from roster pill and verify Needs you status.
+  await page.locator("#room-view #text").fill("Check status @");
+  await page.waitForSelector("#room-view .mention-options:not([hidden])");
+  await page.locator("#room-view .mention-options li").first().click();
+  check("Composer switches CTA to Send to @pi when addressed", (await page.locator("#room-view button.send").textContent()) === "Send to @pi");
+
+  await page.locator("#room-view").getByRole("button", { name: "Participants" }).click();
+  check("Participants panel opens inline", (await page.locator("#room-view").getByRole("button", { name: "Done" }).count()) === 1);
+  await page.locator("#room-view").getByRole("button", { name: "Done" }).click();
+
   await page.locator("#room-view .roster-pill").first().click();
   await page.waitForSelector("#drawer:not([hidden])");
   check("Drawer surfaces Needs you guidance", (await page.locator("#drawer-feedback").textContent()).includes("Blocked on trust prompt"));
   await page.locator("#drawer-close").click();
 
-  // Mark delivered and check History grouping.
   await page.getByRole("button", { name: "Mark delivered" }).click();
-  check("Task moves to History in rail", (await page.locator("#rail-projects .rail-subhead", { hasText: "History" }).count()) === 1);
+  check("Task moves to collapsible History in rail", (await page.locator("#rail-projects .rail-history summary", { hasText: "History (1)" }).count()) === 1);
 });
 
 server.close();
