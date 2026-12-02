@@ -231,3 +231,444 @@ fn desktop_ipc_exercises_bot_room_files_and_send_lifecycle() {
     invoke_json(&webview, "bot_delete", json!({ "bot": bot_id })).unwrap();
     assert!(Store::open(&home).unwrap().list_bots().unwrap().is_empty());
 }
+
+struct RealAgentGuard {
+    cli: std::path::PathBuf,
+    home: std::path::PathBuf,
+    service_dir: std::path::PathBuf,
+    session: String,
+    socket: std::path::PathBuf,
+}
+
+impl RealAgentGuard {
+    fn new(root: &Path, cli: std::path::PathBuf) -> Self {
+        let home = root.join("home");
+        let service_dir = root.join("svc");
+        let socket = root.join("hc.sock");
+        let session = format!("tr-app-real-{}", std::process::id());
+        std::env::set_var("TEAROOM_HOME", &home);
+        std::env::set_var("TEAROOM_CLI", &cli);
+        std::env::set_var("TEAROOM_SERVICE_DIR", &service_dir);
+        std::env::set_var("HC_SESSION", &session);
+        std::env::set_var("HC_SOCKET", &socket);
+        Self {
+            cli,
+            home,
+            service_dir,
+            session,
+            socket,
+        }
+    }
+
+    fn run_cli(&self, args: &[&str]) -> std::process::Output {
+        std::process::Command::new(&self.cli)
+            .args(args)
+            .env("TEAROOM_HOME", &self.home)
+            .env("TEAROOM_SERVICE_DIR", &self.service_dir)
+            .env("HC_SESSION", &self.session)
+            .env("HC_SOCKET", &self.socket)
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for RealAgentGuard {
+    fn drop(&mut self) {
+        let _ = self.run_cli(&["service", "stop"]);
+        let _ = self.run_cli(&["hc", "server", "stop", "--json"]);
+    }
+}
+
+fn agy_command() -> Vec<String> {
+    let bin = std::path::Path::new("/Users/fengzhangchi/.local/bin/agy");
+    let prog = if bin.is_file() {
+        bin.display().to_string()
+    } else {
+        "agy".to_owned()
+    };
+    vec![
+        prog,
+        "--dangerously-skip-permissions".into(),
+        "--model".into(),
+        "gemini-4-hydrogen-low".into(),
+    ]
+}
+
+fn wait_until<T>(label: &str, timeout_secs: u64, mut f: impl FnMut() -> Option<T>) -> T {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    while std::time::Instant::now() < deadline {
+        if let Some(val) = f() {
+            return val;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(800));
+    }
+    panic!("timed out waiting for {label}");
+}
+
+#[test]
+#[ignore = "exercises real local agy CLI over Tauri desktop IPC in an isolated TEAROOM_HOME"]
+fn desktop_app_user_stories_with_real_agent() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let cli = ensure_cli_binary(temp.path());
+    assert!(cli.is_file(), "missing binary {}", cli.display());
+    let env = RealAgentGuard::new(temp.path(), cli);
+
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+
+    // S1: Onboarding snapshot, agent preset check, Bot creation, file write, and rename.
+    let init = invoke_json(&webview, "workspace_snapshot", json!({})).unwrap();
+    assert_eq!(init["initialized"], false);
+    let agents = invoke_json(&webview, "available_agents", json!({})).unwrap();
+    let agy_preset = agents["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "agy")
+        .unwrap();
+    let preset_cmd: Vec<String> = agy_preset["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    assert!(
+        preset_cmd
+            .iter()
+            .any(|s| s == "--dangerously-skip-permissions"),
+        "expected --dangerously-skip-permissions in agy preset: {preset_cmd:?}"
+    );
+
+    let cmd = agy_command();
+    let builder = invoke_json(
+        &webview,
+        "bot_create",
+        json!({ "name": "builder", "command": cmd, "soul": "# builder\n\nBuilds and verifies deliverables." }),
+    )
+    .unwrap();
+    let builder_id = builder["id"].as_str().unwrap().to_owned();
+    let reviewer = invoke_json(
+        &webview,
+        "bot_create",
+        json!({ "name": "reviewer", "command": agy_command(), "soul": "# reviewer\n\nReviews artifacts independently." }),
+    )
+    .unwrap();
+    let reviewer_id = reviewer["id"].as_str().unwrap().to_owned();
+
+    invoke_json(
+        &webview,
+        "bot_file_write",
+        json!({ "bot": builder_id, "path": "MEMORY.md", "content": "# Memory\n\nAlways verify outputs.\n" }),
+    )
+    .unwrap();
+    invoke_json(
+        &webview,
+        "bot_update",
+        json!({ "bot": builder_id, "name": "builder-renamed", "command": null, "soul": null }),
+    )
+    .unwrap();
+    let renamed = invoke_json(
+        &webview,
+        "bot_update",
+        json!({ "bot": builder_id, "name": "builder", "command": null, "soul": null }),
+    )
+    .unwrap();
+    assert_eq!(renamed["id"], builder_id);
+
+    // S2: Top-level Project Room + quiet Save-as-To-do child Task Room.
+    let proj = invoke_json(
+        &webview,
+        "room_create",
+        json!({
+            "title": "AppAcceptProj",
+            "parent": null,
+            "bots": [builder_id],
+            "coordinator": builder_id,
+            "note": null,
+            "assignText": null,
+            "idempotencyKey": null,
+        }),
+    )
+    .unwrap();
+    let proj_id = proj["id"].as_str().unwrap().to_owned();
+    let task = invoke_json(
+        &webview,
+        "room_create",
+        json!({
+            "title": "AppArtifactTask",
+            "parent": proj_id,
+            "bots": [builder_id],
+            "coordinator": null,
+            "note": "To do before assign.",
+            "assignText": null,
+            "idempotencyKey": null,
+        }),
+    )
+    .unwrap();
+    let task_id = task["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        invoke_json(
+            &webview,
+            "panel_info",
+            json!({ "room": task_id, "bot": builder_id, "includeContext": false })
+        )
+        .unwrap()["live"],
+        false
+    );
+
+    // S3 & S5: Addressed send wakes real agy, inspects live panel_info & PTY attach, writes artifact & delivers.
+    let files_dir = env.home.join("rooms").join(&task_id).join("files");
+    let bot_home = env.home.join("bots").join(&builder_id);
+    let task_prompt = format!(
+        "Run this verification task cleanly: 1. Confirm pwd is {}. 2. Write APP_OK to {}. 3. Mark delivered using: {} send --room {} --progress delivered --text \"Wrote app-ok.txt (APP_OK).\"",
+        bot_home.display(),
+        files_dir.join("app-ok.txt").display(),
+        env.cli.display(),
+        task_id,
+    );
+    invoke_json(
+        &webview,
+        "send_message",
+        json!({
+            "room": task_id,
+            "text": task_prompt,
+            "to": [builder_id],
+            "author": null,
+            "replyTo": null,
+            "progress": null,
+            "idempotencyKey": "app-e5-1",
+        }),
+    )
+    .unwrap();
+
+    let mut saw_live_panel = false;
+    let mut attached_pty = false;
+    let mut cleared_panels = std::collections::BTreeSet::new();
+    wait_until("agy completes AppArtifactTask via desktop IPC", 120, || {
+        if let Ok(info) = invoke_json(
+            &webview,
+            "panel_info",
+            json!({ "room": task_id, "bot": builder_id, "includeContext": true }),
+        ) {
+            if info["live"] == true {
+                saw_live_panel = true;
+                if let Some(dir) = info["directory"].as_str() {
+                    assert!(dir.ends_with(&builder_id), "unexpected cwd {dir}");
+                }
+                if !attached_pty {
+                    if let Some(panel_name) = info["panel"].as_str() {
+                        if let Ok(client) = tearoom::hc::HcClient::from_env() {
+                            if let Ok(session) = tearoom::hc::attach::attach(
+                                client.socket(),
+                                panel_name,
+                                80,
+                                24,
+                                1000,
+                                |_| {},
+                            ) {
+                                let _ = session.resize(80, 24);
+                                attached_pty = true;
+                            }
+                        }
+                    }
+                }
+                if info["status"] == "blocked" {
+                    if let Some(panel_name) = info["panel"].as_str() {
+                        if cleared_panels.insert(panel_name.to_owned()) {
+                            let _ = env.run_cli(&["hc", "keys", panel_name, "enter"]);
+                        }
+                    }
+                }
+            }
+        }
+        let detail = invoke_json(&webview, "room_detail", json!({ "room": task_id })).ok()?;
+        (detail["progress"] == "delivered").then_some(detail)
+    });
+    assert!(saw_live_panel, "expected live hc panel via panel_info");
+    assert!(
+        attached_pty,
+        "expected live PTY attach via tearoom::hc::attach"
+    );
+    assert_eq!(
+        std::fs::read_to_string(files_dir.join("app-ok.txt"))
+            .unwrap()
+            .trim(),
+        "APP_OK"
+    );
+
+    let detail_delivered =
+        invoke_json(&webview, "room_detail", json!({ "room": task_id })).unwrap();
+    assert!(detail_delivered["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f == "app-ok.txt"));
+    let snap = invoke_json(&webview, "workspace_snapshot", json!({})).unwrap();
+    assert_eq!(snap["projects"][0]["counts"]["delivered"], 1);
+
+    let parent_recs = wait_until("parent Project receives child_progress event", 15, || {
+        let recs = invoke_json(
+            &webview,
+            "room_records",
+            json!({ "room": proj_id, "after": 0 }),
+        )
+        .unwrap()["records"]
+            .as_array()
+            .unwrap()
+            .clone();
+        recs.iter()
+            .any(|r| r["author"] == "tearoom" && r["content"]["type"] == "child_progress")
+            .then_some(recs)
+    });
+    assert!(!parent_recs.is_empty());
+
+    // S4: Add independent reviewer Bot via Participants IPC and trigger review reply.
+    invoke_json(
+        &webview,
+        "room_bots_update",
+        json!({ "room": task_id, "add": [reviewer_id], "remove": [], "coordinator": null }),
+    )
+    .unwrap();
+    invoke_json(
+        &webview,
+        "send_message",
+        json!({
+            "room": task_id,
+            "text": format!("Inspect {} and reply in room {} using `{} send` with verdict PASS.", files_dir.join("app-ok.txt").display(), task_id, env.cli.display()),
+            "to": [reviewer_id],
+            "author": null,
+            "replyTo": null,
+            "progress": null,
+            "idempotencyKey": "app-s4-1",
+        }),
+    )
+    .unwrap();
+    wait_until("reviewer replies in Room", 120, || {
+        if let Ok(info) = invoke_json(
+            &webview,
+            "panel_info",
+            json!({ "room": task_id, "bot": reviewer_id, "includeContext": false }),
+        ) {
+            if info["live"] == true && info["status"] == "blocked" {
+                if let Some(panel_name) = info["panel"].as_str() {
+                    if cleared_panels.insert(panel_name.to_owned()) {
+                        let _ = env.run_cli(&["hc", "keys", panel_name, "enter"]);
+                    }
+                }
+            }
+        }
+        let recs = invoke_json(
+            &webview,
+            "room_records",
+            json!({ "room": task_id, "after": 0 }),
+        )
+        .ok()?["records"]
+            .as_array()?
+            .clone();
+        recs.into_iter().find(|r| r["author"] == reviewer_id)
+    });
+
+    // S6: Wait for all deliveries to finish and idle panels to release, then stop service, reopen, and verify fresh resume from Room history.
+    wait_until(
+        "all deliveries completed and builder idle panel released",
+        30,
+        || {
+            let store = Store::open(&env.home).ok()?;
+            let all_done = store
+                .list_deliveries(Some(&task_id))
+                .ok()?
+                .iter()
+                .all(|d| d.state == tearoom::store::dispatch_db::DeliveryState::Completed);
+            let info = invoke_json(
+                &webview,
+                "panel_info",
+                json!({ "room": task_id, "bot": builder_id, "includeContext": false }),
+            )
+            .ok()?;
+            (all_done && info["live"] == false).then_some(())
+        },
+    );
+    assert!(env.run_cli(&["service", "stop"]).status.success());
+    cleared_panels.clear();
+    invoke_json(
+        &webview,
+        "send_message",
+        json!({
+            "room": task_id,
+            "text": "Reopen for history resume check.",
+            "to": [],
+            "author": null,
+            "replyTo": null,
+            "progress": "reopened",
+            "idempotencyKey": "app-s6-reopen",
+        }),
+    )
+    .unwrap();
+    let baseline = invoke_json(
+        &webview,
+        "room_records",
+        json!({ "room": task_id, "after": 0 }),
+    )
+    .unwrap()["records"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["seq"]
+        .as_u64()
+        .unwrap();
+    invoke_json(
+        &webview,
+        "send_message",
+        json!({
+            "room": task_id,
+            "text": format!("Read room {} history and confirm via `{} send --room {}` what exact token is in app-ok.txt.", task_id, env.cli.display(), task_id),
+            "to": [builder_id],
+            "author": null,
+            "replyTo": null,
+            "progress": null,
+            "idempotencyKey": "app-s6-wake",
+        }),
+    )
+    .unwrap();
+    wait_until("fresh builder answers from Room history", 120, || {
+        if let Ok(info) = invoke_json(
+            &webview,
+            "panel_info",
+            json!({ "room": task_id, "bot": builder_id, "includeContext": false }),
+        ) {
+            if info["live"] == true && info["status"] == "blocked" {
+                if let Some(panel_name) = info["panel"].as_str() {
+                    if cleared_panels.insert(panel_name.to_owned()) {
+                        let _ = env.run_cli(&["hc", "keys", panel_name, "enter"]);
+                    }
+                }
+            }
+        }
+        let recs = invoke_json(
+            &webview,
+            "room_records",
+            json!({ "room": task_id, "after": baseline }),
+        )
+        .ok()?["records"]
+            .as_array()?
+            .clone();
+        recs.into_iter()
+            .find(|r| r["author"] == builder_id && r.to_string().contains("APP_OK"))
+    });
+
+    // S7: Copy room link recipe contains TEAROOM_HOME and works from outside.
+    let copy_link = detail_delivered["copyLink"].as_str().unwrap();
+    assert!(copy_link.contains("TEAROOM_HOME"));
+    assert!(copy_link.contains(&task_id));
+    let ext = env.run_cli(&[
+        "send",
+        "--room",
+        &task_id,
+        "--text",
+        "S7 external recipe check.",
+    ]);
+    assert!(ext.status.success());
+}
