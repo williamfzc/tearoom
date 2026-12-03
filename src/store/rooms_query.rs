@@ -4,6 +4,7 @@ use crate::store::bots::resolve_bot_tx;
 use crate::store::Store;
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -71,9 +72,7 @@ impl Store {
             .iter()
             .map(|t| normalize_tag(t))
             .collect::<Result<_>>()?;
-        for room in &mut rooms {
-            load_relations(&conn, room)?;
-        }
+        load_all_relations(&conn, &mut rooms)?;
         if !required_tags.is_empty() {
             rooms.retain(|r| required_tags.iter().all(|t| r.tags.contains(t)));
         }
@@ -197,6 +196,35 @@ fn parse_room_number(key: &str) -> Option<u64> {
 fn load_relations(conn: &Connection, room: &mut Room) -> Result<()> {
     room.roster = load_roster(conn, &room.id)?;
     room.tags = load_tags(conn, &room.id)?;
+    Ok(())
+}
+
+fn load_all_relations(conn: &Connection, rooms: &mut [Room]) -> Result<()> {
+    if rooms.is_empty() {
+        return Ok(());
+    }
+    let mut rosters: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut rstmt =
+        conn.prepare("SELECT room_id, bot_id FROM room_bots ORDER BY room_id ASC, position ASC")?;
+    for row in rstmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (rid, bid) = row?;
+        rosters.entry(rid).or_default().push(bid);
+    }
+    let mut tags: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut tstmt =
+        conn.prepare("SELECT room_id, tag FROM room_tags ORDER BY room_id ASC, tag ASC")?;
+    for row in tstmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (rid, tag) = row?;
+        tags.entry(rid).or_default().push(tag);
+    }
+    for room in rooms {
+        if let Some(r) = rosters.remove(&room.id) {
+            room.roster = r;
+        }
+        if let Some(t) = tags.remove(&room.id) {
+            room.tags = t;
+        }
+    }
     Ok(())
 }
 

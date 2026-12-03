@@ -25,3 +25,6 @@ herdr-core = { git = "https://github.com/herdrdev/herdr-core.git", rev = "7edc5d
 
 [workspace]
 members = ["app"]
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2

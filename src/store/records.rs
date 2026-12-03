@@ -91,6 +91,21 @@ impl Store {
         )?;
         Ok(count as u64)
     }
+
+    pub fn read_all_records(&self) -> Result<std::collections::BTreeMap<String, Vec<Record>>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT room_id, seq, author, at, content FROM records ORDER BY room_id ASC, seq ASC",
+        )?;
+        let rows = stmt.query_map([], read_record_row)?;
+        let mut by_room: std::collections::BTreeMap<String, Vec<Record>> =
+            std::collections::BTreeMap::new();
+        for rec in rows {
+            let rec = rec?;
+            by_room.entry(rec.room.clone()).or_default().push(rec);
+        }
+        Ok(by_room)
+    }
 }
 
 fn validate_author(

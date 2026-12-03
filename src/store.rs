@@ -9,6 +9,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 pub const STORE_FORMAT: u32 = 5;
@@ -98,6 +99,7 @@ CREATE TABLE active_panels (
 #[derive(Clone, Debug)]
 pub struct Store {
     root: PathBuf,
+    conn: Arc<Mutex<Connection>>,
 }
 
 impl Store {
@@ -129,7 +131,10 @@ impl Store {
         }
         let conn = open_conn(&db, false)?;
         check_version(&conn)?;
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            conn: Arc::new(Mutex::new(conn)),
+        })
     }
 
     pub fn open_or_init(root: impl AsRef<Path>) -> Result<Self> {
@@ -156,7 +161,10 @@ impl Store {
             bail!("incompatible store format {version}: format {STORE_FORMAT} required");
         }
         tx.commit()?;
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            conn: Arc::new(Mutex::new(conn)),
+        })
     }
 
     pub fn root(&self) -> &Path {
@@ -167,8 +175,8 @@ impl Store {
         self.root.join("tearoom.sqlite")
     }
 
-    pub(crate) fn conn(&self) -> Result<Connection> {
-        open_conn(&self.db_path(), false)
+    pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
+        Ok(self.conn.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
@@ -191,9 +199,13 @@ fn open_conn(path: &Path, create: bool) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, flags)
         .with_context(|| format!("open SQLite store {}", path.display()))?;
     conn.busy_timeout(Duration::from_millis(5000))?;
-    conn.execute_batch(
-        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;",
-    )?;
+    if create {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;",
+        )?;
+    } else {
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
+    }
     Ok(conn)
 }
 
