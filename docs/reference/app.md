@@ -30,15 +30,18 @@ The target desktop interaction follows a three-layer **Progressive Side Peek**
   and no tutorial prose in chrome.
 - **Layer 1 (Floating Side Peek sheet):** Clicking any task row in a Project or
   Bot list slides out an inset rounded **Task Side Peek** card on the right
-  without losing list scroll position (with `✓ Mark delivered`, `>_` terminal
-  trigger, `⤢` expand to full-screen focus, and `×` / `Esc` dismiss). Bot
-  **Memory & Config** opens via the same on-demand Side Peek pattern rather than
-  sharing permanent screen width. Deliverable attachments (`walkthrough.html`,
-  screenshots, videos) stay collapsed as a one-line card inside the posting
-  comment (`▸ filename`) and expand on click.
+  without losing list scroll position (with a unified **Status** dropdown
+  `● In progress ▾`, `>_` terminal trigger, `⤢` expand to full-screen focus,
+  and `×` / `Esc` dismiss). Bot **Memory & Config** opens via the same on-demand
+  Side Peek pattern rather than sharing permanent screen width. Deliverable
+  attachments (`walkthrough.html`, screenshots, videos) stay collapsed as a
+  one-line card inside the posting comment (`▸ filename`) and expand on click.
 - **Layer 2 (Terminal Side Peek overlay):** Clicking `>_` slides out the live
   `hc` terminal as a floating dark-ink sheet over the right edge (dimming the
   underlying thread softly; `Esc` / `×` detaches without stopping the Bot).
+- **Seamless macOS window chrome:** uses Tauri overlay titlebar
+  (`titleBarStyle: "Overlay"`, `hiddenTitle: true`) so traffic lights blend into
+  the navigation rail with zero redundant OS titlebar seam.
 
 - **First-run Bot onboarding:** on first launch with no Bots, the desktop opens
   Bot creation prefilled from locally detected Agent CLIs (`agy`, `claude`,
@@ -69,21 +72,21 @@ The target desktop interaction follows a three-layer **Progressive Side Peek**
   layout:
   - **Task header & brief:** short Room number (`#108`), inline-editable title
     (click title to edit, `Enter` saves via `room_update`, `Esc` cancels),
-    parent project link, projected progress status (`To do`, `In progress` →
-    **Mark delivered**, `Waiting` showing `waiting_on`, `Delivered` /
-    `Canceled` → **Reopen**), inline tag editor (`L` focuses tag input,
-    autocompletes existing project/workspace tags, deterministic muted hues),
-    roster Bots with observed activity freshness, **Participants** editor
-    (roster + optional **Coordinator**), quiet `>_` terminal trigger, `⋯` menu
-    (`Latest handoff`, `Duplicate as sibling task`, `Copy room link`, `Open
-    Room files`, `Mark delivered`/`Cancel task`/`Reopen`, `Delete`), and the
-    initial task brief. **Duplicate as sibling task** opens the New Task
-    composer prefilled with the current title, brief, and tags under the same
-    parent Project so the owner can dispatch a parallel comparison/racing run to
-    another Bot in one step.
+    parent project link, one unified **Status** dropdown (`To do`, `In progress`,
+    `Waiting`, `Delivered`, `Canceled`, plus `✓ Mark delivered` / `◷ Mark
+    waiting…` / `⊘ Cancel task…` / `↺ Reopen task`), inline tag editor (`L`
+    focuses tag input, autocompletes existing project/workspace tags,
+    deterministic muted hues), roster Bots with observed activity freshness,
+    **Participants** editor (roster + optional **Coordinator**), quiet `>_`
+    terminal trigger, `⋯` menu (`Latest handoff`, `Duplicate as sibling task`,
+    `Copy room link`, `Open Room files`, `Delete`), and the initial task brief.
+    **Duplicate as sibling task** opens the New Task composer prefilled with the
+    current title, brief, and tags under the same parent Project so the owner
+    can dispatch a parallel comparison/racing run to another Bot in one step.
   - **Comment stream:** Records render as full-width chronological tactile
     Markdown cards (author, timestamp, inline/fenced code, explicit
-    `→ @bot`/`→ @owner` wake indicator when addressed,
+    `→ @bot` wake indicator or warm-amber `@you` highlight with inline **Reply**
+    on unresolved `--to @owner` asks,
     `Waiting`/`Delivered`/`Canceled`/`Reopened` / `PASS` verdict accent,
     collapsed-by-default attachment cards under `rooms/<id>/files/` expanding on
     click for native inline image/video previews and local `.html` walkthrough
