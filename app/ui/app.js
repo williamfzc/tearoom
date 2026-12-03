@@ -50,6 +50,7 @@ const roomView = createRoomView(els.roomView, {
   onOpenProject: (id) => openRoute({ kind: "project", id }),
   onOpenRoom: (id) => openRoute({ kind: "room", id }),
   onOpenTerminal: (roomId, botId, roster) => drawer.show(roomId, botId, roster),
+  onDuplicateTask: (detail, records) => duplicateTask(detail, records),
   onSend: (roomId, payload) => sendToRoom(roomId, payload),
   onRefresh: () => refresh(true),
 });
@@ -61,10 +62,21 @@ const taskComposer = createTaskComposer(els.taskComposer, {
 
 async function sendToRoom(roomId, { text, to, joinIds, idempotencyKey }) {
   if (joinIds?.length) {
-    await transport.roomBotsUpdate({ room: roomId, add: joinIds, remove: [], coordinator: null });
+    await transport.roomUpdate({ room: roomId, addBots: joinIds });
   }
   await transport.sendMessage({ room: roomId, text, to, author: null, replyTo: null, progress: null, idempotencyKey });
   await refresh(true);
+}
+
+function duplicateTask(detail, records) {
+  const first = records?.[0]?.content;
+  const note = typeof first === "string" ? first : (first?.text || "");
+  openTaskComposer(detail.parent, {
+    title: detail.title ? `${detail.title} (copy)` : "",
+    bots: (detail.roster || []).map((m) => m.id),
+    tags: detail.tags || [],
+    note,
+  });
 }
 
 function showPane(name) {
@@ -77,13 +89,13 @@ function showPane(name) {
   els.emptyStage.hidden = name !== "empty";
 }
 
-function openTaskComposer(projectId) {
+function openTaskComposer(projectId, prefill = null) {
   const proj = snapshot?.projects?.find((p) => p.id === projectId) || snapshot?.projects?.[0];
   if (!proj) return openProjectComposer();
   route = { kind: "task-composer", id: proj.id };
   renderRail(els, snapshot, route, railHandlers);
   showPane("task-composer");
-  taskComposer.render(proj, snapshot.bots);
+  taskComposer.render(proj, snapshot.bots, prefill, snapshot.workspaceTags || []);
 }
 
 function openProjectComposer() {
@@ -256,6 +268,23 @@ window.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n" && snapshot?.projects?.length) {
     e.preventDefault();
     openTaskComposer(route?.kind === "project" ? route.id : snapshot.projects[0].id);
+    return;
+  }
+  const tag = e.target?.tagName;
+  const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable;
+  if (e.key === "Escape") {
+    if (drawer.open) drawer.close();
+    else if (route?.kind === "project" && !typing) projectView.clearFilters();
+    return;
+  }
+  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if ((k === "f" || e.key === "/") && route?.kind === "project") {
+    e.preventDefault();
+    projectView.focusFilter();
+  } else if (k === "l") {
+    if (route?.kind === "room") { e.preventDefault(); roomView.toggleTags(); }
+    else if (route?.kind === "project") { e.preventDefault(); projectView.toggleTags(); }
   }
 });
 

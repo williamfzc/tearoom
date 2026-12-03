@@ -1,15 +1,19 @@
-// Chronological full-width Markdown comment cards (supports brief-card styling on record #1).
+// Chronological full-width Markdown comment cards (supports brief-card styling and inline file previews).
+import { findMentionedFiles, renderPreviewTrigger } from "./media-preview.js";
 import { avatarFill, element, formatTime, renderRichText } from "./ui.js";
 
 export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBrief = false }) {
   const cardsBySeq = new Map();
+  let roomDetail = null;
 
   function render(records, detail, allBots) {
+    roomDetail = detail;
     cardsBySeq.clear();
     container.replaceChildren(...records.map((r, idx) => buildCard(r, allBots, markFirstAsBrief && idx === 0)));
   }
 
   function append(records, detail, allBots) {
+    if (detail) roomDetail = detail;
     for (const r of records) {
       if (!cardsBySeq.has(r.seq)) {
         container.append(buildCard(r, allBots, false));
@@ -48,11 +52,14 @@ export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBr
     if (isBrief) head.append(element("span", "progress-tag", "Brief"));
 
     if (isObj && Array.isArray(content.mentions) && content.mentions.length) {
-      const names = content.mentions.map((id) => `@${botMap.get(id) || id}`).join(", ");
-      head.append(element("span", "wake-badge", `→ ${names}`));
+      const hasOwner = content.mentions.includes("owner");
+      const names = content.mentions.map((id) => (id === "owner" ? "@owner" : `@${botMap.get(id) || id}`)).join(", ");
+      head.append(element("span", hasOwner ? "wake-badge owner-ask" : "wake-badge", `→ ${names}`));
     }
     if (isObj && content.room_progress) {
-      head.append(element("span", "progress-tag", String(content.room_progress)));
+      const pTag = element("span", "progress-tag", String(content.room_progress));
+      pTag.dataset.stage = String(content.room_progress);
+      head.append(pTag);
     }
     if (isObj && content.reply_to?.seq) {
       const jump = element("button", "reply-jump", `↩ #${content.reply_to.seq}`);
@@ -63,7 +70,8 @@ export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBr
     card.append(head);
 
     if (isChildEvent) {
-      const link = element("button", "parent-crumb", `${content.child_title || content.child_room} → ${content.progress}`);
+      const numPrefix = content.child_number ? `#${content.child_number} ` : "";
+      const link = element("button", "parent-crumb", `${numPrefix}${content.child_title || content.child_room} → ${content.progress}`);
       link.type = "button";
       link.addEventListener("click", () => onOpenRoom?.(content.child_room));
       const body = element("div", "comment-body");
@@ -76,6 +84,13 @@ export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBr
     const text = typeof content === "string" ? content : (isObj && typeof content.text === "string" ? content.text : JSON.stringify(content, null, 2));
     renderRichText(body, text);
     card.append(body);
+
+    const mediaFiles = roomDetail?.id ? findMentionedFiles(text, roomDetail.files) : [];
+    if (mediaFiles.length) {
+      const mediaWrap = element("div", "comment-previews");
+      for (const file of mediaFiles) mediaWrap.append(renderPreviewTrigger(roomDetail.id, file));
+      card.append(mediaWrap);
+    }
     return card;
   }
 

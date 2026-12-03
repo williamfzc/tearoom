@@ -1,8 +1,7 @@
-// New Task composer (Cmd/Ctrl+N): creates a child task Room under a Project,
-// requires >= 1 Bot chosen via clickable pills or @ mention, and offers Save as To do vs Assign.
+// New Task composer (Cmd/Ctrl+N or Duplicate): optional title, tags with workspace hints, CLI badges, Save as To do vs Assign.
 import { initMentionInput } from "./mention.js";
 import { transport } from "./transport.js";
-import { element } from "./ui.js";
+import { cliBadgeNode, element } from "./ui.js";
 
 export function createTaskComposer(container, handlers) {
   let activeProject = null;
@@ -10,10 +9,10 @@ export function createTaskComposer(container, handlers) {
   let selectedIds = [];
   let pendingKey = null;
 
-  function render(project, bots) {
+  function render(project, bots, prefill = null, workspaceTags = []) {
     activeProject = project;
     allBots = bots || [];
-    selectedIds = [];
+    selectedIds = Array.isArray(prefill?.bots) ? [...prefill.bots] : [];
     pendingKey = null;
 
     const head = element("header", "room-head");
@@ -21,7 +20,7 @@ export function createTaskComposer(container, handlers) {
     const back = element("button", "parent-crumb", `← ${project.title}`);
     back.type = "button";
     back.addEventListener("click", () => handlers.onCancel(project.id));
-    top.append(back, element("h1", "room-title", "New task"));
+    top.append(back, element("h1", "room-title", prefill ? "Duplicate task" : "New task"));
     head.append(top);
 
     const scroll = element("div", "view-scroll");
@@ -34,8 +33,24 @@ export function createTaskComposer(container, handlers) {
       className: "text-input",
       name: "task_title",
       autocomplete: "off",
-      placeholder: "Short task title (e.g. Implement SQLite WAL store)…",
+      value: prefill?.title || "",
+      placeholder: "Optional short title (auto-derived from brief if left blank)…",
     });
+    const tagsIn = Object.assign(document.createElement("input"), {
+      className: "text-input",
+      name: "task_tags",
+      autocomplete: "off",
+      value: Array.isArray(prefill?.tags) ? prefill.tags.join(", ") : "",
+      placeholder: "Comma-separated tags (e.g. backend, urgent)…",
+    });
+    if (workspaceTags.length) {
+      tagsIn.setAttribute("list", "task-workspace-tags");
+      const dl = document.createElement("datalist");
+      dl.id = "task-workspace-tags";
+      for (const tg of workspaceTags) dl.append(Object.assign(document.createElement("option"), { value: tg }));
+      form.append(dl);
+    }
+
     const botToggles = element("div", "chip-row");
     const promptWrap = element("div");
     promptWrap.style.position = "relative";
@@ -43,6 +58,7 @@ export function createTaskComposer(container, handlers) {
       className: "text-area",
       name: "task_brief",
       rows: 5,
+      value: prefill?.note || "",
       placeholder: "Describe the goal and acceptance criteria. Type @ to add a Bot…",
     });
     const mentionList = element("ul", "mention-options");
@@ -59,10 +75,13 @@ export function createTaskComposer(container, handlers) {
       botToggles.replaceChildren(
         ...allBots.map((bot) => {
           const active = selectedIds.includes(bot.id);
-          const pill = element("button", "toggle-pill", `@${bot.name}`);
+          const pill = element("button", "toggle-pill");
           pill.type = "button";
           pill.setAttribute("aria-pressed", String(active));
           pill.title = bot.purpose || "Bot";
+          pill.append(element("span", "", `@${bot.name}`));
+          const badge = cliBadgeNode(bot.cliBadge);
+          if (badge) pill.append(badge);
           pill.addEventListener("click", () => {
             selectedIds = active ? selectedIds.filter((x) => x !== bot.id) : [...selectedIds, bot.id];
             syncBotToggles();
@@ -107,10 +126,11 @@ export function createTaskComposer(container, handlers) {
     const help = element(
       "p",
       "helper-text",
-      "Assign sends the brief to the selected Bots immediately; Save as To do keeps the task quiet until assigned.",
+      "Leave title blank to derive one from the brief. Assign wakes selected Bots immediately; Save as To do keeps the task quiet.",
     );
     form.append(
-      element("span", "field-label", "Title"), titleIn,
+      element("span", "field-label", "Title (optional)"), titleIn,
+      element("span", "field-label", "Tags (optional)"), tagsIn,
       element("span", "field-label", "Assign to (select at least one Bot or type @ below)"), botToggles,
       element("span", "field-label", "Task brief"), promptWrap,
       help, errEl, actions,
@@ -120,18 +140,20 @@ export function createTaskComposer(container, handlers) {
       errEl.hidden = true;
       const title = titleIn.value.trim();
       const body = promptIn.value.trim();
-      if (!title) { errEl.textContent = "Please enter a task title."; errEl.hidden = false; titleIn.focus(); return; }
+      const tags = tagsIn.value.split(",").map((s) => s.trim()).filter(Boolean);
       if (!selectedIds.length) { errEl.textContent = "Select at least one Bot to staff this task."; errEl.hidden = false; return; }
+      if (!title && !body) { errEl.textContent = "Enter a title or a brief."; errEl.hidden = false; promptIn.focus(); return; }
       if (assign && !body) { errEl.textContent = "Write a brief before assigning, or use Save as To do."; errEl.hidden = false; promptIn.focus(); return; }
       if (!pendingKey) pendingKey = `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       todoBtn.disabled = true; assignBtn.disabled = true;
       assignBtn.textContent = assign ? "Assigning…" : "Assign";
       try {
         const created = await transport.roomCreate({
-          title,
+          title: title || null,
           parent: activeProject.id,
           bots: selectedIds,
           coordinator: null,
+          tags,
           note: assign ? null : (body || null),
           assignText: assign ? body : null,
           idempotencyKey: assign ? pendingKey : null,
@@ -149,7 +171,7 @@ export function createTaskComposer(container, handlers) {
     inner.append(form);
     scroll.append(inner);
     container.replaceChildren(head, scroll);
-    titleIn.focus();
+    (prefill?.note ? promptIn : titleIn).focus();
   }
 
   return { render };

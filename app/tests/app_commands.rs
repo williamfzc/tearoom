@@ -151,6 +151,7 @@ fn desktop_ipc_exercises_bot_room_files_and_send_lifecycle() {
             "parent": proj_id,
             "bots": [bot_id],
             "coordinator": null,
+            "tags": ["IPC", "Backend"],
             "note": "Build IPC layer",
             "assignText": null,
             "idempotencyKey": null,
@@ -158,12 +159,14 @@ fn desktop_ipc_exercises_bot_room_files_and_send_lifecycle() {
     )
     .unwrap();
     let task_id = task["id"].as_str().unwrap().to_owned();
+    assert_eq!(task["number"], 2);
+    assert_eq!(task["tags"], json!(["backend", "ipc"]));
 
     // 6. Removing final Bot is refused by CLI.
     let last_err = invoke_json(
         &webview,
-        "room_bots_update",
-        json!({ "room": task_id, "add": [], "remove": [bot_id], "coordinator": null }),
+        "room_update",
+        json!({ "room": task_id, "removeBots": [bot_id] }),
     )
     .unwrap_err();
     assert!(last_err.contains("final Bot"), "{last_err}");
@@ -204,8 +207,122 @@ fn desktop_ipc_exercises_bot_room_files_and_send_lifecycle() {
 
     let snap = invoke_json(&webview, "workspace_snapshot", json!({})).unwrap();
     assert_eq!(snap["initialized"], true);
+    assert_eq!(snap["bots"][0]["cliBadge"], "pi · fast");
+    assert_eq!(snap["workspaceTags"], json!(["backend", "ipc"]));
     assert_eq!(snap["projects"][0]["counts"]["delivered"], 1);
+    assert_eq!(snap["projects"][0]["counts"]["canceled"], 0);
     assert_eq!(snap["bots"][0]["activeCount"], 0);
+
+    // 7b. Optional title derivation, tag update, @owner needsYou, canceled history, preview & restart.
+    let task2 = invoke_json(
+        &webview,
+        "room_create",
+        json!({
+            "title": null,
+            "parent": proj_id,
+            "bots": [bot_id],
+            "tags": ["smoke"],
+            "note": "Check preview flow.\nMore lines.",
+        }),
+    )
+    .unwrap();
+    let task2_id = task2["id"].as_str().unwrap().to_owned();
+    assert_eq!(task2["number"], 3);
+    assert_eq!(task2["title"], "Check preview flow.");
+
+    invoke_json(
+        &webview,
+        "send_message",
+        json!({
+            "room": task2_id,
+            "text": "Need decision on screenshot",
+            "to": ["@owner"],
+            "author": bot_id,
+        }),
+    )
+    .unwrap();
+    let detail2 = invoke_json(&webview, "room_detail", json!({ "room": "#3" })).unwrap();
+    assert_eq!(detail2["ownerAskSeq"], 2);
+    assert_eq!(detail2["needsYou"], true);
+    assert_eq!(detail2["roster"][0]["cliBadge"], "pi · fast");
+
+    let store = Store::open(&home).unwrap();
+    let files_dir = store.ensure_room_files_dir(&task2_id).unwrap();
+    std::fs::write(
+        files_dir.join("walkthrough.svg"),
+        "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'></svg>",
+    )
+    .unwrap();
+    std::fs::write(files_dir.join("report.html"), "<h1>OK</h1>").unwrap();
+
+    let svg_prev = invoke_json(
+        &webview,
+        "room_file_preview",
+        json!({ "room": "#3", "file": "walkthrough.svg" }),
+    )
+    .unwrap();
+    assert_eq!(svg_prev["kind"], "image");
+    assert!(svg_prev["dataUrl"]
+        .as_str()
+        .unwrap()
+        .starts_with("data:image/svg+xml;base64,"));
+
+    let html_prev = invoke_json(
+        &webview,
+        "room_file_preview",
+        json!({ "room": "#3", "file": "report.html" }),
+    )
+    .unwrap();
+    assert_eq!(html_prev["kind"], "html");
+    assert_eq!(html_prev["html"], "<h1>OK</h1>");
+
+    let trav_err = invoke_json(
+        &webview,
+        "room_file_preview",
+        json!({ "room": "#3", "file": "../tearoom.sqlite" }),
+    )
+    .unwrap_err();
+    assert!(trav_err.contains("single name"), "{trav_err}");
+
+    invoke_json(
+        &webview,
+        "room_update",
+        json!({ "room": "#3", "addTags": ["ux"], "removeTags": ["smoke"] }),
+    )
+    .unwrap();
+    invoke_json(
+        &webview,
+        "send_message",
+        json!({
+            "room": "#3",
+            "text": "Canceled after review",
+            "to": [],
+            "progress": "canceled",
+        }),
+    )
+    .unwrap();
+    let snap2 = invoke_json(&webview, "workspace_snapshot", json!({})).unwrap();
+    assert_eq!(snap2["projects"][0]["counts"]["delivered"], 1);
+    assert_eq!(snap2["projects"][0]["counts"]["canceled"], 1);
+    assert_eq!(snap2["projects"][0]["history"].as_array().unwrap().len(), 2);
+
+    let restart_err = invoke_json(
+        &webview,
+        "room_restart",
+        json!({ "room": task_id, "bot": bot_id, "confirm": true }),
+    )
+    .unwrap_err();
+    assert!(
+        restart_err.contains("service") || restart_err.contains("not running"),
+        "{restart_err}"
+    );
+
+    invoke_json(
+        &webview,
+        "room_delete",
+        json!({ "room": task2_id, "confirm": true }),
+    )
+    .unwrap();
 
     let panel = invoke_json(
         &webview,
@@ -528,8 +645,8 @@ fn desktop_app_user_stories_with_real_agent() {
     // S4: Add independent reviewer Bot via Participants IPC and trigger review reply.
     invoke_json(
         &webview,
-        "room_bots_update",
-        json!({ "room": task_id, "add": [reviewer_id], "remove": [], "coordinator": null }),
+        "room_update",
+        json!({ "room": task_id, "addBots": [reviewer_id] }),
     )
     .unwrap();
     invoke_json(

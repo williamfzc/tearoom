@@ -63,11 +63,15 @@
 }
 .drawer-status:is([data-state="working"], [data-state="starting"]) { color: var(--accent); }
 .drawer-status:is([data-state="blocked"], [data-state="error"]) { color: var(--warn); font-weight: 500; }
-.drawer-close {
+.drawer-close, .drawer-action {
   border: none; background: transparent; color: var(--muted);
-  font-size: 13px; cursor: pointer; padding: 4px 8px; border-radius: 6px;
+  font-size: 12.5px; cursor: pointer; padding: 4px 8px; border-radius: 6px;
 }
-.drawer-close:hover { background: var(--hover); color: var(--ink); }
+.drawer-action {
+  border: 1px solid var(--border); font-size: 11.5px; color: var(--ink); background: var(--surface);
+}
+.drawer-action:hover, .drawer-close:hover { background: var(--hover); color: var(--ink); }
+.drawer-action:disabled { opacity: 0.5; cursor: default; }
 
 .drawer-feedback {
   flex: none; margin: 10px 12px 4px; padding: 8px 11px;
@@ -82,5 +86,5 @@
   font: inherit; font-size: 11.5px; cursor: pointer;
 }
 .drawer-copy:hover { background: var(--hover); }
-.drawer-term { flex: 1; min-height: 0; padding: 6px 10px 10px; }
-.drawer-term .xterm { height: 100%; }
+.drawer-term { flex: 1; min-height: 0; padding: 6px 10px 10px; background: var(--bg); }
+.drawer-term .xterm, .drawer-term .xterm-viewport { height: 100%; }

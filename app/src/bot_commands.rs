@@ -64,7 +64,7 @@ fn bot_create_impl(name: &str, command: &[String], soul: Option<&str>) -> Result
     };
     let mut args = vec![
         "bot".to_owned(),
-        "init".to_owned(),
+        "create".to_owned(),
         "--name".to_owned(),
         name.to_owned(),
         "--command".to_owned(),

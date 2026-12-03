@@ -22,9 +22,26 @@ async function runScenario(name, body) {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const errors = [];
   await context.addInitScript(() => {
-    const state = { initialized: false, bots: [], projects: [], tasks: [], records: new Map(), files: new Map(), calls: [] };
+    const state = { initialized: false, seq: 0, bots: [], projects: [], tasks: [], records: new Map(), files: new Map(), calls: [] };
     const callbacks = new Map();
     let cbSeq = 1;
+    const cliBadgeOf = (cmd = []) => {
+      if (!cmd.length) return "";
+      const tool = cmd[0].split("/").pop();
+      const idx = cmd.indexOf("--model");
+      return idx >= 0 && cmd[idx + 1] ? `${tool} · ${cmd[idx + 1]}` : tool;
+    };
+    const syncProjCounts = (proj) => {
+      proj.counts = {
+        needsYou: proj.active.filter((t) => t.needsYou).length,
+        inProgress: proj.active.filter((t) => t.progress === "in_progress").length,
+        waiting: proj.active.filter((t) => t.progress === "waiting").length,
+        todo: proj.active.filter((t) => t.progress === "todo").length,
+        delivered: proj.history.filter((t) => t.progress === "delivered").length,
+        canceled: proj.history.filter((t) => t.progress === "canceled").length,
+      };
+      proj.needsYou = proj.counts.needsYou > 0 || Boolean(proj.ownerAskSeq);
+    };
     window.__STATE__ = state;
     window.__TAURI_INTERNALS__ = {
       transformCallback(fn) { const id = cbSeq++; callbacks.set(id, fn); return id; },
@@ -41,7 +58,7 @@ async function runScenario(name, body) {
         if (cmd === "bot_create") {
           state.initialized = true;
           const id = `${args.name.toLowerCase()}-11112222`;
-          const bot = { id, name: args.name, command: args.command, home: `/tmp/.tearoom/bots/${id}`, purpose: "Builds and verifies changes.", activeCount: 0, needsYouCount: 0, tasks: [] };
+          const bot = { id, name: args.name, command: args.command, cliBadge: cliBadgeOf(args.command), home: `/tmp/.tearoom/bots/${id}`, purpose: "Builds and verifies changes.", activeCount: 0, needsYouCount: 0, tasks: [] };
           state.bots.push(bot);
           state.files.set(id, { "SOUL.md": args.soul || "# Bot\n\nBuilds.", "MEMORY.md": "# Memory\n", "AGENTS.md": "# Generated\n" });
           return bot;
@@ -49,7 +66,7 @@ async function runScenario(name, body) {
         if (cmd === "bot_update") {
           const bot = state.bots.find((b) => b.id === args.bot);
           if (args.name) bot.name = args.name;
-          if (args.command) bot.command = args.command;
+          if (args.command) { bot.command = args.command; bot.cliBadge = cliBadgeOf(args.command); }
           return bot;
         }
         if (cmd === "bot_files_list") {
@@ -66,31 +83,47 @@ async function runScenario(name, body) {
           return { saved: true };
         }
         if (cmd === "room_create") {
-          const id = `${args.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${state.projects.length + state.tasks.length + 1}`;
+          const title = (args.title || "").trim() || String(args.note || args.assignText || "Untitled").split(/[\n.]/)[0];
+          const number = ++state.seq;
+          const id = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${number}`;
+          const tags = [...new Set((args.tags || []).map((t) => t.trim().toLowerCase()).filter(Boolean))].sort();
           if (!args.parent) {
-            const p = { id, title: args.title, roster: args.bots, coordinator: args.coordinator, created: "2026-12-01T10:00:00Z", counts: { needsYou: 0, inProgress: 0, waiting: 0, todo: 0, delivered: 0 }, active: [], history: [] };
+            const p = { id, number, title, tags, roster: args.bots, coordinator: args.coordinator, ownerAskSeq: null, needsYou: false, created: "2026-12-01T10:00:00Z", counts: { needsYou: 0, inProgress: 0, waiting: 0, todo: 0, delivered: 0, canceled: 0 }, active: [], history: [] };
             state.projects.push(p);
             state.records.set(id, []);
             return p;
           }
           const proj = state.projects.find((p) => p.id === args.parent);
-          const task = { id, title: args.title, parentId: proj.id, parentTitle: proj.title, roster: args.bots, progress: args.assignText ? "in_progress" : "todo", waitingOn: null, outcome: null, deliverySeq: null, needsYou: true, updatedAt: "2026-12-01T10:01:00Z" };
+          const task = { id, number, title, parentId: proj.id, parentTitle: proj.title, tags, roster: args.bots, progress: args.assignText ? "in_progress" : "todo", waitingOn: null, outcome: null, deliverySeq: null, ownerAskSeq: null, needsYou: true, updatedAt: new Date().toISOString() };
           state.tasks.push(task);
           proj.active.push(task);
-          proj.counts.needsYou += 1;
-          if (args.assignText) proj.counts.inProgress += 1; else proj.counts.todo += 1;
+          syncProjCounts(proj);
           const recs = [];
           if (args.note || args.assignText) {
-            recs.push({ room: id, seq: 1, author: "owner", at: "2026-12-01T10:01:00Z", content: args.assignText ? { text: args.assignText, mentions: args.bots } : args.note });
+            recs.push({ room: id, seq: 1, author: "owner", at: new Date().toISOString(), content: args.assignText ? { text: args.assignText, mentions: args.bots } : args.note });
           }
           state.records.set(id, recs);
           return task;
         }
-        if (cmd === "room_bots_update") {
+        if (cmd === "room_update") {
           const r = state.tasks.find((t) => t.id === args.room) || state.projects.find((p) => p.id === args.room);
-          for (const id of args.add || []) if (!r.roster.includes(id)) r.roster.push(id);
+          if (args.title) r.title = args.title.trim();
+          for (const id of args.addBots || []) if (!r.roster.includes(id)) r.roster.push(id);
+          for (const id of args.removeBots || []) if (r.roster.length > 1) r.roster = r.roster.filter((x) => x !== id);
           if (args.coordinator !== null && args.coordinator !== undefined) r.coordinator = args.coordinator || null;
-          return { id: r.id, roster: r.roster, coordinator: r.coordinator || null };
+          const tSet = new Set(r.tags || []);
+          for (const tg of args.addTags || []) tSet.add(tg.trim().toLowerCase());
+          for (const tg of args.removeTags || []) tSet.delete(tg.trim().toLowerCase());
+          r.tags = [...tSet].sort();
+          return r;
+        }
+        if (cmd === "room_restart") {
+          return { ok: true, room: args.room, bot: args.bot };
+        }
+        if (cmd === "room_file_preview") {
+          if (args.file === "demo.svg") return { kind: "image", file: args.file, mime: "image/svg+xml", dataUrl: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxMjAnIGhlaWdodD0nNjAnPjxyZWN0IHdpZHRoPScxMjAnIGhlaWdodD0nNjAnIGZpbGw9JyNEOTc3NTcnLz48L3N2Zz4=" };
+          if (args.file === "walkthrough.html") return { kind: "html", file: args.file, html: "<!doctype html><html><body><h2>Walkthrough</h2></body></html>" };
+          return { kind: "unsupported", file: args.file, size: 12 };
         }
         if (cmd === "send_message") {
           const recs = state.records.get(args.room) || [];
@@ -98,21 +131,27 @@ async function runScenario(name, body) {
           const content = args.progress
             ? { text: args.text, room_progress: args.progress }
             : (args.to?.length || args.replyTo ? { text: args.text, mentions: args.to, reply_to: args.replyTo ? { room: args.room, seq: 1 } : undefined } : args.text);
-          const rec = { room: args.room, seq, author: "owner", at: "2026-12-01T10:02:00Z", content };
+          const author = args.author || "owner";
+          const rec = { room: args.room, seq, author, at: new Date().toISOString(), content };
           recs.push(rec);
           const task = state.tasks.find((t) => t.id === args.room);
-          if (task && args.progress) {
-            task.progress = args.progress === "reopened" ? "in_progress" : args.progress;
-            if (args.progress === "waiting") task.waitingOn = args.text;
-            if (args.progress === "delivered") {
-              task.deliverySeq = seq;
-              task.outcome = args.text;
-              task.needsYou = false;
+          if (task) {
+            if ((args.to || []).includes("@owner") || (args.to || []).includes("owner")) { task.ownerAskSeq = seq; task.needsYou = true; }
+            else if (author === "owner") { task.ownerAskSeq = null; }
+            if (args.progress) {
+              task.progress = args.progress === "reopened" ? "in_progress" : args.progress;
+              if (args.progress === "waiting") task.waitingOn = args.text;
               const proj = state.projects.find((p) => p.id === task.parentId);
-              proj.active = proj.active.filter((t) => t.id !== task.id);
-              proj.history.push(task);
-              proj.counts.delivered += 1;
-              proj.counts.needsYou = proj.active.filter((t) => t.needsYou).length;
+              if (args.progress === "delivered" || args.progress === "canceled") {
+                if (args.progress === "delivered") { task.deliverySeq = seq; task.outcome = args.text; }
+                task.needsYou = false;
+                proj.active = proj.active.filter((t) => t.id !== task.id);
+                if (!proj.history.some((t) => t.id === task.id)) proj.history.push(task);
+              } else {
+                proj.history = proj.history.filter((t) => t.id !== task.id);
+                if (!proj.active.some((t) => t.id === task.id)) proj.active.push(task);
+              }
+              syncProjCounts(proj);
             }
           }
           return rec;
@@ -120,24 +159,31 @@ async function runScenario(name, body) {
         if (cmd === "workspace_snapshot") {
           for (const b of state.bots) {
             b.tasks = state.tasks.filter((t) => t.roster.includes(b.id));
-            b.activeCount = b.tasks.filter((t) => t.progress !== "delivered").length;
+            b.activeCount = b.tasks.filter((t) => t.progress !== "delivered" && t.progress !== "canceled").length;
             b.needsYouCount = b.tasks.filter((t) => t.needsYou).length;
           }
-          return { initialized: state.initialized, home: "/tmp/.tearoom", bots: state.bots, projects: state.projects };
+          const allTags = [...new Set([...state.projects, ...state.tasks].flatMap((r) => r.tags || []))].sort();
+          return { initialized: state.initialized, home: "/tmp/.tearoom", workspaceTags: allTags, bots: state.bots, projects: state.projects };
         }
         if (cmd === "room_detail") {
           const task = state.tasks.find((t) => t.id === args.room);
           const proj = state.projects.find((p) => p.id === args.room);
           const r = task || proj;
+          const allTags = [...new Set([...state.projects, ...state.tasks].flatMap((x) => x.tags || []))].sort();
           return {
-            id: r.id, title: r.title, parent: task ? task.parentId : null, parentTitle: task ? task.parentTitle : null,
-            roster: r.roster.map((id) => ({ id, name: state.bots.find((b) => b.id === id)?.name || id, purpose: "Builds" })),
+            id: r.id, number: r.number, title: r.title, tags: r.tags || [], workspaceTags: allTags,
+            parent: task ? task.parentId : null, parentTitle: task ? task.parentTitle : null,
+            roster: r.roster.map((id) => {
+              const b = state.bots.find((x) => x.id === id);
+              return { id, name: b?.name || id, purpose: "Builds", cliBadge: b?.cliBadge || "" };
+            }),
             coordinator: proj ? proj.coordinator : null,
             progress: task ? task.progress : null, waitingOn: task ? task.waitingOn : null,
             deliverySeq: task ? task.deliverySeq : null, outcome: task ? task.outcome : null,
-            filesDir: `/tmp/.tearoom/rooms/${r.id}/files`, files: task ? ["report.md"] : [],
-            copyLink: `tearoom read --room ${r.id}`,
-            unresolvedDeliveries: task && task.needsYou ? [{ seq: 1, botId: r.roster[0], error: "Blocked on trust prompt" }] : [],
+            ownerAskSeq: task ? task.ownerAskSeq : null, needsYou: Boolean(r.needsYou),
+            filesDir: `/tmp/.tearoom/rooms/${r.id}/files`, files: task ? ["report.md", "demo.svg", "walkthrough.html"] : [],
+            copyLink: `tearoom read --room #${r.number}`,
+            unresolvedDeliveries: task && task.needsYou && !task.ownerAskSeq ? [{ seq: 1, botId: r.roster[0], error: "Blocked on trust prompt" }] : [],
           };
         }
         if (cmd === "room_records") {
@@ -194,17 +240,37 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
 
   await page.locator("#new-task-btn").click();
   await page.waitForSelector("#task-composer:not([hidden])");
-  await page.locator("#task-composer input").fill("Ship SQLite");
+  await page.locator("#task-composer input[name='task_title']").fill("Ship SQLite");
+  await page.locator("#task-composer input[name='task_tags']").fill("storage, v2");
   await page.locator("#task-composer textarea").fill("Implement store @");
   await page.waitForSelector("#new-task-mentions:not([hidden])");
   await page.locator("#new-task-mentions li").first().click();
   await page.getByRole("button", { name: "Assign" }).click();
 
   await page.waitForSelector("#room-view:not([hidden])");
+  check("Room header shows #number and tags", (await page.locator("#room-view .room-number").textContent()) === "#2" && (await page.locator("#room-view .tag-pill").count()) === 2);
   check("Task + Comments renders record #1 once without duplication", (await page.locator("#room-view .comment-card").count()) === 1);
-  check("Room files strip renders report.md", (await page.locator("#room-view .file-chip", { hasText: "report.md" }).count()) === 1);
-  check("Composer defaults to Save note when nobody is addressed", (await page.locator("#room-view button.send").textContent()) === "Save note");
+  check("Room files strip renders report.md and previewable chips", (await page.locator("#room-view .file-chip", { hasText: "report.md" }).count()) === 1);
 
+  // Inline title edit + tag add via + Tag.
+  await page.locator("#room-view .editable-title").click();
+  await page.locator("#room-view .title-edit-input").fill("Ship SQLite WAL");
+  await page.locator("#room-view .title-edit-input").press("Enter");
+  check("Inline title rename updates Room title", (await page.locator("#room-view .room-title").textContent()) === "Ship SQLite WAL");
+  await page.locator("#room-view .tag-add-btn").click();
+  await page.locator("#room-view .tag-input").fill("urgent");
+  await page.locator("#room-view .tag-input").press("Enter");
+  check("Inline tag add attaches urgent tag", (await page.locator("#room-view .tag-pill", { hasText: "urgent" }).count()) === 1);
+  await page.locator("#room-view .tag-editor button").click();
+
+  // Inline SVG + sandboxed HTML walkthrough previews.
+  await page.locator("#room-view .preview-chip", { hasText: "demo.svg" }).click();
+  await page.waitForSelector("#room-view img.preview-image");
+  await page.locator("#room-view .preview-chip", { hasText: "walkthrough.html" }).click();
+  await page.waitForSelector("#room-view iframe.preview-html-frame");
+  check("HTML walkthrough uses sandboxed iframe", (await page.locator("#room-view iframe.preview-html-frame").getAttribute("sandbox")) === "");
+
+  check("Composer defaults to Save note when nobody is addressed", (await page.locator("#room-view button.send").textContent()) === "Save note");
   await page.locator("#room-view #text").fill("Check status @");
   await page.waitForSelector("#room-view .mention-options:not([hidden])");
   await page.locator("#room-view .mention-options li").first().click();
@@ -217,10 +283,41 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   await page.locator("#room-view .roster-pill").first().click();
   await page.waitForSelector("#drawer:not([hidden])");
   check("Drawer surfaces Needs you guidance", (await page.locator("#drawer-feedback").textContent()).includes("Blocked on trust prompt"));
+  await page.locator("#drawer-restart").click();
+  const restarted = await page.evaluate(() => window.__STATE__.calls.some((c) => c.cmd === "room_restart"));
+  check("Drawer Fresh restart calls room_restart IPC", restarted);
+  if (process.env.TEAROOM_SHOTS) {
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: "/tmp/tearoom-dark.png" });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: "/tmp/tearoom-light.png" });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.waitForTimeout(200);
+  }
   await page.locator("#drawer-close").click();
 
-  await page.getByRole("button", { name: "Mark delivered" }).click();
-  check("Task moves to collapsible History in rail", (await page.locator("#rail-projects .rail-history summary", { hasText: "History (1)" }).count()) === 1);
+  // Duplicate as sibling task (optional title left blank) & Cancel task flow.
+  await page.locator("#room-view .overflow summary").click();
+  await page.getByRole("button", { name: "Duplicate as sibling task" }).click();
+  await page.waitForSelector("#task-composer:not([hidden])");
+  await page.locator("#task-composer input[name='task_title']").fill("");
+  await page.getByRole("button", { name: "Save as To do" }).click();
+  await page.waitForSelector("#room-view:not([hidden])");
+  check("Blank title derives starter title from brief", (await page.locator("#room-view .room-title").textContent()).includes("Implement store"));
+
+  await page.locator("#room-view .overflow summary").click();
+  await page.getByRole("button", { name: "Cancel task…" }).click();
+  await page.getByRole("button", { name: "Confirm cancel task" }).click();
+  check("Canceled task moves to collapsible History in rail", (await page.locator("#rail-projects .rail-history summary", { hasText: "History (1)" }).count()) === 1);
+
+  // Project filter bar by tag & keyword.
+  await page.locator("#room-view .parent-crumb").click();
+  await page.waitForSelector("#project-view:not([hidden])");
+  await page.locator("#project-view .filter-select").first().selectOption("urgent");
+  check("Project tag filter narrows visible tasks", (await page.locator("#project-view .hairline-row").count()) === 1);
+  await page.locator("#project-view .filter-search").fill("#2");
+  check("Project search matches #number", (await page.locator("#project-view .hairline-row").count()) === 1);
 });
 
 server.close();

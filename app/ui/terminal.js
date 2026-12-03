@@ -29,12 +29,16 @@ export class TerminalDrawer {
     this.bots = [];
 
     this.els.close.addEventListener("click", () => this.close());
+    this.els.restart?.addEventListener("click", () => this.#freshRestart());
     this.els.drawer.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !this.els.term.contains(e.target)) this.close();
     });
     window.addEventListener("resize", () => this.#fit());
     window.addEventListener("focus", () => this.#refreshVisible());
     document.addEventListener("visibilitychange", () => this.#refreshVisible());
+    window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", (e) => {
+      if (this.term) this.term.options.theme = e.matches ? LIGHT : DARK;
+    });
     wireDrawerResize(els.drawer, els.resize, () => this.#fit());
   }
 
@@ -188,6 +192,22 @@ export class TerminalDrawer {
     this.els.bots.hidden = !bots.length;
   }
 
+  async #freshRestart() {
+    if (!this.context) return;
+    const { room, bot } = this.context;
+    const btn = this.els.restart;
+    if (btn) { btn.disabled = true; btn.textContent = "Restarting…"; }
+    this.#feedback("Restarting Bot panel…");
+    try {
+      await transport.roomRestart({ room, bot, confirm: true });
+      await this.show(room, bot, this.bots);
+    } catch (err) {
+      this.#feedback(String(err?.message || err));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Fresh restart"; }
+    }
+  }
+
   close() {
     this.generation += 1;
     clearTimeout(this.timer);
@@ -217,6 +237,7 @@ export function createTerminalDrawer() {
     title: document.getElementById("drawer-title"),
     bots: document.getElementById("drawer-bots"),
     status: document.getElementById("drawer-status"),
+    restart: document.getElementById("drawer-restart"),
     close: document.getElementById("drawer-close"),
     feedback: document.getElementById("drawer-feedback"),
     term: document.getElementById("drawer-term"),

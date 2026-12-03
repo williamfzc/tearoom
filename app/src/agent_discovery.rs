@@ -210,3 +210,43 @@ fn top_level_toml_string(text: &str, key: &str) -> Option<String> {
             (!val.is_empty()).then(|| val.to_owned())
         })
 }
+
+/// Formats a compact CLI badge (for example `agy · gemini-4-hydrogen-low`) from a Bot command.
+pub(crate) fn cli_badge_label(command: &[String]) -> String {
+    let Some(first) = command.first().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    let raw_tool = Path::new(first)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(first);
+    let tool = if raw_tool == "pi-real" {
+        "pi"
+    } else {
+        raw_tool
+    };
+    match extract_model_flag(&command[1..]) {
+        Some(model) => format!("{tool} · {model}"),
+        None => tool.to_owned(),
+    }
+}
+
+fn extract_model_flag(args: &[String]) -> Option<String> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--model" || arg == "-m" {
+            let val = iter.next()?.trim();
+            if !val.is_empty() {
+                return Some(val.to_owned());
+            }
+        } else if let Some(val) = arg
+            .strip_prefix("--model=")
+            .or_else(|| arg.strip_prefix("-m="))
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            return Some(val.to_owned());
+        }
+    }
+    None
+}

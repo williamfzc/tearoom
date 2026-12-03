@@ -181,13 +181,24 @@ pub fn last_stderr_line(stderr: &[u8], fallback: &str) -> String {
 }
 
 pub fn parse_bot_values(values: &[String]) -> Result<Vec<String>> {
+    parse_mentions_with(values, tearoom::mentions::parse_explicit)
+}
+
+pub fn parse_send_values(values: &[String]) -> Result<Vec<String>> {
+    parse_mentions_with(values, tearoom::mentions::parse_send_mentions)
+}
+
+fn parse_mentions_with(
+    values: &[String],
+    parser: fn(&str) -> std::result::Result<Vec<String>, String>,
+) -> Result<Vec<String>> {
     let mut parsed = Vec::new();
     for value in values {
-        parsed.extend(tearoom::mentions::parse_explicit(value).map_err(|error| anyhow!(error))?);
+        parsed.extend(parser(value).map_err(|error| anyhow!(error))?);
     }
     let mut seen = BTreeSet::new();
-    if parsed.iter().any(|bot| !seen.insert(bot.as_str())) {
-        bail!("a Bot cannot be listed more than once");
+    if parsed.iter().any(|item| !seen.insert(item.as_str())) {
+        bail!("a recipient cannot be listed more than once");
     }
     Ok(parsed)
 }

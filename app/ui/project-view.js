@@ -2,27 +2,47 @@
 import { createCommentList } from "./comment-list.js";
 import { createComposer } from "./composer.js";
 import { renderParticipantsPanel } from "./participants.js";
+import { filterTaskList, renderTagStrip, renderTaskRow } from "./room-tags.js";
 import { transport } from "./transport.js";
-import { avatarFill, copyText, element, stageDotClass, stageLabel } from "./ui.js";
+import { avatarFill, cliBadgeNode, copyText, element, inlineTitleNode } from "./ui.js";
 
 export function createProjectView(container, handlers) {
   let activeProjectId = null;
   let lastAfter = 0;
   let comments = null;
   let composer = null;
-  let taskFilter = "active";
+  let filter = { status: "active", tag: "", bot: "", query: "" };
   let showParticipants = false;
+  let showTagEditor = false;
   let toastText = "";
   let errorText = "";
+  let searchInputEl = null;
 
   function render(project, detail, records, snapshot) {
     const isNewRoom = activeProjectId !== project.id;
     activeProjectId = project.id;
-    if (isNewRoom) { showParticipants = false; toastText = ""; errorText = ""; }
+    if (isNewRoom) { showParticipants = false; showTagEditor = false; toastText = ""; errorText = ""; }
 
     const head = element("header", "room-head");
     const top = element("div", "room-head-top");
-    top.append(element("h1", "room-title", project.title), element("span", "stage-pill", "Project"));
+    top.append(
+      inlineTitleNode({
+        title: project.title,
+        number: detail.number,
+        ariaLabel: "Edit project title",
+        onSave: async (title) => {
+          try { await transport.roomUpdate({ room: detail.id, title }); await handlers.onRefresh?.(); }
+          catch (err) { errorText = String(err?.message || err); render(project, detail, records, snapshot); }
+        },
+      }),
+      element("span", "stage-pill", "Project"),
+    );
+    if (project.ownerAskSeq) {
+      const askBtn = element("button", "needs-you-badge", "Needs you · @owner");
+      askBtn.type = "button";
+      askBtn.addEventListener("click", () => comments?.flash(project.ownerAskSeq));
+      top.append(askBtn);
+    }
     const actions = element("div", "head-actions");
     const partBtn = element("button", "secondary", "Participants");
     partBtn.type = "button";
@@ -42,11 +62,18 @@ export function createProjectView(container, handlers) {
       const av = element("span", "avatar");
       avatarFill(av, member.name, true);
       pill.append(av, element("span", "", member.name));
+      const badge = cliBadgeNode(member.cliBadge);
+      if (badge) pill.append(badge);
       if (member.id === detail.coordinator) pill.append(element("span", "roster-pill-status", "Coordinator"));
       pill.addEventListener("click", () => handlers.onOpenTerminal(project.id, member.id, detail.roster));
       roster.append(pill);
     }
-    head.append(top, roster);
+    head.append(top, roster, renderTagStrip(detail, {
+      openEditor: showTagEditor,
+      onToggleEditor: (next) => { showTagEditor = next; render(project, detail, records, snapshot); },
+      onChanged: () => handlers.onRefresh?.(),
+      onError: (msg) => { errorText = msg; render(project, detail, records, snapshot); },
+    }));
     if (toastText) head.append(element("p", "helper-text", toastText));
     if (errorText) head.append(element("p", "error", errorText));
 
@@ -61,46 +88,60 @@ export function createProjectView(container, handlers) {
     }
 
     const filterRow = element("div", "filter-bar");
-    const activeCount = project.active.length;
-    const historyCount = project.history.length;
-    for (const [id, label] of [["active", `Active (${activeCount})`], ["delivered", `Delivered (${historyCount})`], ["all", `All (${activeCount + historyCount})`]]) {
+    const summaryCounts = [
+      ["active", `Active (${project.active.length})`],
+      ["needs_you", `Needs you (${project.counts.needsYou})`],
+      ["in_progress", `In progress (${project.counts.inProgress})`],
+      ["waiting", `Waiting (${project.counts.waiting})`],
+      ["todo", `To do (${project.counts.todo})`],
+      ["delivered", `Delivered (${project.counts.delivered})`],
+      ["canceled", `Canceled (${project.counts.canceled || 0})`],
+      ["all", `All (${project.active.length + project.history.length})`],
+    ];
+    for (const [id, label] of summaryCounts) {
+      if (id !== "active" && id !== "all" && id !== "delivered" && /\(0\)$/.test(label)) continue;
       const btn = element("button", "filter-pill", label);
       btn.type = "button";
-      btn.setAttribute("aria-pressed", String(taskFilter === id));
-      btn.addEventListener("click", () => { taskFilter = id; render(project, detail, records, snapshot); });
+      btn.setAttribute("aria-pressed", String(filter.status === id));
+      btn.addEventListener("click", () => { filter.status = id; render(project, detail, records, snapshot); });
       filterRow.append(btn);
     }
-    if (project.counts.needsYou > 0) {
-      filterRow.append(element("span", "needs-you-badge", `${project.counts.needsYou} Needs you`));
-    }
-    inner.append(filterRow);
 
-    const visibleTasks = taskFilter === "active"
-      ? project.active
-      : taskFilter === "delivered"
-        ? project.history
-        : [...project.active, ...project.history];
-    if (visibleTasks.length) {
-      const list = element("div", "hairline-list");
-      for (const task of visibleTasks) {
-        const row = element("button", "hairline-row");
-        row.type = "button";
-        const main = element("div", "hairline-row-main");
-        main.append(element("span", "hairline-row-title", task.title), element("span", "hairline-row-meta", stageLabel(task.progress, task.waitingOn)));
-        row.append(element("span", stageDotClass(task.progress, task.needsYou)), main);
-        if (task.needsYou) row.append(element("span", "needs-you-badge", "Needs you"));
-        row.addEventListener("click", () => handlers.onOpenRoom(task.id));
-        list.append(row);
-      }
-      inner.append(list);
-    } else {
-      const empty = element("div", "panel-box");
-      empty.append(
-        element("strong", "", taskFilter === "delivered" ? "No delivered tasks yet" : "No child tasks yet"),
-        element("p", "helper-text", "Break work into child task Rooms so each deliverable keeps its own stream and clean Bot context."),
-      );
-      inner.append(empty);
+    const controlsRow = element("div", "filter-bar");
+    const allTags = [...new Set([...(snapshot.workspaceTags || []), ...project.active.concat(project.history).flatMap((t) => t.tags || [])])].sort();
+    if (allTags.length) {
+      const tagSel = document.createElement("select");
+      tagSel.className = "filter-select";
+      tagSel.setAttribute("aria-label", "Filter by tag");
+      tagSel.append(Object.assign(document.createElement("option"), { value: "", textContent: "All tags" }));
+      for (const tg of allTags) tagSel.append(Object.assign(document.createElement("option"), { value: tg, textContent: `#${tg}`, selected: filter.tag === tg }));
+      tagSel.addEventListener("change", () => { filter.tag = tagSel.value; render(project, detail, records, snapshot); });
+      controlsRow.append(tagSel);
     }
+    if ((detail.roster || []).length > 1) {
+      const botSel = document.createElement("select");
+      botSel.className = "filter-select";
+      botSel.setAttribute("aria-label", "Filter by Bot");
+      botSel.append(Object.assign(document.createElement("option"), { value: "", textContent: "All Bots" }));
+      for (const m of detail.roster) botSel.append(Object.assign(document.createElement("option"), { value: m.id, textContent: `@${m.name}`, selected: filter.bot === m.id }));
+      botSel.addEventListener("change", () => { filter.bot = botSel.value; render(project, detail, records, snapshot); });
+      controlsRow.append(botSel);
+    }
+    searchInputEl = Object.assign(document.createElement("input"), {
+      className: "filter-search", placeholder: "Filter by #number, title, or tag (/)…", value: filter.query,
+    });
+    const listHost = element("div");
+    searchInputEl.addEventListener("input", () => { filter.query = searchInputEl.value; renderTaskListHost(listHost, project, snapshot); });
+    controlsRow.append(searchInputEl);
+    if (filter.tag || filter.bot || filter.query || filter.status !== "active") {
+      const resetBtn = element("button", "reply-jump", "Reset");
+      resetBtn.type = "button";
+      resetBtn.addEventListener("click", () => { filter = { status: "active", tag: "", bot: "", query: "" }; render(project, detail, records, snapshot); });
+      controlsRow.append(resetBtn);
+    }
+
+    inner.append(filterRow, controlsRow, listHost);
+    renderTaskListHost(listHost, project, snapshot);
 
     const threadWrap = element("div");
     comments = createCommentList(threadWrap, { onJump: (seq) => comments.flash(seq), onOpenRoom: handlers.onOpenRoom });
@@ -121,6 +162,23 @@ export function createProjectView(container, handlers) {
     }
     composer.setContext(detail, snapshot.bots);
     lastAfter = records.length ? records[records.length - 1].seq : 0;
+  }
+
+  function renderTaskListHost(listHost, project, snapshot) {
+    const allTasks = [...project.active, ...project.history];
+    const visibleTasks = filterTaskList(allTasks, filter, snapshot.bots);
+    if (visibleTasks.length) {
+      const list = element("div", "hairline-list");
+      for (const task of visibleTasks) list.append(renderTaskRow(task, snapshot.bots, handlers.onOpenRoom));
+      listHost.replaceChildren(list);
+      return;
+    }
+    const empty = element("div", "panel-box");
+    empty.append(
+      element("strong", "", allTasks.length ? "No tasks match these filters" : "No child tasks yet"),
+      element("p", "helper-text", allTasks.length ? "Press Esc or Reset to clear filters." : "Break work into child task Rooms so each deliverable keeps its own stream and clean Bot context."),
+    );
+    listHost.replaceChildren(empty);
   }
 
   function buildMenu(detail) {
@@ -157,6 +215,9 @@ export function createProjectView(container, handlers) {
 
   return {
     render,
+    focusFilter: () => { searchInputEl?.focus(); searchInputEl?.select(); },
+    clearFilters: () => { filter = { status: "active", tag: "", bot: "", query: "" }; handlers.onRefresh?.(); },
+    toggleTags: () => { showTagEditor = !showTagEditor; handlers.onRefresh?.(); },
     appendRecords: (records, detail, bots) => {
       if (comments && records.length) {
         comments.append(records, detail, bots);

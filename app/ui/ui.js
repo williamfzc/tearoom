@@ -39,10 +39,25 @@ export function formatTime(iso) {
   return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(d);
 }
 
+export function relativeAge(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const mins = Math.max(0, Math.floor((Date.now() - d.getTime()) / 60000));
+  if (mins < 1) return "now";
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  if (days < 14) return `${days}d`;
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(d);
+}
+
 export function stageLabel(stage, waitingOn) {
   if (stage === "waiting") return waitingOn ? `Waiting · ${waitingOn}` : "Waiting";
   if (stage === "in_progress") return "In progress";
   if (stage === "delivered") return "Delivered";
+  if (stage === "canceled") return "Canceled";
   return "To do";
 }
 
@@ -51,7 +66,65 @@ export function stageDotClass(stage, needsYou) {
   if (stage === "in_progress") return "status-dot in-progress";
   if (stage === "waiting") return "status-dot waiting";
   if (stage === "delivered") return "status-dot delivered";
+  if (stage === "canceled") return "status-dot canceled";
   return "status-dot";
+}
+
+export function tagPill(tag, { onClick, onRemove, active = false } = {}) {
+  const tone = senderTone(tag);
+  const el = element(onClick ? "button" : "span", "tag-pill");
+  if (onClick) el.type = "button";
+  if (active) el.setAttribute("aria-pressed", "true");
+  el.style.setProperty("--tag-tone", tone);
+  el.append(element("span", "tag-label", tag));
+  if (onClick) el.addEventListener("click", () => onClick(tag));
+  if (onRemove) {
+    const x = element("button", "tag-remove", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", `Remove tag ${tag}`);
+    x.addEventListener("click", (e) => { e.stopPropagation(); onRemove(tag); });
+    el.append(x);
+  }
+  return el;
+}
+
+export function cliBadgeNode(badge) {
+  return badge ? element("span", "cli-badge", badge) : null;
+}
+
+export function inlineTitleNode({ title, number, ariaLabel = "Edit title", onSave }) {
+  const wrap = element("div", "title-inline");
+  if (number) wrap.append(element("span", "room-number", `#${number}`));
+  const heading = element("h1", "room-title editable-title", title);
+  heading.tabIndex = 0;
+  heading.title = "Click to rename";
+  heading.setAttribute("aria-label", `${title} (${ariaLabel})`);
+  const startEdit = () => {
+    if (wrap.querySelector("input")) return;
+    const input = Object.assign(document.createElement("input"), {
+      className: "title-edit-input", value: title, ariaLabel,
+    });
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      const next = input.value.trim();
+      if (save && next && next !== title) await onSave?.(next);
+      else input.replaceWith(heading);
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener("blur", () => finish(true));
+    heading.replaceWith(input);
+    input.focus();
+    input.select();
+  };
+  heading.addEventListener("click", startEdit);
+  heading.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); startEdit(); } });
+  wrap.append(heading);
+  return wrap;
 }
 
 export function formatCommandArgv(argv) {
@@ -169,8 +242,8 @@ export function renderDeliveryGuidance(node, info, context) {
   copy.type = "button";
   copy.addEventListener("click", async () => {
     const cmd = [
-      "tearoom collab deliveries",
-      `tearoom collab resolve --room '${context.room}' --seq ${info.deliverySeq} --bot '${context.bot}' --outcome delivered`,
+      "tearoom service deliveries",
+      `tearoom service resolve --room '${context.room}' --seq ${info.deliverySeq} --bot '${context.bot}' --outcome delivered`,
       "# or --outcome skip / --outcome retry --confirm",
     ].join("\n");
     await copyText(cmd);

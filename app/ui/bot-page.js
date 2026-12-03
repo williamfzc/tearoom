@@ -1,17 +1,19 @@
 // Per-Bot Status home page: Home (cross-project status-grouped tasks) and Files & Config.
+import { filterTaskList, renderTaskRow } from "./room-tags.js";
 import { transport } from "./transport.js";
-import { avatarFill, element, formatCommandArgv, parseCommandArgv, stageDotClass, stageLabel } from "./ui.js";
+import { avatarFill, cliBadgeNode, element, formatCommandArgv, parseCommandArgv } from "./ui.js";
 
 export function createBotPage(container, handlers) {
   let tab = "home";
   let currentBotId = null;
   let activeFile = "SOUL.md";
+  let filter = { status: "all", tag: "", query: "" };
   let notice = "";
   let error = "";
   let armedDelete = false;
 
   async function render(bot, snapshot) {
-    if (currentBotId !== bot.id) armedDelete = false;
+    if (currentBotId !== bot.id) { armedDelete = false; filter = { status: "all", tag: "", query: "" }; }
     currentBotId = bot.id;
 
     const head = element("header", "room-head");
@@ -19,8 +21,11 @@ export function createBotPage(container, handlers) {
     const av = element("span", "avatar");
     avatarFill(av, bot.name, true);
     const title = element("h1", "room-title", bot.name);
+    const cliBadge = cliBadgeNode(bot.cliBadge);
     const count = element("span", "stage-pill", `${bot.activeCount} active`);
-    top.append(av, title, count);
+    top.append(av, title);
+    if (cliBadge) top.append(cliBadge);
+    top.append(count);
     if (bot.needsYouCount > 0) {
       top.append(element("span", "needs-you-badge", `${bot.needsYouCount} Needs you`));
     }
@@ -61,35 +66,31 @@ export function createBotPage(container, handlers) {
   }
 
   function renderHomeTab(inner, bot, snapshot) {
-    const groups = [
-      ["Needs you", bot.tasks.filter((t) => t.needsYou)],
-      ["In progress", bot.tasks.filter((t) => !t.needsYou && t.progress === "in_progress")],
-      ["Waiting", bot.tasks.filter((t) => !t.needsYou && t.progress === "waiting")],
-      ["To do", bot.tasks.filter((t) => !t.needsYou && t.progress === "todo")],
-      ["Delivered", bot.tasks.filter((t) => t.progress === "delivered")],
-    ];
-    let any = false;
-    for (const [label, list] of groups) {
-      if (!list.length) continue;
-      any = true;
-      inner.append(element("h3", "section-heading", `${label} (${list.length})`));
-      const cardList = element("div", "hairline-list");
-      for (const t of list) {
-        const row = element("button", "hairline-row");
-        row.type = "button";
-        const main = element("div", "hairline-row-main");
-        main.append(
-          element("span", "hairline-row-title", t.title),
-          element("span", "hairline-row-meta", `${t.parentTitle || "Project"} · ${stageLabel(t.progress, t.waitingOn)}`),
-        );
-        row.append(element("span", stageDotClass(t.progress, t.needsYou)), main);
-        if (t.needsYou) row.append(element("span", "needs-you-badge", "Needs you"));
-        row.addEventListener("click", () => handlers.onOpenRoom(t.id));
-        cardList.append(row);
+    const tasks = bot.tasks || [];
+    if (tasks.length) {
+      const fBar = element("div", "filter-bar");
+      for (const [id, label] of [["all", "All"], ["active", "Active"], ["needs_you", "Needs you"], ["delivered", "Delivered"], ["canceled", "Canceled"]]) {
+        const b = element("button", "filter-pill", label);
+        b.type = "button";
+        b.setAttribute("aria-pressed", String(filter.status === id));
+        b.addEventListener("click", () => { filter.status = id; render(bot, snapshot); });
+        fBar.append(b);
       }
-      inner.append(cardList);
+      const qIn = Object.assign(document.createElement("input"), {
+        className: "filter-search", placeholder: "Filter tasks…", value: filter.query,
+      });
+      qIn.addEventListener("input", () => { filter.query = qIn.value; renderFilteredGroups(listHost, bot, snapshot); });
+      fBar.append(qIn);
+      inner.append(fBar);
     }
-    if (any) return;
+
+    const listHost = element("div");
+    listHost.style.display = "flex";
+    listHost.style.flexDirection = "column";
+    listHost.style.gap = "10px";
+    inner.append(listHost);
+    const any = renderFilteredGroups(listHost, bot, snapshot);
+    if (any || tasks.length) return;
 
     const empty = element("div", "panel-box");
     if (!snapshot?.projects?.length) {
@@ -114,6 +115,32 @@ export function createBotPage(container, handlers) {
       empty.lastChild.append(newTaskBtn);
     }
     inner.append(empty);
+  }
+
+  function renderFilteredGroups(host, bot, snapshot) {
+    host.replaceChildren();
+    const visible = filterTaskList(bot.tasks || [], filter, snapshot?.bots || []);
+    const groups = [
+      ["Needs you", visible.filter((t) => t.needsYou)],
+      ["In progress", visible.filter((t) => !t.needsYou && t.progress === "in_progress")],
+      ["Waiting", visible.filter((t) => !t.needsYou && t.progress === "waiting")],
+      ["To do", visible.filter((t) => !t.needsYou && t.progress === "todo")],
+      ["Delivered", visible.filter((t) => t.progress === "delivered")],
+      ["Canceled", visible.filter((t) => t.progress === "canceled")],
+    ];
+    let any = false;
+    for (const [label, list] of groups) {
+      if (!list.length) continue;
+      any = true;
+      host.append(element("h3", "section-heading", `${label} (${list.length})`));
+      const cardList = element("div", "hairline-list");
+      for (const t of list) cardList.append(renderTaskRow(t, snapshot?.bots || [], handlers.onOpenRoom, { showParent: true }));
+      host.append(cardList);
+    }
+    if (!any && (bot.tasks || []).length) {
+      host.append(element("p", "helper-text", "No tasks match this filter."));
+    }
+    return any;
   }
 
   async function renderFilesTab(inner, bot, snapshot) {

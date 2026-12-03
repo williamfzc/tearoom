@@ -10,6 +10,8 @@ pub mod dashboard;
 #[cfg(not(target_os = "ios"))]
 pub mod room_commands;
 #[cfg(not(target_os = "ios"))]
+pub mod room_preview;
+#[cfg(not(target_os = "ios"))]
 pub mod terminal;
 
 #[cfg(not(target_os = "ios"))]
@@ -25,7 +27,7 @@ pub fn run() {
 
 #[cfg(not(target_os = "ios"))]
 mod desktop {
-    use super::{agent_discovery, bot_commands, dashboard, room_commands, terminal};
+    use super::{agent_discovery, bot_commands, dashboard, room_commands, room_preview, terminal};
     use std::sync::Arc;
     use tauri::Manager;
 
@@ -42,11 +44,12 @@ mod desktop {
             room_commands::room_create,
             room_commands::room_update,
             room_commands::room_delete,
-            room_commands::room_bots_update,
+            room_commands::room_restart,
             room_commands::room_detail,
             room_commands::room_records,
             room_commands::send_message,
-            room_commands::room_files_open,
+            room_preview::room_files_open,
+            room_preview::room_file_preview,
             terminal::panel_info,
             terminal::attach_panel,
             terminal::terminal_write,

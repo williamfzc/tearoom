@@ -38,6 +38,8 @@ export function renderRail(els, snapshot, route, handlers) {
     pBtn.append(element("span", "rail-item-title", proj.title));
     if (proj.counts.needsYou > 0) {
       pBtn.append(element("span", "needs-you-badge", `${proj.counts.needsYou} Needs you`));
+    } else if (proj.needsYou) {
+      pBtn.append(element("span", "needs-you-badge", "Needs you"));
     } else if (proj.active.length > 0) {
       pBtn.append(element("span", "rail-meta", String(proj.active.length)));
     }
@@ -69,14 +71,19 @@ function taskRow(task, route, handlers) {
   btn.type = "button";
   btn.dataset.roomId = task.id;
   if (route?.kind === "room" && route.id === task.id) btn.setAttribute("aria-current", "page");
+  const titleWrap = element("span", "rail-item-title");
+  if (task.number) titleWrap.append(element("span", "rail-num", `#${task.number} `));
+  titleWrap.append(document.createTextNode(task.title));
   btn.append(
     element("span", stageDotClass(task.progress, task.needsYou)),
-    element("span", "rail-item-title", task.title),
+    titleWrap,
   );
   if (task.needsYou) {
     btn.append(element("span", "needs-you-badge", "Needs you"));
   } else if (task.progress === "waiting") {
     btn.append(element("span", "rail-meta", "Waiting"));
+  } else if (task.progress === "canceled") {
+    btn.append(element("span", "rail-meta", "Canceled"));
   }
   btn.addEventListener("click", () => handlers.onOpenRoom(task.id));
   return btn;

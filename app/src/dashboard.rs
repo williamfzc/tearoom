@@ -1,10 +1,11 @@
 //! Single-workspace snapshot for the desktop rail, Bot Status pages, and projects.
+use crate::agent_discovery::cli_badge_label;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use tearoom::collab::bot_home::extract_purpose;
-use tearoom::collab::progress::{project_progress, ProgressStage};
+use tearoom::collab::progress::{project_owner_ask, project_progress, ProgressStage};
 use tearoom::collab::{panel_name, terminal_report};
 use tearoom::hc::HcClient;
 use tearoom::store::dispatch_db::DeliveryState;
@@ -23,6 +24,7 @@ pub(crate) fn snapshot_json() -> Result<Value> {
         return Ok(json!({
             "initialized": false,
             "home": root.display().to_string(),
+            "workspaceTags": [],
             "bots": [],
             "projects": [],
         }));
@@ -31,6 +33,7 @@ pub(crate) fn snapshot_json() -> Result<Value> {
     let bots = store.list_bots()?;
     let rooms = store.list_rooms(&Default::default())?;
     let deliveries = store.list_deliveries(None)?;
+    let workspace_tags = store.list_workspace_tags()?;
     let live_blocked = blocked_panels();
 
     let mut unknown_by_room_bot: BTreeSet<(String, String)> = BTreeSet::new();
@@ -47,11 +50,14 @@ pub(crate) fn snapshot_json() -> Result<Value> {
 
     let mut task_cards = Vec::new();
     let mut bot_tasks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut project_owner_asks: BTreeMap<String, Option<u64>> = BTreeMap::new();
     for r in &rooms {
+        let records = store.read(&r.id, 0, None)?;
+        let owner_ask_seq = project_owner_ask(&records);
         if r.parent.is_none() {
+            project_owner_asks.insert(r.id.clone(), owner_ask_seq);
             continue;
         }
-        let records = store.read(&r.id, 0, None)?;
         let prog = project_progress(true, &records);
         let stage = prog
             .as_ref()
@@ -61,20 +67,21 @@ pub(crate) fn snapshot_json() -> Result<Value> {
             .last()
             .map(|rec| rec.at.as_str())
             .unwrap_or(&r.created);
-        let mut needs_you = false;
+        let mut any_bot_needs_you = false;
         for bot_id in &r.roster {
             let panel = panel_name(store.root(), &r.id, bot_id)?;
             let bot_needs_you = live_blocked.contains(&panel)
                 || unknown_by_room_bot.contains(&(r.id.clone(), bot_id.clone()));
             if bot_needs_you {
-                needs_you = true;
+                any_bot_needs_you = true;
             }
             let card = task_card_json(
                 r,
                 &room_titles,
                 stage,
                 prog.as_ref(),
-                bot_needs_you,
+                owner_ask_seq,
+                bot_needs_you || owner_ask_seq.is_some(),
                 updated_at,
             );
             bot_tasks.entry(bot_id.clone()).or_default().push(card);
@@ -84,7 +91,8 @@ pub(crate) fn snapshot_json() -> Result<Value> {
             &room_titles,
             stage,
             prog.as_ref(),
-            needs_you,
+            owner_ask_seq,
+            any_bot_needs_you || owner_ask_seq.is_some(),
             updated_at,
         ));
     }
@@ -96,13 +104,14 @@ pub(crate) fn snapshot_json() -> Result<Value> {
             let tasks = bot_tasks.remove(&b.id).unwrap_or_default();
             let active_count = tasks
                 .iter()
-                .filter(|t| t["progress"] != "delivered")
+                .filter(|t| !is_history_stage(t["progress"].as_str()))
                 .count();
             let needs_you_count = tasks.iter().filter(|t| t["needsYou"] == true).count();
             json!({
                 "id": b.id,
                 "name": b.name,
                 "command": b.command,
+                "cliBadge": cli_badge_label(&b.command),
                 "home": home.display().to_string(),
                 "purpose": extract_purpose(&home),
                 "activeCount": active_count,
@@ -122,12 +131,12 @@ pub(crate) fn snapshot_json() -> Result<Value> {
                 .collect();
             let mut active: Vec<Value> = children
                 .iter()
-                .filter(|t| t["progress"] != "delivered")
+                .filter(|t| !is_history_stage(t["progress"].as_str()))
                 .map(|t| (*t).clone())
                 .collect();
             let mut history: Vec<Value> = children
                 .iter()
-                .filter(|t| t["progress"] == "delivered")
+                .filter(|t| is_history_stage(t["progress"].as_str()))
                 .map(|t| (*t).clone())
                 .collect();
             active.sort_by(|a, b| {
@@ -136,18 +145,25 @@ pub(crate) fn snapshot_json() -> Result<Value> {
                     .then_with(|| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()))
             });
             history.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+            let owner_ask_seq = project_owner_asks.get(&p.id).copied().flatten();
+            let needs_you_count = active.iter().filter(|t| t["needsYou"] == true).count();
             json!({
                 "id": p.id,
+                "number": p.number,
                 "title": p.title,
+                "tags": p.tags,
                 "roster": p.roster,
                 "coordinator": p.coordinator,
+                "ownerAskSeq": owner_ask_seq,
+                "needsYou": owner_ask_seq.is_some() || needs_you_count > 0,
                 "created": p.created,
                 "counts": {
-                    "needsYou": active.iter().filter(|t| t["needsYou"] == true).count(),
+                    "needsYou": needs_you_count,
                     "inProgress": active.iter().filter(|t| t["progress"] == "in_progress").count(),
                     "waiting": active.iter().filter(|t| t["progress"] == "waiting").count(),
                     "todo": active.iter().filter(|t| t["progress"] == "todo").count(),
-                    "delivered": history.len(),
+                    "delivered": history.iter().filter(|t| t["progress"] == "delivered").count(),
+                    "canceled": history.iter().filter(|t| t["progress"] == "canceled").count(),
                 },
                 "active": active,
                 "history": history,
@@ -158,9 +174,14 @@ pub(crate) fn snapshot_json() -> Result<Value> {
     Ok(json!({
         "initialized": true,
         "home": store.root().display().to_string(),
+        "workspaceTags": workspace_tags,
         "bots": bot_json,
         "projects": projects,
     }))
+}
+
+fn is_history_stage(progress: Option<&str>) -> bool {
+    matches!(progress, Some("delivered" | "canceled"))
 }
 
 fn task_card_json(
@@ -168,20 +189,24 @@ fn task_card_json(
     titles: &BTreeMap<String, String>,
     stage: ProgressStage,
     prog: Option<&tearoom::collab::progress::RoomProgress>,
+    owner_ask_seq: Option<u64>,
     needs_you: bool,
     updated_at: &str,
 ) -> Value {
     let parent_title = r.parent.as_deref().and_then(|pid| titles.get(pid)).cloned();
     json!({
         "id": r.id,
+        "number": r.number,
         "title": r.title,
         "parentId": r.parent,
         "parentTitle": parent_title,
+        "tags": r.tags,
         "roster": r.roster,
         "progress": stage.as_str(),
         "waitingOn": prog.and_then(|p| p.waiting_on.clone()),
         "outcome": prog.and_then(|p| p.outcome_text.clone()),
         "deliverySeq": prog.and_then(|p| p.delivery_seq),
+        "ownerAskSeq": owner_ask_seq,
         "needsYou": needs_you,
         "updatedAt": updated_at,
     })

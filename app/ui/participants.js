@@ -1,6 +1,6 @@
 // Inline Room Participants & Coordinator editor shared by Task and Project Rooms.
 import { transport } from "./transport.js";
-import { element } from "./ui.js";
+import { cliBadgeNode, element } from "./ui.js";
 
 export function renderParticipantsPanel(detail, allBots, { allowCoordinator = false, onChanged, onClose }) {
   const panel = element("div", "panel-box");
@@ -22,20 +22,22 @@ export function renderParticipantsPanel(detail, allBots, { allowCoordinator = fa
   const botRow = element("div", "chip-row");
   for (const bot of allBots || []) {
     const inRoom = rosterSet.has(bot.id);
-    const pill = element("button", "toggle-pill", inRoom ? `✓ ${bot.name}` : `+ ${bot.name}`);
+    const pill = element("button", "toggle-pill");
     pill.type = "button";
     pill.setAttribute("aria-pressed", String(inRoom));
+    pill.append(element("span", "", inRoom ? `✓ ${bot.name}` : `+ ${bot.name}`));
+    const badge = cliBadgeNode(bot.cliBadge);
+    if (badge) pill.append(badge);
     if (inRoom && rosterSet.size === 1) {
       pill.title = "Every Room needs at least one Bot";
     }
     pill.addEventListener("click", async () => {
       errEl.hidden = true;
       try {
-        await transport.roomBotsUpdate({
+        await transport.roomUpdate({
           room: detail.id,
-          add: inRoom ? [] : [bot.id],
-          remove: inRoom ? [bot.id] : [],
-          coordinator: null,
+          addBots: inRoom ? [] : [bot.id],
+          removeBots: inRoom ? [bot.id] : [],
         });
         await onChanged?.();
       } catch (err) {
@@ -56,7 +58,7 @@ export function renderParticipantsPanel(detail, allBots, { allowCoordinator = fa
     noneBtn.addEventListener("click", async () => {
       errEl.hidden = true;
       try {
-        await transport.roomBotsUpdate({ room: detail.id, add: [], remove: [], coordinator: "" });
+        await transport.roomUpdate({ room: detail.id, coordinator: "" });
         await onChanged?.();
       } catch (err) {
         errEl.textContent = String(err?.message || err);
@@ -71,7 +73,7 @@ export function renderParticipantsPanel(detail, allBots, { allowCoordinator = fa
       btn.addEventListener("click", async () => {
         errEl.hidden = true;
         try {
-          await transport.roomBotsUpdate({ room: detail.id, add: [], remove: [], coordinator: member.id });
+          await transport.roomUpdate({ room: detail.id, coordinator: member.id });
           await onChanged?.();
         } catch (err) {
           errEl.textContent = String(err?.message || err);
