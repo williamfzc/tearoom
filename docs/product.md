@@ -3,7 +3,7 @@ type: product
 title: Product definition
 description: Authoritative definition of Tearoom's Bots, Rooms (management and task Rooms), Records, state-event propagation, and completion standard.
 tags: [product, scope, authority]
-timestamp: 2026-12-02
+timestamp: 2026-12-03
 ---
 
 # Product definition
@@ -125,58 +125,65 @@ A Bot is defined by its immutable `id`, editable `name`, standing instructions
 ## Desktop workspace
 
 This section defines the design target (see [app.md](reference/app.md) and the
-[cutover gap](architecture/status.md#bot-model-cutover)). Rather than styling
-asynchronous Agent work as left/right chat bubbles, Tearoom renders Rooms as
-structured **Task + Comments** views paired with a per-Bot **Status** home:
+[implementation status](architecture/status.md#bot-model-cutover)). Rather than
+styling asynchronous Agent work as left/right chat bubbles or flat multi-column
+IDE dashboards, Tearoom pairs quiet **Task + Comments** and **Bot Status**
+views with a unified **Progressive Side Peek** (slide-over sheet) drill-down:
 
-- **Navigation rail:** global **Bots** list plus top-level **Projects**
-  (management Rooms). Selecting a Bot opens its **Bot Status** page; selecting
-  a project opens its management Room and status-grouped task list (**Active**:
-  `Needs you`, `In progress`, `Waiting`, `To do`; **History**: `Delivered`,
-  `Canceled`).
-- **Bot Status page (per-Bot home):** shows the Bot's avatar, editable display
-  `name`, compact Agent CLI badge derived from `command`, `SOUL.md` purpose, and
-  live active-work count (for example `5 active`), with two tabs:
-  - **Home (Status):** every task Room this Bot belongs to across all projects,
-    grouped by status (`Needs you`, `In progress`, `Waiting`, `To do`,
-    `Delivered`, `Canceled`) with composable status, tag, and keyword filtering.
-    Clicking any row opens that task Room directly.
-  - **Files & Config:** view and edit the Bot's `name` and full `command` argv
-    alongside its Markdown home files (`SOUL.md`, `MEMORY.md`, and `memory/`).
-- **Task Room view (Task + Comments):** each child task Room opens as a
-  structured Issue/Item page rather than chat bubbles. The header holds the
-  short Room number (`#108`), an inline-editable title, parent project link,
-  derived progress stage, inline tag pills/editor (autocomplete from existing
-  project/workspace tags), roster Bots with compact observed activity/elapsed
-  indicators, and the initial task brief. Below it, Records render as
-  full-width chronological Markdown comment cards (author, timestamp, explicit
-  `@Bot`/`@owner` wake indicator, reply jumps,
-  `Delivered`/`Canceled`/`Reopened` events, native inline image/video previews
-  for files under `rooms/<id>/files/`, and one-click local preview for `.html`
-  walkthrough reports so delivery acceptance takes under a minute). The Room
+- **Progressive Side Peek (three-layer drill-down):** every primary list stays
+  calm and uncluttered (**Layer 0**), with zero permanent sidebars, zero
+  pill-soup header borders, and zero tutorial prose. Selecting any task row or
+  Bot configuration slides out a floating rounded **Side Peek** card from the
+  right (**Layer 1**) without losing list scroll position (`⤢` promotes to
+  full-screen focus; `Esc` or `×` slides it away). Deliverable previews stay
+  collapsed to one compact card row until expanded, and live Agent terminals
+  slide out on demand as a **Terminal Side Peek** overlay (**Layer 2**, `Esc`
+  detaches without stopping Agents).
+- **Navigation rail:** global search (`Cmd/Ctrl+K`), **Bots** list (name,
+  plain active/needs-you count, and expandable active tasks — never a global
+  single status dot), and top-level **Projects** (management Rooms). Selecting
+  a Bot opens its **Bot Status** page; selecting a project opens its management
+  Room and status-grouped task list (**Active**: `Needs you`, `In progress`,
+  `Waiting`, `To do`; **History**: `Delivered`, `Canceled`).
+- **Bot Status page (per-Bot home):** leads with a single calm column of
+  grouped task cards across every project (`Needs you`, `In progress`,
+  `Waiting`, `To do`, `Delivered`, `Canceled`), paired with status/keyword
+  filtering. Clicking any row opens its **Task Side Peek**; Bot **Memory &
+  Config** (editable `name`, full `command` argv, `SOUL.md`, `MEMORY.md`, and
+  `memory/`) opens on demand in a **Side Peek** sheet rather than permanently
+  crowding the primary canvas.
+- **Task Room view (Task + Comments):** each child task Room renders as a
+  structured Issue/Item stream (either inside the floating **Side Peek** card
+  or expanded to full-screen focus via `⤢`) rather than chat bubbles. The
+  header holds the short Room number (`#108`), an inline-editable title, parent
+  project link, derived progress stage, compact tags/roster metadata, and a
+  quiet `>_` terminal trigger. Below it, Records render as tactile
+  chronological Markdown cards (author, timestamp, explicit `@Bot`/`@owner`
+  wake indicator, reply jumps, `Delivered`/`Canceled`/`Reopened` verdicts, and
+  collapsed-by-default deliverable cards for images, videos, and local `.html`
+  walkthrough reports under `rooms/<id>/files/` that expand on click). The Room
   menu also offers **Duplicate as sibling task** to spin up a parallel
   comparison/racing task under the same project with another Bot. Single-Bot
-  and multi-Bot Rooms share the exact same layout, avoiding self-chat visual
-  splits when one Bot breaks out parallel tasks.
+  and multi-Bot Rooms share the exact same layout.
 - **Project management Room view:** pairs the project's inline-editable header
-  and filterable task overview (clickable status summary chips, composable
-  tag/Bot/keyword filters, and compact Linear-style task rows showing status,
-  `#number`, title, tag pills, Bot avatars, and activity freshness) with its
+  and filterable grouped task cards (`Tasks` / `Thread` tabs, `Needs you`
+  highlighted at the top, collapsible `Delivered`/`Canceled` overflow, and
+  composable tag/Bot/keyword filters) with click-to-peek task triage and its
   coordination comment thread (where direction is discussed, child tasks are
   broken out, and one-hop `Delivered`/`Canceled`/`Reopened` events land).
 - **Task composer:** creates a child task Room under the selected project,
   requires at least one Bot chosen via `@`, accepts an optional title (falling
   back to the brief's first line when omitted) and optional `tags`, and offers
   **Save as To do** or **Assign**.
-- **Live terminal drawer:** the optional right-hand drawer starts closed;
-  clicking any Bot avatar or status pill opens its live `hc` terminal (showing
-  actual cwd, branch when available, and an explicit **Fresh restart** action
-  backed by `room restart`), allows switching between Bots in the Room, and
-  closes without losing drafts or stopping Agents. Working avatars pulse gently
-  with observed elapsed time; attention states and reduced motion stay still.
-- **Needs you:** a distinct owner-facing indicator for (a) an unresolved
-  explicit `--to @owner` ask (cleared when `owner` replies in that Room, or
-  when a task Room records `Delivered` or `Canceled`), (b) a live
+- **Live Terminal Side Peek:** starts closed by default; clicking `>_` (or a
+  Bot status entry) slides out a floating dark-ink `hc` terminal sheet over the
+  right edge (showing actual cwd, branch when available, and an explicit
+  **Fresh restart** action backed by `room restart`), allows switching between
+  Bots in the Room, and closes via `Esc` or `×` without losing drafts or
+  stopping Agents.
+- **Needs you:** a distinct warm-amber owner-facing indicator for (a) an
+  unresolved explicit `--to @owner` ask (cleared when `owner` replies in that
+  Room, or when a task Room records `Delivered` or `Canceled`), (b) a live
   `blocked`/`error` panel, or (c) an unresolved `unknown` delivery. It routes
   directly to the owner in the UI (both on the project list and on the Bot's
   Status page) and opens the affected Record or Bot terminal — it never wakes a
@@ -333,6 +340,11 @@ in [user-stories.md](domain/user-stories.md) and
    intervene in live `hc` terminals, and a fresh process — or a different Agent
    behind the same Bot — resumes a day later or after interruption from Room
    history alone.
+4. **Orderly high-volume batch orchestration (S8).** A coordinator Bot or owner
+   can fan out many parallel tagged child task Rooms across real Agents, triage
+   exceptions via `Needs you` without losing overview at 20–100+ Rooms, reclaim
+   idle panels on closure, and run idempotent CLI hygiene/resume sweeps without
+   adding entities beyond Bot, Room, and Record.
 
 ## Clean-break policy
 

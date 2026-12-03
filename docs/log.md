@@ -8,6 +8,49 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-03 — Add S8/E9 batch orchestration, eliminate SQLite/IPC desktop stalls, and adopt Progressive Side Peek UX
+
+Real-Agent batch testing and desktop performance/UX reviews settled three
+changes without expanding the three-entity budget (**Bot**, **Room**, and
+**Record**):
+
+- **Orderly large-batch orchestration (S8 / E9) and startup-settle retry:**
+  codified high-volume parallel Agent orchestration as
+  [S8](domain/user-stories.md#s8-orchestrate-large-batches-of-parallel-agents-in-an-orderly-way)
+  and [E9](evaluations.md#evaluations). Concurrent Claude Code 2.1.333 fan-out
+  reproduced a `hc` `unavailable` / `"nothing was typed"` startup-settle
+  rejection that froze deliveries in `unknown`; `HcRuntime::submit` now treats
+  those transient rejections as retryable pending submits instead of `unknown`,
+  `room show --observe` folds live `blocked`/`error` panels into `needs_you`,
+  and `copy_link_recipe` / generated Bot instructions shell-quote `'#N'`
+  references ([cli.md](reference/cli.md)).
+- **Persistent WAL `Store` connection and non-blocking desktop snapshots:**
+  opening and closing a fresh `READ_WRITE` WAL SQLite connection per read
+  triggered macOS APFS `walClose` `F_FULLFSYNC` stalls (~200ms per close), and
+  synchronous `hc terminal.list` calls inside `workspace_snapshot` could stall
+  initial window paint. `Store` now holds a persistent
+  `Arc<Mutex<Connection>>` and sets `PRAGMA journal_mode = WAL` only on DB
+  creation ([persistence.md](architecture/persistence.md#append-and-read-contract));
+  `app/` caches one `Store` per `(root, inode)`, uses bulk record/relation
+  queries, probes `hc` blocked panels asynchronously on a non-blocking cache
+  (`3s` TTL, `800ms` timeout), pauses renderer polls when hidden, removes
+  CSP-blocked inline scripts, and recursively watches `app/ui/` in
+  `app/build.rs`.
+- **Progressive Side Peek (Slide-over Sheet) desktop target:** replaced flat
+  multi-panel layouts with a unified three-layer progressive drill-down
+  grammar across desktop views ([product.md](product.md#desktop-workspace),
+  [app.md](reference/app.md#desktop-behavior)): **Layer 0** quiet grouped card
+  lists (Project tasks and Bot Home), **Layer 1** floating rounded **Side
+  Peek** sheets for task inspection and Bot **Memory & Config** (preserving
+  list scroll position, with collapsed one-line deliverable cards that expand
+  on click and `⤢` full-screen focus), and **Layer 2** on-demand **Terminal
+  Side Peek** overlay (`Esc` detaches without stopping Bots). Refused:
+  always-open three-column IDE panes, permanent Bot Live Presence or
+  `SOUL.md`/`MEMORY.md` sidebars, pill-soup header badges, auto-expanded
+  previews crowding threads, and tutorial helper prose in chrome. Implementation
+  of the v2 `app/ui/` Side Peek overhaul against the shipped Orca-density
+  baseline is tracked in [status.md](architecture/status.md#bot-model-cutover).
+
 ## 2026-12-02 — Consolidate CLI hierarchy, add Room tags and filtering, inline rename, and review/context ergonomics
 
 A product and CLI design review closed four friction points without expanding

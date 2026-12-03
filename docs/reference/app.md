@@ -3,7 +3,7 @@ type: reference
 title: App contract
 description: Authoritative contract for the optional Tauri desktop window (Task + Comments rooms and Bot Status pages).
 tags: [reference, app, desktop, contract]
-timestamp: 2026-12-02
+timestamp: 2026-12-03
 ---
 
 # App contract
@@ -19,69 +19,91 @@ iOS/LAN phone face is deferred outside the core cutover
 
 ## Desktop behavior
 
+The target desktop interaction follows a three-layer **Progressive Side Peek**
+(slide-over sheet) pattern (implementation gap tracked in
+[status.md](../architecture/status.md#bot-model-cutover)):
+
+- **Layer 0 (Quiet card canvas):** Project task lists and Bot Status pages show
+  one calm list of grouped tactile cards (`Needs you` with warm amber accent,
+  `Working`, `Waiting`, `Delivered` with `Show N more` overflow). No permanent
+  side panels, no pill-soup border clutter, no raw CLI argv on primary headers,
+  and no tutorial prose in chrome.
+- **Layer 1 (Floating Side Peek sheet):** Clicking any task row in a Project or
+  Bot list slides out an inset rounded **Task Side Peek** card on the right
+  without losing list scroll position (with `✓ Mark delivered`, `>_` terminal
+  trigger, `⤢` expand to full-screen focus, and `×` / `Esc` dismiss). Bot
+  **Memory & Config** opens via the same on-demand Side Peek pattern rather than
+  sharing permanent screen width. Deliverable attachments (`walkthrough.html`,
+  screenshots, videos) stay collapsed as a one-line card inside the posting
+  comment (`▸ filename`) and expand on click.
+- **Layer 2 (Terminal Side Peek overlay):** Clicking `>_` slides out the live
+  `hc` terminal as a floating dark-ink sheet over the right edge (dimming the
+  underlying thread softly; `Esc` / `×` detaches without stopping the Bot).
+
 - **First-run Bot onboarding:** on first launch with no Bots, the desktop opens
   Bot creation prefilled from locally detected Agent CLIs (`agy`, `claude`,
   `codex`, `pi`), saving nothing until confirmed (no silent auto-bootstrap and
   no hidden auto-created Rooms).
-- **Navigation rail:** holds **Bots** (each Bot with its name and optional
-  cross-Room active/needs-you summary — never a single misleading global status
-  dot) and **Projects** (top-level management Rooms), with each project's child
-  tasks grouped beneath into **Active** (`Needs you`, `In progress`, `Waiting`,
-  `To do`, newest activity first) and **History** (`Delivered`, `Canceled`,
-  newest closure first). There is no **Open project…** folder picker, no
-  **Bind directory**, and no worktree chooser.
-- **Bot Status page (per-Bot home):** selecting a Bot opens its dedicated
-  workspace view with avatar, editable `name`, compact Agent CLI badge derived
-  from `command` (for example `claude`, `codex`, `agy`, `pi`), `SOUL.md`
-  purpose, live active task count (`N active`), and two tabs:
-  - **Home (Status):** all task Rooms this Bot belongs to across every project,
-    grouped by status (`Needs you`, `In progress`, `Waiting`, `To do`,
-    `Delivered`, `Canceled`) with composable status, tag, and keyword filters.
-    Clicking any row jumps directly into that task Room.
-  - **Files & Config:** view and edit the Bot's `name` and full `command` argv
-    (creation UI may help prefill preset yolo and model flags directly into
-    `command`; immutable `id` and home path `bots/<id>/` shown read-only), plus
-    its Markdown home files (`SOUL.md`, `MEMORY.md`, and `memory/`).
-- **Task Room view (Task + Comments, no chat bubbles):** opening a child task
-  Room renders an Issue/Item layout:
+- **Navigation rail:** holds a global quick-search input (`Cmd/Ctrl+K`,
+  filtering Bots, Projects, active tasks, and History across `#number`, title,
+  tags, and Bot names), **Bots** (each Bot with its name, plain active/needs-you
+  count, and an inline expand toggle to jump straight into that Bot's active
+  tasks — never a single misleading global status dot), and **Projects**
+  (top-level management Rooms), with each project's child tasks grouped beneath
+  into **Active** (`Needs you` first, then `In progress`, `Waiting`, `To do`)
+  and collapsible **History** (`Delivered`, `Canceled`). There is no **Open
+  project…** folder picker, no **Bind directory**, and no worktree chooser.
+- **Bot Status page (per-Bot home):** selecting a Bot opens its quiet single-column
+  workspace view with `name`, `SOUL.md` one-line purpose, live `needs you` /
+  `working` summary counts, status/keyword filters (`Active`, `Needs you`,
+  `Delivered`, `All`), and grouped cross-project task cards:
+  - Clicking any task row opens its **Task Side Peek** card in place (or full
+    focus via `⤢`).
+  - **Memory & Config** (header action → on-demand Side Peek sheet): view and
+    edit the Bot's `name` and full `command` argv (creation UI may help prefill
+    preset yolo and model flags directly into `command`; immutable `id` and home
+    path `bots/<id>/` shown read-only), plus its Markdown home files (`SOUL.md`,
+    `MEMORY.md`, and `memory/`).
+- **Task Room view (Task + Comments, no chat bubbles):** renders in the
+  **Task Side Peek** card or full-screen focused view (`⤢`) as an Issue/Item
+  layout:
   - **Task header & brief:** short Room number (`#108`), inline-editable title
     (click title to edit, `Enter` saves via `room_update`, `Esc` cancels),
-    parent project link, projected progress chip (`To do`, `In progress` →
+    parent project link, projected progress status (`To do`, `In progress` →
     **Mark delivered**, `Waiting` showing `waiting_on`, `Delivered` /
-    `Canceled` → **Reopen**), inline tag pills/editor (`L` focuses tag input,
+    `Canceled` → **Reopen**), inline tag editor (`L` focuses tag input,
     autocompletes existing project/workspace tags, deterministic muted hues),
-    roster Bots with observed status pills and activity freshness,
-    **Participants** editor (roster + optional **Coordinator**), `⋯` menu
+    roster Bots with observed activity freshness, **Participants** editor
+    (roster + optional **Coordinator**), quiet `>_` terminal trigger, `⋯` menu
     (`Latest handoff`, `Duplicate as sibling task`, `Copy room link`, `Open
     Room files`, `Mark delivered`/`Cancel task`/`Reopen`, `Delete`), and the
-    initial task brief / assignment card (showing origin when created from a
-    parent Room). **Duplicate as sibling task** opens the New Task composer
-    prefilled with the current title, brief, and tags under the same parent
-    Project so the owner can dispatch a parallel comparison/racing run to
+    initial task brief. **Duplicate as sibling task** opens the New Task
+    composer prefilled with the current title, brief, and tags under the same
+    parent Project so the owner can dispatch a parallel comparison/racing run to
     another Bot in one step.
-  - **Comment stream:** Records render as full-width chronological Markdown
-    comment cards (author, timestamp, inline/fenced code, explicit
-    `→ @bot`/`→ @owner` wake badge when addressed,
-    `Waiting`/`Delivered`/`Canceled`/`Reopened` status tags, links to files
-    under `rooms/<id>/files/`, native inline previews for images and videos
-    under `rooms/<id>/files/` with click-to-expand, one-click local preview for
-    `.html` walkthrough files under `rooms/<id>/files/`, propagated child-task
-    events, and clickable `↩` reply jumps). Single-Bot and multi-Bot Rooms
-    share this same layout without left/right chat-bubble splits.
-- **Project management Room view:** pairs an inline-editable project title and
-  a Linear-style filterable task overview with its coordination comment stream
-  (where direction is discussed, child tasks are broken out, and one-hop
+  - **Comment stream:** Records render as full-width chronological tactile
+    Markdown cards (author, timestamp, inline/fenced code, explicit
+    `→ @bot`/`→ @owner` wake indicator when addressed,
+    `Waiting`/`Delivered`/`Canceled`/`Reopened` / `PASS` verdict accent,
+    collapsed-by-default attachment cards under `rooms/<id>/files/` expanding on
+    click for native inline image/video previews and local `.html` walkthrough
+    previews, propagated child-task events, and clickable `↩` reply jumps).
+    Single-Bot and multi-Bot Rooms share this same layout without left/right
+    chat-bubble splits.
+- **Project management Room view:** pairs an inline-editable project title
+  (`Tasks` / `Thread` tabs) and filterable grouped task cards with click-to-peek
+  task inspection and its coordination comment stream (where direction is
+  discussed, child tasks are broken out, and one-hop
   `Delivered`/`Canceled`/`Reopened` events land):
-  - **Clickable summary & filter bar (`F` / `/` to focus, `Esc` to clear):**
-    top status summary chips (`Needs you`, `In progress`, `Waiting`, `To do`,
-    `Delivered`, `Canceled`) act as direct status filters (defaulting to
-    `Active`, with `Delivered` and `Canceled` one click away), composable with
-    multi-select tag pills, Bot filter, and live keyword search across
-    `#number`, title, tags, and `waiting_on`. Clicking any tag pill on a task
-    row adds it directly to the active filter.
-  - **Compact task rows:** each row shows status indicator, `#number`, title,
-    clickable tag pills, participating Bot avatars (with compact Agent CLI
-    indicator), activity freshness / `waiting_on`, and `Needs you` badge.
+  - **Status & secondary filters (`F` / `/` to focus, `Esc` to clear):**
+    clean status tabs (`Active`, `Needs you`, `Delivered`, `All`) paired with an
+    expandable search/tag/Bot filter control (`#number`, title, tags, and
+    `waiting_on`).
+  - **Grouped task cards:** both Project overview and Bot Status Home group
+    tasks cleanly (`Needs you`, `Working`/`In progress`, `Waiting`, `To do`,
+    `Delivered`, `Canceled` with `Show N more` overflow past 5 history items)
+    using dense single-line rows showing `#number`, title, concise context, and
+    relative freshness.
 - **New task composer:** **New task** (`Cmd/Ctrl+N`) creates a child task Room
   under the selected project. Bots are chosen via `@` (required `>= 1` Bot;
   chips show removable `@bot` selections and compact Agent CLI badges). Title
@@ -109,19 +131,23 @@ iOS/LAN phone face is deferred outside the core cutover
 
 ## Live Bot terminal drawer
 
-Clicking any Bot's avatar or status pill opens an inline xterm.js terminal
-attached to that Room-Bot's `hc` panel via framed `terminal.attach`
-(`tearoom::hc::attach`).
+Clicking `>_` (or a Bot's status entry) slides out an on-demand dark-ink
+**Terminal Side Peek** sheet attached to that Room-Bot's `hc` panel via framed
+`terminal.attach` (`tearoom::hc::attach`).
 
-- Header shows `Terminal`, tinted lifecycle status, one tab per Room Bot, an
-  explicit **Fresh restart** button backed by `tearoom room restart` (surfacing
-  CLI working/confirm refusals verbatim so long-running management or task
-  panels can reset context cleanly without losing Room history), and live
-  context lines (`Directory`, Git `Branch` when resolved) reflecting where the
-  process actually is.
-- Interactive PTY input so trust/sign-in prompts can be cleared in place.
+- Header shows the Bot name, runtime/Room context, tinted lifecycle status, one
+  tab per Room Bot when multiple Bots share a Room, an explicit **Fresh
+  restart** button backed by `tearoom room restart` (surfacing CLI
+  working/confirm refusals verbatim so long-running management or task panels
+  can reset context cleanly without losing Room history), live context lines
+  (`Directory`, Git `Branch` when resolved), and `Esc` / `⤢` / `×` controls.
+- Interactive PTY input so trust/sign-in prompts can be cleared in place
+  (including a Claude Code first-time folder-trust hint `↓` then `Enter`).
   Closing detaches without stopping Agents; switching tabs and resizing
-  preserve drafts and scroll positions.
+  preserve drafts and scroll positions, and navigating away to another Room or
+  composer automatically closes a drawer bound to a previous Room. A slim live
+  activity strip under the Room roster surfaces observed `Working`/`Blocked`
+  activity text without opening the drawer.
 - Status pills display only observed states: `Working` (with elapsed timer and
   optional observed activity text; pulses unless Reduced Motion is enabled),
   `Finished` (turn ended — not task delivery), `Ready` (`idle`), `Starting…`,
@@ -152,6 +178,18 @@ removed cleanly in the format-5 cutover.
   `room_file_preview` (canonical containment strictly inside `rooms/<id>/files/`
   for inline image/video rendering and local `.html` walkthrough preview),
   `attach_panel`, `terminal_write`, `terminal_resize`, `detach_panel`.
+
+- **Local responsiveness contract:** desktop read handlers reuse a cached
+  persistent WAL `Store` keyed by `(root, inode)` (avoiding per-call SQLite
+  WAL close `F_FULLFSYNC` stalls) and bulk record/relation queries
+  ([persistence.md](../architecture/persistence.md#append-and-read-contract)).
+  `workspace_snapshot` reads live `hc` blocked panels from a non-blocking
+  background cache (`3s` TTL, `800ms` timeout) so an absent or slow `hc` daemon
+  never stalls initial window paint; `panel_info` uses the same `800ms` probe
+  timeout. The renderer coalesces in-flight polls, pauses polling while
+  `document.hidden`, diffs chrome state to skip idle DOM rebuilds, avoids
+  CSP-blocked inline scripts, and relies on `app/build.rs` watching `app/ui/`
+  recursively so asset edits re-embed reliably.
 
 ## Build and verification
 

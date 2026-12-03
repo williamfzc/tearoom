@@ -1,14 +1,14 @@
 ---
 type: domain
 title: Collaboration journeys
-description: The seven user-facing journeys (S1–S7) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, and hc delivery.
+description: The eight user-facing journeys (S1–S8) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, hc delivery, and large-batch orchestration.
 tags: [user-stories, collaboration, acceptance]
-timestamp: 2026-12-02
+timestamp: 2026-12-03
 ---
 
 # Collaboration journeys
 
-These seven journeys define how the owner and Bots use Tearoom end to end.
+These eight journeys define how the owner and Bots use Tearoom end to end.
 [product.md](../product.md) owns product scope and invariants; this document
 owns story triggers and observable acceptance criteria;
 [evaluations.md](../evaluations.md) owns proof status and hand-run evidence.
@@ -197,3 +197,44 @@ drives worker Bots while the owner watches in desktop.
   addressed records that wake worker Bots identically to desktop assignments.
 - Every appended record passes known-author checks and renders in the desktop
   with reply references, progress projections, and delivery states intact.
+
+## S8: Orchestrate large batches of parallel Agents in an orderly way
+
+**When** the owner runs dozens of parallel tasks, shards, or verification runs
+across multiple Bots (the core ambition of Tearoom), **they can** fan out work
+from management Rooms into structured child task Rooms, monitor high-volume
+progress at a glance, intervene only on real exceptions, and keep history and
+runtime resources bounded without adding entities beyond Bot, Room, and Record.
+
+**Accept when:**
+
+- **Structured batch fan-out:** from a top-level management Room, the owner or
+  a coordinator Bot can split a large workload into many tagged child task Rooms
+  (`#N`, normalized `tags`, shared parent brief in `TEAROOM_PARENT_FILES`) and
+  dispatch them concurrently across one or more Bots — while each Bot may also
+  delegate inner execution to its own private child processes, subagents, or
+  `hc` terminals without polluting the Bot library or Room roster.
+- **Exception-first triage (`Needs you` stays above the noise):** when 10–100+
+  child Rooms exist across `In progress`, `Waiting`, `To do`, `Delivered`, and
+  `Canceled`, only unresolved `--to @owner` asks, live `blocked`/`error` panels,
+  or `unknown` deliveries rise to the top-level `Needs you` count and section —
+  never drowned out by healthy concurrent shards or completed history.
+- **High-density, scannable views and fast switching:** Bot Status and Project
+  views group Rooms cleanly by stage with compact, single-line scannable rows
+  (status dot, `#number`, title, tags/CLI context, and relative freshness) and
+  collapsible history overflow, paired with fast filtering/search across
+  `#number`, title, tags, `waiting_on`, and Bot, so the owner can scan 15–20+
+  parallel items at once and jump across active Rooms and the coordinator Room
+  without losing context.
+- **Bounded noise and bounded runtime resources:** ordinary chatter inside each
+  child shard Room stays strictly local while only explicit `Delivered`,
+  `Canceled`, and `Reopened` transitions propagate one hop (coalesced) to the
+  direct parent management Room; idle `hc` panels and owned child terminals
+  release automatically on `Delivered` or `Canceled` so large completed batches
+  do not leak dozens of idle Agent processes.
+- **CLI-driven hygiene and recurring sweeps without an internal scheduler:**
+  external scripts or scheduled coordinator turns can query open/waiting/stalled
+  Rooms (`room list --parent --status --tag --query`), normalize titles and tags
+  (`room update`), and nudge or resume stalled items (`send --to @bot
+  --idempotency-key <key>`) idempotently through the CLI, keeping large batches
+  orderly without embedding a cron engine or adding a fourth Tearoom entity.

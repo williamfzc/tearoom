@@ -25,8 +25,8 @@ readers.
 | Path | What lives there |
 |---|---|
 | [product.md](product.md) | Authoritative product: Bot, Room, Record, state-event propagation, invariants, refusals |
-| [evaluations.md](evaluations.md) | Proof source: S1–S7 journeys, E1–E8 registry, hand-run evidence |
-| [domain/](domain/index.md) | Entity fields, S1–S7 user stories, and open questions |
+| [evaluations.md](evaluations.md) | Proof source: S1–S8 journeys, E1–E9 registry, hand-run evidence |
+| [domain/](domain/index.md) | Entity fields, S1–S8 user stories, and open questions |
 | [architecture/](architecture/index.md) | Layers, persistence, `herdr core` delivery & event propagation, and status |
 | [reference/](reference/index.md) | CLI, desktop/phone app, LAN face, exit codes, storage layout, Agent integration |
 | [operations/](operations/index.md) | Build and release runbooks |

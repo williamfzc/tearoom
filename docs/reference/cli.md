@@ -4,7 +4,7 @@ title: CLI reference
 description: Authoritative command contract for the tearoom CLI under the Bot, Room, and Record model.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-12-02
+timestamp: 2026-12-03
 ---
 
 # CLI reference
@@ -100,9 +100,9 @@ tearoom --version
 - `room show` prints one Room's metadata (`id`, `number`, `title`, `parent`,
   `roster`, `coordinator`, `tags`, `files` path) and (for task Rooms) derived
   `progress` (`todo`, `in_progress`, `waiting` with `waiting_on`, `delivered`,
-  or `canceled`) without starting the collaboration service. Passing
-  `--observe` also queries `hc` for each roster Bot's live panel status
-  (`unknown` on lookup failure).
+  or `canceled`) without starting the collaboration service. Passing `--observe`
+  also queries `hc` for each roster Bot's live panel status (`unknown` on
+  lookup failure) and folds live `blocked`/`error` panels into `needs_you`.
 - `room restart --room <room> --bot <bot> [--confirm]` explicitly replaces one
   Room-Bot `hc` panel with a fresh conversation in `bots/<id>/`, refusing while
   working and refusing without `--confirm` while a `submitted` or `unknown`
@@ -112,8 +112,9 @@ tearoom --version
   and states what would be removed. Running Agent panels are named with their
   `tearoom hc kill` commands rather than killed silently.
 - `--room <room>` resolves by immutable `id` first, then short Room number
-  (`#108` or `108`), then unique `title`; an unknown or ambiguous reference
-  fails with exit 1 (listing matching `id`s when titles collide).
+  (`#108` or `108` — quote `'#108'` or pass bare `108` in POSIX shells where
+  unquoted `#` starts a comment), then unique `title`; an unknown or ambiguous
+  reference fails with exit 1 (listing matching `id`s when titles collide).
 
 ## Append, read, and progress records
 
@@ -148,11 +149,11 @@ tearoom --version
   ([storage-layout.md](storage-layout.md#record-content-wire-shapes)):
 
 ```sh
-tearoom send --room #108 --to @owner --text "Proceed with live device test or stop at dry-run?"
-tearoom send --room #108 --progress waiting --text "Waiting for MR review from @alice."
-tearoom send --room #108 --progress delivered --text "Checks passed. Commit abc123."
-tearoom send --room #108 --progress canceled --text "Superseded by #112; keeping audit trail."
-tearoom send --room #108 --progress reopened --text "Cover the restart case."
+tearoom send --room '#108' --to @owner --text "Proceed with live device test or stop at dry-run?"
+tearoom send --room '#108' --progress waiting --text "Waiting for MR review from @alice."
+tearoom send --room '#108' --progress delivered --text "Checks passed. Commit abc123."
+tearoom send --room '#108' --progress canceled --text "Superseded by #112; keeping audit trail."
+tearoom send --room '#108' --progress reopened --text "Cover the restart case."
 ```
 
 Any later addressed `send --to @<bot>` (from the owner, parent coordinator, or

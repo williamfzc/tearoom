@@ -1,9 +1,9 @@
 ---
 type: evaluations
 title: Evaluation set
-description: The seven acceptance journeys (S1–S7), staged proof (E1–E8), and supporting hand-run evidence.
+description: The eight acceptance journeys (S1–S8), staged proof (E1–E9), and supporting hand-run evidence.
 tags: [evaluations, stories, testing, registry]
-timestamp: 2026-12-02
+timestamp: 2026-12-03
 ---
 
 # Evaluation set
@@ -12,7 +12,7 @@ This is the proof registry for [product.md](product.md). A story is `open`
 while any mapped evaluation is planned and `proven` only when every mapped
 evaluation ships. Evaluation status is `planned` or `shipped`.
 
-The seven acceptance journeys (S1–S7) are defined in
+The eight acceptance journeys (S1–S8) are defined in
 [domain/user-stories.md](domain/user-stories.md); retired pre-cutover stories
 (the old 13-story map including Room-tree S9 and standalone silence-mediation
 S12) are recorded in [log.md](log.md).
@@ -27,7 +27,7 @@ guards, and cross-process replay.
 
 ### Acceptance journeys
 
-S1–S7 require real Agent runs and cannot run in `make check`; evidence is
+S1–S8 require real Agent runs and cannot run in `make check`; evidence is
 recorded under [Hand-run evidence](#hand-run-evidence). Pre-cutover runs from
 2026-11-28/29 remain below as historical evidence; fresh runs are required
 after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
@@ -43,6 +43,7 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 | S5 | Inspect live work and intervene without leaving the Room | open | acceptance | [user-stories.md](domain/user-stories.md#s5-inspect-live-work-and-intervene-without-leaving-the-room) |
 | S6 | Resume across sessions, Agents, and interruptions | open | acceptance | [user-stories.md](domain/user-stories.md#s6-resume-across-sessions-agents-and-interruptions) |
 | S7 | External assistant joins a Room from the CLI | open | acceptance | [user-stories.md](domain/user-stories.md#s7-external-assistant-joins-a-room-from-the-cli) |
+| S8 | Orchestrate large batches of parallel Agents in an orderly way | open | acceptance | [user-stories.md](domain/user-stories.md#s8-orchestrate-large-batches-of-parallel-agents-in-an-orderly-way) |
 
 ## Evaluations
 
@@ -56,6 +57,7 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 | E6 | Multi-Bot collaboration and independent review in one Room across distinct Agent CLIs: roster/purpose discovery, known-author enforcement, broadcast vs explicit `@Bot` wakes, revision loop, and per-Room panel isolation for reused Bots | hand-run | — | planned |
 | E7 | Next-day resume (including swapping the Agent behind a Bot) from Room history alone, plus runtime/panel interruption reconciliation (`unknown` → `service resolve` / `room restart`) without blind duplicate side effects | hand-run | — | planned |
 | E8 | External assistant takes over a Room from the single workspace using only the copied CLI link, registers/uses a known Bot identity, updates the roster, and wakes worker Bots while desktop stays in sync | hand-run | — | planned |
+| E9 | High-volume batch orchestration: coordinator Bot fans out concurrent tagged child shard Rooms across real Agents with per-Room panel isolation, local-only shard chatter, coalesced one-hop parent reporting, automatic idle-panel release on close, exception-first `Needs you` triage, high-density scannable views over 20+ Rooms, and idempotent CLI hygiene/resume sweeps | hand-run | — | planned |
 
 ## Story → evaluation
 
@@ -68,19 +70,21 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 | S5 | E5 |
 | S6 | E2, E7 |
 | S7 | E8 |
+| S8 | E1, E4, E9 |
 
 ## Evaluation → story
 
 | Evaluation | Stories |
 |---|---|
-| E1 | S2, S3, S4 |
+| E1 | S2, S3, S4, S8 |
 | E2 | S3, S6 |
 | E3 | S1 |
-| E4 | S2 |
+| E4 | S2, S8 |
 | E5 | S3, S5 |
 | E6 | S4 |
 | E7 | S6 |
 | E8 | S7 |
+| E9 | S8 |
 
 ## Hand-run evidence
 
@@ -93,6 +97,7 @@ as acceptance evidence.
 
 | Date | Evaluation | Cases | Outcome | Record |
 |---|---|---|---|---|
+| 2026-12-03 | Real Claude Code batch fan-out (S1, S2, S3, S5, S8) + Orca-density desktop UX upgrade | Run real Claude Code 2.1.333 (`@lead` coordinator + concurrent `@worker` shards) in isolated `TEAROOM_HOME` workspaces (`tr-wt-29344`, `tr-p0-57424`), verify startup-settle retry fix (`src/hc.rs`, `src/collab/runtime.rs`), `room show --observe` `needs_you` folding, shell-safe `'#N'` quoting, 27/27 `make check-browser`, full `make check`, and 1440×900 dark visual readback of real-data desktop renders (`01`–`07`). | Passed zero-unknown batch fan-out in 113.2s with zero manual `service resolve` retries (previously 4/4 Claude Code launches froze in `unknown` on `hc` `"still starting: its output has not settled"`): `@lead` created `#2`/`#3`, `@worker` delivered both concurrently (`P0-ZERO-UNKNOWN-OK`), idle shard panels auto-released (`livePanels=0`), one-hop `child_progress` woke `@lead` to verify and summarize, and `room show --observe` reported `needs_you=true` on blocked panels. Separately confirmed interactive `agy 1.5.22` PTY currently prompts `"You are currently not signed in"`. Visual readback confirmed full-width `walkthrough.html` preview, deduplicated comment chips, single-line grouped `Needs you`-first rows with `Show N more`, open-view tab bar, global rail search, expandable Bot tasks, and stale-drawer cleanup (`make check` + 27/27 `make check-browser` green). | [Runtime submit retry](../src/collab/runtime.rs), [HC RPC contract](../tests/hc_rpc.rs), [Desktop browser checks](../scripts/desktop-chat.mjs). |
 | 2026-12-03 | Format-5 Desktop App real-Agent acceptance & consolidated IPC (`desktop_app_user_stories_with_real_agent`, `make check-browser`) | Run updated Tauri IPC contract (`room_create` optional title + `tags`, unified `room_update`, `room_restart`, `room_file_preview`, `#number`, `@owner` `ownerAskSeq`/`needsYou`, `canceled` history/counts, `cliBadge`) against real `agy` 1.5.21 (`gemini-4-hydrogen-low`) in an isolated `TEAROOM_HOME`, plus 22 Playwright Chromium checks and Light/Dark 1280×820 visual readback. | Passed `desktop_app_user_stories_with_real_agent` in 66.31s (`1 passed; 0 failed`), `make app-test`, `make line-budget`, and 22/22 `make check-browser` checks with zero page errors. Visual readback caught and resolved Light-mode `.xterm-viewport`/transition timing so Light/Dark renders remain consistent. | [Desktop IPC test](../app/tests/app_commands.rs), [Desktop browser checks](../scripts/desktop-chat.mjs). |
 | 2026-12-03 | Consolidated CLI real-Agent acceptance (`agy` `gemini-4-hydrogen-low`) | Exercise consolidated CLI (`bot create`, `room create --tag`, optional starter title, `#N` addressing, `room update --add-tag`, `room list --tag/--status/--query`, `room show --observe`, `TEAROOM_PARENT_FILES`, `send --to @owner`, `--progress delivered|canceled`, `room restart`, `service start|status|deliveries|stop`) in an isolated workspace. | Exited 0 (`ALL REAL-AGY CLI ACCEPTANCE CHECKS PASSED`): real `agy` read `$TEAROOM_PARENT_FILES/plan.txt`, filed `--to @owner` setting `needs_you=true`, received owner signoff, transitioned `#2` to `delivered` propagating `child_progress` to `#1`, settled idle panel for `room restart`, and `canceled` sibling task `#3` appeared under `--status canceled`. Also caught and fixed an invalid `--unresolved` flag in desktop `service deliveries` copy guidance. | [Dispatch routing](../src/collab/dispatch/routing.rs), [CLI rooms](../src/cli/rooms.rs). |
 | 2026-12-02 | Format-5 Desktop App real-Agent acceptance (`desktop_app_user_stories_with_real_agent`) | Exercise the real Format-5 Tauri IPC commands (`workspace_snapshot`, `available_agents`, `bot_create`/`update`/`file_write`, `room_create`, `room_bots_update`, `send_message`, `room_detail`, `room_records`, `panel_info`) against `bin/tearoom` and real `agy` 1.5.21 (`gemini-4-hydrogen-low`) in an isolated `TEAROOM_HOME`, plus live PTY attach via `tearoom::hc::attach` and trust-prompt intervention (`hc keys enter`). Fixed `agy` discovery preset (`--dangerously-skip-permissions` instead of invalid `--yolo`). | Passed in 65.11s (`1 passed; 0 failed`). Covered S1 Bot setup/files/rename, S2 quiet `To do` + parent `child_progress` delivery event, S3/S5 `bots/<id>/` cwd, live PTY attach, `rooms/<id>/files/app-ok.txt`, `Delivered` state + counts, S4 independent `@reviewer` verdict in the same Room, S6 post-`service stop` reopen + fresh-process history resume, and S7 `copyLink` (`TEAROOM_HOME` recipe) external send. | [Desktop IPC test](../app/tests/app_commands.rs) (`desktop_app_user_stories_with_real_agent`), [agent discovery](../app/src/agent_discovery.rs). |

@@ -3,7 +3,7 @@ type: architecture
 title: Persistence direction
 description: Single-workspace Store contract, format-5 hybrid SQLite and filesystem persistence, known-author enforcement, and clean-break cutover discipline.
 tags: [architecture, persistence, sqlite, migration]
-timestamp: 2026-12-01
+timestamp: 2026-12-03
 ---
 
 # Persistence direction
@@ -58,6 +58,13 @@ Because `records` and `idempotency` commit in one SQLite transaction, an
 interrupted process leaves either the complete accepted Record or nothing.
 Reads run concurrently under WAL snapshot isolation, never modify state or save
 cursors, and replay from a caller-supplied exclusive `--after` boundary.
+
+Each `Store` instance holds a persistent `Connection` (`Arc<Mutex<Connection>>`)
+and issues `PRAGMA journal_mode = WAL` only when creating a new database file,
+avoiding repeated open/close cycles on read paths (closing the last `READ_WRITE`
+WAL handle on macOS APFS triggers `walClose` `F_FULLFSYNC` stalls of ~200ms).
+Snapshot callers (`room list`, desktop `workspace_snapshot`) use bulk Store
+reads (`read_all_records`, `load_all_relations`) rather than per-Room N+1 opens.
 
 ## Clean-break cutover discipline
 

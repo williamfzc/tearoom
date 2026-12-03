@@ -1,9 +1,9 @@
 ---
 type: index
 title: Domain
-description: Tearoom's Bot, Room, and Record concepts, S1–S7 journeys, and open design questions.
+description: Tearoom's Bot, Room, and Record concepts, S1–S8 journeys, and open design questions.
 tags: [index, domain]
-timestamp: 2026-11-30
+timestamp: 2026-12-03
 ---
 
 # Domain
@@ -17,5 +17,5 @@ authors). [product.md](../product.md) owns product scope;
 | Document | Concern |
 |---|---|
 | [concepts.md](concepts.md) | Entity fields, Bot home semantics, write/read contract, boundary behaviour, trust model |
-| [user-stories.md](user-stories.md) | Seven acceptance journeys (S1–S7) |
+| [user-stories.md](user-stories.md) | Eight acceptance journeys (S1–S8) |
 | [open-questions.md](open-questions.md) | Unsettled design and runtime questions |
