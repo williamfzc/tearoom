@@ -8,6 +8,8 @@ import { avatarFill, cliBadgeNode, copyText, element, inlineTitleNode } from "./
 
 export function createProjectView(container, handlers) {
   let activeProjectId = null;
+  let activeTab = "tasks"; // "tasks" | "thread"
+  let selectedTaskId = null;
   let lastAfter = 0;
   let comments = null;
   let composer = null;
@@ -22,9 +24,10 @@ export function createProjectView(container, handlers) {
   function render(project, detail, records, snapshot) {
     const isNewRoom = activeProjectId !== project.id;
     activeProjectId = project.id;
-    if (isNewRoom) { showParticipants = false; showTagEditor = false; expandedGroups = new Set(); toastText = ""; errorText = ""; }
+    if (isNewRoom) { activeTab = "tasks"; showParticipants = false; showTagEditor = false; expandedGroups = new Set(); toastText = ""; errorText = ""; }
 
     const head = element("header", "room-head");
+    head.setAttribute("data-tauri-drag-region", "");
     const top = element("div", "room-head-top");
     top.append(
       inlineTitleNode({
@@ -36,12 +39,23 @@ export function createProjectView(container, handlers) {
           catch (err) { errorText = String(err?.message || err); render(project, detail, records, snapshot); }
         },
       }),
-      element("span", "stage-pill", "Project"),
     );
+    const tabs = element("div", "head-tabs");
+    tabs.setAttribute("role", "tablist");
+    for (const [id, label] of [["tasks", "Tasks"], ["thread", records.length ? `Thread (${records.length})` : "Thread"]]) {
+      const b = element("button", "tab-btn", label);
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(activeTab === id));
+      b.addEventListener("click", () => { activeTab = id; render(project, detail, records, snapshot); });
+      tabs.append(b);
+    }
+    top.append(tabs);
     if (project.ownerAskSeq) {
-      const askBtn = element("button", "needs-you-badge", "Needs you · @owner");
+      const askBtn = element("button", "needs-you-badge", "@you");
       askBtn.type = "button";
-      askBtn.addEventListener("click", () => comments?.flash(project.ownerAskSeq));
+      askBtn.title = "Jump to @you mention";
+      askBtn.addEventListener("click", () => { activeTab = "thread"; render(project, detail, records, snapshot); comments?.flash(project.ownerAskSeq); });
       top.append(askBtn);
     }
     const actions = element("div", "head-actions");
@@ -141,25 +155,26 @@ export function createProjectView(container, handlers) {
       controlsRow.append(resetBtn);
     }
 
-    inner.append(filterRow, controlsRow, listHost);
-    renderTaskListHost(listHost, project, detail, records, snapshot);
-
-    const threadWrap = element("div");
-    comments = createCommentList(threadWrap, { onJump: (seq) => comments.flash(seq), onOpenRoom: handlers.onOpenRoom });
-    comments.render(records, detail, snapshot.bots);
-    inner.append(
-      element("h3", "section-heading", "Coordination thread"),
-      element("p", "helper-text", "Discuss direction here. Child task Delivered and Reopened events arrive automatically."),
-      threadWrap,
-    );
+    if (activeTab === "tasks") {
+      inner.append(filterRow, controlsRow, listHost);
+      renderTaskListHost(listHost, project, detail, records, snapshot);
+    } else {
+      const threadWrap = element("div");
+      threadWrap.style.display = "flex";
+      threadWrap.style.flexDirection = "column";
+      threadWrap.style.gap = "10px";
+      comments = createCommentList(threadWrap, { onJump: (seq) => comments.flash(seq), onOpenRoom: handlers.onPeekRoom || handlers.onOpenRoom });
+      comments.render(records, detail, snapshot.bots);
+      inner.append(threadWrap);
+    }
     scroll.append(inner);
 
     if (isNewRoom || !composer) {
       const composeHost = element("div");
       composer = createComposer(composeHost, { onSend: (payload) => handlers.onSend(project.id, payload) });
-      container.replaceChildren(head, scroll, composeHost);
+      container.replaceChildren(head, scroll, ...(activeTab === "thread" ? [composeHost] : []));
     } else {
-      container.replaceChildren(head, scroll, composer.el);
+      container.replaceChildren(head, scroll, ...(activeTab === "thread" ? [composer.el] : []));
     }
     composer.setContext(detail, snapshot.bots);
     lastAfter = records.length ? records[records.length - 1].seq : 0;
@@ -169,7 +184,8 @@ export function createProjectView(container, handlers) {
     const allTasks = [...project.active, ...project.history];
     const visibleTasks = filterTaskList(allTasks, filter, snapshot.bots);
     if (visibleTasks.length) {
-      renderGroupedTasks(listHost, visibleTasks, snapshot.bots, handlers.onOpenRoom, {
+      renderGroupedTasks(listHost, visibleTasks, snapshot.bots, handlers.onPeekRoom || handlers.onOpenRoom, {
+        selectedId: selectedTaskId,
         onTagClick: (tag) => {
           filter.tag = filter.tag === tag ? "" : tag;
           render(project, detail, records, snapshot);
@@ -183,7 +199,7 @@ export function createProjectView(container, handlers) {
     const empty = element("div", "panel-box");
     empty.append(
       element("strong", "", allTasks.length ? "No tasks match these filters" : "No child tasks yet"),
-      element("p", "helper-text", allTasks.length ? "Press Esc or Reset to clear filters." : "Break work into child task Rooms so each deliverable keeps its own stream and clean Bot context."),
+      element("p", "helper-text", allTasks.length ? "Press Esc or Reset to clear filters." : "Use + New task to dispatch work to your Bots."),
     );
     listHost.replaceChildren(empty);
   }
@@ -220,9 +236,20 @@ export function createProjectView(container, handlers) {
     return details;
   }
 
+  function setSelectedTask(id) {
+    selectedTaskId = id;
+    for (const row of container.querySelectorAll(".hairline-row[data-task-id]")) {
+      const on = Boolean(id && row.dataset.taskId === id);
+      row.classList.toggle("selected", on);
+      if (on) row.setAttribute("aria-current", "true");
+      else row.removeAttribute("aria-current");
+    }
+  }
+
   return {
     render,
-    focusFilter: () => { searchInputEl?.focus(); searchInputEl?.select(); },
+    setSelectedTask,
+    focusFilter: () => { activeTab = "tasks"; searchInputEl?.focus(); searchInputEl?.select(); },
     clearFilters: () => { filter = { status: "active", tag: "", bot: "", query: "" }; handlers.onRefresh?.(); },
     toggleTags: () => { showTagEditor = !showTagEditor; handlers.onRefresh?.(); },
     appendRecords: (records, detail, bots) => {

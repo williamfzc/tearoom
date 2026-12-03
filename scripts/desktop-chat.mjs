@@ -225,12 +225,15 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   check("Bot Status page opens after Bot creation", (await page.locator("#bot-page .room-title").textContent()) === "pi");
   check("Bot Status zero-project bridge invites creating Project", (await page.locator("#bot-page").getByRole("button", { name: "Create Project Room" }).count()) === 1);
 
-  await page.getByRole("tab", { name: "Files & Config" }).click();
-  await page.getByRole("button", { name: "MEMORY.md" }).click();
-  await page.getByRole("button", { name: "Save file" }).click();
-  check("Delete Bot uses two-step arming", (await page.getByRole("button", { name: "Delete Bot" }).count()) === 1);
+  await page.getByRole("button", { name: "Memory & Config" }).click();
+  await page.waitForSelector("#side-peek:not([hidden])");
+  check("Bot Memory & Config opens in Side Peek sheet", (await page.locator("#side-peek .peek-head").textContent()).includes("Memory & Config"));
+  await page.locator("#side-peek").getByRole("button", { name: "MEMORY.md" }).click();
+  await page.locator("#side-peek").getByRole("button", { name: "Save file" }).click();
+  check("Delete Bot uses two-step arming", (await page.locator("#side-peek").getByRole("button", { name: "Delete Bot" }).count()) === 1);
+  await page.keyboard.press("Escape");
+  check("Escape closes Bot Memory & Config Side Peek", await page.locator("#side-peek").isHidden());
 
-  await page.getByRole("tab", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: "Create Project Room" }).click();
   await page.waitForSelector("#project-composer:not([hidden])");
   await page.locator("#project-composer input").fill("Tearoom");
@@ -272,11 +275,11 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   const frameBox = await page.locator("#room-view .room-preview-host iframe.preview-html-frame").boundingBox();
   check("HTML walkthrough expands full-width below Room files strip", Boolean(frameBox && frameBox.width >= 500), JSON.stringify(frameBox));
 
-  check("Composer defaults to Save note when nobody is addressed", (await page.locator("#room-view button.send").textContent()) === "Save note");
+  check("Composer uses clean Send button without standalone @ button", (await page.locator("#room-view button.send").textContent()) === "Send" && (await page.locator("#room-view button.send-assign").count()) === 0);
   await page.locator("#room-view #text").fill("Check status @");
   await page.waitForSelector("#room-view .mention-options:not([hidden])");
   await page.locator("#room-view .mention-options li").first().click();
-  check("Composer switches CTA to Send to @pi when addressed", (await page.locator("#room-view button.send").textContent()) === "Send to @pi");
+  check("Composer marks Send as addressed to @pi when mentioned", (await page.locator("#room-view button.send").getAttribute("aria-label")) === "Send to @pi");
 
   await page.locator("#room-view").getByRole("button", { name: "Participants" }).click();
   check("Participants panel opens inline", (await page.locator("#room-view").getByRole("button", { name: "Done" }).count()) === 1);
@@ -300,7 +303,7 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   await page.locator("#drawer-close").click();
 
   // Duplicate as sibling task (optional title left blank) & Cancel task flow.
-  await page.locator("#room-view .overflow summary").click();
+  await page.locator("#room-view summary[aria-label='Room actions']").click();
   await page.getByRole("button", { name: "Duplicate as sibling task" }).click();
   await page.waitForSelector("#task-composer:not([hidden])");
   await page.locator("#task-composer input[name='task_title']").fill("");
@@ -308,12 +311,12 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   await page.waitForSelector("#room-view:not([hidden])");
   check("Blank title derives starter title from brief", (await page.locator("#room-view .room-title").textContent()).includes("Implement store"));
 
-  await page.locator("#room-view .overflow summary").click();
-  await page.getByRole("button", { name: "Cancel task…" }).click();
+  await page.locator("#room-view .status-trigger").click();
+  await page.getByRole("button", { name: "⊘ Cancel task…" }).click();
   await page.getByRole("button", { name: "Confirm cancel task" }).click();
   check("Canceled task moves to collapsible History in rail", (await page.locator("#rail-projects .rail-history summary", { hasText: "History (1)" }).count()) === 1);
 
-  // Project filter bar by tag & keyword, plus Orca-inspired open tabs, rail search, and Bot inline expand.
+  // Project filter bar by tag & keyword, Side Peek slide-over card, Expand, and Esc layering.
   await page.locator("#room-view .parent-crumb").click();
   await page.waitForSelector("#project-view:not([hidden])");
   check("Open-Room tab strip renders across visited views", (await page.locator("#open-tabs:not([hidden]) .open-tab").count()) >= 2);
@@ -321,6 +324,22 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   check("Project tag filter narrows visible tasks", (await page.locator("#project-view .hairline-row").count()) === 1);
   await page.locator("#project-view .filter-search").fill("#2");
   check("Project search matches #number", (await page.locator("#project-view .hairline-row").count()) === 1);
+
+  // Clicking a task row slides out the Layer-1 Floating Task Side Peek without leaving Project view.
+  await page.locator("#project-view .hairline-row").first().click();
+  await page.waitForSelector("#side-peek:not([hidden])");
+  check("Clicking task row slides out Task Side Peek beside list", (await page.locator("#project-view").isVisible()) && (await page.locator("#side-peek .room-number").textContent()) === "#2");
+  check("Peeked row keeps selected highlight", (await page.locator("#project-view .hairline-row.selected").count()) === 1);
+  await page.locator("#side-peek button[aria-label='Open Bot terminal']").click();
+  await page.waitForSelector("#drawer:not([hidden])");
+  check("Layer-2 Terminal Side Peek dims workspace behind it", await page.locator("#app.drawer-open").count() === 1);
+  await page.keyboard.press("Escape");
+  check("First Escape closes Layer-2 terminal while keeping Layer-1 Side Peek open", (await page.locator("#drawer").isHidden()) && (await page.locator("#side-peek").isVisible()));
+  await page.locator("#side-peek button[aria-label='Expand task']").click();
+  await page.waitForSelector("#room-view:not([hidden])");
+  check("Expand button promotes Side Peek to full Task view", await page.locator("#side-peek").isHidden());
+  await page.locator("#room-view .parent-crumb").click();
+  await page.waitForSelector("#project-view:not([hidden])");
 
   await page.locator("#rail-bots .rail-bot-toggle").first().click();
   check("Bot rail toggle expands active tasks inline", (await page.locator("#rail-bots .rail-bot-tasks .rail-task").count()) >= 1);

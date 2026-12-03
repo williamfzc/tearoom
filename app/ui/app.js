@@ -5,6 +5,7 @@ import { renderProjectComposer } from "./project-composer.js";
 import { createProjectView } from "./project-view.js";
 import { renderRail } from "./rail.js";
 import { createRoomView } from "./room-view.js";
+import { createSidePeek } from "./side-peek.js";
 import { createTabStrip } from "./tabs.js";
 import { createTaskComposer } from "./task-composer.js";
 import { createTerminalDrawer } from "./terminal.js";
@@ -22,6 +23,9 @@ const els = {
   projectView: document.getElementById("project-view"),
   projectComposer: document.getElementById("project-composer"),
   roomView: document.getElementById("room-view"),
+  sidePeek: document.getElementById("side-peek"),
+  sidePeekRoom: document.getElementById("side-peek-room"),
+  sidePeekCustom: document.getElementById("side-peek-custom"),
   taskComposer: document.getElementById("task-composer"),
   emptyStage: document.getElementById("empty-workspace"),
   newTaskBtn: document.getElementById("new-task-btn"),
@@ -56,6 +60,8 @@ const tabs = createTabStrip(els.openTabs, {
 
 const botPage = createBotPage(els.botPage, {
   onOpenRoom: (id) => openRoute({ kind: "room", id }),
+  onPeekRoom: (id) => sidePeek.openTask(id, snapshot),
+  onPeekBotConfig: (bot, renderBody) => sidePeek.openCustom(`bot:${bot.id}`, `${bot.name} · Memory & Config`, renderBody),
   onCreateProject: () => openProjectComposer(),
   onNewTask: (projectId) => openTaskComposer(projectId),
   onRefresh: () => refresh(true),
@@ -64,6 +70,7 @@ const botPage = createBotPage(els.botPage, {
 const projectView = createProjectView(els.projectView, {
   onNewTask: (projectId) => openTaskComposer(projectId),
   onOpenRoom: (id) => openRoute({ kind: "room", id }),
+  onPeekRoom: (id) => sidePeek.openTask(id, snapshot),
   onOpenTerminal: (roomId, botId, roster) => drawer.show(roomId, botId, roster),
   onSend: (roomId, payload) => sendToRoom(roomId, payload),
   onRefresh: () => refresh(true),
@@ -77,6 +84,24 @@ const roomView = createRoomView(els.roomView, {
   onSend: (roomId, payload) => sendToRoom(roomId, payload),
   onRefresh: () => refresh(true),
 });
+
+const sidePeek = createSidePeek(
+  { aside: els.sidePeek, roomSlot: els.sidePeekRoom, customSlot: els.sidePeekCustom },
+  {
+    getSnapshot: () => snapshot,
+    onOpenProject: (id) => openRoute({ kind: "project", id }),
+    onExpandRoom: (id) => openRoute({ kind: "room", id }),
+    onOpenTerminal: (roomId, botId, roster) => drawer.show(roomId, botId, roster),
+    onDuplicateTask: (detail, records) => duplicateTask(detail, records),
+    onSend: (roomId, payload) => sendToRoom(roomId, payload),
+    onRefresh: () => refresh(true),
+    onChange: (taskId) => {
+      projectView.setSelectedTask(taskId);
+      botPage.setSelectedTask(taskId);
+      if (drawer.open && taskId && drawer.context?.room !== taskId && drawer.context?.room !== route?.id) drawer.close();
+    },
+  },
+);
 
 const taskComposer = createTaskComposer(els.taskComposer, {
   onCancel: (projectId) => openRoute({ kind: "project", id: projectId }),
@@ -104,13 +129,10 @@ function duplicateTask(detail, records) {
 
 function showPane(name) {
   if (name !== "room" && name !== "project" && drawer.open) drawer.close();
-  els.botPage.hidden = name !== "bot";
-  els.botComposer.hidden = name !== "bot-composer";
-  els.projectView.hidden = name !== "project";
-  els.projectComposer.hidden = name !== "project-composer";
-  els.roomView.hidden = name !== "room";
-  els.taskComposer.hidden = name !== "task-composer";
-  els.emptyStage.hidden = name !== "empty";
+  if (name !== "project" && name !== "bot" && sidePeek.isOpen()) sidePeek.close();
+  for (const [k, el] of [["bot", els.botPage], ["bot-composer", els.botComposer], ["project", els.projectView], ["project-composer", els.projectComposer], ["room", els.roomView], ["task-composer", els.taskComposer], ["empty", els.emptyStage]]) {
+    el.hidden = name !== k;
+  }
 }
 
 function openTaskComposer(projectId, prefill = null) {
@@ -147,8 +169,10 @@ function renderChrome(force = true) {
   tabs.render(snapshot, route);
 }
 
-async function openRoute(next) {
-  if (drawer.open && drawer.context?.room !== next.id) drawer.close();
+async function openRoute(next, { keepPeek = false } = {}) {
+  const peekRoom = keepPeek ? sidePeek.currentTaskId() : null;
+  if (drawer.open && drawer.context?.room !== next.id && drawer.context?.room !== peekRoom) drawer.close();
+  if (!keepPeek && sidePeek.isOpen()) sidePeek.close();
   route = next;
   tabs.record(next);
   renderChrome();
@@ -160,17 +184,11 @@ async function openRoute(next) {
   } else if (next.kind === "project") {
     const proj = snapshot.projects.find((p) => p.id === next.id);
     if (!proj) return pickDefaultRoute();
-    const [detail, recRes] = await Promise.all([
-      transport.roomDetail({ room: proj.id }),
-      transport.roomRecords({ room: proj.id, after: 0 }),
-    ]);
+    const [detail, recRes] = await Promise.all([transport.roomDetail({ room: proj.id }), transport.roomRecords({ room: proj.id, after: 0 })]);
     showPane("project");
     projectView.render(proj, detail, recRes?.records || [], snapshot);
   } else if (next.kind === "room") {
-    const [detail, recRes] = await Promise.all([
-      transport.roomDetail({ room: next.id }),
-      transport.roomRecords({ room: next.id, after: 0 }),
-    ]);
+    const [detail, recRes] = await Promise.all([transport.roomDetail({ room: next.id }), transport.roomRecords({ room: next.id, after: 0 })]);
     showPane("room");
     roomView.render(detail, recRes?.records || [], snapshot);
   }
@@ -205,19 +223,17 @@ async function refresh(force = false) {
     renderChrome(force);
 
     if (route.kind === "room" && roomView.currentId() === route.id && !force) {
-      const [detail, recRes] = await Promise.all([
-        transport.roomDetail({ room: route.id }),
-        transport.roomRecords({ room: route.id, after: roomView.lastAfter() }),
-      ]);
+      const [detail, recRes] = await Promise.all([transport.roomDetail({ room: route.id }), transport.roomRecords({ room: route.id, after: roomView.lastAfter() })]);
       if (recRes?.records?.length) roomView.appendRecords(recRes.records, detail, snapshot.bots);
     } else if (route.kind === "project" && projectView.currentId() === route.id && !force) {
-      const [detail, recRes] = await Promise.all([
-        transport.roomDetail({ room: route.id }),
-        transport.roomRecords({ room: route.id, after: projectView.lastAfter() }),
-      ]);
+      const [detail, recRes] = await Promise.all([transport.roomDetail({ room: route.id }), transport.roomRecords({ room: route.id, after: projectView.lastAfter() })]);
       if (recRes?.records?.length) projectView.appendRecords(recRes.records, detail, snapshot.bots);
+      await sidePeek.poll(snapshot);
+    } else if (route.kind === "bot" && !force) {
+      await sidePeek.poll(snapshot);
     } else if (force && route.kind !== "task-composer" && route.kind !== "project-composer" && route.kind !== "bot-composer") {
-      await openRoute(route);
+      await openRoute(route, { keepPeek: sidePeek.isOpen() });
+      if (sidePeek.isOpen()) await sidePeek.refresh(snapshot);
     }
   } finally {
     refreshing = false;
@@ -262,6 +278,7 @@ window.addEventListener("keydown", (e) => {
       els.railSearch.value = "";
       renderRail(els, snapshot, route, railHandlers, "");
     } else if (drawer.open) drawer.close();
+    else if (sidePeek.isOpen()) sidePeek.close();
     else if (route?.kind === "project" && !typing) projectView.clearFilters();
     return;
   }

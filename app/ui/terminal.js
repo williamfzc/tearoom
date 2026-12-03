@@ -31,7 +31,7 @@ export class TerminalDrawer {
     this.els.close.addEventListener("click", () => this.close());
     this.els.restart?.addEventListener("click", () => this.#freshRestart());
     this.els.drawer.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !this.els.term.contains(e.target)) this.close();
+      if (e.key === "Escape" && !this.els.term.contains(e.target)) { e.stopPropagation(); this.close(); }
     });
     window.addEventListener("resize", () => this.#fit());
     window.addEventListener("focus", () => this.#refreshVisible());
@@ -85,6 +85,7 @@ export class TerminalDrawer {
     this.els.location.hidden = true;
     restoreDrawerWidth(this.els.drawer);
     this.els.drawer.hidden = false;
+    document.getElementById("app")?.classList.add("drawer-open");
     this.els.close.focus({ preventScroll: true });
     this.status("Connecting…");
     this.#feedback("Checking for a live terminal…");
@@ -130,13 +131,14 @@ export class TerminalDrawer {
 
   async #start(room, bot, generation) {
     await this.attaching;
-    if (generation !== this.generation || !window.Terminal) return;
+    await new Promise((r) => requestAnimationFrame(r));
+    if (generation !== this.generation || !this.open || !window.Terminal) return;
     const theme = window.matchMedia("(prefers-color-scheme: light)").matches ? LIGHT : DARK;
     this.term = new window.Terminal({ theme, fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12 });
     this.fit = new window.FitAddon.FitAddon();
     this.term.loadAddon(this.fit);
     this.term.open(this.els.term);
-    this.fit.fit();
+    try { this.fit.fit(); } catch {}
     const on = createChannel((msg) => {
       if (generation !== this.generation) return;
       if (msg.t === "data" && msg.d) {
@@ -226,6 +228,7 @@ export class TerminalDrawer {
     this.term = null;
     this.els.term.replaceChildren();
     this.els.drawer.hidden = true;
+    document.getElementById("app")?.classList.remove("drawer-open");
     this.context = null;
     this.contextText = null;
     this.deliveryUncertain = false;

@@ -40,9 +40,13 @@ export function renderRail(els, snapshot, route, handlers, searchQuery = "") {
     btn.append(avatar, title);
 
     if (bot.needsYouCount > 0) {
-      btn.append(element("span", "needs-you-badge", `${bot.needsYouCount} Needs you`));
+      const c = element("span", "rail-count-warn", String(bot.needsYouCount));
+      c.title = `${bot.needsYouCount} Needs you`;
+      btn.append(c);
     } else if (bot.activeCount > 0) {
-      btn.append(element("span", "rail-meta", `${bot.activeCount}`));
+      const c = element("span", "rail-count-active", String(bot.activeCount));
+      c.title = `${bot.activeCount} active`;
+      btn.append(c);
     }
     btn.addEventListener("click", () => handlers.onOpenBot(bot.id));
 
@@ -89,9 +93,11 @@ export function renderRail(els, snapshot, route, handlers, searchQuery = "") {
     if (route?.kind === "project" && route.id === proj.id) pBtn.setAttribute("aria-current", "page");
     pBtn.append(element("span", "rail-item-title", proj.title));
     if (proj.counts.needsYou > 0) {
-      pBtn.append(element("span", "needs-you-badge", `${proj.counts.needsYou} Needs you`));
+      const c = element("span", "rail-count-warn", String(proj.counts.needsYou));
+      c.title = `${proj.counts.needsYou} Needs you`;
+      pBtn.append(c);
     } else if (proj.needsYou) {
-      pBtn.append(element("span", "needs-you-badge", "Needs you"));
+      pBtn.append(element("span", "status-dot needs-you"));
     } else if (proj.active.length > 0) {
       pBtn.append(element("span", "rail-meta", String(proj.active.length)));
     }
@@ -128,8 +134,10 @@ function taskRow(task, route, handlers) {
     element("span", stageDotClass(task.progress, task.needsYou)),
     titleWrap,
   );
-  if (task.needsYou) {
-    btn.append(element("span", "needs-you-badge", "Needs you"));
+  if (task.ownerAskSeq) {
+    btn.append(element("span", "needs-you-badge", "@you"));
+  } else if (task.needsYou) {
+    btn.append(element("span", "needs-you-badge", "Blocked"));
   } else if (task.progress === "waiting") {
     btn.append(element("span", "rail-meta", "Waiting"));
   } else if (task.progress === "canceled") {

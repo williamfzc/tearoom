@@ -2,7 +2,7 @@
 import { findMentionedFiles, renderPreviewTrigger } from "./media-preview.js";
 import { avatarFill, element, formatTime, renderRichText } from "./ui.js";
 
-export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBrief = false }) {
+export function createCommentList(container, { onJump, onOpenRoom, onReplyBot = null, markFirstAsBrief = false }) {
   const cardsBySeq = new Map();
   let roomDetail = null;
   let shownFiles = new Set();
@@ -48,9 +48,14 @@ export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBr
     const isObj = content && typeof content === "object";
     const isChildEvent = record.author === "tearoom" && isObj && content.type === "child_progress";
 
+    const text = textOf(record);
+    const isOwnerAsk = Boolean(roomDetail?.ownerAskSeq && record.seq === roomDetail.ownerAskSeq);
+    const isVerdict = (isObj && content.room_progress === "delivered") || /\bPASS\b/.test(text);
     let cls = "comment-card";
-    if (isBrief) cls += " brief-card";
+    if (isOwnerAsk) cls += " owner-ask-card";
+    else if (isBrief) cls += " brief-card";
     else if (isChildEvent) cls += " child-event";
+    else if (isVerdict) cls += " verdict";
 
     const card = element("article", cls);
     card.dataset.seq = String(record.seq);
@@ -67,8 +72,14 @@ export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBr
 
     if (isObj && Array.isArray(content.mentions) && content.mentions.length) {
       const hasOwner = content.mentions.includes("owner");
-      const names = content.mentions.map((id) => (id === "owner" ? "@owner" : `@${botMap.get(id) || id}`)).join(", ");
-      head.append(element("span", hasOwner ? "wake-badge owner-ask" : "wake-badge", `→ ${names}`));
+      const names = content.mentions.map((id) => (id === "owner" ? "@you" : `@${botMap.get(id) || id}`)).join(", ");
+      head.append(element("span", hasOwner ? "wake-badge owner-ask" : "wake-badge", hasOwner ? names : `→ ${names}`));
+    }
+    if (isOwnerAsk && onReplyBot) {
+      const replyBtn = element("button", "reply-jump owner-reply-btn", "Reply");
+      replyBtn.type = "button";
+      replyBtn.addEventListener("click", () => onReplyBot(record.author));
+      head.append(replyBtn);
     }
     if (isObj && content.room_progress) {
       const pTag = element("span", "progress-tag", String(content.room_progress));
@@ -95,7 +106,6 @@ export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBr
     }
 
     const body = element("div", "comment-body");
-    const text = textOf(record);
     renderRichText(body, text);
     card.append(body);
 

@@ -20,22 +20,18 @@ export function createComposer(host, { onSend }) {
   input.name = "comment";
   input.rows = 1;
   input.setAttribute("aria-label", "Write a comment");
-  input.placeholder = "Write a note or @Bot instruction…";
+  input.placeholder = "Reply or @mention…";
   draftWrap.append(input);
 
-  const assignBtn = element("button", "send-assign", "@");
-  assignBtn.type = "button";
-  assignBtn.setAttribute("aria-label", "Mention a Bot");
-  assignBtn.title = "Wake a Bot with @";
-  const sendBtn = element("button", "send", "Save note");
+  const sendBtn = element("button", "send", "Send");
   sendBtn.type = "submit";
-  shell.append(draftWrap, assignBtn, sendBtn);
+  sendBtn.setAttribute("aria-label", "Send");
+  shell.append(draftWrap, sendBtn);
 
-  const hintEl = element("p", "composer-hint", "Shared note · wakes nobody. Type @ to wake a Bot.");
   const errEl = element("p", "error");
   errEl.setAttribute("role", "alert");
   errEl.hidden = true;
-  inner.append(recipientsBar, mentionList, shell, hintEl, errEl);
+  inner.append(recipientsBar, mentionList, shell, errEl);
   el.append(inner);
   host.replaceChildren(el);
 
@@ -73,18 +69,21 @@ export function createComposer(host, { onSend }) {
     );
 
     if (selectedIds.length === 0) {
-      sendBtn.textContent = "Save note";
+      sendBtn.textContent = "Send";
+      sendBtn.setAttribute("aria-label", "Send");
+      sendBtn.title = "Send comment";
       sendBtn.classList.remove("addressed");
-      hintEl.textContent = "Shared note · wakes nobody. Type @ to wake a Bot.";
     } else if (selectedIds.length === 1) {
       const name = botMap.get(selectedIds[0]) || selectedIds[0];
-      sendBtn.textContent = `Send to @${name}`;
+      sendBtn.textContent = "Send";
+      sendBtn.setAttribute("aria-label", `Send to @${name}`);
+      sendBtn.title = `Send and wake @${name}`;
       sendBtn.classList.add("addressed");
-      hintEl.textContent = `Wakes @${name} in this Room · Enter to send, Shift+Enter for new line.`;
     } else {
-      sendBtn.textContent = `Send to ${selectedIds.length} Bots`;
+      sendBtn.textContent = "Send";
+      sendBtn.setAttribute("aria-label", `Send to ${selectedIds.length} Bots`);
+      sendBtn.title = `Send and wake ${selectedIds.length} Bots`;
       sendBtn.classList.add("addressed");
-      hintEl.textContent = `Wakes ${selectedIds.length} Bots in this Room · Enter to send, Shift+Enter for new line.`;
     }
   };
 
@@ -101,7 +100,6 @@ export function createComposer(host, { onSend }) {
     },
   });
 
-  assignBtn.addEventListener("click", () => mentions.open());
   input.addEventListener("keydown", (e) => {
     if (mentions.keydown(e)) return;
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -141,6 +139,13 @@ export function createComposer(host, { onSend }) {
   syncModeUI();
   return {
     el,
+    replyTo(botId) {
+      if (botId && botId !== "owner" && botId !== "tearoom" && !selectedIds.includes(botId)) {
+        selectedIds.push(botId);
+        syncModeUI();
+      }
+      input.focus();
+    },
     setContext(nextDetail, bots) {
       detail = nextDetail;
       allBots = bots || [];

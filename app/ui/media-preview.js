@@ -21,10 +21,19 @@ export function findMentionedFiles(text, roomFiles) {
 }
 
 export function renderPreviewTrigger(roomId, file, { inline = false, slot: externalSlot = null } = {}) {
-  const btn = element("button", "file-chip preview-chip", file);
+  const btn = element("button", "file-chip preview-chip");
   btn.type = "button";
   btn.title = `Preview ${file}`;
   btn.setAttribute("aria-expanded", "false");
+  const chev = element("span", "preview-chip-chev", "▸");
+  const left = element("span", "");
+  left.style.display = "inline-flex";
+  left.style.alignItems = "center";
+  left.style.gap = "7px";
+  left.append(chev, element("span", "mono", file));
+  const hint = element("span", "preview-chip-hint", "Expand");
+  btn.append(left);
+  if (!externalSlot) btn.append(hint);
   const slot = externalSlot || element("div", "preview-slot");
   if (!externalSlot) slot.hidden = true;
 
@@ -33,11 +42,15 @@ export function renderPreviewTrigger(roomId, file, { inline = false, slot: exter
     slot.hidden = true;
     delete slot.dataset.activeFile;
     btn.setAttribute("aria-expanded", "false");
+    chev.textContent = "▸";
+    hint.textContent = "Expand";
   };
   const loadAndShow = async () => {
     slot.hidden = false;
     slot.dataset.activeFile = file;
     btn.setAttribute("aria-expanded", "true");
+    chev.textContent = "▾";
+    hint.textContent = "Hide";
     slot.replaceChildren(element("span", "muted", "Loading preview…"));
     try {
       const key = `${roomId}:${file}`;

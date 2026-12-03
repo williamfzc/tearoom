@@ -75,9 +75,11 @@ export function filterTaskList(tasks, state, bots = []) {
   });
 }
 
-export function renderTaskRow(task, bots, onOpenRoom, { showParent = false, onTagClick = null } = {}) {
-  const row = element("button", "hairline-row compact-row");
+export function renderTaskRow(task, bots, onOpenRoom, { showParent = false, onTagClick = null, selected = false, showNeedsBadge = true } = {}) {
+  const row = element("button", selected ? "hairline-row compact-row selected" : "hairline-row compact-row");
   row.type = "button";
+  row.dataset.taskId = task.id;
+  if (selected) row.setAttribute("aria-current", "true");
   const waitingTip = task.progress === "waiting" && task.waitingOn ? `Waiting: ${task.waitingOn}` : "";
   if (waitingTip) row.title = waitingTip;
 
@@ -116,10 +118,11 @@ export function renderTaskRow(task, bots, onOpenRoom, { showParent = false, onTa
     if (roster.childElementCount) row.append(roster);
   }
 
-  if (task.needsYou) row.append(element("span", "needs-you-badge", "Needs you"));
+  if (task.ownerAskSeq && showNeedsBadge) row.append(element("span", "needs-you-badge", "@you"));
+  else if (task.needsYou && showNeedsBadge) row.append(element("span", "needs-you-badge", "Blocked"));
   else if (task.progress === "canceled") row.append(element("span", "row-context", "Canceled"));
   const age = relativeAge(task.updatedAt);
-  if (age) row.append(element("span", "task-age", `· ${age}`));
+  if (age) row.append(element("span", "task-age", age));
 
   row.addEventListener("click", () => onOpenRoom?.(task.id));
   return row;
@@ -131,11 +134,12 @@ export function renderGroupedTasks(host, tasks, bots, onOpenRoom, {
   foldHistoryLimit = 5,
   expandedGroups = new Set(),
   onToggleExpand = null,
+  selectedId = null,
 } = {}) {
   host.replaceChildren();
   const groups = [
     ["needs_you", "Needs you", tasks.filter((t) => t.needsYou)],
-    ["in_progress", "In progress", tasks.filter((t) => !t.needsYou && t.progress === "in_progress")],
+    ["in_progress", "Working", tasks.filter((t) => !t.needsYou && t.progress === "in_progress")],
     ["waiting", "Waiting", tasks.filter((t) => !t.needsYou && t.progress === "waiting")],
     ["todo", "To do", tasks.filter((t) => !t.needsYou && t.progress === "todo")],
     ["delivered", "Delivered", tasks.filter((t) => !t.needsYou && t.progress === "delivered")],
@@ -149,11 +153,18 @@ export function renderGroupedTasks(host, tasks, bots, onOpenRoom, {
     const fold = isHistory && foldHistoryLimit > 0 && list.length > foldHistoryLimit && !expandedGroups.has(id);
     const slice = fold ? list.slice(0, foldHistoryLimit) : list;
 
-    const section = element("div", "task-group");
+    const section = element("div", id === "needs_you" ? "task-group attention" : "task-group");
     const heading = element("div", "group-heading");
     heading.append(element("span", `status-dot ${id === "needs_you" ? "needs-you" : id.replace("_", "-")}`), element("span", "", label), element("span", "group-count", String(list.length)));
     const cardList = element("div", "hairline-list");
-    for (const t of slice) cardList.append(renderTaskRow(t, bots, onOpenRoom, { showParent, onTagClick }));
+    for (const t of slice) {
+      cardList.append(renderTaskRow(t, bots, onOpenRoom, {
+        showParent,
+        onTagClick,
+        selected: Boolean(selectedId && t.id === selectedId),
+        showNeedsBadge: id !== "needs_you",
+      }));
+    }
     section.append(heading, cardList);
 
     if (fold) {
