@@ -36,8 +36,8 @@ print(" ".join(str(s) for s in seqs))
 echo
 echo "E2: one Format-5 workspace across real processes"
 
-expect "process 1: bot init creates the workspace" "$BIN" bot init --name alice --command alice
-expect "process 1: room init creates main-line" "$BIN" room init --title main-line --bot alice
+expect "process 1: bot create creates the workspace" "$BIN" bot create --name alice --command alice
+expect "process 1: room create creates main-line" "$BIN" room create --title main-line --bot alice
 expect "process 1: records event one" "$BIN" send --room main-line --as alice --text "first"
 expect "process 1: records event two" "$BIN" send --room main-line --as alice --json '{"plan":2}'
 expect "process 1: records event three" "$BIN" send --room main-line --as alice --text "third"

@@ -2,7 +2,7 @@
 use super::{open_store, parse, print_json};
 use crate::collab::{message_content, Message, RecordRef};
 use crate::core::{escape_json, AppendRequest, OWNER_AUTHOR, RUNTIME_AUTHOR};
-use crate::mentions::parse_explicit;
+use crate::mentions::parse_send_mentions;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
@@ -22,7 +22,7 @@ pub(super) fn send_command(args: &[String]) -> Result<()> {
         ],
         &[],
     )?;
-    if args.help("Usage: tearoom send --room <room> (--text <text> | --json <json>) [--as <author>] [--to @<bot>,...] [--reply-to <room>#<seq>] [--progress <waiting|delivered|reopened>] [--idempotency-key <key>]") {
+    if args.help("Usage: tearoom send --room <room> (--text <text> | --json <json>) [--as <author>] [--to @<bot|owner>,...] [--reply-to <room>#<seq>] [--progress <waiting|delivered|canceled|reopened>] [--idempotency-key <key>]") {
         return Ok(());
     }
     args.no_positional()?;
@@ -51,7 +51,10 @@ pub(super) fn send_command(args: &[String]) -> Result<()> {
         let raw = args.get("json");
         if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) {
             if let Some(serde_json::Value::Array(m)) = map.get("mentions") {
-                wakes_bots = !m.is_empty();
+                wakes_bots = m.iter().any(|v| {
+                    v.as_str()
+                        .is_some_and(|s| !s.is_empty() && s != OWNER_AUTHOR)
+                });
             }
         }
         raw.to_owned()
@@ -67,8 +70,11 @@ pub(super) fn send_command(args: &[String]) -> Result<()> {
             if text.trim().is_empty() {
                 bail!("--progress requires non-blank --text");
             }
-            if !matches!(progress.as_str(), "waiting" | "delivered" | "reopened") {
-                bail!("invalid --progress {progress:?}; expected waiting, delivered, or reopened");
+            if !matches!(
+                progress.as_str(),
+                "waiting" | "delivered" | "canceled" | "reopened"
+            ) {
+                bail!("invalid --progress {progress:?}; expected waiting, delivered, canceled, or reopened");
             }
             escape_json(serde_json::to_string(&json!({
                 "text": text,
@@ -77,16 +83,21 @@ pub(super) fn send_command(args: &[String]) -> Result<()> {
         } else {
             let mentions = match args.values.get("to") {
                 Some(raw) => {
-                    let parsed = parse_explicit(raw).map_err(|e| anyhow!(e))?;
+                    let parsed = parse_send_mentions(raw).map_err(|e| anyhow!(e))?;
                     if parsed.is_empty() {
                         bail!("--to cannot be empty");
                     }
                     let mut ids = Vec::with_capacity(parsed.len());
                     for token in parsed {
+                        if token == OWNER_AUTHOR {
+                            ids.push(OWNER_AUTHOR.to_owned());
+                            continue;
+                        }
                         let bot = store.resolve_bot(&token)?;
                         if !room.roster.iter().any(|id| id == &bot.id) {
                             bail!("bot {:?} is not on Room {:?} roster", bot.name, room.title);
                         }
+                        wakes_bots = true;
                         ids.push(bot.id);
                     }
                     ids
@@ -97,7 +108,6 @@ pub(super) fn send_command(args: &[String]) -> Result<()> {
                 Some(raw) => Some(parse_reply_ref(&store, raw)?),
                 None => None,
             };
-            wakes_bots = !mentions.is_empty();
             if mentions.is_empty() && reply_to.is_none() {
                 escape_json(serde_json::to_string(text)?)
             } else {

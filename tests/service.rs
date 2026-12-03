@@ -127,7 +127,7 @@ fn dispatches_addressed_message_and_propagates_child_delivery() {
 
     let bot_out = sb.success(&[
         "bot",
-        "init",
+        "create",
         "--name",
         "Worker",
         "--command",
@@ -141,7 +141,7 @@ fn dispatches_addressed_message_and_propagates_child_delivery() {
     let parent: serde_json::Value = serde_json::from_slice(
         &sb.success(&[
             "room",
-            "init",
+            "create",
             "--title",
             "Project",
             "--bot",
@@ -156,7 +156,7 @@ fn dispatches_addressed_message_and_propagates_child_delivery() {
 
     let child: serde_json::Value = serde_json::from_slice(
         &sb.success(&[
-            "room", "init", "--title", "Task", "--parent", &parent_id, "--bot", &bot_id,
+            "room", "create", "--title", "Task", "--parent", &parent_id, "--bot", &bot_id,
         ])
         .stdout,
     )

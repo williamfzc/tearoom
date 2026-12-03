@@ -47,7 +47,7 @@ fn missing_or_retired_format4_workspace_exits_with_code_4() {
     let out_open = cmd(f4.path()).args(["bot", "list"]).output().unwrap();
     assert_eq!(out_open.status.code(), Some(4));
     let out_init = cmd(f4.path())
-        .args(["bot", "init", "--name", "b", "--command", "pi"])
+        .args(["bot", "create", "--name", "b", "--command", "pi"])
         .output()
         .unwrap();
     assert_eq!(out_init.status.code(), Some(4));
@@ -58,11 +58,11 @@ fn bot_room_send_progress_and_known_author_contract() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("ws");
 
-    // 1. Bot init creates pure Markdown home + SQLite entry without hidden default Rooms.
+    // 1. Bot create initializes pure Markdown home + SQLite entry without hidden default Rooms.
     let bot_out = cmd(&home)
         .args([
             "bot",
-            "init",
+            "create",
             "--name",
             "Builder",
             "--command",
@@ -95,33 +95,73 @@ fn bot_room_send_progress_and_known_author_contract() {
     assert!(list_rooms.status.success());
     assert!(list_rooms.stdout.is_empty());
 
-    // 2. Management Room + Child task Room.
+    // 2. Management Room + Child task Room (#number, starter title, tags).
     let mgmt_out = cmd(&home)
-        .args(["room", "init", "--title", "Tearoom", "--bot", &bot_id])
+        .args([
+            "room", "create", "--title", "Tearoom", "--bot", &bot_id, "--tag", "Core",
+        ])
         .output()
         .unwrap();
     assert!(mgmt_out.status.success());
     let mgmt: serde_json::Value = serde_json::from_slice(&mgmt_out.stdout).unwrap();
     let mgmt_id = mgmt["id"].as_str().unwrap().to_owned();
+    assert_eq!(mgmt["number"], 1);
+    assert_eq!(mgmt["tags"], serde_json::json!(["core"]));
 
     let task_out = cmd(&home)
         .args([
             "room",
-            "init",
-            "--title",
-            "Format 5",
+            "create",
             "--parent",
-            &mgmt_id,
+            "#1",
             "--bot",
             "Builder",
+            "--tag",
+            "auth",
+            "--tag",
+            "v2",
             "--note",
-            "Initial brief",
+            "Fix login flow.\nMore details here.",
         ])
         .output()
         .unwrap();
-    assert!(task_out.status.success());
+    assert!(
+        task_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&task_out.stderr)
+    );
     let task: serde_json::Value = serde_json::from_slice(&task_out.stdout).unwrap();
     let task_id = task["id"].as_str().unwrap().to_owned();
+    assert_eq!(task["number"], 2);
+    assert_eq!(task["title"], "Fix login flow.");
+    assert_eq!(task["tags"], serde_json::json!(["auth", "v2"]));
+
+    // Update room title & tags via unified `room update` using #number reference.
+    assert!(cmd(&home)
+        .args([
+            "room",
+            "update",
+            "--room",
+            "#2",
+            "--title",
+            "Format 5",
+            "--add-tag",
+            "urgent",
+            "--remove-tag",
+            "v2",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success());
+
+    // Filter via --tag, --status, --query.
+    let by_tag = cmd(&home)
+        .args(["room", "list", "--tag", "auth", "--tag", "urgent"])
+        .output()
+        .unwrap();
+    assert!(by_tag.status.success());
+    assert_eq!(String::from_utf8(by_tag.stdout).unwrap().lines().count(), 1);
 
     // Top-level Room refuses --progress.
     let bad_mgmt = cmd(&home)
@@ -170,12 +210,67 @@ fn bot_room_send_progress_and_known_author_contract() {
         .status
         .success());
     let show = cmd(&home)
-        .args(["room", "show", "--room", &task_id])
+        .args(["room", "show", "--room", "#2"])
         .output()
         .unwrap();
     let show_json: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
     assert_eq!(show_json["progress"], "waiting");
     assert_eq!(show_json["waiting_on"], "Waiting for CI");
+    assert_eq!(show_json["number"], 2);
+    assert_eq!(show_json["tags"], serde_json::json!(["auth", "urgent"]));
+
+    // Bot can ask @owner and later resolve via canceled or delivered.
+    assert!(cmd(&home)
+        .args([
+            "send",
+            "--room",
+            "#2",
+            "--as",
+            &bot_id,
+            "--to",
+            "@owner",
+            "--text",
+            "Approve target scope?",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let ask_show: serde_json::Value = serde_json::from_slice(
+        &cmd(&home)
+            .args(["room", "show", "--room", "#2"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(ask_show["owner_ask_seq"], 3);
+
+    assert!(cmd(&home)
+        .args([
+            "send",
+            "--room",
+            "#2",
+            "--progress",
+            "canceled",
+            "--text",
+            "Superseded by another plan",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let by_canceled = cmd(&home)
+        .args(["room", "list", "--status", "canceled", "--query", "Format"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(by_canceled.stdout)
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
 
     assert!(cmd(&home)
         .args([

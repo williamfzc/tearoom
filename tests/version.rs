@@ -31,6 +31,7 @@ fn help_lists_the_everyday_commands() {
         "room      create or organize management and task Rooms",
         "send      write a message or progress transition to a Room",
         "read      read a Room's immutable Record stream",
+        "service   manage the local collaboration service and deliveries",
     ] {
         assert!(help.contains(line), "{help}");
     }

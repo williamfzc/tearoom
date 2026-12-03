@@ -1,4 +1,4 @@
-//! Global Bot management CLI: `bot init|update|delete|list|show`.
+//! Global Bot management CLI: `bot create|update|delete|list|show`.
 use super::{open_store, parse, print_json};
 use crate::collab::bot_home::{ensure_bot_home, extract_purpose};
 use crate::core::Bot;
@@ -8,15 +8,15 @@ use serde_json::json;
 
 pub(super) fn bot_command(args: &[String]) -> Result<()> {
     let Some((action, rest)) = args.split_first() else {
-        println!("Usage: tearoom bot <init|update|delete|list|show> [flags]");
+        println!("Usage: tearoom bot <create|update|delete|list|show> [flags]");
         return Ok(());
     };
     if action == "--help" || action == "-h" {
-        println!("Usage: tearoom bot <init|update|delete|list|show> [flags]");
+        println!("Usage: tearoom bot <create|update|delete|list|show> [flags]");
         return Ok(());
     }
     match action.as_str() {
-        "init" => init_bot(rest),
+        "create" => create_bot(rest),
         "update" => update_bot(rest),
         "delete" => delete_bot(rest),
         "list" => list_bots(rest),
@@ -25,9 +25,9 @@ pub(super) fn bot_command(args: &[String]) -> Result<()> {
     }
 }
 
-fn init_bot(args: &[String]) -> Result<()> {
+fn create_bot(args: &[String]) -> Result<()> {
     let args = parse(args, &["name", "command", "arg", "soul"], &[])?;
-    if args.help("Usage: tearoom bot init --name <name> --command <program> [--arg <arg>...] [--soul <text>]") {
+    if args.help("Usage: tearoom bot create --name <name> --command <program> [--arg <arg>...] [--soul <text>]") {
         return Ok(());
     }
     args.no_positional()?;

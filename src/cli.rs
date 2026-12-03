@@ -1,7 +1,5 @@
 //! CLI entry point, argument parsing, and shared single-workspace access.
 mod bots;
-mod collaboration;
-mod room_bots;
 mod room_delete;
 mod room_info;
 mod rooms;
@@ -24,8 +22,7 @@ Everyday work:\n\
   send      write a message or progress transition to a Room\n\
   read      read a Room's immutable Record stream\n\n\
 Runtime and recovery:\n\
-  collab    run or inspect delivery\n\
-  service   inspect or stop the local collaboration service\n\
+  service   manage the local collaboration service and deliveries\n\
   hc        inspect or manage embedded terminals\n\
   skill     print the Agent guide\n\n\
 Options:\n\
@@ -95,7 +92,6 @@ fn execute(args: &[String]) -> Result<()> {
         "room" => rooms::room_command(rest),
         "send" => send_read::send_command(rest),
         "read" => send_read::read_command(rest),
-        "collab" => collaboration::collab_command(rest),
         "service" => service::service_command(rest),
         "__service" => service::run_service(),
         _ => bail!("unknown command {command:?}"),

@@ -4,8 +4,9 @@ use super::{
     call, call_timeout, canonical_hc_socket, dir, identity, operation_lock, read_state,
     secure_state_dir, socket,
 };
-use crate::cli::{parse, print_json};
-use anyhow::{bail, Result};
+use crate::cli::{hc_runtime, open_store, parse, print_json};
+use crate::collab::dispatch::Dispatcher;
+use anyhow::{anyhow, bail, Result};
 use serde_json::json;
 use std::fs;
 use std::os::unix::net::UnixStream;
@@ -133,15 +134,25 @@ fn start_hc_service_terminal() -> Result<bool> {
 }
 
 pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
+    let usage = "Usage: tearoom service <start|status|stop|deliveries|resolve>";
     let Some((action, rest)) = args.split_first() else {
-        bail!("Usage: tearoom service <status|stop>")
+        bail!("{usage}")
     };
     if action == "--help" || action == "-h" {
-        println!("Usage: tearoom service <status|stop>");
+        println!("{usage}");
         return Ok(());
     }
-    let parsed = parse(rest, &[], &[])?;
-    if parsed.help("Usage: tearoom service <status|stop>") {
+    let parsed = match action.as_str() {
+        "start" | "status" | "stop" => parse(rest, &[], &[])?,
+        "deliveries" => parse(rest, &["room"], &[])?,
+        "resolve" => parse(rest, &["room", "seq", "bot", "outcome"], &["confirm"])?,
+        _ => bail!("unknown service command {action:?}"),
+    };
+    if parsed.help(
+        "Usage: tearoom service <start|status|stop|deliveries|resolve>\n       \
+         tearoom service deliveries [--room <room>]\n       \
+         tearoom service resolve --room <room> --seq <seq> --bot <bot> --outcome <delivered|skip|retry> [--confirm]",
+    ) {
         return Ok(());
     }
     parsed.no_positional()?;
@@ -151,6 +162,12 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
         None
     };
     match action.as_str() {
+        "start" => {
+            let store = open_store()?;
+            activate(store.root())?;
+            println!("local collaboration service is running");
+            Ok(())
+        }
         "status" => match call(&json!({"action": "status"})) {
             Ok(status) => print_json(&status),
             Err(_) => {
@@ -174,6 +191,39 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
             if result["stopped"] != true {
                 bail!("service stop did not finish cleanly; retry 'tearoom service stop'");
             }
+            Ok(())
+        }
+        "deliveries" => {
+            let store = open_store()?;
+            let dispatcher = Dispatcher {
+                runtime: hc_runtime(&store)?,
+                store,
+            };
+            let room_opt = parsed.values.get("room").map(String::as_str);
+            print_json(&dispatcher.deliveries(room_opt)?)
+        }
+        "resolve" => {
+            let seq: u64 = parsed.get("seq").parse().map_err(|_| {
+                anyhow!("--room, positive --seq, --bot, and --outcome are required")
+            })?;
+            let (room_ref, bot_ref, outcome) =
+                (parsed.get("room"), parsed.get("bot"), parsed.get("outcome"));
+            if room_ref.is_empty() || seq == 0 || bot_ref.is_empty() || outcome.is_empty() {
+                bail!("--room, positive --seq, --bot, and --outcome are required");
+            }
+            let confirm = parsed.switches.contains("confirm");
+            if confirm && outcome != "retry" {
+                bail!("--confirm is only valid with --outcome retry");
+            }
+            let store = open_store()?;
+            let room = store.resolve_room(room_ref)?;
+            let bot = store.resolve_bot(bot_ref)?;
+            let dispatcher = Dispatcher {
+                runtime: hc_runtime(&store)?,
+                store,
+            };
+            dispatcher.resolve(&room.id, seq, &bot.id, outcome, confirm)?;
+            println!("resolved {}#{seq} @{} as {outcome}", room.id, bot.id);
             Ok(())
         }
         _ => bail!("unknown service command {action:?}"),

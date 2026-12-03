@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Evaluation: E1 — Format-5 Bot, Room, and Record contract through the shipped binary
 #
-# Proves: single-workspace TEAROOM_HOME initialization via bot init; Format-4
-# refusal (exit 4); staffed Rooms with optional acyclic parent; dense per-room
-# sequences; known-author enforcement (owner and Bot ids/names, refusing unknown
-# and runtime-reserved tearoom); idempotent retries and key conflicts; 6
-# concurrent writers; --progress waiting/delivered/reopened; and confirmed leaf
-# delete.
+# Proves: single-workspace TEAROOM_HOME initialization via bot create; Format-4
+# refusal (exit 4); staffed Rooms with optional acyclic parent, #number, and
+# tags; dense per-room sequences; known-author enforcement (owner and Bot
+# ids/names, refusing unknown and runtime-reserved tearoom); idempotent retries
+# and key conflicts; 6 concurrent writers; --progress waiting/delivered/canceled/reopened;
+# and confirmed leaf delete.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BIN="$PWD/bin/tearoom"
@@ -53,18 +53,18 @@ rc=0
 TEAROOM_HOME="$F4" "$BIN" bot list >/dev/null 2>&1 || rc=$?
 check "format-4 store.json is refused with exit code 4" "$([ "$rc" -eq 4 ] && echo 0 || echo 1)"
 
-# Bot init initializes the single workspace without creating hidden default Rooms.
-expect "bot init creates global Bot and workspace" "$BIN" bot init --name worker --command worker
+# Bot create initializes the single workspace without creating hidden default Rooms.
+expect "bot create creates global Bot and workspace" "$BIN" bot create --name worker --command worker
 rooms_initial="$("$BIN" room list)"
-check "bot init creates no hidden default Rooms" "$([ -z "$rooms_initial" ] && echo 0 || echo 1)"
+check "bot create creates no hidden default Rooms" "$([ -z "$rooms_initial" ] && echo 0 || echo 1)"
 
 # Room creation rules: requires staffed roster, supports parent, refuses unknown parent/blank title.
-reject "room init without --bot is refused" "$BIN" room init --title main-line --bot ""
-expect "room init creates top-level management Room" "$BIN" room init --title main-line --bot worker
-expect "room init creates child task Room" "$BIN" room init --title implementation --parent main-line --bot worker
-expect "room init creates second child Room" "$BIN" room init --title review --parent main-line --bot worker
-reject "unknown parent is refused" "$BIN" room init --title orphan --parent missing --bot worker
-reject "blank title is refused" "$BIN" room init --title "  " --bot worker
+reject "room create without --bot is refused" "$BIN" room create --title main-line --bot ""
+expect "room create creates top-level management Room" "$BIN" room create --title main-line --bot worker --tag core
+expect "room create creates child task Room" "$BIN" room create --title implementation --parent main-line --bot worker --tag backend
+expect "room create creates second child Room" "$BIN" room create --title review --parent main-line --bot worker
+reject "unknown parent is refused" "$BIN" room create --title orphan --parent missing --bot worker
+reject "blank title is refused" "$BIN" room create --title "  " --bot worker
 
 # Independent dense sequences and known-author enforcement.
 for text in one two three; do
@@ -96,7 +96,7 @@ check "idempotent retry returns original record (seq $seq1)" "$([ "$seq1" = "$se
 reject "same key with different content conflicts" "$BIN" send --room main-line --json '{"n":2}' --idempotency-key k1
 
 # Six concurrent writers append cleanly into dense 1..6.
-expect "create busy Room" "$BIN" room init --title busy --bot worker
+expect "create busy Room" "$BIN" room create --title busy --bot worker
 pids=()
 for i in 1 2 3 4 5 6; do
   "$BIN" send --room busy --text "msg $i" >/dev/null 2>&1 &
