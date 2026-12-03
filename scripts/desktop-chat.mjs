@@ -268,7 +268,9 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   await page.waitForSelector("#room-view img.preview-image");
   await page.locator("#room-view .preview-chip", { hasText: "walkthrough.html" }).click();
   await page.waitForSelector("#room-view iframe.preview-html-frame");
-  check("HTML walkthrough uses sandboxed iframe", (await page.locator("#room-view iframe.preview-html-frame").getAttribute("sandbox")) === "");
+  check("HTML walkthrough uses sandboxed iframe", (await page.locator("#room-view .room-preview-host iframe.preview-html-frame").getAttribute("sandbox")) === "");
+  const frameBox = await page.locator("#room-view .room-preview-host iframe.preview-html-frame").boundingBox();
+  check("HTML walkthrough expands full-width below Room files strip", Boolean(frameBox && frameBox.width >= 500), JSON.stringify(frameBox));
 
   check("Composer defaults to Save note when nobody is addressed", (await page.locator("#room-view button.send").textContent()) === "Save note");
   await page.locator("#room-view #text").fill("Check status @");
@@ -311,13 +313,27 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   await page.getByRole("button", { name: "Confirm cancel task" }).click();
   check("Canceled task moves to collapsible History in rail", (await page.locator("#rail-projects .rail-history summary", { hasText: "History (1)" }).count()) === 1);
 
-  // Project filter bar by tag & keyword.
+  // Project filter bar by tag & keyword, plus Orca-inspired open tabs, rail search, and Bot inline expand.
   await page.locator("#room-view .parent-crumb").click();
   await page.waitForSelector("#project-view:not([hidden])");
+  check("Open-Room tab strip renders across visited views", (await page.locator("#open-tabs:not([hidden]) .open-tab").count()) >= 2);
   await page.locator("#project-view .filter-select").first().selectOption("urgent");
   check("Project tag filter narrows visible tasks", (await page.locator("#project-view .hairline-row").count()) === 1);
   await page.locator("#project-view .filter-search").fill("#2");
   check("Project search matches #number", (await page.locator("#project-view .hairline-row").count()) === 1);
+
+  await page.locator("#rail-bots .rail-bot-toggle").first().click();
+  check("Bot rail toggle expands active tasks inline", (await page.locator("#rail-bots .rail-bot-tasks .rail-task").count()) >= 1);
+  await page.locator("#rail-search").fill("#2");
+  check("Global rail search filters matching tasks", (await page.locator("#rail-projects .rail-task").count()) === 1);
+  await page.locator("#rail-search").fill("");
+
+  // Switching to New task closes any open terminal drawer.
+  await page.locator("#project-view .roster-pill").first().click();
+  await page.waitForSelector("#drawer:not([hidden])");
+  await page.locator("#new-task-btn").click();
+  await page.waitForSelector("#task-composer:not([hidden])");
+  check("Navigating to New task closes stale terminal drawer", await page.locator("#drawer").isHidden());
 });
 
 server.close();

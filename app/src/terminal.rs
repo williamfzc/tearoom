@@ -68,14 +68,14 @@ pub(crate) fn panel_info_json(
     include_context: bool,
     client: &hc::HcClient,
 ) -> Result<Value> {
-    let store = Store::open_default()?;
+    let store = crate::room_commands::cached_store(&Store::workspace_root()?)?;
     let room = store.resolve_room(room_ref)?;
     let bot = store.resolve_bot(bot_ref)?;
     let panel = panel_name(store.root(), &room.id, &bot.id)?;
     let details = match client.call_existing(
         "terminal.get",
         json!({ "terminal": panel }),
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(800),
     ) {
         Ok(term) if term["state"] == "live" => Some(term),
         Ok(_) => None,
@@ -190,7 +190,7 @@ fn attach_json(
     rows: u16,
     on: Channel<Value>,
 ) -> Result<Value> {
-    let store = Store::open_default()?;
+    let store = crate::room_commands::cached_store(&Store::workspace_root()?)?;
     let room = store.resolve_room(room_ref)?;
     let bot = store.resolve_bot(bot_ref)?;
     let panel = panel_name(store.root(), &room.id, &bot.id)?;

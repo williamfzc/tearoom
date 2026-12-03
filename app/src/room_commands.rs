@@ -1,6 +1,7 @@
 //! Desktop IPC for Room reads, Room CLI mutations, and Record sends.
 #[path = "room_detail.rs"]
 mod detail;
+pub(crate) use detail::cached_store;
 
 use crate::cli_runner::{parse_bot_values, parse_send_values, run_checked};
 use anyhow::{bail, Result};
@@ -106,7 +107,8 @@ pub fn room_detail(room: String) -> Result<Value, String> {
 
 #[tauri::command]
 pub fn room_records(room: String, after: u64) -> Result<Value, String> {
-    let store = Store::open_default().map_err(|e| format!("{e:#}"))?;
+    let root = Store::workspace_root().map_err(|e| format!("{e:#}"))?;
+    let store = cached_store(&root).map_err(|e| format!("{e:#}"))?;
     let records = store
         .read(&room, after, None)
         .map_err(|e| format!("{e:#}"))?;

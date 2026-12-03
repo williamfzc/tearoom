@@ -1,5 +1,5 @@
 // Per-Bot Status home page: Home (cross-project status-grouped tasks) and Files & Config.
-import { filterTaskList, renderTaskRow } from "./room-tags.js";
+import { filterTaskList, renderGroupedTasks } from "./room-tags.js";
 import { transport } from "./transport.js";
 import { avatarFill, cliBadgeNode, element, formatCommandArgv, parseCommandArgv } from "./ui.js";
 
@@ -8,12 +8,13 @@ export function createBotPage(container, handlers) {
   let currentBotId = null;
   let activeFile = "SOUL.md";
   let filter = { status: "all", tag: "", query: "" };
+  let expandedGroups = new Set();
   let notice = "";
   let error = "";
   let armedDelete = false;
 
   async function render(bot, snapshot) {
-    if (currentBotId !== bot.id) { armedDelete = false; filter = { status: "all", tag: "", query: "" }; }
+    if (currentBotId !== bot.id) { armedDelete = false; filter = { status: "all", tag: "", query: "" }; expandedGroups = new Set(); }
     currentBotId = bot.id;
 
     const head = element("header", "room-head");
@@ -84,10 +85,7 @@ export function createBotPage(container, handlers) {
       inner.append(fBar);
     }
 
-    const listHost = element("div");
-    listHost.style.display = "flex";
-    listHost.style.flexDirection = "column";
-    listHost.style.gap = "10px";
+    const listHost = element("div", "task-groups-host");
     inner.append(listHost);
     const any = renderFilteredGroups(listHost, bot, snapshot);
     if (any || tasks.length) return;
@@ -118,29 +116,17 @@ export function createBotPage(container, handlers) {
   }
 
   function renderFilteredGroups(host, bot, snapshot) {
-    host.replaceChildren();
     const visible = filterTaskList(bot.tasks || [], filter, snapshot?.bots || []);
-    const groups = [
-      ["Needs you", visible.filter((t) => t.needsYou)],
-      ["In progress", visible.filter((t) => !t.needsYou && t.progress === "in_progress")],
-      ["Waiting", visible.filter((t) => !t.needsYou && t.progress === "waiting")],
-      ["To do", visible.filter((t) => !t.needsYou && t.progress === "todo")],
-      ["Delivered", visible.filter((t) => t.progress === "delivered")],
-      ["Canceled", visible.filter((t) => t.progress === "canceled")],
-    ];
-    let any = false;
-    for (const [label, list] of groups) {
-      if (!list.length) continue;
-      any = true;
-      host.append(element("h3", "section-heading", `${label} (${list.length})`));
-      const cardList = element("div", "hairline-list");
-      for (const t of list) cardList.append(renderTaskRow(t, snapshot?.bots || [], handlers.onOpenRoom, { showParent: true }));
-      host.append(cardList);
-    }
-    if (!any && (bot.tasks || []).length) {
+    const count = renderGroupedTasks(host, visible, snapshot?.bots || [], handlers.onOpenRoom, {
+      showParent: true,
+      foldHistoryLimit: filter.query ? 0 : 5,
+      expandedGroups,
+      onToggleExpand: () => renderFilteredGroups(host, bot, snapshot),
+    });
+    if (!count && (bot.tasks || []).length) {
       host.append(element("p", "helper-text", "No tasks match this filter."));
     }
-    return any;
+    return count > 0;
   }
 
   async function renderFilesTab(inner, bot, snapshot) {

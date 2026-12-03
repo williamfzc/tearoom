@@ -4,13 +4,40 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use tearoom::collab::bot_home::extract_purpose;
 use tearoom::collab::progress::{project_owner_ask, project_progress};
 use tearoom::store::dispatch_db::DeliveryState;
 use tearoom::store::Store;
 
+pub(crate) fn cached_store(root: &Path) -> Result<Store> {
+    static CACHE: OnceLock<Mutex<Option<(PathBuf, u64, Store)>>> = OnceLock::new();
+    let ino = db_inode(&root.join("tearoom.sqlite"));
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    if let Some((ref r, cached_ino, ref store)) = *lock.lock().unwrap() {
+        if r == root && ino != 0 && cached_ino == ino {
+            return Ok(store.clone());
+        }
+    }
+    let store = Store::open(root)?;
+    let fresh_ino = db_inode(&root.join("tearoom.sqlite"));
+    *lock.lock().unwrap() = Some((root.to_path_buf(), fresh_ino, store.clone()));
+    Ok(store)
+}
+
+#[cfg(unix)]
+fn db_inode(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).map(|m| m.ino()).unwrap_or(0)
+}
+#[cfg(not(unix))]
+fn db_inode(path: &Path) -> u64 {
+    fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
 pub(super) fn room_detail_impl(room_ref: &str) -> Result<Value> {
-    let store = Store::open_default()?;
+    let store = cached_store(&Store::workspace_root()?)?;
     let room = store.resolve_room(room_ref)?;
     let records = store.read(&room.id, 0, None)?;
     let progress = project_progress(room.parent.is_some(), &records);
@@ -90,9 +117,9 @@ fn copy_link_recipe(root: &std::path::Path, number: u64, room_id: &str) -> Strin
     };
     format!(
         "{prefix}# Room #{number} ({room_id})\n\
-tearoom room show --room #{number}\n\
-tearoom read --room #{number}\n\
+tearoom room show --room '#{number}'\n\
+tearoom read --room '#{number}'\n\
 tearoom bot list\n\
-tearoom send --room #{number} --to @<bot> --text \"...\""
+tearoom send --room '#{number}' --to @<bot> --text \"...\""
     )
 }

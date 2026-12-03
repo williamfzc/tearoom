@@ -1,17 +1,20 @@
-// Desktop app coordinator: single-workspace polling, view routing, and in-app Bot/Project/Task creation.
+// Desktop app coordinator: single-workspace polling, view routing, tab strip, rail search, and in-app creation.
 import { createBotPage } from "./bot-page.js";
 import { renderBotOnboarding } from "./onboarding.js";
+import { renderProjectComposer } from "./project-composer.js";
 import { createProjectView } from "./project-view.js";
 import { renderRail } from "./rail.js";
 import { createRoomView } from "./room-view.js";
+import { createTabStrip } from "./tabs.js";
 import { createTaskComposer } from "./task-composer.js";
 import { createTerminalDrawer } from "./terminal.js";
 import { transport } from "./transport.js";
-import { element } from "./ui.js";
 
 const els = {
   onboarding: document.getElementById("onboarding"),
   app: document.getElementById("app"),
+  railSearch: document.getElementById("rail-search"),
+  openTabs: document.getElementById("open-tabs"),
   botsList: document.getElementById("rail-bots"),
   projectsList: document.getElementById("rail-projects"),
   botPage: document.getElementById("bot-page"),
@@ -30,6 +33,26 @@ const els = {
 const drawer = createTerminalDrawer();
 let snapshot = null;
 let route = null;
+let railQuery = "";
+let refreshing = false;
+let lastChromeKey = "";
+
+function showBootError(err) {
+  const gate = document.getElementById("boot-error");
+  const text = document.getElementById("boot-error-text");
+  if (!gate || !text) return;
+  els.app.hidden = true;
+  els.onboarding.hidden = true;
+  text.textContent = String(err?.message || err || "unknown startup error");
+  gate.hidden = false;
+}
+window.addEventListener("error", (e) => { if (els.app.hidden && els.onboarding.hidden) showBootError(e.message || e.error); });
+window.addEventListener("unhandledrejection", (e) => { if (els.app.hidden && els.onboarding.hidden) showBootError(e.reason); });
+
+const tabs = createTabStrip(els.openTabs, {
+  onSelect: (next) => openRoute(next),
+  onEmpty: () => pickDefaultRoute(),
+});
 
 const botPage = createBotPage(els.botPage, {
   onOpenRoom: (id) => openRoute({ kind: "room", id }),
@@ -80,6 +103,7 @@ function duplicateTask(detail, records) {
 }
 
 function showPane(name) {
+  if (name !== "room" && name !== "project" && drawer.open) drawer.close();
   els.botPage.hidden = name !== "bot";
   els.botComposer.hidden = name !== "bot-composer";
   els.projectView.hidden = name !== "project";
@@ -93,7 +117,7 @@ function openTaskComposer(projectId, prefill = null) {
   const proj = snapshot?.projects?.find((p) => p.id === projectId) || snapshot?.projects?.[0];
   if (!proj) return openProjectComposer();
   route = { kind: "task-composer", id: proj.id };
-  renderRail(els, snapshot, route, railHandlers);
+  renderChrome();
   showPane("task-composer");
   taskComposer.render(proj, snapshot.bots, prefill, snapshot.workspaceTags || []);
 }
@@ -101,79 +125,12 @@ function openTaskComposer(projectId, prefill = null) {
 function openProjectComposer() {
   if (!snapshot?.bots?.length) return;
   route = { kind: "project-composer", id: "new" };
-  renderRail(els, snapshot, route, railHandlers);
+  renderChrome();
   showPane("project-composer");
-
-  const head = element("header", "room-head");
-  head.append(element("h1", "room-title", "New Project Room"));
-  const scroll = element("div", "view-scroll");
-  const inner = element("div", "view-inner");
-  const form = element("form", "panel-box");
-  form.autocomplete = "off";
-  const titleIn = Object.assign(document.createElement("input"), { className: "text-input", placeholder: "Project name (e.g. Tearoom, Release v0.5)…" });
-  const selected = new Set([snapshot.bots[0].id]);
-  let coordinator = snapshot.bots[0].id;
-  const rosterRow = element("div", "chip-row");
-  const coordRow = element("div", "chip-row");
-
-  const syncChips = () => {
-    rosterRow.replaceChildren(...snapshot.bots.map((b) => {
-      const on = selected.has(b.id);
-      const pill = element("button", "toggle-pill", `@${b.name}`);
-      pill.type = "button";
-      pill.setAttribute("aria-pressed", String(on));
-      pill.addEventListener("click", () => {
-        if (on && selected.size > 1) { selected.delete(b.id); if (coordinator === b.id) coordinator = ""; }
-        else selected.add(b.id);
-        syncChips();
-      });
-      return pill;
-    }));
-    const staff = snapshot.bots.filter((b) => selected.has(b.id));
-    coordRow.replaceChildren(
-      ...["", ...staff.map((b) => b.id)].map((id) => {
-        const label = id ? `@${staff.find((b) => b.id === id).name}` : "None";
-        const btn = element("button", "toggle-pill", label);
-        btn.type = "button";
-        btn.setAttribute("aria-pressed", String(coordinator === id));
-        btn.addEventListener("click", () => { coordinator = id; syncChips(); });
-        return btn;
-      }),
-    );
-  };
-  syncChips();
-
-  const errEl = element("p", "error");
-  errEl.hidden = true;
-  const createBtn = element("button", "primary", "Create Project");
-  createBtn.type = "submit";
-  const cancelBtn = element("button", "secondary", "Cancel");
-  cancelBtn.type = "button";
-  cancelBtn.addEventListener("click", () => pickDefaultRoute());
-  const actions = element("div", "inline-form");
-  actions.append(createBtn, cancelBtn);
-
-  form.append(
-    element("span", "field-label", "Project title"), titleIn,
-    element("span", "field-label", "Roster (select at least one Bot)"), rosterRow,
-    element("span", "field-label", "Coordinator (optional — wakes when child tasks finish)"), coordRow,
-    errEl, actions,
-  );
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    errEl.hidden = true;
-    try {
-      const created = await transport.roomCreate({
-        title: titleIn.value.trim(), parent: null, bots: [...selected],
-        coordinator: coordinator || null, note: null, assignText: null, idempotencyKey: null,
-      });
-      await refresh(true);
-      await openRoute({ kind: "project", id: created.id });
-    } catch (err) { errEl.textContent = String(err?.message || err); errEl.hidden = false; }
+  renderProjectComposer(els.projectComposer, snapshot, {
+    onCancel: () => pickDefaultRoute(),
+    onCreated: async (id) => { await refresh(true); await openRoute({ kind: "project", id }); },
   });
-  inner.append(form); scroll.append(inner);
-  els.projectComposer.replaceChildren(head, scroll);
-  titleIn.focus();
 }
 
 const railHandlers = {
@@ -182,9 +139,19 @@ const railHandlers = {
   onOpenRoom: (id) => openRoute({ kind: "room", id }),
 };
 
+function renderChrome(force = true) {
+  const key = JSON.stringify([route, railQuery, snapshot?.bots?.map((b) => [b.id, b.name, b.activeCount, b.needsYouCount]), snapshot?.projects?.map((p) => [p.id, p.title, p.needsYou, p.counts, p.active.map((t) => [t.id, t.title, t.progress, t.needsYou]), p.history.length])]);
+  if (!force && key === lastChromeKey) return;
+  lastChromeKey = key;
+  renderRail(els, snapshot, route, railHandlers, railQuery);
+  tabs.render(snapshot, route);
+}
+
 async function openRoute(next) {
+  if (drawer.open && drawer.context?.room !== next.id) drawer.close();
   route = next;
-  renderRail(els, snapshot, route, railHandlers);
+  tabs.record(next);
+  renderChrome();
   if (next.kind === "bot") {
     const bot = snapshot.bots.find((b) => b.id === next.id);
     if (!bot) return pickDefaultRoute();
@@ -217,45 +184,56 @@ function pickDefaultRoute() {
 }
 
 async function refresh(force = false) {
-  snapshot = await transport.workspaceSnapshot();
-  els.newTaskBtn.disabled = !snapshot?.projects?.length;
-  if (!snapshot?.initialized || !snapshot.bots?.length) {
-    els.app.hidden = true;
-    els.onboarding.hidden = false;
-    await renderBotOnboarding(els.onboarding, {
-      cancelable: false,
-      onCreated: async (bot) => { await refresh(true); await openRoute({ kind: "bot", id: bot.id }); },
-    });
-    return;
-  }
-  els.onboarding.hidden = true;
-  els.app.hidden = false;
-  if (!route) return pickDefaultRoute();
-  renderRail(els, snapshot, route, railHandlers);
+  if (refreshing && !force) return;
+  if (!force && document.hidden) return;
+  refreshing = true;
+  try {
+    snapshot = await transport.workspaceSnapshot();
+    els.newTaskBtn.disabled = !snapshot?.projects?.length;
+    if (!snapshot?.initialized || !snapshot.bots?.length) {
+      els.app.hidden = true;
+      els.onboarding.hidden = false;
+      await renderBotOnboarding(els.onboarding, {
+        cancelable: false,
+        onCreated: async (bot) => { await refresh(true); await openRoute({ kind: "bot", id: bot.id }); },
+      });
+      return;
+    }
+    els.onboarding.hidden = true;
+    els.app.hidden = false;
+    if (!route) return await pickDefaultRoute();
+    renderChrome(force);
 
-  if (route.kind === "room" && roomView.currentId() === route.id && !force) {
-    const [detail, recRes] = await Promise.all([
-      transport.roomDetail({ room: route.id }),
-      transport.roomRecords({ room: route.id, after: roomView.lastAfter() }),
-    ]);
-    if (recRes?.records?.length) roomView.appendRecords(recRes.records, detail, snapshot.bots);
-  } else if (route.kind === "project" && projectView.currentId() === route.id && !force) {
-    const [detail, recRes] = await Promise.all([
-      transport.roomDetail({ room: route.id }),
-      transport.roomRecords({ room: route.id, after: projectView.lastAfter() }),
-    ]);
-    if (recRes?.records?.length) projectView.appendRecords(recRes.records, detail, snapshot.bots);
-  } else if (force && route.kind !== "task-composer" && route.kind !== "project-composer" && route.kind !== "bot-composer") {
-    await openRoute(route);
+    if (route.kind === "room" && roomView.currentId() === route.id && !force) {
+      const [detail, recRes] = await Promise.all([
+        transport.roomDetail({ room: route.id }),
+        transport.roomRecords({ room: route.id, after: roomView.lastAfter() }),
+      ]);
+      if (recRes?.records?.length) roomView.appendRecords(recRes.records, detail, snapshot.bots);
+    } else if (route.kind === "project" && projectView.currentId() === route.id && !force) {
+      const [detail, recRes] = await Promise.all([
+        transport.roomDetail({ room: route.id }),
+        transport.roomRecords({ room: route.id, after: projectView.lastAfter() }),
+      ]);
+      if (recRes?.records?.length) projectView.appendRecords(recRes.records, detail, snapshot.bots);
+    } else if (force && route.kind !== "task-composer" && route.kind !== "project-composer" && route.kind !== "bot-composer") {
+      await openRoute(route);
+    }
+  } finally {
+    refreshing = false;
   }
 }
 
+els.railSearch?.addEventListener("input", () => {
+  railQuery = els.railSearch.value;
+  renderRail(els, snapshot, route, railHandlers, railQuery);
+});
 els.newTaskBtn.addEventListener("click", () => openTaskComposer(route?.kind === "project" ? route.id : snapshot?.projects?.[0]?.id));
 els.addProjectBtn.addEventListener("click", () => openProjectComposer());
 els.emptyCreateProject.addEventListener("click", () => openProjectComposer());
 els.addBotBtn.addEventListener("click", async () => {
   route = { kind: "bot-composer", id: "new" };
-  renderRail(els, snapshot, route, railHandlers);
+  renderChrome();
   showPane("bot-composer");
   await renderBotOnboarding(els.botComposer, {
     cancelable: true,
@@ -265,6 +243,12 @@ els.addBotBtn.addEventListener("click", async () => {
 });
 
 window.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    els.railSearch?.focus();
+    els.railSearch?.select();
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n" && snapshot?.projects?.length) {
     e.preventDefault();
     openTaskComposer(route?.kind === "project" ? route.id : snapshot.projects[0].id);
@@ -273,7 +257,11 @@ window.addEventListener("keydown", (e) => {
   const tag = e.target?.tagName;
   const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable;
   if (e.key === "Escape") {
-    if (drawer.open) drawer.close();
+    if (e.target === els.railSearch && railQuery) {
+      railQuery = "";
+      els.railSearch.value = "";
+      renderRail(els, snapshot, route, railHandlers, "");
+    } else if (drawer.open) drawer.close();
     else if (route?.kind === "project" && !typing) projectView.clearFilters();
     return;
   }
@@ -288,4 +276,6 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-refresh(true).then(() => setInterval(() => refresh(false).catch(() => {}), 2500));
+refresh(true)
+  .then(() => setInterval(() => refresh(false).catch(() => {}), 2500))
+  .catch((err) => showBootError(err));

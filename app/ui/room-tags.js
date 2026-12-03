@@ -1,6 +1,6 @@
 // Inline Room tag strip/editor (L shortcut) and shared task filtering helper.
 import { transport } from "./transport.js";
-import { avatarFill, element, relativeAge, stageDotClass, stageLabel, tagPill } from "./ui.js";
+import { avatarFill, element, relativeAge, stageDotClass, tagPill } from "./ui.js";
 
 export function renderTagStrip(detail, { onChanged, onError, openEditor = false, onToggleEditor }) {
   const wrap = element("div", "tag-strip");
@@ -75,21 +75,34 @@ export function filterTaskList(tasks, state, bots = []) {
   });
 }
 
-export function renderTaskRow(task, bots, onOpenRoom, { showParent = false } = {}) {
-  const row = element("button", "hairline-row");
+export function renderTaskRow(task, bots, onOpenRoom, { showParent = false, onTagClick = null } = {}) {
+  const row = element("button", "hairline-row compact-row");
   row.type = "button";
-  const main = element("div", "hairline-row-main");
-  const topLine = element("div", "hairline-row-top");
-  if (task.number) topLine.append(element("span", "task-num", `#${task.number}`));
-  topLine.append(element("span", "hairline-row-title", task.title));
-  const age = relativeAge(task.updatedAt);
-  if (age) topLine.append(element("span", "task-age", age));
-  main.append(topLine);
+  const waitingTip = task.progress === "waiting" && task.waitingOn ? `Waiting: ${task.waitingOn}` : "";
+  if (waitingTip) row.title = waitingTip;
 
-  const meta = element("div", "hairline-row-meta");
-  const prefix = showParent ? `${task.parentTitle || "Project"} · ` : "";
-  meta.append(element("span", "", `${prefix}${stageLabel(task.progress, task.waitingOn)}`));
-  for (const tag of (task.tags || []).slice(0, 4)) meta.append(tagPill(tag));
+  row.append(element("span", stageDotClass(task.progress, task.needsYou)));
+  if (task.number) row.append(element("span", "task-num", `#${task.number}`));
+  row.append(element("span", "hairline-row-title", task.title));
+
+  if (showParent && task.parentTitle) {
+    row.append(element("span", "row-context", task.parentTitle));
+  } else if (task.progress === "waiting" && task.waitingOn) {
+    row.append(element("span", "row-context", task.waitingOn));
+  }
+
+  const tagsWrap = element("span", "row-tags");
+  for (const tag of (task.tags || []).slice(0, 3)) {
+    const pill = tagPill(tag);
+    if (onTagClick) {
+      pill.classList.add("clickable");
+      pill.title = `Filter by #${tag}`;
+      pill.addEventListener("click", (e) => { e.stopPropagation(); onTagClick(tag); });
+    }
+    tagsWrap.append(pill);
+  }
+  if (tagsWrap.childElementCount) row.append(tagsWrap);
+
   if (bots?.length) {
     const botMap = new Map(bots.map((b) => [b.id, b]));
     const roster = element("span", "row-roster");
@@ -100,12 +113,56 @@ export function renderTaskRow(task, bots, onOpenRoom, { showParent = false } = {
       av.title = bot?.cliBadge ? `${bot.name} (${bot.cliBadge})` : (bot?.name || id);
       roster.append(av);
     }
-    if (roster.childElementCount) meta.append(roster);
+    if (roster.childElementCount) row.append(roster);
   }
-  main.append(meta);
 
-  row.append(element("span", stageDotClass(task.progress, task.needsYou)), main);
   if (task.needsYou) row.append(element("span", "needs-you-badge", "Needs you"));
+  else if (task.progress === "canceled") row.append(element("span", "row-context", "Canceled"));
+  const age = relativeAge(task.updatedAt);
+  if (age) row.append(element("span", "task-age", `· ${age}`));
+
   row.addEventListener("click", () => onOpenRoom?.(task.id));
   return row;
+}
+
+export function renderGroupedTasks(host, tasks, bots, onOpenRoom, {
+  showParent = false,
+  onTagClick = null,
+  foldHistoryLimit = 5,
+  expandedGroups = new Set(),
+  onToggleExpand = null,
+} = {}) {
+  host.replaceChildren();
+  const groups = [
+    ["needs_you", "Needs you", tasks.filter((t) => t.needsYou)],
+    ["in_progress", "In progress", tasks.filter((t) => !t.needsYou && t.progress === "in_progress")],
+    ["waiting", "Waiting", tasks.filter((t) => !t.needsYou && t.progress === "waiting")],
+    ["todo", "To do", tasks.filter((t) => !t.needsYou && t.progress === "todo")],
+    ["delivered", "Delivered", tasks.filter((t) => !t.needsYou && t.progress === "delivered")],
+    ["canceled", "Canceled", tasks.filter((t) => !t.needsYou && t.progress === "canceled")],
+  ];
+  let rendered = 0;
+  for (const [id, label, list] of groups) {
+    if (!list.length) continue;
+    rendered += list.length;
+    const isHistory = id === "delivered" || id === "canceled";
+    const fold = isHistory && foldHistoryLimit > 0 && list.length > foldHistoryLimit && !expandedGroups.has(id);
+    const slice = fold ? list.slice(0, foldHistoryLimit) : list;
+
+    const section = element("div", "task-group");
+    const heading = element("div", "group-heading");
+    heading.append(element("span", `status-dot ${id === "needs_you" ? "needs-you" : id.replace("_", "-")}`), element("span", "", label), element("span", "group-count", String(list.length)));
+    const cardList = element("div", "hairline-list");
+    for (const t of slice) cardList.append(renderTaskRow(t, bots, onOpenRoom, { showParent, onTagClick }));
+    section.append(heading, cardList);
+
+    if (fold) {
+      const more = element("button", "fold-more-btn", `Show ${list.length - foldHistoryLimit} more`);
+      more.type = "button";
+      more.addEventListener("click", () => { expandedGroups.add(id); onToggleExpand?.(); });
+      section.append(more);
+    }
+    host.append(section);
+  }
+  return rendered;
 }

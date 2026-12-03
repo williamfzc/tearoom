@@ -103,6 +103,11 @@ export class TerminalDrawer {
         if (!uncertain && !info.live) {
           this.#feedback(info.launchError || (info.deliveryState === "pending" || info.deliveryState === "submitting"
             ? "Starting terminal for queued wake…" : "This Bot is idle here. Type @ in the Room to wake it."));
+        } else if (!uncertain && info.live && info.status === "blocked") {
+          const isClaude = Array.isArray(info.command) && info.command[0]?.toLowerCase().includes("claude");
+          this.#feedback(isClaude
+            ? "Claude Code paused for input (for a first-time folder trust prompt, press ↓ then Enter)."
+            : "Agent paused for interactive input in the terminal below.");
         }
         if (info.live && !this.term) {
           if (!uncertain) this.#feedback("Waiting for terminal output…");

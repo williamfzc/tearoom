@@ -73,7 +73,9 @@ export function createRoomView(container, handlers) {
       btn.addEventListener("click", () => handlers.onOpenTerminal(detail.id, member.id, detail.roster));
       roster.append(btn);
     }
-    head.append(top, roster, renderTagStrip(detail, {
+    const activityBar = element("div", "live-activity-strip");
+    activityBar.hidden = true;
+    head.append(top, roster, activityBar, renderTagStrip(detail, {
       openEditor: showTagEditor,
       onToggleEditor: (next) => { showTagEditor = next; render(detail, records, snapshot); },
       onChanged: () => handlers.onRefresh?.(),
@@ -120,13 +122,15 @@ export function createRoomView(container, handlers) {
 
     if (detail.files?.length) {
       const strip = element("div", "files-strip");
+      const previewHost = element("div", "room-preview-host");
+      previewHost.hidden = true;
       strip.append(element("span", "", "Room files:"));
       for (const f of detail.files.slice(0, 8)) {
-        if (isPreviewableFile(f)) strip.append(renderPreviewTrigger(detail.id, f));
+        if (isPreviewableFile(f)) strip.append(renderPreviewTrigger(detail.id, f, { slot: previewHost }));
         else strip.append(element("span", "file-chip", f));
       }
       if (detail.files.length > 8) strip.append(element("span", "muted", `+${detail.files.length - 8} more`));
-      inner.append(strip);
+      inner.append(strip, previewHost);
     }
 
     const listHost = element("div");
@@ -154,7 +158,7 @@ export function createRoomView(container, handlers) {
     }
     composer.setContext(detail, snapshot.bots);
     lastAfter = records.length ? records[records.length - 1].seq : 0;
-    refreshStatuses(detail, roster);
+    refreshStatuses(detail, roster, activityBar);
   }
 
   function buildStagePromptBox(detail, records, snapshot) {
@@ -234,12 +238,13 @@ export function createRoomView(container, handlers) {
     return details;
   }
 
-  async function refreshStatuses(detail, roster) {
-    for (const member of detail.roster || []) {
+  async function refreshStatuses(detail, roster, activityBar) {
+    const activeLines = [];
+    await Promise.all((detail.roster || []).map(async (member) => {
       const pill = roster.querySelector(`[data-bot-id="${member.id}"]`);
       const label = roster.querySelector(`[data-bot-status="${member.id}"]`);
       const av = pill?.querySelector(".avatar");
-      if (!label) continue;
+      if (!label) return;
       try {
         const info = await transport.panelInfo({ room: detail.id, bot: member.id, includeContext: false });
         if (activeRoomId !== detail.id) return;
@@ -248,10 +253,25 @@ export function createRoomView(container, handlers) {
         label.dataset.needsYou = String(text === "Needs you");
         label.dataset.working = String(text === "Working");
         av?.classList.toggle("working", text === "Working");
+        if (info?.live && (info.status === "working" || info.status === "blocked") && info.activity) {
+          activeLines.push({ name: member.name, status: info.status, activity: String(info.activity).slice(0, 96) });
+        }
       } catch {
         label.textContent = "Status unavailable";
       }
-    }
+    }));
+    if (!activityBar || activeRoomId !== detail.id) return;
+    if (!activeLines.length) { activityBar.hidden = true; return; }
+    activityBar.hidden = false;
+    activityBar.replaceChildren(...activeLines.map((item) => {
+      const chip = element("span", "live-activity-item");
+      chip.append(
+        element("span", `status-dot ${item.status === "blocked" ? "needs-you" : "in-progress"}`),
+        element("strong", "", `@${item.name}`),
+        element("span", "muted", item.activity),
+      );
+      return chip;
+    }));
   }
 
   return {

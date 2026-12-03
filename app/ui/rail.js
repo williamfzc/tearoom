@@ -1,36 +1,88 @@
-// Navigation rail: global Bots list and Projects (management Rooms + Active + collapsible History).
+// Navigation rail: global search, Bots (with expandable active tasks), and Projects (Needs you first + collapsible History).
 import { avatarFill, element, stageDotClass } from "./ui.js";
 
 const openHistoryProjects = new Set();
+const expandedBots = new Set();
 
-export function renderRail(els, snapshot, route, handlers) {
+function matchesQuery(q, fields) {
+  if (!q) return true;
+  return fields.join(" ").toLowerCase().includes(q);
+}
+
+function rankTask(a, b) {
+  const rank = (t) => (t.needsYou ? 0 : t.progress === "in_progress" ? 1 : t.progress === "waiting" ? 2 : 3);
+  return rank(a) - rank(b);
+}
+
+export function renderRail(els, snapshot, route, handlers, searchQuery = "") {
+  const q = String(searchQuery || "").trim().toLowerCase();
   const bots = snapshot?.bots || [];
   const projects = snapshot?.projects || [];
 
-  els.botsList.replaceChildren(
-    ...bots.map((bot) => {
-      const btn = element("button", "rail-item");
-      btn.type = "button";
-      btn.dataset.botId = bot.id;
-      if (route?.kind === "bot" && route.id === bot.id) btn.setAttribute("aria-current", "page");
+  const botNodes = [];
+  for (const bot of bots) {
+    const activeTasks = (bot.tasks || [])
+      .filter((t) => t.progress !== "delivered" && t.progress !== "canceled")
+      .sort(rankTask);
+    const botMatch = matchesQuery(q, [bot.name, bot.cliBadge, bot.purpose]);
+    const matchingActive = activeTasks.filter((t) => matchesQuery(q, [`#${t.number}`, t.title, ...(t.tags || []), bot.name]));
+    if (q && !botMatch && !matchingActive.length) continue;
 
-      const avatar = element("span", "avatar");
-      avatarFill(avatar, bot.name, true);
-      const title = element("span", "rail-item-title", bot.name);
-      btn.append(avatar, title);
+    const rowWrap = element("div", "rail-bot-wrap");
+    const btn = element("button", "rail-item");
+    btn.type = "button";
+    btn.dataset.botId = bot.id;
+    if (route?.kind === "bot" && route.id === bot.id) btn.setAttribute("aria-current", "page");
 
-      if (bot.needsYouCount > 0) {
-        btn.append(element("span", "needs-you-badge", `${bot.needsYouCount} Needs you`));
-      } else if (bot.activeCount > 0) {
-        btn.append(element("span", "rail-meta", `${bot.activeCount}`));
+    const avatar = element("span", "avatar");
+    avatarFill(avatar, bot.name, true);
+    const title = element("span", "rail-item-title", bot.name);
+    btn.append(avatar, title);
+
+    if (bot.needsYouCount > 0) {
+      btn.append(element("span", "needs-you-badge", `${bot.needsYouCount} Needs you`));
+    } else if (bot.activeCount > 0) {
+      btn.append(element("span", "rail-meta", `${bot.activeCount}`));
+    }
+    btn.addEventListener("click", () => handlers.onOpenBot(bot.id));
+
+    if (activeTasks.length > 0) {
+      const open = Boolean(q && matchingActive.length) || expandedBots.has(bot.id);
+      const toggle = element("button", "rail-bot-toggle", open ? "▾" : "▸");
+      toggle.type = "button";
+      toggle.title = open ? "Collapse active tasks" : "Show active tasks";
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (expandedBots.has(bot.id)) expandedBots.delete(bot.id);
+        else expandedBots.add(bot.id);
+        renderRail(els, snapshot, route, handlers, searchQuery);
+      });
+      rowWrap.append(btn, toggle);
+      botNodes.push(rowWrap);
+      if (open) {
+        const sub = element("div", "rail-bot-tasks");
+        for (const t of (q ? matchingActive : activeTasks).slice(0, 8)) {
+          sub.append(taskRow(t, route, handlers));
+        }
+        botNodes.push(sub);
       }
-      btn.addEventListener("click", () => handlers.onOpenBot(bot.id));
-      return btn;
-    }),
-  );
+    } else {
+      botNodes.push(btn);
+    }
+  }
+  els.botsList.replaceChildren(...botNodes);
 
   const projNodes = [];
   for (const proj of projects) {
+    const projMatch = matchesQuery(q, [`#${proj.number}`, proj.title, ...(proj.tags || [])]);
+    const active = [...proj.active]
+      .sort(rankTask)
+      .filter((t) => projMatch || matchesQuery(q, [`#${t.number}`, t.title, ...(t.tags || []), t.waitingOn || ""]));
+    const history = proj.history
+      .filter((t) => projMatch || matchesQuery(q, [`#${t.number}`, t.title, ...(t.tags || [])]));
+    if (q && !projMatch && !active.length && !history.length) continue;
+
     const pBtn = element("button", "rail-item");
     pBtn.type = "button";
     pBtn.dataset.roomId = proj.id;
@@ -46,16 +98,14 @@ export function renderRail(els, snapshot, route, handlers) {
     pBtn.addEventListener("click", () => handlers.onOpenProject(proj.id));
     projNodes.push(pBtn);
 
-    for (const task of proj.active) {
-      projNodes.push(taskRow(task, route, handlers));
-    }
+    for (const task of active) projNodes.push(taskRow(task, route, handlers));
 
-    if (proj.history.length) {
+    if (history.length) {
       const details = element("details", "rail-history");
-      const hasCurrentHistory = route?.kind === "room" && proj.history.some((t) => t.id === route.id);
-      details.open = openHistoryProjects.has(proj.id) || hasCurrentHistory;
-      details.append(element("summary", "", `History (${proj.history.length})`));
-      for (const task of proj.history) details.append(taskRow(task, route, handlers));
+      const hasCurrentHistory = route?.kind === "room" && history.some((t) => t.id === route.id);
+      details.open = Boolean(q) || openHistoryProjects.has(proj.id) || hasCurrentHistory;
+      details.append(element("summary", "", `History (${history.length})`));
+      for (const task of history) details.append(taskRow(task, route, handlers));
       details.addEventListener("toggle", () => {
         if (details.open) openHistoryProjects.add(proj.id);
         else openHistoryProjects.delete(proj.id);

@@ -5,18 +5,32 @@ import { avatarFill, element, formatTime, renderRichText } from "./ui.js";
 export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBrief = false }) {
   const cardsBySeq = new Map();
   let roomDetail = null;
+  let shownFiles = new Set();
+
+  function textOf(record) {
+    const content = record.content;
+    const isObj = content && typeof content === "object";
+    return typeof content === "string" ? content : (isObj && typeof content.text === "string" ? content.text : JSON.stringify(content, null, 2));
+  }
 
   function render(records, detail, allBots) {
     roomDetail = detail;
     cardsBySeq.clear();
-    container.replaceChildren(...records.map((r, idx) => buildCard(r, allBots, markFirstAsBrief && idx === 0)));
+    shownFiles = new Set();
+    const lastMention = new Map();
+    if (detail?.id && detail.files?.length) {
+      for (const r of records) {
+        for (const f of findMentionedFiles(textOf(r), detail.files)) lastMention.set(f, r.seq);
+      }
+    }
+    container.replaceChildren(...records.map((r, idx) => buildCard(r, allBots, markFirstAsBrief && idx === 0, lastMention)));
   }
 
   function append(records, detail, allBots) {
     if (detail) roomDetail = detail;
     for (const r of records) {
       if (!cardsBySeq.has(r.seq)) {
-        container.append(buildCard(r, allBots, false));
+        container.append(buildCard(r, allBots, false, null));
       }
     }
   }
@@ -29,7 +43,7 @@ export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBr
     setTimeout(() => card.classList.remove("flash"), 1400);
   }
 
-  function buildCard(record, allBots, isBrief) {
+  function buildCard(record, allBots, isBrief, lastMention) {
     const content = record.content;
     const isObj = content && typeof content === "object";
     const isChildEvent = record.author === "tearoom" && isObj && content.type === "child_progress";
@@ -81,12 +95,18 @@ export function createCommentList(container, { onJump, onOpenRoom, markFirstAsBr
     }
 
     const body = element("div", "comment-body");
-    const text = typeof content === "string" ? content : (isObj && typeof content.text === "string" ? content.text : JSON.stringify(content, null, 2));
+    const text = textOf(record);
     renderRichText(body, text);
     card.append(body);
 
-    const mediaFiles = roomDetail?.id ? findMentionedFiles(text, roomDetail.files) : [];
+    const mediaFiles = roomDetail?.id ? findMentionedFiles(text, roomDetail.files).filter((file) => {
+      if (lastMention) return lastMention.get(file) === record.seq && !isBrief;
+      if (shownFiles.has(file)) return false;
+      shownFiles.add(file);
+      return true;
+    }) : [];
     if (mediaFiles.length) {
+      for (const file of mediaFiles) shownFiles.add(file);
       const mediaWrap = element("div", "comment-previews");
       for (const file of mediaFiles) mediaWrap.append(renderPreviewTrigger(roomDetail.id, file));
       card.append(mediaWrap);

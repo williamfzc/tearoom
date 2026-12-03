@@ -3,7 +3,8 @@ use crate::agent_discovery::cli_badge_label;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tearoom::collab::bot_home::extract_purpose;
 use tearoom::collab::progress::{project_owner_ask, project_progress, ProgressStage};
 use tearoom::collab::{panel_name, terminal_report};
@@ -29,12 +30,13 @@ pub(crate) fn snapshot_json() -> Result<Value> {
             "projects": [],
         }));
     }
-    let store = Store::open(&root)?;
+    let store = crate::room_commands::cached_store(&root)?;
     let bots = store.list_bots()?;
     let rooms = store.list_rooms(&Default::default())?;
     let deliveries = store.list_deliveries(None)?;
     let workspace_tags = store.list_workspace_tags()?;
-    let live_blocked = blocked_panels();
+    let mut records_by_room = store.read_all_records()?;
+    let live_blocked = blocked_panels_nonblocking();
 
     let mut unknown_by_room_bot: BTreeSet<(String, String)> = BTreeSet::new();
     for d in deliveries {
@@ -52,7 +54,7 @@ pub(crate) fn snapshot_json() -> Result<Value> {
     let mut bot_tasks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut project_owner_asks: BTreeMap<String, Option<u64>> = BTreeMap::new();
     for r in &rooms {
-        let records = store.read(&r.id, 0, None)?;
+        let records = records_by_room.remove(&r.id).unwrap_or_default();
         let owner_ask_seq = project_owner_ask(&records);
         if r.parent.is_none() {
             project_owner_asks.insert(r.id.clone(), owner_ask_seq);
@@ -224,14 +226,52 @@ fn task_rank(task: &Value) -> u8 {
     }
 }
 
-fn blocked_panels() -> BTreeSet<String> {
+struct BlockedCache {
+    panels: BTreeSet<String>,
+    refreshed_at: Option<Instant>,
+    refreshing: bool,
+}
+
+fn blocked_panels_nonblocking() -> BTreeSet<String> {
+    static CACHE: OnceLock<Mutex<BlockedCache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(BlockedCache {
+            panels: BTreeSet::new(),
+            refreshed_at: None,
+            refreshing: false,
+        })
+    });
+    let (snapshot, should_spawn) = {
+        let mut guard = cache.lock().unwrap();
+        let stale = guard
+            .refreshed_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
+        let spawn = stale && !guard.refreshing;
+        if spawn {
+            guard.refreshing = true;
+        }
+        (guard.panels.clone(), spawn)
+    };
+    if should_spawn {
+        std::thread::spawn(move || {
+            let fresh = fetch_blocked_panels();
+            let mut guard = cache.lock().unwrap();
+            guard.panels = fresh;
+            guard.refreshed_at = Some(Instant::now());
+            guard.refreshing = false;
+        });
+    }
+    snapshot
+}
+
+fn fetch_blocked_panels() -> BTreeSet<String> {
     let Ok(client) = HcClient::from_env() else {
         return BTreeSet::new();
     };
     let Ok(listed) = client.call_existing(
         "terminal.list",
         json!({"all": false}),
-        Duration::from_secs(2),
+        Duration::from_millis(800),
     ) else {
         return BTreeSet::new();
     };

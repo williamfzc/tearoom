@@ -2,7 +2,7 @@
 import { createCommentList } from "./comment-list.js";
 import { createComposer } from "./composer.js";
 import { renderParticipantsPanel } from "./participants.js";
-import { filterTaskList, renderTagStrip, renderTaskRow } from "./room-tags.js";
+import { filterTaskList, renderGroupedTasks, renderTagStrip } from "./room-tags.js";
 import { transport } from "./transport.js";
 import { avatarFill, cliBadgeNode, copyText, element, inlineTitleNode } from "./ui.js";
 
@@ -14,6 +14,7 @@ export function createProjectView(container, handlers) {
   let filter = { status: "active", tag: "", bot: "", query: "" };
   let showParticipants = false;
   let showTagEditor = false;
+  let expandedGroups = new Set();
   let toastText = "";
   let errorText = "";
   let searchInputEl = null;
@@ -21,7 +22,7 @@ export function createProjectView(container, handlers) {
   function render(project, detail, records, snapshot) {
     const isNewRoom = activeProjectId !== project.id;
     activeProjectId = project.id;
-    if (isNewRoom) { showParticipants = false; showTagEditor = false; toastText = ""; errorText = ""; }
+    if (isNewRoom) { showParticipants = false; showTagEditor = false; expandedGroups = new Set(); toastText = ""; errorText = ""; }
 
     const head = element("header", "room-head");
     const top = element("div", "room-head-top");
@@ -130,8 +131,8 @@ export function createProjectView(container, handlers) {
     searchInputEl = Object.assign(document.createElement("input"), {
       className: "filter-search", placeholder: "Filter by #number, title, or tag (/)…", value: filter.query,
     });
-    const listHost = element("div");
-    searchInputEl.addEventListener("input", () => { filter.query = searchInputEl.value; renderTaskListHost(listHost, project, snapshot); });
+    const listHost = element("div", "task-groups-host");
+    searchInputEl.addEventListener("input", () => { filter.query = searchInputEl.value; renderTaskListHost(listHost, project, detail, records, snapshot); });
     controlsRow.append(searchInputEl);
     if (filter.tag || filter.bot || filter.query || filter.status !== "active") {
       const resetBtn = element("button", "reply-jump", "Reset");
@@ -141,7 +142,7 @@ export function createProjectView(container, handlers) {
     }
 
     inner.append(filterRow, controlsRow, listHost);
-    renderTaskListHost(listHost, project, snapshot);
+    renderTaskListHost(listHost, project, detail, records, snapshot);
 
     const threadWrap = element("div");
     comments = createCommentList(threadWrap, { onJump: (seq) => comments.flash(seq), onOpenRoom: handlers.onOpenRoom });
@@ -164,13 +165,19 @@ export function createProjectView(container, handlers) {
     lastAfter = records.length ? records[records.length - 1].seq : 0;
   }
 
-  function renderTaskListHost(listHost, project, snapshot) {
+  function renderTaskListHost(listHost, project, detail, records, snapshot) {
     const allTasks = [...project.active, ...project.history];
     const visibleTasks = filterTaskList(allTasks, filter, snapshot.bots);
     if (visibleTasks.length) {
-      const list = element("div", "hairline-list");
-      for (const task of visibleTasks) list.append(renderTaskRow(task, snapshot.bots, handlers.onOpenRoom));
-      listHost.replaceChildren(list);
+      renderGroupedTasks(listHost, visibleTasks, snapshot.bots, handlers.onOpenRoom, {
+        onTagClick: (tag) => {
+          filter.tag = filter.tag === tag ? "" : tag;
+          render(project, detail, records, snapshot);
+        },
+        foldHistoryLimit: filter.query ? 0 : 5,
+        expandedGroups,
+        onToggleExpand: () => renderTaskListHost(listHost, project, detail, records, snapshot),
+      });
       return;
     }
     const empty = element("div", "panel-box");

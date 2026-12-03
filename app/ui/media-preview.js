@@ -20,38 +20,45 @@ export function findMentionedFiles(text, roomFiles) {
   return hits;
 }
 
-export function renderPreviewTrigger(roomId, file, { inline = false } = {}) {
-  const wrap = element("div", "preview-item");
+export function renderPreviewTrigger(roomId, file, { inline = false, slot: externalSlot = null } = {}) {
   const btn = element("button", "file-chip preview-chip", file);
   btn.type = "button";
   btn.title = `Preview ${file}`;
-  const slot = element("div", "preview-slot");
-  slot.hidden = true;
-  wrap.append(btn, slot);
+  btn.setAttribute("aria-expanded", "false");
+  const slot = externalSlot || element("div", "preview-slot");
+  if (!externalSlot) slot.hidden = true;
 
-  let open = false;
+  const isActive = () => !slot.hidden && slot.dataset.activeFile === file;
+  const closeSlot = () => {
+    slot.hidden = true;
+    delete slot.dataset.activeFile;
+    btn.setAttribute("aria-expanded", "false");
+  };
   const loadAndShow = async () => {
     slot.hidden = false;
+    slot.dataset.activeFile = file;
+    btn.setAttribute("aria-expanded", "true");
     slot.replaceChildren(element("span", "muted", "Loading preview…"));
     try {
       const key = `${roomId}:${file}`;
       const data = cache.has(key) ? cache.get(key) : await transport.roomFilePreview({ room: roomId, file });
       cache.set(key, data);
-      slot.replaceChildren(buildPreviewCard(data, () => { open = false; slot.hidden = true; }));
+      if (slot.dataset.activeFile !== file) return;
+      slot.replaceChildren(buildPreviewCard(data, closeSlot));
     } catch (err) {
+      if (slot.dataset.activeFile !== file) return;
       slot.replaceChildren(element("p", "error", String(err?.message || err)));
     }
   };
 
   btn.addEventListener("click", () => {
-    open = !open;
-    if (open) loadAndShow();
-    else slot.hidden = true;
+    if (isActive()) closeSlot();
+    else loadAndShow();
   });
-  if (inline) {
-    open = true;
-    loadAndShow();
-  }
+  if (inline) loadAndShow();
+  if (externalSlot) return btn;
+  const wrap = element("div", "preview-item");
+  wrap.append(btn, slot);
   return wrap;
 }
 
