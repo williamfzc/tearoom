@@ -28,6 +28,14 @@ pub fn valid_bot_name(name: &str) -> bool {
 }
 
 pub fn parse_explicit(value: &str) -> Result<Vec<String>, String> {
+    parse_mentions_inner(value, false)
+}
+
+pub fn parse_send_mentions(value: &str) -> Result<Vec<String>, String> {
+    parse_mentions_inner(value, true)
+}
+
+fn parse_mentions_inner(value: &str, allow_owner: bool) -> Result<Vec<String>, String> {
     if value.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -37,13 +45,14 @@ pub fn parse_explicit(value: &str) -> Result<Vec<String>, String> {
         let raw = item.trim();
         let token = raw.strip_prefix('@').unwrap_or(raw);
         if token == "all" {
-            return Err("@all is not supported; address an explicit Bot".into());
+            return Err("@all is not supported; address an explicit Bot or @owner".into());
         }
-        if !valid_bot_name(token) {
-            return Err(format!("invalid bot mention {item:?}"));
+        let valid = (allow_owner && token == crate::core::OWNER_AUTHOR) || valid_bot_name(token);
+        if !valid {
+            return Err(format!("invalid mention {item:?}"));
         }
         if !seen.insert(token) {
-            return Err(format!("bot {token:?} mentioned more than once"));
+            return Err(format!("recipient {token:?} mentioned more than once"));
         }
         names.push(token.to_owned());
     }
@@ -74,6 +83,11 @@ mod tests {
             .contains("more than once"));
         assert!(parse_explicit("alice,")
             .unwrap_err()
-            .contains("invalid bot mention"));
+            .contains("invalid mention"));
+        assert!(parse_explicit("@owner").is_err());
+        assert_eq!(
+            parse_send_mentions("@owner, @alice").unwrap(),
+            ["owner", "alice"]
+        );
     }
 }

@@ -158,7 +158,7 @@ mod tests {
         let store = Store::open_or_init(dir.path()).unwrap();
         let bot = store.create_bot("builder", &["pi".into()]).unwrap();
         let room = store
-            .create_room("Task", None, std::slice::from_ref(&bot.id), None)
+            .create_room("Task", None, std::slice::from_ref(&bot.id), None, &[])
             .unwrap();
 
         assert!(store

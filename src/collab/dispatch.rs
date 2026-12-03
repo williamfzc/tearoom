@@ -179,7 +179,7 @@ impl<R: Runtime> Dispatcher<R> {
                     row.seq,
                     &row.bot_id,
                     DeliveryState::Unknown,
-                    "previously active panel disappeared; inspect and run collab restart or resolve",
+                    "previously active panel disappeared; inspect and run room restart or service resolve",
                 );
             }
             ensure_bot_home(self.store.root(), &bot, None)?;
@@ -262,10 +262,6 @@ impl<R: Runtime> Dispatcher<R> {
             .into_iter()
             .find(|r| r.seq == row.seq)
             .with_context(|| format!("missing record {}#{}", row.room_id, row.seq))?;
-        Ok(routing::format_wake(
-            self.store.root(),
-            &room.title,
-            &record,
-        ))
+        Ok(routing::format_wake(self.store.root(), &room, &record))
     }
 }

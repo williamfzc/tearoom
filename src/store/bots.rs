@@ -239,7 +239,7 @@ mod tests {
         assert_eq!(store.resolve_bot(&bot.id).unwrap().name, "Maker");
 
         store
-            .create_room("Proj", None, std::slice::from_ref(&bot.id), None)
+            .create_room("Proj", None, std::slice::from_ref(&bot.id), None, &[])
             .unwrap();
         assert!(store
             .delete_bot(&bot.id)

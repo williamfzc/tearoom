@@ -1,5 +1,5 @@
-//! Room lookups, filtered listings, and guarded Room deletion.
-use crate::core::Room;
+//! Room lookups (id, #number, unique title), filtered listings, and guarded deletion.
+use crate::core::{normalize_tag, Room};
 use crate::store::bots::resolve_bot_tx;
 use crate::store::Store;
 use anyhow::{bail, Result};
@@ -12,6 +12,7 @@ pub struct RoomFilter {
     pub parent: Option<String>,
     pub top_level: bool,
     pub bot: Option<String>,
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -26,7 +27,7 @@ impl Store {
         let conn = self.conn()?;
         let Some(mut room) = conn
             .query_row(
-                "SELECT id, title, parent, coordinator, created FROM rooms WHERE id = ?1",
+                "SELECT id, number, title, parent, coordinator, created FROM rooms WHERE id = ?1",
                 params![room_id],
                 read_room_row,
             )
@@ -34,7 +35,7 @@ impl Store {
         else {
             return Ok(None);
         };
-        room.roster = load_roster(&conn, &room.id)?;
+        load_relations(&conn, &mut room)?;
         Ok(Some(room))
     }
 
@@ -54,19 +55,27 @@ impl Store {
             None => None,
         };
         let mut stmt = conn.prepare(
-            "SELECT r.id, r.title, r.parent, r.coordinator, r.created FROM rooms r \
+            "SELECT r.id, r.number, r.title, r.parent, r.coordinator, r.created FROM rooms r \
              WHERE (?1 IS NULL OR r.parent = ?1) \
                AND (?2 = 0 OR r.parent IS NULL) \
                AND (?3 IS NULL OR EXISTS (SELECT 1 FROM room_bots rb WHERE rb.room_id = r.id AND rb.bot_id = ?3)) \
-             ORDER BY r.created ASC, r.id ASC",
+             ORDER BY r.created ASC, r.number ASC",
         )?;
         let rows = stmt.query_map(
             params![parent_id, i64::from(filter.top_level), bot_id],
             read_room_row,
         )?;
         let mut rooms = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let required_tags: Vec<String> = filter
+            .tags
+            .iter()
+            .map(|t| normalize_tag(t))
+            .collect::<Result<_>>()?;
         for room in &mut rooms {
-            room.roster = load_roster(&conn, &room.id)?;
+            load_relations(&conn, room)?;
+        }
+        if !required_tags.is_empty() {
+            rooms.retain(|r| required_tags.iter().all(|t| r.tags.contains(t)));
         }
         Ok(rooms)
     }
@@ -82,8 +91,9 @@ impl Store {
         )?;
         if children > 0 {
             bail!(
-                "room {:?} ({}) still has {children} child Room(s)",
+                "room {:?} (#{} / {}) still has {children} child Room(s)",
                 room.title,
+                room.number,
                 room.id
             );
         }
@@ -94,8 +104,9 @@ impl Store {
         )?;
         if unresolved > 0 {
             bail!(
-                "room {:?} ({}) has {unresolved} unresolved delivery item(s); resolve them first",
+                "room {:?} (#{} / {}) has {unresolved} unresolved delivery item(s); resolve them first",
                 room.title,
+                room.number,
                 room.id
             );
         }
@@ -127,17 +138,30 @@ pub(crate) fn resolve_room_tx(conn: &Connection, room_ref: &str) -> Result<Room>
     }
     if let Some(mut room) = conn
         .query_row(
-            "SELECT id, title, parent, coordinator, created FROM rooms WHERE id = ?1",
+            "SELECT id, number, title, parent, coordinator, created FROM rooms WHERE id = ?1",
             params![key],
             read_room_row,
         )
         .optional()?
     {
-        room.roster = load_roster(conn, &room.id)?;
+        load_relations(conn, &mut room)?;
         return Ok(room);
     }
+    if let Some(num) = parse_room_number(key) {
+        if let Some(mut room) = conn
+            .query_row(
+                "SELECT id, number, title, parent, coordinator, created FROM rooms WHERE number = ?1",
+                params![num as i64],
+                read_room_row,
+            )
+            .optional()?
+        {
+            load_relations(conn, &mut room)?;
+            return Ok(room);
+        }
+    }
     let mut stmt = conn.prepare(
-        "SELECT id, title, parent, coordinator, created FROM rooms WHERE title = ?1 ORDER BY created ASC",
+        "SELECT id, number, title, parent, coordinator, created FROM rooms WHERE title = ?1 ORDER BY number ASC",
     )?;
     let mut matches = stmt
         .query_map(params![key], read_room_row)?
@@ -146,17 +170,34 @@ pub(crate) fn resolve_room_tx(conn: &Connection, room_ref: &str) -> Result<Room>
         0 => bail!("unknown room {room_ref:?}"),
         1 => {
             let mut room = matches.remove(0);
-            room.roster = load_roster(conn, &room.id)?;
+            load_relations(conn, &mut room)?;
             Ok(room)
         }
         _ => {
-            let ids: Vec<_> = matches.iter().map(|r| r.id.as_str()).collect();
+            let refs: Vec<_> = matches
+                .iter()
+                .map(|r| format!("#{} ({})", r.number, r.id))
+                .collect();
             bail!(
-                "ambiguous room title {room_ref:?}; specify id: {}",
-                ids.join(", ")
+                "ambiguous room title {room_ref:?}; specify #number or id: {}",
+                refs.join(", ")
             )
         }
     }
+}
+
+fn parse_room_number(key: &str) -> Option<u64> {
+    let raw = key.strip_prefix('#').unwrap_or(key);
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse::<u64>().ok().filter(|&n| n > 0)
+}
+
+fn load_relations(conn: &Connection, room: &mut Room) -> Result<()> {
+    room.roster = load_roster(conn, &room.id)?;
+    room.tags = load_tags(conn, &room.id)?;
+    Ok(())
 }
 
 pub(crate) fn load_roster(conn: &Connection, room_id: &str) -> Result<Vec<String>> {
@@ -167,13 +208,22 @@ pub(crate) fn load_roster(conn: &Connection, room_id: &str) -> Result<Vec<String
         .map_err(Into::into)
 }
 
+pub(crate) fn load_tags(conn: &Connection, room_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT tag FROM room_tags WHERE room_id = ?1 ORDER BY tag ASC")?;
+    let rows = stmt.query_map(params![room_id], |r| r.get(0))?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
 pub(crate) fn read_room_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Room> {
     Ok(Room {
         id: row.get(0)?,
-        title: row.get(1)?,
-        parent: row.get(2)?,
+        number: row.get::<_, i64>(1)? as u64,
+        title: row.get(2)?,
+        parent: row.get(3)?,
         roster: Vec::new(),
-        coordinator: row.get(3)?,
-        created: row.get(4)?,
+        coordinator: row.get(4)?,
+        tags: Vec::new(),
+        created: row.get(5)?,
     })
 }

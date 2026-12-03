@@ -21,12 +21,18 @@ CREATE TABLE bots (
     created      TEXT NOT NULL
 );
 
+CREATE TABLE counters (
+    name  TEXT    PRIMARY KEY,
+    value INTEGER NOT NULL
+);
+
 CREATE TABLE rooms (
-    id          TEXT PRIMARY KEY,
-    title       TEXT NOT NULL,
-    parent      TEXT NULL REFERENCES rooms(id) ON DELETE RESTRICT,
-    coordinator TEXT NULL REFERENCES bots(id)  ON DELETE RESTRICT,
-    created     TEXT NOT NULL
+    id          TEXT    PRIMARY KEY,
+    number      INTEGER NOT NULL UNIQUE,
+    title       TEXT    NOT NULL,
+    parent      TEXT    NULL REFERENCES rooms(id) ON DELETE RESTRICT,
+    coordinator TEXT    NULL REFERENCES bots(id)  ON DELETE RESTRICT,
+    created     TEXT    NOT NULL
 );
 CREATE INDEX idx_rooms_parent ON rooms(parent);
 
@@ -37,6 +43,13 @@ CREATE TABLE room_bots (
     PRIMARY KEY (room_id, bot_id)
 );
 CREATE INDEX idx_room_bots_bot ON room_bots(bot_id);
+
+CREATE TABLE room_tags (
+    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    tag     TEXT NOT NULL,
+    PRIMARY KEY (room_id, tag)
+);
+CREATE INDEX idx_room_tags_tag ON room_tags(tag);
 
 CREATE TABLE records (
     room_id TEXT    NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -112,7 +125,7 @@ impl Store {
         reject_retired(&root)?;
         let db = root.join("tearoom.sqlite");
         if !db.is_file() {
-            bail!("no workspace: run 'tearoom bot init' first");
+            bail!("no workspace: run 'tearoom bot create' first");
         }
         let conn = open_conn(&db, false)?;
         check_version(&conn)?;
@@ -191,6 +204,14 @@ fn check_version(conn: &Connection) -> Result<()> {
     }
     if version != STORE_FORMAT {
         bail!("incompatible store format {version}: format {STORE_FORMAT} required");
+    }
+    let has_tables: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('counters', 'room_tags')",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_tables != 2 {
+        bail!("incompatible store format 5 (missing counters/room_tags): recreate workspace");
     }
     Ok(())
 }

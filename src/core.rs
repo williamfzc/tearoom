@@ -23,12 +23,15 @@ pub struct Bot {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Room {
     pub id: String,
+    pub number: u64,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub roster: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub created: String,
 }
 
@@ -138,6 +141,43 @@ pub fn escape_json(json: String) -> String {
         .replace('>', "\\u003e")
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029")
+}
+
+/// Normalize a classification tag against `^[a-z0-9][a-z0-9:_-]{0,31}$`.
+pub fn normalize_tag(raw: &str) -> Result<String> {
+    let tag = raw.trim().to_ascii_lowercase();
+    if tag.is_empty() || tag.len() > 32 {
+        bail!("tag {raw:?} must be 1..=32 ASCII characters");
+    }
+    let bytes = tag.as_bytes();
+    if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
+        bail!("tag {raw:?} must start with an ASCII letter or digit");
+    }
+    if !bytes[1..]
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b':' | b'_' | b'-'))
+    {
+        bail!("tag {raw:?} may only use lowercase ASCII letters, digits, ':', '_', and '-'");
+    }
+    Ok(tag)
+}
+
+/// Derive a starter Room title from the first non-blank line of a brief/note.
+pub fn derive_starter_title(note: &str) -> Option<String> {
+    let line = note
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())?
+        .trim_start_matches('#')
+        .trim();
+    if line.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for ch in line.chars().take(80) {
+        out.push(ch);
+    }
+    Some(out.trim_end().to_owned())
 }
 
 #[cfg(test)]

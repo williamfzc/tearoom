@@ -1,5 +1,5 @@
 //! Projects a child task Room's progress stage from its append-only Record stream.
-use crate::core::{Record, RUNTIME_AUTHOR};
+use crate::core::{Record, OWNER_AUTHOR, RUNTIME_AUTHOR};
 use crate::mentions::valid_bot_name;
 use serde::Serialize;
 use serde_json::Value;
@@ -12,6 +12,7 @@ pub enum ProgressStage {
     InProgress,
     Waiting,
     Delivered,
+    Canceled,
 }
 
 impl ProgressStage {
@@ -21,6 +22,7 @@ impl ProgressStage {
             Self::InProgress => "in_progress",
             Self::Waiting => "waiting",
             Self::Delivered => "delivered",
+            Self::Canceled => "canceled",
         }
     }
 }
@@ -60,7 +62,7 @@ pub fn project_progress(is_child_room: bool, records: &[Record]) -> Option<RoomP
         if trimmed.is_empty() {
             continue;
         }
-        if has_valid_mentions(obj.get("mentions")) {
+        if has_valid_bot_mentions(obj.get("mentions")) {
             if matches!(progress.stage, ProgressStage::Todo | ProgressStage::Waiting) {
                 progress.stage = ProgressStage::InProgress;
                 progress.waiting_on = None;
@@ -87,10 +89,16 @@ pub fn project_progress(is_child_room: bool, records: &[Record]) -> Option<RoomP
                 progress.delivery_seq = Some(record.seq);
                 progress.outcome_text = Some(trimmed.to_owned());
             }
+            Some("canceled") => {
+                progress.stage = ProgressStage::Canceled;
+                progress.waiting_on = None;
+                progress.delivery_seq = Some(record.seq);
+                progress.outcome_text = Some(trimmed.to_owned());
+            }
             Some("reopened")
                 if matches!(
                     progress.stage,
-                    ProgressStage::Delivered | ProgressStage::Waiting
+                    ProgressStage::Delivered | ProgressStage::Canceled | ProgressStage::Waiting
                 ) =>
             {
                 progress.stage = ProgressStage::InProgress;
@@ -104,6 +112,36 @@ pub fn project_progress(is_child_room: bool, records: &[Record]) -> Option<RoomP
     Some(progress)
 }
 
+/// Latest unresolved explicit `--to @owner` seq in any Room (cleared on owner reply or close).
+pub fn project_owner_ask(records: &[Record]) -> Option<u64> {
+    let mut ask_seq = None;
+    for record in records {
+        if record.author == OWNER_AUTHOR {
+            ask_seq = None;
+            continue;
+        }
+        if record.author == RUNTIME_AUTHOR {
+            continue;
+        }
+        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(record.content.get()) else {
+            continue;
+        };
+        if obj
+            .get("mentions")
+            .and_then(Value::as_array)
+            .is_some_and(|vals| vals.iter().any(|v| v.as_str() == Some(OWNER_AUTHOR)))
+        {
+            ask_seq = Some(record.seq);
+        } else if matches!(
+            obj.get("room_progress").and_then(Value::as_str),
+            Some("delivered" | "canceled")
+        ) {
+            ask_seq = None;
+        }
+    }
+    ask_seq
+}
+
 fn has_recipients(mentions: Option<&Value>) -> bool {
     match mentions {
         None => false,
@@ -112,18 +150,28 @@ fn has_recipients(mentions: Option<&Value>) -> bool {
     }
 }
 
-fn has_valid_mentions(mentions: Option<&Value>) -> bool {
+fn has_valid_bot_mentions(mentions: Option<&Value>) -> bool {
     let Some(Value::Array(values)) = mentions else {
         return false;
     };
-    if values.is_empty() {
-        return false;
-    }
+    let mut has_bot = false;
     let mut seen = HashSet::new();
-    values.iter().all(|v| {
-        v.as_str()
-            .is_some_and(|n| valid_bot_name(n) && seen.insert(n))
-    })
+    for v in values {
+        let Some(name) = v.as_str() else {
+            return false;
+        };
+        if name == OWNER_AUTHOR {
+            if !seen.insert(name) {
+                return false;
+            }
+            continue;
+        }
+        if !valid_bot_name(name) || !seen.insert(name) {
+            return false;
+        }
+        has_bot = true;
+    }
+    has_bot
 }
 
 #[cfg(test)]
@@ -181,5 +229,24 @@ mod tests {
             project_progress(true, &records).unwrap().stage,
             ProgressStage::InProgress
         );
+
+        let canceled = vec![
+            rec(1, "b-1", r#"{"text":"Need input","mentions":["owner"]}"#),
+            rec(
+                2,
+                "b-1",
+                r#"{"text":"Superseded","room_progress":"canceled"}"#,
+            ),
+        ];
+        assert_eq!(
+            project_progress(true, &canceled[..1]).unwrap().stage,
+            ProgressStage::Todo
+        );
+        assert_eq!(project_owner_ask(&canceled[..1]), Some(1));
+        assert_eq!(
+            project_progress(true, &canceled).unwrap().stage,
+            ProgressStage::Canceled
+        );
+        assert_eq!(project_owner_ask(&canceled), None);
     }
 }

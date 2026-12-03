@@ -28,7 +28,7 @@ pub(super) fn handle_progress(store: &Store, room: &Room, record: &Record) -> Re
     let Some(stage) = obj.get("room_progress").and_then(Value::as_str) else {
         return Ok(());
     };
-    if !matches!(stage, "delivered" | "reopened") {
+    if !matches!(stage, "delivered" | "canceled" | "reopened") {
         return Ok(());
     }
     let text = obj
@@ -44,6 +44,7 @@ pub(super) fn handle_progress(store: &Store, room: &Room, record: &Record) -> Re
         let mut payload = json!({
             "type": "child_progress",
             "child_room": room.id,
+            "child_number": room.number,
             "child_title": room.title,
             "source_seq": record.seq,
             "progress": stage,
@@ -85,7 +86,7 @@ pub(super) fn release_delivered_idle_panels<R: Runtime>(store: &Store, runtime: 
         let records = store.read(&room.id, 0, None)?;
         if !matches!(
             project_progress(true, &records).map(|p| p.stage),
-            Some(ProgressStage::Delivered)
+            Some(ProgressStage::Delivered | ProgressStage::Canceled)
         ) {
             continue;
         }
@@ -189,7 +190,13 @@ mod tests {
         let store = Store::open_or_init(dir.path()).unwrap();
         let bot = store.create_bot("Coord", &["pi".into()]).unwrap();
         let grand = store
-            .create_room("Root", None, std::slice::from_ref(&bot.id), Some(&bot.id))
+            .create_room(
+                "Root",
+                None,
+                std::slice::from_ref(&bot.id),
+                Some(&bot.id),
+                &[],
+            )
             .unwrap();
         let parent = store
             .create_room(
@@ -197,6 +204,7 @@ mod tests {
                 Some(&grand.id),
                 std::slice::from_ref(&bot.id),
                 Some(&bot.id),
+                &[],
             )
             .unwrap();
         let child = store
@@ -205,6 +213,7 @@ mod tests {
                 Some(&parent.id),
                 std::slice::from_ref(&bot.id),
                 None,
+                &[],
             )
             .unwrap();
 
