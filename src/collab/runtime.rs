@@ -244,10 +244,20 @@ impl Runtime for HcRuntime {
             });
         }
         let guard = (status == PanelStatus::Idle).then_some("idle");
-        let result = self.call(
+        let result = match self.client.call(
             "terminal.send",
             json!({"terminal": panel, "text": task, "if": guard}),
-        )?;
+            self.timeout,
+        ) {
+            Ok(result) => result,
+            Err(err) if err.is_retryable_submit_rejection() => {
+                return Ok(SubmitResult {
+                    pending: true,
+                    ..Default::default()
+                });
+            }
+            Err(err) => return Err(err.into()),
+        };
         let started = result["started"].as_bool();
         Ok(SubmitResult {
             accepted: started == Some(true),

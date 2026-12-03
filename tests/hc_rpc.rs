@@ -114,3 +114,41 @@ fn direct_rpc_and_delivery_use_an_isolated_core() {
     }
     runtime.stop("blocked-probe").unwrap();
 }
+
+#[test]
+fn submit_retries_unavailable_nothing_typed_and_errors_on_unknown_rejection() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let temp = tempfile::tempdir().unwrap();
+    let sock = temp.path().join("mock-hc.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    let server = std::thread::spawn(move || {
+        let replies = [
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"data":{"hint":"nothing was typed; check hc read t2, then retry","kind":"unavailable"},"message":"t2 is still starting: its output has not settled"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"data":{"kind":"internal"},"message":"terminal write interrupted"}}"#,
+        ];
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = String::new();
+            BufReader::new(&stream).read_line(&mut req).unwrap();
+            writeln!(stream, "{reply}").unwrap();
+        }
+    });
+
+    let runtime = HcRuntime {
+        client: HcClient::new(&sock),
+        timeout: Duration::from_secs(2),
+        workspace_label: None,
+        caller: None,
+    };
+    let pending = runtime
+        .submit("tr-panel", "hello", PanelStatus::Idle)
+        .unwrap();
+    assert!(pending.pending);
+    assert!(!pending.accepted);
+    assert!(runtime
+        .submit("tr-panel", "hello", PanelStatus::Idle)
+        .is_err());
+    server.join().unwrap();
+}

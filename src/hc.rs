@@ -42,6 +42,12 @@ impl HcError {
     pub fn is_not_found(&self) -> bool {
         matches!(self, Self::Remote(error) if error["data"]["kind"] == "not_found")
     }
+
+    /// A remote refusal where hc confirms nothing was typed and retry is safe.
+    pub fn is_retryable_submit_rejection(&self) -> bool {
+        matches!(self, Self::Remote(error) if error["data"]["kind"] == "unavailable"
+            || error["data"]["hint"].as_str().is_some_and(|h| h.contains("nothing was typed")))
+    }
 }
 
 impl fmt::Display for HcError {

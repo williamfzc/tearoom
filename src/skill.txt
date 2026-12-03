@@ -18,7 +18,8 @@ Tearoom is a single-workspace collaboration system built on three entities:
 
 2. Management Rooms and child task Rooms
 - Rooms carry an immutable `#number` (`#1`, `#2`, ...), editable `title`,
-  normalized `tags`, and staffed `roster`. Resolve `--room` by `id`, `#number`,
+  normalized `tags`, and staffed `roster`. Resolve `--room` by `id`, bare `N`
+  or quoted `'#N'` (avoid unquoted `#N` in shells, where `#` starts a comment),
   or unique `title`.
 - Top-level Rooms (`parent` absent) organize projects (`--top-level`).
 - Child Rooms (`--parent <room>`) track concrete deliverables.

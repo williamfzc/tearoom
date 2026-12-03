@@ -105,8 +105,22 @@ pub(super) fn list_rooms_command(args: &[String]) -> Result<()> {
         tags: args.repeated.get("tag").cloned().unwrap_or_default(),
     };
     let store = open_store()?;
+    let mut records_by_room = store.read_all_records()?;
+    let unknown_rooms: std::collections::BTreeSet<String> = store
+        .list_deliveries(None)?
+        .into_iter()
+        .filter(|d| d.state == DeliveryState::Unknown)
+        .map(|d| d.room_id)
+        .collect();
     for room in store.list_rooms(&filter)? {
-        let val = room_summary_json(&store, &room, false)?;
+        let records = records_by_room.remove(&room.id).unwrap_or_default();
+        let val = room_summary_from(
+            &store,
+            &room,
+            &records,
+            unknown_rooms.contains(&room.id),
+            false,
+        )?;
         if let Some(ref want) = status {
             let matches = if want == "needs_you" {
                 val["needs_you"] == true
@@ -159,12 +173,22 @@ fn matches_query(room: &Room, val: &serde_json::Value, q: &str) -> bool {
 
 fn room_summary_json(store: &Store, room: &Room, observe: bool) -> Result<serde_json::Value> {
     let records = store.read(&room.id, 0, None)?;
-    let progress = project_progress(room.parent.is_some(), &records);
-    let owner_ask = project_owner_ask(&records);
     let unknown_delivery = store
         .list_deliveries(Some(&room.id))?
         .into_iter()
         .any(|d| d.state == DeliveryState::Unknown);
+    room_summary_from(store, room, &records, unknown_delivery, observe)
+}
+
+fn room_summary_from(
+    store: &Store,
+    room: &Room,
+    records: &[crate::core::Record],
+    unknown_delivery: bool,
+    observe: bool,
+) -> Result<serde_json::Value> {
+    let progress = project_progress(room.parent.is_some(), records);
+    let owner_ask = project_owner_ask(records);
     let mut val = json!({
         "id": room.id,
         "number": room.number,
@@ -195,20 +219,28 @@ fn room_summary_json(store: &Store, room: &Room, observe: bool) -> Result<serde_
     if observe {
         let client = HcClient::from_env().ok();
         let mut panels = Vec::with_capacity(room.roster.len());
+        let mut any_blocked = false;
         for bot_id in &room.roster {
             let name = store
                 .get_bot(bot_id)?
                 .map(|b| b.name)
                 .unwrap_or_else(|| bot_id.clone());
             let panel = panel_name(store.root(), &room.id, bot_id)?;
+            let status = observe_panel(client.as_ref(), &panel);
+            if matches!(status.as_str(), Some("blocked" | "error")) {
+                any_blocked = true;
+            }
             panels.push(json!({
                 "id": bot_id,
                 "name": name,
                 "panel": panel,
-                "status": observe_panel(client.as_ref(), &panel),
+                "status": status,
             }));
         }
         val["panels"] = json!(panels);
+        if any_blocked {
+            val["needs_you"] = json!(true);
+        }
     }
     Ok(val)
 }
