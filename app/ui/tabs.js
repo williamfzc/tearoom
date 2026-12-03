@@ -1,20 +1,36 @@
-// Open-view tab strip at the top of the main pane for fast multi-Room switching (pure UI state).
+// VS Code-style preview-tab strip: single-click reuses one italic preview tab; double-click or activity pins it.
 import { element, stageDotClass } from "./ui.js";
 
 const MAX_TABS = 10;
 
-export function createTabStrip(host, { onSelect, onEmpty }) {
-  const tabs = []; // [{ kind: "project"|"room"|"bot", id }]
+export function createTabStrip(host, { onSelect, onPin, onEmpty }) {
+  const tabs = []; // [{ kind: "project"|"room"|"bot", id, pinned: boolean }]
 
   const keyOf = (r) => `${r.kind}:${r.id}`;
 
-  function record(route) {
+  function record(route, { pin = false } = {}) {
     if (!route || !["project", "room", "bot"].includes(route.kind)) return;
     const key = keyOf(route);
-    if (!tabs.some((t) => keyOf(t) === key)) {
-      tabs.push({ kind: route.kind, id: route.id });
-      if (tabs.length > MAX_TABS) tabs.shift();
+    const existing = tabs.find((t) => keyOf(t) === key);
+    if (existing) {
+      if (pin) existing.pinned = true;
+      return;
     }
+    if (!pin) {
+      const previewIdx = tabs.findIndex((t) => !t.pinned);
+      if (previewIdx >= 0) {
+        tabs[previewIdx] = { kind: route.kind, id: route.id, pinned: false };
+        return;
+      }
+    }
+    tabs.push({ kind: route.kind, id: route.id, pinned: Boolean(pin) });
+    if (tabs.length > MAX_TABS) tabs.shift();
+  }
+
+  function pin(route) {
+    if (!route) return;
+    const existing = tabs.find((t) => keyOf(t) === keyOf(route));
+    if (existing) existing.pinned = true;
   }
 
   function close(target, currentRoute) {
@@ -62,15 +78,21 @@ export function createTabStrip(host, { onSelect, onEmpty }) {
       const item = element("div", "open-tab");
       const active = keyOf(tab) === activeKey;
       item.dataset.active = String(active);
+      item.dataset.preview = String(!tab.pinned);
 
       const main = element("button", "open-tab-btn");
       main.type = "button";
       main.setAttribute("aria-current", active ? "page" : "false");
-      main.title = meta.num ? `#${meta.num} ${meta.label}` : meta.label;
+      main.title = `${meta.num ? `#${meta.num} ` : ""}${meta.label}${tab.pinned ? "" : " (preview · double-click to pin)"}`;
       main.append(element("span", meta.dot));
       if (meta.num) main.append(element("span", "rail-num", `#${meta.num}`));
       main.append(element("span", "open-tab-label", meta.label));
       main.addEventListener("click", () => onSelect?.(tab));
+      main.addEventListener("dblclick", () => {
+        tab.pinned = true;
+        onPin?.(tab);
+        render(snapshot, currentRoute);
+      });
 
       const x = element("button", "open-tab-close", "×");
       x.type = "button";
@@ -85,5 +107,5 @@ export function createTabStrip(host, { onSelect, onEmpty }) {
     }));
   }
 
-  return { record, close, render };
+  return { record, pin, close, render };
 }

@@ -49,6 +49,7 @@ export function renderRail(els, snapshot, route, handlers, searchQuery = "") {
       btn.append(c);
     }
     btn.addEventListener("click", () => handlers.onOpenBot(bot.id));
+    btn.addEventListener("dblclick", () => handlers.onOpenBot(bot.id, { pin: true }));
 
     if (activeTasks.length > 0) {
       const open = Boolean(q && matchingActive.length) || expandedBots.has(bot.id);
@@ -102,6 +103,7 @@ export function renderRail(els, snapshot, route, handlers, searchQuery = "") {
       pBtn.append(element("span", "rail-meta", String(proj.active.length)));
     }
     pBtn.addEventListener("click", () => handlers.onOpenProject(proj.id));
+    pBtn.addEventListener("dblclick", () => handlers.onOpenProject(proj.id, { pin: true }));
     projNodes.push(pBtn);
 
     for (const task of active) projNodes.push(taskRow(task, route, handlers));
@@ -144,5 +146,6 @@ function taskRow(task, route, handlers) {
     btn.append(element("span", "rail-meta", "Canceled"));
   }
   btn.addEventListener("click", () => handlers.onOpenRoom(task.id));
+  btn.addEventListener("dblclick", () => handlers.onOpenRoom(task.id, { pin: true }));
   return btn;
 }

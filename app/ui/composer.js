@@ -1,6 +1,24 @@
-// Self-explanatory Room composer: distinguishes "Save note" (quiet) from "Send to @Bot" (wakes).
+// Self-explanatory Room composer: Orca-inspired default recipient auto-wake (no @ needed) with transparent override.
 import { initMentionInput } from "./mention.js";
 import { element } from "./ui.js";
+
+function resolveDefaultRecipient(detail, records) {
+  const roster = detail?.roster || [];
+  if (!roster.length) return null;
+  if (roster.length === 1) return roster[0].id;
+  const rosterIds = new Set(roster.map((b) => b.id));
+  if (detail?.ownerAskSeq && Array.isArray(records)) {
+    const ask = records.find((r) => r.seq === detail.ownerAskSeq);
+    if (ask && rosterIds.has(ask.author)) return ask.author;
+  }
+  if (detail?.coordinator && rosterIds.has(detail.coordinator)) return detail.coordinator;
+  if (Array.isArray(records)) {
+    for (let i = records.length - 1; i >= 0; i -= 1) {
+      if (rosterIds.has(records[i].author)) return records[i].author;
+    }
+  }
+  return roster[0].id;
+}
 
 export function createComposer(host, { onSend }) {
   const el = element("form", "composer");
@@ -37,9 +55,14 @@ export function createComposer(host, { onSend }) {
 
   let detail = null;
   let allBots = [];
-  let selectedIds = [];
+  let roomRecords = [];
+  let defaultId = null;
+  let explicitIds = [];
+  let mutedDefault = false;
   let pendingKey = null;
   let lastPayloadSig = "";
+
+  const activeTargets = () => (explicitIds.length ? explicitIds : (!mutedDefault && defaultId ? [defaultId] : []));
 
   const candidates = () => {
     const rosterSet = new Set((detail?.roster || []).map((b) => b.id));
@@ -53,36 +76,43 @@ export function createComposer(host, { onSend }) {
   const syncModeUI = () => {
     const botMap = new Map(allBots.map((b) => [b.id, b.name]));
     const rosterSet = new Set((detail?.roster || []).map((b) => b.id));
-    recipientsBar.hidden = selectedIds.length === 0;
+    const targets = activeTargets();
+    const isDefault = explicitIds.length === 0 && targets.length === 1 && targets[0] === defaultId;
+    recipientsBar.hidden = targets.length === 0;
     recipientsBar.replaceChildren(
-      ...selectedIds.map((id) => {
+      ...targets.map((id) => {
         const name = botMap.get(id) || id;
         const suffix = rosterSet.has(id) ? "" : " · joins Room";
-        const chip = element("button", "address-chip", `@${name}${suffix} ×`);
+        const chip = element("button", isDefault ? "address-chip default-chip" : "address-chip", `→ @${name}${suffix} ×`);
         chip.type = "button";
+        chip.title = isDefault ? `Auto-wakes @${name} · click × for a quiet note` : `Remove @${name}`;
         chip.addEventListener("click", () => {
-          selectedIds = selectedIds.filter((x) => x !== id);
+          if (isDefault) mutedDefault = true;
+          else explicitIds = explicitIds.filter((x) => x !== id);
           syncModeUI();
         });
         return chip;
       }),
     );
 
-    if (selectedIds.length === 0) {
+    if (targets.length === 0) {
+      input.placeholder = "Quiet note (wakes nobody) · type @ to wake a Bot…";
       sendBtn.textContent = "Send";
       sendBtn.setAttribute("aria-label", "Send");
-      sendBtn.title = "Send comment";
+      sendBtn.title = "Send quiet note (wakes nobody)";
       sendBtn.classList.remove("addressed");
-    } else if (selectedIds.length === 1) {
-      const name = botMap.get(selectedIds[0]) || selectedIds[0];
+    } else if (targets.length === 1) {
+      const name = botMap.get(targets[0]) || targets[0];
+      input.placeholder = `Message @${name}…`;
       sendBtn.textContent = "Send";
       sendBtn.setAttribute("aria-label", `Send to @${name}`);
       sendBtn.title = `Send and wake @${name}`;
       sendBtn.classList.add("addressed");
     } else {
+      input.placeholder = `Message ${targets.length} Bots…`;
       sendBtn.textContent = "Send";
-      sendBtn.setAttribute("aria-label", `Send to ${selectedIds.length} Bots`);
-      sendBtn.title = `Send and wake ${selectedIds.length} Bots`;
+      sendBtn.setAttribute("aria-label", `Send to ${targets.length} Bots`);
+      sendBtn.title = `Send and wake ${targets.length} Bots`;
       sendBtn.classList.add("addressed");
     }
   };
@@ -93,8 +123,9 @@ export function createComposer(host, { onSend }) {
     candidates,
     onChoose: (name) => {
       const bot = allBots.find((b) => b.name === name);
-      if (bot && !selectedIds.includes(bot.id)) {
-        selectedIds.push(bot.id);
+      if (bot && !explicitIds.includes(bot.id)) {
+        mutedDefault = false;
+        explicitIds.push(bot.id);
         syncModeUI();
       }
     },
@@ -113,18 +144,20 @@ export function createComposer(host, { onSend }) {
     const text = input.value.trim();
     if (!text) return;
     errEl.hidden = true;
-    const sig = JSON.stringify([detail?.id, text, selectedIds]);
+    const targets = activeTargets();
+    const sig = JSON.stringify([detail?.id, text, targets]);
     if (sig !== lastPayloadSig || !pendingKey) {
       pendingKey = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       lastPayloadSig = sig;
     }
     const rosterSet = new Set((detail?.roster || []).map((b) => b.id));
-    const joinIds = selectedIds.filter((id) => !rosterSet.has(id));
+    const joinIds = targets.filter((id) => !rosterSet.has(id));
     sendBtn.disabled = true;
     try {
-      await onSend({ text, to: [...selectedIds], joinIds, idempotencyKey: pendingKey });
+      await onSend({ text, to: [...targets], joinIds, idempotencyKey: pendingKey });
       input.value = "";
-      selectedIds = [];
+      explicitIds = [];
+      mutedDefault = false;
       pendingKey = null;
       lastPayloadSig = "";
       syncModeUI();
@@ -140,15 +173,23 @@ export function createComposer(host, { onSend }) {
   return {
     el,
     replyTo(botId) {
-      if (botId && botId !== "owner" && botId !== "tearoom" && !selectedIds.includes(botId)) {
-        selectedIds.push(botId);
+      if (botId && botId !== "owner" && botId !== "tearoom") {
+        mutedDefault = false;
+        if (!explicitIds.includes(botId)) explicitIds = [botId];
         syncModeUI();
       }
       input.focus();
     },
-    setContext(nextDetail, bots) {
+    setContext(nextDetail, bots, records = null) {
+      const changedRoom = detail?.id !== nextDetail?.id;
       detail = nextDetail;
       allBots = bots || [];
+      if (Array.isArray(records)) roomRecords = records;
+      defaultId = resolveDefaultRecipient(detail, roomRecords);
+      if (changedRoom) {
+        explicitIds = [];
+        mutedDefault = false;
+      }
       syncModeUI();
     },
   };

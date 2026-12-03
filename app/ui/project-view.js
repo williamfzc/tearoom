@@ -171,12 +171,17 @@ export function createProjectView(container, handlers) {
 
     if (isNewRoom || !composer) {
       const composeHost = element("div");
-      composer = createComposer(composeHost, { onSend: (payload) => handlers.onSend(project.id, payload) });
-      container.replaceChildren(head, scroll, ...(activeTab === "thread" ? [composeHost] : []));
+      composer = createComposer(composeHost, {
+        onSend: async (payload) => {
+          activeTab = "thread";
+          await handlers.onSend(project.id, payload);
+        },
+      });
+      container.replaceChildren(head, scroll, composeHost);
     } else {
-      container.replaceChildren(head, scroll, ...(activeTab === "thread" ? [composer.el] : []));
+      container.replaceChildren(head, scroll, composer.el);
     }
-    composer.setContext(detail, snapshot.bots);
+    composer.setContext(detail, snapshot.bots, records);
     lastAfter = records.length ? records[records.length - 1].seq : 0;
   }
 

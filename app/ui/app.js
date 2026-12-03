@@ -11,28 +11,15 @@ import { createTaskComposer } from "./task-composer.js";
 import { createTerminalDrawer } from "./terminal.js";
 import { transport } from "./transport.js";
 
-const els = {
-  onboarding: document.getElementById("onboarding"),
-  app: document.getElementById("app"),
-  railSearch: document.getElementById("rail-search"),
-  openTabs: document.getElementById("open-tabs"),
-  botsList: document.getElementById("rail-bots"),
-  projectsList: document.getElementById("rail-projects"),
-  botPage: document.getElementById("bot-page"),
-  botComposer: document.getElementById("bot-composer"),
-  projectView: document.getElementById("project-view"),
-  projectComposer: document.getElementById("project-composer"),
-  roomView: document.getElementById("room-view"),
-  sidePeek: document.getElementById("side-peek"),
-  sidePeekRoom: document.getElementById("side-peek-room"),
-  sidePeekCustom: document.getElementById("side-peek-custom"),
-  taskComposer: document.getElementById("task-composer"),
-  emptyStage: document.getElementById("empty-workspace"),
-  newTaskBtn: document.getElementById("new-task-btn"),
-  addBotBtn: document.getElementById("add-bot-btn"),
-  addProjectBtn: document.getElementById("add-project-btn"),
-  emptyCreateProject: document.getElementById("empty-create-project"),
-};
+const $ = (id) => document.getElementById(id);
+const els = Object.fromEntries([
+  ["onboarding", "onboarding"], ["app", "app"], ["railSearch", "rail-search"], ["openTabs", "open-tabs"],
+  ["botsList", "rail-bots"], ["projectsList", "rail-projects"], ["botPage", "bot-page"], ["botComposer", "bot-composer"],
+  ["projectView", "project-view"], ["projectComposer", "project-composer"], ["roomView", "room-view"],
+  ["sidePeek", "side-peek"], ["sidePeekRoom", "side-peek-room"], ["sidePeekCustom", "side-peek-custom"],
+  ["taskComposer", "task-composer"], ["emptyStage", "empty-workspace"], ["newTaskBtn", "new-task-btn"],
+  ["addBotBtn", "add-bot-btn"], ["addProjectBtn", "add-project-btn"], ["emptyCreateProject", "empty-create-project"],
+].map(([k, id]) => [k, $(id)]));
 
 const drawer = createTerminalDrawer();
 let snapshot = null;
@@ -62,6 +49,7 @@ const botPage = createBotPage(els.botPage, {
   onOpenRoom: (id) => openRoute({ kind: "room", id }),
   onPeekRoom: (id) => sidePeek.openTask(id, snapshot),
   onPeekBotConfig: (bot, renderBody) => sidePeek.openCustom(`bot:${bot.id}`, `${bot.name} · Memory & Config`, renderBody),
+  onDirectMessage: (bot, text) => startDirectChat(bot, text),
   onCreateProject: () => openProjectComposer(),
   onNewTask: (projectId) => openTaskComposer(projectId),
   onRefresh: () => refresh(true),
@@ -90,7 +78,7 @@ const sidePeek = createSidePeek(
   {
     getSnapshot: () => snapshot,
     onOpenProject: (id) => openRoute({ kind: "project", id }),
-    onExpandRoom: (id) => openRoute({ kind: "room", id }),
+    onExpandRoom: (id) => openRoute({ kind: "room", id }, { pin: true }),
     onOpenTerminal: (roomId, botId, roster) => drawer.show(roomId, botId, roster),
     onDuplicateTask: (detail, records) => duplicateTask(detail, records),
     onSend: (roomId, payload) => sendToRoom(roomId, payload),
@@ -108,11 +96,21 @@ const taskComposer = createTaskComposer(els.taskComposer, {
   onCreated: async (roomId) => { await refresh(true); await openRoute({ kind: "room", id: roomId }); },
 });
 
+async function startDirectChat(bot, text) {
+  const parent = snapshot?.projects?.[0]?.id || null;
+  const created = await transport.roomCreate({
+    title: parent ? null : "General", parent, bots: [bot.id], coordinator: parent ? null : bot.id,
+    tags: [], note: null, assignText: text, idempotencyKey: `dm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  });
+  await refresh(true);
+  if (parent && created?.id) await sidePeek.openTask(created.id, snapshot);
+  else if (created?.id) await openRoute({ kind: "project", id: created.id }, { pin: true });
+}
+
 async function sendToRoom(roomId, { text, to, joinIds, idempotencyKey }) {
-  if (joinIds?.length) {
-    await transport.roomUpdate({ room: roomId, addBots: joinIds });
-  }
+  if (joinIds?.length) await transport.roomUpdate({ room: roomId, addBots: joinIds });
   await transport.sendMessage({ room: roomId, text, to, author: null, replyTo: null, progress: null, idempotencyKey });
+  tabs.pin(route);
   await refresh(true);
 }
 
@@ -156,9 +154,9 @@ function openProjectComposer() {
 }
 
 const railHandlers = {
-  onOpenBot: (id) => openRoute({ kind: "bot", id }),
-  onOpenProject: (id) => openRoute({ kind: "project", id }),
-  onOpenRoom: (id) => openRoute({ kind: "room", id }),
+  onOpenBot: (id, opts) => openRoute({ kind: "bot", id }, opts),
+  onOpenProject: (id, opts) => openRoute({ kind: "project", id }, opts),
+  onOpenRoom: (id, opts) => openRoute({ kind: "room", id }, opts),
 };
 
 function renderChrome(force = true) {
@@ -169,12 +167,12 @@ function renderChrome(force = true) {
   tabs.render(snapshot, route);
 }
 
-async function openRoute(next, { keepPeek = false } = {}) {
+async function openRoute(next, { keepPeek = false, pin = false } = {}) {
   const peekRoom = keepPeek ? sidePeek.currentTaskId() : null;
   if (drawer.open && drawer.context?.room !== next.id && drawer.context?.room !== peekRoom) drawer.close();
   if (!keepPeek && sidePeek.isOpen()) sidePeek.close();
   route = next;
-  tabs.record(next);
+  tabs.record(next, { pin });
   renderChrome();
   if (next.kind === "bot") {
     const bot = snapshot.bots.find((b) => b.id === next.id);

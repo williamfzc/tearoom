@@ -81,7 +81,51 @@ export function createBotPage(container, handlers) {
     const any = renderFilteredGroups(listHost, bot, snapshot);
     if (!any && !tasks.length) renderEmpty(inner, bot, snapshot);
     scroll.append(inner);
-    container.replaceChildren(head, tabs, scroll);
+    container.replaceChildren(head, tabs, scroll, buildDirectChatBar(bot));
+  }
+
+  function buildDirectChatBar(bot) {
+    const form = element("form", "composer");
+    form.autocomplete = "off";
+    const inner = element("div", "composer-inner");
+    const shell = element("div", "input-shell");
+    const draft = element("div", "draft");
+    const input = Object.assign(document.createElement("textarea"), {
+      rows: 1,
+      name: "direct_message",
+      placeholder: `Message @${bot.name}…`,
+    });
+    input.id = "bot-direct-input";
+    input.style.cssText = "display:block;width:100%;resize:none;border:0;background:transparent;padding:4px 2px;max-height:140px;line-height:1.5;outline:none;";
+    input.setAttribute("aria-label", `Message @${bot.name}`);
+    draft.append(input);
+    const sendBtn = Object.assign(element("button", "send addressed", "Send"), { type: "submit" });
+    sendBtn.setAttribute("aria-label", `Send to @${bot.name}`);
+    shell.append(draft, sendBtn);
+    const errEl = element("p", "error");
+    errEl.hidden = true;
+    inner.append(shell, errEl);
+    form.append(inner);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      errEl.hidden = true;
+      sendBtn.disabled = true;
+      try {
+        await handlers.onDirectMessage?.(bot, text);
+        input.value = "";
+      } catch (err) {
+        errEl.textContent = String(err?.message || err);
+        errEl.hidden = false;
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+    return form;
   }
 
   function renderEmpty(inner, bot, snapshot) {

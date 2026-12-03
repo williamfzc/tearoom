@@ -16,7 +16,10 @@
   font-size: 12px; padding: 3px 9px; border: 1px solid var(--border-strong);
   border-radius: 999px; cursor: pointer; background: var(--surface); color: var(--ink);
 }
-.address-chip:hover { border-color: var(--accent); }
+.address-chip.default-chip {
+  border-color: var(--border); background: transparent; color: var(--muted);
+}
+.address-chip:hover { border-color: var(--accent); color: var(--ink); }
 .input-shell {
   display: flex; align-items: flex-end; gap: 8px;
   border: 1px solid var(--border-strong); border-radius: 8px;

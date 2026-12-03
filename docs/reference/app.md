@@ -59,7 +59,11 @@ The target desktop interaction follows a three-layer **Progressive Side Peek**
 - **Bot Status page (per-Bot home):** selecting a Bot opens its quiet single-column
   workspace view with `name`, `SOUL.md` one-line purpose, live `needs you` /
   `working` summary counts, status/keyword filters (`Active`, `Needs you`,
-  `Delivered`, `All`), and grouped cross-project task cards:
+  `Delivered`, `All`), grouped cross-project task cards, and a direct bottom
+  chat bar (`Message @bot…`):
+  - Typing a message and pressing `Enter` directly starts a task Room (or
+    `General` management Room if none exist yet), wakes `@bot`, and slides open
+    its **Task Side Peek** with zero manual task forms.
   - Clicking any task row opens its **Task Side Peek** card in place (or full
     focus via `⤢`).
   - **Memory & Config** (header action → on-demand Side Peek sheet): view and
@@ -94,10 +98,16 @@ The target desktop interaction follows a three-layer **Progressive Side Peek**
     Single-Bot and multi-Bot Rooms share this same layout without left/right
     chat-bubble splits.
 - **Project management Room view:** pairs an inline-editable project title
-  (`Tasks` / `Thread` tabs) and filterable grouped task cards with click-to-peek
-  task inspection and its coordination comment stream (where direction is
-  discussed, child tasks are broken out, and one-hop
+  (`Tasks` / `Thread` tabs), filterable grouped task cards with click-to-peek
+  task inspection, and an always-ready bottom management chat bar (`Message
+  @coordinator…`) so the owner can converse directly with the management group
+  without filling out task forms (sending switches smoothly to `Thread`, where
+  direction is discussed, child tasks are broken out, and one-hop
   `Delivered`/`Canceled`/`Reopened` events land):
+  - **VS Code-style preview tabs:** single-click navigation reuses one italic
+    preview tab (staying hidden when only one tab is open); double-clicking a
+    tab or rail entry, expanding a task (`⤢`), or sending a message pins the
+    tab cleanly.
   - **Status & secondary filters (`F` / `/` to focus, `Esc` to clear):**
     clean status tabs (`Active`, `Needs you`, `Delivered`, `All`) paired with an
     expandable search/tag/Bot filter control (`#number`, title, tags, and
@@ -120,8 +130,13 @@ The target desktop interaction follows a three-layer **Progressive Side Peek**
   an explicit `after` boundary. All invariant-bearing mutations (Bot edits,
   Room creation, roster changes, comments/sends, deletion) invoke the `tearoom`
   CLI via `app/src/cli_runner.rs`, reusing one idempotency key per failed
-  payload retry and surfacing CLI refusals verbatim. Typing `@` offers Room
-  Bots and other saved Bots (`Joins on send`).
+  payload retry and surfacing CLI refusals verbatim. For owner messages, the
+  composer automatically selects a transparent default recipient (`→ @bot ×`)
+  without requiring manual `@` typing — picking the sole Bot in a 1-Bot Room,
+  the Bot with an unresolved `@you` ask, else the `coordinator`, else the most
+  recent speaking Bot or first roster Bot; clicking `×` switches to a quiet
+  note (`to: []`), and typing `@` offers Room Bots and other saved Bots
+  (`Joins on send`). Bot-to-Bot CLI sends remain explicitly addressed.
 - **Copy room link (S7):** copies one self-contained CLI join recipe targeting
   that exact Room in the single workspace (including `TEAROOM_HOME` when a
   non-default root is active).

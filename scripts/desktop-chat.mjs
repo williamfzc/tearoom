@@ -275,11 +275,13 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   const frameBox = await page.locator("#room-view .room-preview-host iframe.preview-html-frame").boundingBox();
   check("HTML walkthrough expands full-width below Room files strip", Boolean(frameBox && frameBox.width >= 500), JSON.stringify(frameBox));
 
-  check("Composer uses clean Send button without standalone @ button", (await page.locator("#room-view button.send").textContent()) === "Send" && (await page.locator("#room-view button.send-assign").count()) === 0);
+  check("Composer auto-selects default Bot without typing @", (await page.locator("#room-view button.send").textContent()) === "Send" && (await page.locator("#room-view button.send").getAttribute("aria-label")) === "Send to @pi" && (await page.locator("#room-view button.send-assign").count()) === 0);
+  await page.locator("#room-view .address-chip.default-chip").click();
+  check("Dismissing default chip switches composer to quiet note", (await page.locator("#room-view button.send").getAttribute("aria-label")) === "Send");
   await page.locator("#room-view #text").fill("Check status @");
   await page.waitForSelector("#room-view .mention-options:not([hidden])");
   await page.locator("#room-view .mention-options li").first().click();
-  check("Composer marks Send as addressed to @pi when mentioned", (await page.locator("#room-view button.send").getAttribute("aria-label")) === "Send to @pi");
+  check("Explicit @ mention re-targets @pi cleanly", (await page.locator("#room-view button.send").getAttribute("aria-label")) === "Send to @pi");
 
   await page.locator("#room-view").getByRole("button", { name: "Participants" }).click();
   check("Participants panel opens inline", (await page.locator("#room-view").getByRole("button", { name: "Done" }).count()) === 1);
@@ -316,10 +318,10 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   await page.getByRole("button", { name: "Confirm cancel task" }).click();
   check("Canceled task moves to collapsible History in rail", (await page.locator("#rail-projects .rail-history summary", { hasText: "History (1)" }).count()) === 1);
 
-  // Project filter bar by tag & keyword, Side Peek slide-over card, Expand, and Esc layering.
+  // Project filter bar by tag & keyword, Side Peek slide-over card, Expand (pins tab), and Esc layering.
   await page.locator("#room-view .parent-crumb").click();
   await page.waitForSelector("#project-view:not([hidden])");
-  check("Open-Room tab strip renders across visited views", (await page.locator("#open-tabs:not([hidden]) .open-tab").count()) >= 2);
+  check("Single-click navigation keeps VS Code preview tab collapsed until pinned", await page.locator("#open-tabs").isHidden());
   await page.locator("#project-view .filter-select").first().selectOption("urgent");
   check("Project tag filter narrows visible tasks", (await page.locator("#project-view .hairline-row").count()) === 1);
   await page.locator("#project-view .filter-search").fill("#2");
@@ -337,8 +339,20 @@ await runScenario("onboarding -> bot status -> project -> task + comments -> par
   check("First Escape closes Layer-2 terminal while keeping Layer-1 Side Peek open", (await page.locator("#drawer").isHidden()) && (await page.locator("#side-peek").isVisible()));
   await page.locator("#side-peek button[aria-label='Expand task']").click();
   await page.waitForSelector("#room-view:not([hidden])");
-  check("Expand button promotes Side Peek to full Task view", await page.locator("#side-peek").isHidden());
+  check("Expand button promotes Side Peek to full Task view and pins tab", (await page.locator("#side-peek").isHidden()));
   await page.locator("#room-view .parent-crumb").click();
+  await page.waitForSelector("#project-view:not([hidden])");
+  check("Pinned tab + preview tab appear together in tab strip", (await page.locator("#open-tabs:not([hidden]) .open-tab").count()) === 2);
+
+  // Direct message on Bot Home starts a conversation without filling out any task form.
+  await page.locator("#rail-bots button[data-bot-id]").first().click();
+  await page.waitForSelector("#bot-page:not([hidden])");
+  await page.locator("#bot-direct-input").fill("Run quick health check");
+  await page.locator("#bot-direct-input").press("Enter");
+  await page.waitForSelector("#side-peek:not([hidden]) #side-peek-room .comment-card");
+  check("Direct message on Bot Home starts task in Side Peek without forms", (await page.locator("#side-peek .room-title").textContent()).includes("Run quick health check"));
+  await page.keyboard.press("Escape");
+  await page.locator("#rail-projects button[data-room-id]").first().click();
   await page.waitForSelector("#project-view:not([hidden])");
 
   await page.locator("#rail-bots .rail-bot-toggle").first().click();

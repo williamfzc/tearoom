@@ -166,7 +166,7 @@ export function createRoomView(container, handlers) {
     } else {
       container.replaceChildren(...children, composer.el);
     }
-    composer.setContext(detail, snapshot.bots);
+    composer.setContext(detail, snapshot.bots, records);
     lastAfter = records.length ? records[records.length - 1].seq : 0;
     refreshStatuses(detail, roster, activityBar);
   }
