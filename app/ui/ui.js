@@ -61,8 +61,36 @@ export function stageLabel(stage, waitingOn) {
   return "To do";
 }
 
+const NEEDS_YOU_LABELS = { ask: "Needs your answer", blocked: "Blocked terminal", unknown: "Uncertain delivery" };
+export const NEEDS_YOU_SHORT = { ask: "@you", blocked: "Blocked", unknown: "Uncertain" };
+
+/// Reasons a task or Room needs the owner, e.g. ["ask", "blocked"].
+export function needsYouReasons(item) {
+  return Array.isArray(item?.needsYou) ? item.needsYou : [];
+}
+
+export function needsYouLabel(reasons, labels = NEEDS_YOU_LABELS) {
+  return reasons.map((reason) => labels[reason] || reason).join(" · ");
+}
+
+/// One-line summary of why a task needs the owner, or "" when it does not.
+export function needsYouSummary(task) {
+  const reasons = needsYouReasons(task);
+  if (!reasons.length) return "";
+  const parts = [];
+  if (reasons.includes("ask")) parts.push(`Needs your answer${task.askText ? `: ${task.askText}` : ""}`);
+  for (const reason of reasons) if (reason !== "ask") parts.push(needsYouLabel([reason]));
+  return parts.join(" · ");
+}
+
+/// What task lists show about a task's state. `updatedAt` is left out on
+/// purpose: a new Record alone must not re-render a list someone is reading.
+export function taskStateKey(tasks) {
+  return JSON.stringify((tasks || []).map((t) => [t.id, t.progress, t.waitingOn || null, needsYouReasons(t), t.askText || null]));
+}
+
 export function stageDotClass(stage, needsYou) {
-  if (needsYou) return "status-dot needs-you";
+  if (needsYou?.length) return "status-dot needs-you";
   if (stage === "in_progress") return "status-dot in-progress";
   if (stage === "waiting") return "status-dot waiting";
   if (stage === "delivered") return "status-dot delivered";
@@ -231,27 +259,7 @@ export function deliveryGuidance(info) {
   if (info?.deliveryState !== "unknown") return "";
   const raw = String(info.deliveryError || info.launchError || "Delivery outcome is uncertain.").trim();
   const reason = /[.!?]$/.test(raw) ? raw : `${raw}.`;
-  return `${reason} Inspect the Room and terminal before resolving.`;
-}
-
-export function renderDeliveryGuidance(node, info, context) {
-  const text = deliveryGuidance(info);
-  if (!text) return false;
-  node.hidden = false;
-  const copy = element("button", "drawer-copy", "Copy resolve commands");
-  copy.type = "button";
-  copy.addEventListener("click", async () => {
-    const cmd = [
-      "tearoom service deliveries",
-      `tearoom service resolve --room '${context.room}' --seq ${info.deliverySeq} --bot '${context.bot}' --outcome delivered`,
-      "# or --outcome skip / --outcome retry --confirm",
-    ].join("\n");
-    await copyText(cmd);
-    copy.textContent = "Copied";
-    setTimeout(() => { if (copy.isConnected) copy.textContent = "Copy resolve commands"; }, 1500);
-  });
-  node.replaceChildren(element("p", "", text), copy);
-  return true;
+  return `${reason} Close the terminal to resolve this delivery in the Room.`;
 }
 
 export async function copyText(text) {

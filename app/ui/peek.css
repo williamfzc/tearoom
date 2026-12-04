@@ -14,11 +14,6 @@
   min-width: 0;
 }
 
-.app.drawer-open .workspace-stage {
-  opacity: 0.58;
-  transition: opacity 180ms ease;
-}
-
 .side-peek {
   flex: none;
   width: min(46%, 520px);

@@ -220,6 +220,9 @@ mod control;
 #[cfg(unix)]
 #[path = "service_server.rs"]
 mod server;
+#[cfg(unix)]
+#[path = "service_shutdown.rs"]
+mod shutdown;
 
 #[cfg(unix)]
 pub(super) use control::{activate, restart, run_service, service_command};

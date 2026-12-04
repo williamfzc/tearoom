@@ -71,6 +71,13 @@ fn desktop_ipc_exercises_bot_room_files_and_send_lifecycle() {
     std::env::set_var("TEAROOM_CLI", ensure_cli_binary(temp.path()));
     std::env::set_var("TEAROOM_SERVICE_DIR", temp.path().join("svc"));
     std::env::set_var("HC_SOCKET", temp.path().join("missing-hc.sock"));
+    // No step here may start an hc core, and none may touch the user's own
+    // herdr-core session: an unreachable hc must stay unreachable.
+    std::env::set_var("TEAROOM_HC_AUTOSTART", "0");
+    std::env::set_var("HC_SESSION", format!("tr-app-ipc-{}", std::process::id()));
+    std::env::set_var("XDG_STATE_HOME", temp.path().join("state"));
+    std::env::set_var("XDG_RUNTIME_DIR", temp.path().join("runtime"));
+    std::env::set_var("XDG_CONFIG_HOME", temp.path().join("config"));
 
     let app = build_app();
     let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -242,8 +249,12 @@ fn desktop_ipc_exercises_bot_room_files_and_send_lifecycle() {
     )
     .unwrap();
     let detail2 = invoke_json(&webview, "room_detail", json!({ "room": "#3" })).unwrap();
-    assert_eq!(detail2["ownerAskSeq"], 2);
-    assert_eq!(detail2["needsYou"], true);
+    assert_eq!(detail2["openAsks"][0]["seq"], 2);
+    assert_eq!(
+        detail2["openAsks"][0]["text"],
+        "Need decision on screenshot"
+    );
+    assert_eq!(detail2["needsYou"], json!(["ask"]));
     assert_eq!(detail2["roster"][0]["cliBadge"], "pi · fast");
 
     let store = Store::open(&home).unwrap();
@@ -332,7 +343,16 @@ fn desktop_ipc_exercises_bot_room_files_and_send_lifecycle() {
     .unwrap();
     assert_eq!(panel["live"], false);
 
-    // 8. Delete child, parent, then Bot cleanly.
+    // 7c. A Bot's direct Room is looked up or created and never becomes a project.
+    let direct = invoke_json(&webview, "bot_direct_room", json!({ "bot": bot_id })).unwrap();
+    let direct_again = invoke_json(&webview, "bot_direct_room", json!({ "bot": bot_id })).unwrap();
+    assert_eq!(direct["kind"], "direct");
+    assert_eq!(direct_again["id"], direct["id"]);
+    let snap = invoke_json(&webview, "workspace_snapshot", json!({})).unwrap();
+    assert_eq!(snap["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(snap["bots"][0]["directRoom"]["id"], direct["id"]);
+
+    // 8. Delete child and parent, then the Bot together with its direct Room.
     invoke_json(
         &webview,
         "room_delete",
@@ -345,8 +365,20 @@ fn desktop_ipc_exercises_bot_room_files_and_send_lifecycle() {
         json!({ "room": proj_id, "confirm": true }),
     )
     .unwrap();
-    invoke_json(&webview, "bot_delete", json!({ "bot": bot_id })).unwrap();
-    assert!(Store::open(&home).unwrap().list_bots().unwrap().is_empty());
+    let delete_err = invoke_json(&webview, "bot_delete", json!({ "bot": bot_id })).unwrap_err();
+    assert!(delete_err.contains("--confirm"), "{delete_err}");
+    invoke_json(
+        &webview,
+        "bot_delete",
+        json!({ "bot": bot_id, "confirm": true }),
+    )
+    .unwrap();
+    let store = Store::open(&home).unwrap();
+    assert!(store.list_bots().unwrap().is_empty());
+    assert!(store
+        .get_room(direct["id"].as_str().unwrap())
+        .unwrap()
+        .is_none());
 }
 
 struct RealAgentGuard {

@@ -1,12 +1,13 @@
 //! One-hop child-to-parent lifecycle propagation and idle panel release on Delivered.
+use super::idle;
 use crate::collab::panel_name;
 use crate::collab::progress::{project_progress, ProgressStage};
 use crate::collab::runtime::{PanelStatus, Runtime};
 use crate::core::{escape_json, AppendRequest, Record, Room, RUNTIME_AUTHOR};
-use crate::store::dispatch_db::DeliveryState;
 use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 pub(super) fn handle_progress(store: &Store, room: &Room, record: &Record) -> Result<()> {
     let Some(parent_id) = room.parent.as_deref() else {
@@ -69,45 +70,44 @@ pub(super) fn handle_progress(store: &Store, room: &Room, record: &Record) -> Re
     Ok(())
 }
 
+/// Stops a closed task Room's panels once nothing is in flight and no panel is
+/// still working or blocked; the rows go only once hc confirmed the kill.
 pub(super) fn release_delivered_idle_panels<R: Runtime>(store: &Store, runtime: &R) -> Result<()> {
-    for room in store.list_rooms(&Default::default())? {
+    let rows = store.list_active_panels()?;
+    let mut active: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (room, bot) in &rows {
+        active.entry(room.as_str()).or_default().push(bot.as_str());
+    }
+    for (room_id, bots) in active {
+        let Some(room) = store.get_room(room_id)? else {
+            continue;
+        };
         if room.parent.is_none() {
             continue;
         }
-        let mut active_panels = Vec::new();
-        for bot_id in &room.roster {
-            if store.is_active_panel(&room.id, bot_id)? {
-                active_panels.push(panel_name(store.root(), &room.id, bot_id)?);
-            }
-        }
-        if active_panels.is_empty() {
-            continue;
-        }
-        let records = store.read(&room.id, 0, None)?;
+        let records = store.read(room_id, 0, None)?;
         if !matches!(
             project_progress(true, &records).map(|p| p.stage),
             Some(ProgressStage::Delivered | ProgressStage::Canceled)
         ) {
             continue;
         }
-        let in_flight = store.list_deliveries(Some(&room.id))?.into_iter().any(|d| {
-            matches!(
-                d.state,
-                DeliveryState::Pending | DeliveryState::Submitting | DeliveryState::Submitted
-            )
-        });
-        if in_flight {
+        if idle::in_flight(store, Some(room_id))? {
             continue;
         }
-        let busy = active_panels.iter().any(|panel| {
-            matches!(
-                runtime.status(panel),
-                Ok(PanelStatus::Working | PanelStatus::Blocked)
-            )
-        });
+        let busy = bots
+            .iter()
+            .map(|bot| panel_name(store.root(), room_id, bot))
+            .collect::<Result<Vec<_>>>()?
+            .iter()
+            .any(|panel| {
+                matches!(
+                    runtime.status(panel),
+                    Ok(PanelStatus::Working | PanelStatus::Blocked)
+                )
+            });
         if !busy {
-            let _ = runtime.stop_room(&room.id);
-            store.clear_room_active_panels(&room.id)?;
+            idle::release_room(store, runtime, room_id)?;
         }
     }
     Ok(())
@@ -115,74 +115,13 @@ pub(super) fn release_delivered_idle_panels<R: Runtime>(store: &Store, runtime: 
 
 #[cfg(test)]
 mod tests {
+    use super::super::mock_runtime::MockRuntime;
     use super::super::Dispatcher;
     use crate::collab::panel_name;
-    use crate::collab::runtime::{PanelStatus, Runtime, SubmitResult};
-    use crate::core::{AppendRequest, Bot};
+    use crate::collab::runtime::PanelStatus;
+    use crate::core::AppendRequest;
     use crate::store::dispatch_db::DeliveryState;
     use crate::store::Store;
-    use anyhow::Result;
-    use std::cell::RefCell;
-    use std::collections::BTreeMap;
-    use std::path::Path;
-
-    struct MockRuntime {
-        statuses: RefCell<BTreeMap<String, PanelStatus>>,
-        calls: RefCell<Vec<String>>,
-    }
-
-    impl MockRuntime {
-        fn new() -> Self {
-            Self {
-                statuses: RefCell::new(BTreeMap::new()),
-                calls: RefCell::new(Vec::new()),
-            }
-        }
-    }
-
-    impl Runtime for MockRuntime {
-        fn status(&self, panel: &str) -> Result<PanelStatus> {
-            Ok(self
-                .statuses
-                .borrow()
-                .get(panel)
-                .copied()
-                .unwrap_or(PanelStatus::Missing))
-        }
-        fn launch(&self, panel: &str, room_id: &str, bot: &Bot, _: &Path) -> Result<()> {
-            self.calls
-                .borrow_mut()
-                .push(format!("launch:{room_id}:{}", bot.id));
-            self.statuses
-                .borrow_mut()
-                .insert(panel.to_owned(), PanelStatus::Idle);
-            Ok(())
-        }
-        fn stop(&self, panel: &str) -> Result<()> {
-            self.calls.borrow_mut().push(format!("stop:{panel}"));
-            self.statuses.borrow_mut().remove(panel);
-            Ok(())
-        }
-        fn stop_room(&self, room_id: &str) -> Result<Vec<String>> {
-            self.calls.borrow_mut().push(format!("stop_room:{room_id}"));
-            self.statuses.borrow_mut().clear();
-            Ok(vec![])
-        }
-        fn submit(&self, panel: &str, task: &str, _: PanelStatus) -> Result<SubmitResult> {
-            self.calls.borrow_mut().push(format!(
-                "submit:{panel}:{}",
-                task.lines().next().unwrap_or("")
-            ));
-            self.statuses
-                .borrow_mut()
-                .insert(panel.to_owned(), PanelStatus::Working);
-            Ok(SubmitResult {
-                accepted: true,
-                started: Some(true),
-                pending: false,
-            })
-        }
-    }
 
     #[test]
     fn one_hop_propagation_self_wake_and_delivered_release() {

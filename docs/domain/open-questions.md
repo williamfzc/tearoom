@@ -3,7 +3,7 @@ type: decision
 title: Open questions
 description: Unsettled design and runtime questions under the Bot, Room, and Record model, with reopening conditions.
 tags: [domain, decision, open]
-timestamp: 2026-12-02
+timestamp: 2026-12-04
 ---
 
 # Open questions
@@ -60,15 +60,22 @@ and iOS surface. Reopen once the desktop + CLI Bot model stabilizes.
 ## Structured owner decision cards and post-delivery owner Ack
 
 Inline previews for images, videos, and local `.html` walkthrough reports under
-`rooms/<id>/files/` are now part of the target desktop contract
-([app.md](../reference/app.md#desktop-behavior)). Two narrower owner-review
-questions stay open until real Task + Comments usage proves need:
+`rooms/<id>/files/` are part of the target desktop contract
+([app.md](../reference/app.md#desktop-behavior)). The two owner-review
+questions that stayed open beside them were settled on 2026-12-04
+([../log.md](../log.md)):
 
-- Whether to add interactive choice buttons on `Needs you` prompts (similar to
-  Orca's `--ask` / `--option` cards);
-- Whether to distinguish "Bot recorded `Delivered`, awaiting owner 1-minute
-  review" from "owner acknowledged/closed" without reintroducing a separate
-  mutable workflow state machine.
+- **Structured asks: accepted.** An ask is an ordinary Record addressed to
+  `owner` that may carry `ask.options`; the owner answers with one Record that
+  references it. No card format, command flag, or entity was added — the
+  contract is in [concepts.md](concepts.md#room) and
+  [storage-layout.md](../reference/storage-layout.md#record-content-wire-shapes).
+- **Post-delivery owner Ack: refused for now.** A Bot records `Delivered` with
+  its evidence and the owner has **Reopen** and **Reply**; there is no
+  confirm-delivery step, no PASS banner, and therefore no acknowledgement state
+  to keep consistent. Reopen when Tasks sit `Delivered` without the evidence
+  their brief asked for, or when unreviewed deliveries pile up faster than
+  Reopen and reply can clear them at 20–100+ Rooms.
 
 ## Shared Bot home memory across concurrent Rooms
 

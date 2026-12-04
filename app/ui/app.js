@@ -16,7 +16,7 @@ const els = Object.fromEntries([
   ["onboarding", "onboarding"], ["app", "app"], ["railSearch", "rail-search"], ["openTabs", "open-tabs"],
   ["botsList", "rail-bots"], ["projectsList", "rail-projects"], ["botPage", "bot-page"], ["botComposer", "bot-composer"],
   ["projectView", "project-view"], ["projectComposer", "project-composer"], ["roomView", "room-view"],
-  ["sidePeek", "side-peek"], ["sidePeekRoom", "side-peek-room"], ["sidePeekCustom", "side-peek-custom"],
+  ["sidePeek", "side-peek"], ["sidePeekRoom", "side-peek-room"],
   ["taskComposer", "task-composer"], ["emptyStage", "empty-workspace"], ["newTaskBtn", "new-task-btn"],
   ["addBotBtn", "add-bot-btn"], ["addProjectBtn", "add-project-btn"], ["emptyCreateProject", "empty-create-project"],
 ].map(([k, id]) => [k, $(id)]));
@@ -48,8 +48,8 @@ const tabs = createTabStrip(els.openTabs, {
 const botPage = createBotPage(els.botPage, {
   onOpenRoom: (id) => openRoute({ kind: "room", id }),
   onPeekRoom: (id) => sidePeek.openTask(id, snapshot),
-  onPeekBotConfig: (bot, renderBody) => sidePeek.openCustom(`bot:${bot.id}`, `${bot.name} · Memory & Config`, renderBody),
-  onDirectMessage: (bot, text) => startDirectChat(bot, text),
+  onOpenTerminal: (roomId, botId, roster) => drawer.show(roomId, botId, roster),
+  onSend: (roomId, payload) => sendToRoom(roomId, payload),
   onCreateProject: () => openProjectComposer(),
   onNewTask: (projectId) => openTaskComposer(projectId),
   onRefresh: () => refresh(true),
@@ -59,6 +59,7 @@ const projectView = createProjectView(els.projectView, {
   onNewTask: (projectId) => openTaskComposer(projectId),
   onOpenRoom: (id) => openRoute({ kind: "room", id }),
   onPeekRoom: (id) => sidePeek.openTask(id, snapshot),
+  onOpenRecord: (id, seq) => openRoute({ kind: "room", id, seq }),
   onOpenTerminal: (roomId, botId, roster) => drawer.show(roomId, botId, roster),
   onSend: (roomId, payload) => sendToRoom(roomId, payload),
   onRefresh: () => refresh(true),
@@ -74,7 +75,7 @@ const roomView = createRoomView(els.roomView, {
 });
 
 const sidePeek = createSidePeek(
-  { aside: els.sidePeek, roomSlot: els.sidePeekRoom, customSlot: els.sidePeekCustom },
+  { aside: els.sidePeek, roomSlot: els.sidePeekRoom },
   {
     getSnapshot: () => snapshot,
     onOpenProject: (id) => openRoute({ kind: "project", id }),
@@ -96,20 +97,9 @@ const taskComposer = createTaskComposer(els.taskComposer, {
   onCreated: async (roomId) => { await refresh(true); await openRoute({ kind: "room", id: roomId }); },
 });
 
-async function startDirectChat(bot, text) {
-  const parent = snapshot?.projects?.[0]?.id || null;
-  const created = await transport.roomCreate({
-    title: parent ? null : "General", parent, bots: [bot.id], coordinator: parent ? null : bot.id,
-    tags: [], note: null, assignText: text, idempotencyKey: `dm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-  });
-  await refresh(true);
-  if (parent && created?.id) await sidePeek.openTask(created.id, snapshot);
-  else if (created?.id) await openRoute({ kind: "project", id: created.id }, { pin: true });
-}
-
-async function sendToRoom(roomId, { text, to, joinIds, idempotencyKey }) {
+async function sendToRoom(roomId, { text, to, joinIds, replyTo = null, idempotencyKey }) {
   if (joinIds?.length) await transport.roomUpdate({ room: roomId, addBots: joinIds });
-  await transport.sendMessage({ room: roomId, text, to, author: null, replyTo: null, progress: null, idempotencyKey });
+  await transport.sendMessage({ room: roomId, text, to, author: null, replyTo, progress: null, idempotencyKey });
   tabs.pin(route);
   await refresh(true);
 }
@@ -126,7 +116,7 @@ function duplicateTask(detail, records) {
 }
 
 function showPane(name) {
-  if (name !== "room" && name !== "project" && drawer.open) drawer.close();
+  if (!["room", "project", "bot"].includes(name) && drawer.open) drawer.close();
   if (name !== "project" && name !== "bot" && sidePeek.isOpen()) sidePeek.close();
   for (const [k, el] of [["bot", els.botPage], ["bot-composer", els.botComposer], ["project", els.projectView], ["project-composer", els.projectComposer], ["room", els.roomView], ["task-composer", els.taskComposer], ["empty", els.emptyStage]]) {
     el.hidden = name !== k;
@@ -169,7 +159,8 @@ function renderChrome(force = true) {
 
 async function openRoute(next, { keepPeek = false, pin = false } = {}) {
   const peekRoom = keepPeek ? sidePeek.currentTaskId() : null;
-  if (drawer.open && drawer.context?.room !== next.id && drawer.context?.room !== peekRoom) drawer.close();
+  const directRoom = next.kind === "bot" && snapshot.bots.find((bot) => bot.id === next.id)?.directRoom?.id;
+  if (drawer.open && ![next.id, peekRoom, directRoom].includes(drawer.context?.room)) drawer.close();
   if (!keepPeek && sidePeek.isOpen()) sidePeek.close();
   route = next;
   tabs.record(next, { pin });
@@ -183,12 +174,15 @@ async function openRoute(next, { keepPeek = false, pin = false } = {}) {
     const proj = snapshot.projects.find((p) => p.id === next.id);
     if (!proj) return pickDefaultRoute();
     const [detail, recRes] = await Promise.all([transport.roomDetail({ room: proj.id }), transport.roomRecords({ room: proj.id, after: 0 })]);
+    if (route !== next) return;
     showPane("project");
     projectView.render(proj, detail, recRes?.records || [], snapshot);
   } else if (next.kind === "room") {
     const [detail, recRes] = await Promise.all([transport.roomDetail({ room: next.id }), transport.roomRecords({ room: next.id, after: 0 })]);
+    if (route !== next) return;
     showPane("room");
     roomView.render(detail, recRes?.records || [], snapshot);
+    if (next.seq) roomView.flash(next.seq);
   }
 }
 
@@ -197,6 +191,12 @@ function pickDefaultRoute() {
   if (snapshot?.bots?.length) return openRoute({ kind: "bot", id: snapshot.bots[0].id });
   route = { kind: "empty", id: "empty" };
   showPane("empty");
+}
+
+/// Re-render the open view from a fresh snapshot, keeping an open Side Peek.
+async function rerender(snapshot) {
+  await openRoute(route, { keepPeek: sidePeek.isOpen() });
+  if (sidePeek.isOpen()) await sidePeek.refresh(snapshot);
 }
 
 async function refresh(force = false) {
@@ -222,16 +222,20 @@ async function refresh(force = false) {
 
     if (route.kind === "room" && roomView.currentId() === route.id && !force) {
       const [detail, recRes] = await Promise.all([transport.roomDetail({ room: route.id }), transport.roomRecords({ room: route.id, after: roomView.lastAfter() })]);
-      if (recRes?.records?.length) roomView.appendRecords(recRes.records, detail, snapshot.bots);
+      roomView.appendRecords(recRes?.records || [], detail, snapshot.bots);
     } else if (route.kind === "project" && projectView.currentId() === route.id && !force) {
+      const proj = snapshot.projects.find((p) => p.id === route.id);
+      if (proj && projectView.tasksChanged(proj) && !projectView.isEditing()) return rerender(snapshot);
       const [detail, recRes] = await Promise.all([transport.roomDetail({ room: route.id }), transport.roomRecords({ room: route.id, after: projectView.lastAfter() })]);
       if (recRes?.records?.length) projectView.appendRecords(recRes.records, detail, snapshot.bots);
       await sidePeek.poll(snapshot);
     } else if (route.kind === "bot" && !force) {
+      const bot = snapshot.bots.find((b) => b.id === route.id);
+      if (bot && botPage.tasksChanged(bot) && !botPage.isEditing()) return rerender(snapshot);
+      await botPage.poll(bot, snapshot);
       await sidePeek.poll(snapshot);
     } else if (force && route.kind !== "task-composer" && route.kind !== "project-composer" && route.kind !== "bot-composer") {
-      await openRoute(route, { keepPeek: sidePeek.isOpen() });
-      if (sidePeek.isOpen()) await sidePeek.refresh(snapshot);
+      await rerender(snapshot);
     }
   } finally {
     refreshing = false;

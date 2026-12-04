@@ -29,7 +29,9 @@ Options:\n\
   --version show build and store format information\n\n\
 Environment:\n\
   TEAROOM_HOME   workspace directory override (default ~/.tearoom)\n\
-  TEAROOM_ACTOR  default author for send --as\n\n\
+  TEAROOM_ACTOR  default author for send --as\n\
+  TEAROOM_IDLE_SECS  idle time before panels are released and the service exits (default 1800)\n\
+  TEAROOM_HC_AUTOSTART  set to 0 to never start an hc core; hc must already be running\n\n\
 Use \"tearoom <command> --help\" for more information.\n";
 
 pub fn run() -> i32 {

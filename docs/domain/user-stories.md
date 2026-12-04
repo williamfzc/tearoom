@@ -3,7 +3,7 @@ type: domain
 title: Collaboration journeys
 description: The eight user-facing journeys (S1–S8) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, hc delivery, and large-batch orchestration.
 tags: [user-stories, collaboration, acceptance]
-timestamp: 2026-12-03
+timestamp: 2026-12-04
 ---
 
 # Collaboration journeys
@@ -35,11 +35,15 @@ names/configs, persistent homes, and editable `herdr core` launch commands.
   conventions without overwriting `SOUL.md` or `MEMORY.md`. Generated guidance
   keeps task-specific scratch out of `MEMORY.md` so parallel tasks do not
   overwrite long-term notes.
-- Selecting a Bot in the desktop opens its **Bot Status** page showing its
+- Selecting a Bot in the desktop opens its **Bot page** on **Chat**: a direct
+  conversation with that Bot in its own direct Room, opened by the first
+  message and never listed as a project or a task. A **Needs you** strip on
+  top summarises each of its tasks that wait for the owner. **Tasks** shows its
   live active-work count and every task Room it belongs to grouped by status
-  (`Needs you`, `In progress`, `Waiting`, `To do`, `Delivered`), plus a
-  **Files & Config** tab for editing `name`, `command` argv, `SOUL.md`,
-  `MEMORY.md`, and `memory/`.
+  (`Needs you`, `In progress`, `Waiting`, `To do`, `Delivered`); **Config**
+  edits `name`, `command` argv, `SOUL.md`, `MEMORY.md`, and `memory/`.
+- Deleting a Bot that has a direct conversation takes that conversation with
+  it, so it asks for confirmation first.
 - Changing launch fields affects only newly started panels; missing or
   unavailable executables are reported clearly rather than silently substituted.
 
@@ -152,16 +156,31 @@ conversation and intervene directly in the Bot's live terminal.
 - Each Bot's status pill shows only observed lifecycle/activity states plus
   elapsed/freshness signals (without deriving `Needs you` from silence);
   working animations stop when work stops and respect reduced motion.
-- `Needs you` surfaces directly to the owner in the UI for an unresolved
-  explicit `--to @owner` ask (cleared when `owner` replies in that Room or the
-  task closes), a live `blocked`/`error` panel, or an `unknown` delivery (never
-  waking a parent Bot to handle a human prompt) and opens the asking Room
-  record or affected Bot's terminal.
+- `Needs you` surfaces directly to the owner in the UI under three names,
+  each cleared only by its own action, and one task can carry several at once
+  (never waking a parent Bot to handle a human prompt): **Needs your answer**
+  for an unresolved explicit `--to @owner` ask (cleared by the owner reply that
+  references it, or by closing the task), **Blocked terminal** for a live
+  `blocked`/`error` panel quoting only what the terminal reported, and
+  **Uncertain delivery** for an `unknown` delivery. Lists show the reason and
+  open the asking Room record or affected Bot's terminal.
+- A structured ask shows its numbered choices inside the task; choosing one (or
+  writing an answer) replies by reference, wakes the asking Bot, and leaves the
+  answered card in place as a receipt. Several open asks clear one at a time.
+- An `unknown` delivery shows an adjudication card scoped to that one delivery
+  and Bot: **Mark delivered** (a settled delivery, not a delivered task),
+  **Skip**, or **Retry** behind a second explicit confirmation. Replacing the
+  panel stays a separate action.
+- A delivered task keeps its delivery Record pinned with **Reopen** and
+  **Reply**; there is no confirm-delivery step, and only a recorded
+  `delivered` is drawn as a delivery.
 - Clicking a Bot's avatar opens its interactive `hc` terminal drawer (showing
   actual cwd, Git branch when available, and an explicit **Fresh restart**
   action backed by `room restart`), lets the owner clear interactive prompts,
-  switch between Bots in the Room, and close the drawer without losing composer
-  drafts, scroll position, or running Agents.
+  switch between Bots in the Room, expand to full screen and back without
+  detaching, and close the drawer without losing composer drafts, scroll
+  position, or running Agents. A panel that is not running is shown plainly as
+  **Not running** with the way to start it again.
 
 ## S6: Resume across sessions, Agents, and interruptions
 
@@ -179,6 +198,10 @@ without silent data loss or blind duplicate side effects.**
   panels and interrupted submissions surface as `unknown` for explicit
   resolution (`service resolve`: `delivered` / `skip` / `retry --confirm`) or
   `room restart`, never silently repeating uncertain side effects.
+- A panel released after the idle limit is not an interruption: the next
+  addressed message starts a fresh process from Room history and is never
+  reported `unknown`. Only a panel that disappears unexpectedly with a
+  delivery in flight becomes `unknown`.
 
 ## S7: External assistant joins a Room from the CLI
 
@@ -218,8 +241,10 @@ runtime resources bounded without adding entities beyond Bot, Room, and Record.
   child Rooms exist across `In progress`, `Waiting`, `To do`, `Delivered`, and
   `Canceled`, only unresolved `--to @owner` asks, live `blocked`/`error` panels,
   or `unknown` deliveries rise to the top-level `Needs you` count and section —
-  never drowned out by healthy concurrent shards or completed history.
-- **High-density, scannable views and fast switching:** Bot Status and Project
+  never drowned out by healthy concurrent shards or completed history — and
+  each row names its source so the owner knows whether to answer, open the
+  terminal, or adjudicate.
+- **High-density, scannable views and fast switching:** Bot page and Project
   views group Rooms cleanly by stage with compact, single-line scannable rows
   (status dot, `#number`, title, tags/CLI context, and relative freshness) and
   collapsible history overflow, paired with fast filtering/search across
@@ -230,8 +255,9 @@ runtime resources bounded without adding entities beyond Bot, Room, and Record.
   child shard Room stays strictly local while only explicit `Delivered`,
   `Canceled`, and `Reopened` transitions propagate one hop (coalesced) to the
   direct parent management Room; idle `hc` panels and owned child terminals
-  release automatically on `Delivered` or `Canceled` so large completed batches
-  do not leak dozens of idle Agent processes.
+  release automatically on `Delivered` or `Canceled`, or once a Room has been
+  idle for the idle limit, so large completed batches and abandoned
+  conversations do not leak dozens of idle Agent processes.
 - **CLI-driven hygiene and recurring sweeps without an internal scheduler:**
   external scripts or scheduled coordinator turns can query open/waiting/stalled
   Rooms (`room list --parent --status --tag --query`), normalize titles and tags

@@ -1,5 +1,5 @@
 // VS Code-style preview-tab strip: single-click reuses one italic preview tab; double-click or activity pins it.
-import { element, stageDotClass } from "./ui.js";
+import { element, needsYouReasons, stageDotClass } from "./ui.js";
 
 const MAX_TABS = 10;
 
@@ -52,7 +52,7 @@ export function createTabStrip(host, { onSelect, onPin, onEmpty }) {
     }
     if (tab.kind === "project") {
       const p = (snapshot?.projects || []).find((x) => x.id === tab.id);
-      return p ? { label: p.title, num: p.number, dot: p.needsYou ? "status-dot needs-you" : "status-dot in-progress" } : null;
+      return p ? { label: p.title, num: p.number, dot: needsYouReasons(p).length ? "status-dot needs-you" : "status-dot in-progress" } : null;
     }
     for (const p of snapshot?.projects || []) {
       const t = p.active.concat(p.history).find((x) => x.id === tab.id);

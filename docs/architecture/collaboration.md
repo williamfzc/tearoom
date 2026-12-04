@@ -43,28 +43,52 @@ under its own `TEAROOM_ACTOR`.
 
 ### Conversation continuity, context hygiene, and replacement
 
-A live panel keeps one Agent conversation across wakes; a busy panel queues
-later addressed messages. Because durable state lives in Store Records and
-`room list --parent` rather than inside one immortal chat transcript, project
-management Rooms stay separated per project and any panel whose context grows
-heavy can be cleanly restarted via `room restart` (or the desktop drawer's
-**Fresh restart**) without losing truth. If a previously used panel disappears
-unexpectedly, delivery becomes `unknown` rather than silently launching a fresh
-conversation as though it continued the old one.
+A live panel keeps one Agent conversation across wakes until the idle limit
+releases it; a busy panel queues later addressed messages. Because durable
+state lives in Store Records and `room list --parent` rather than inside one
+immortal chat transcript, project management Rooms stay separated per project
+and any panel whose context grows heavy can be cleanly restarted via
+`room restart` (or the desktop drawer's **Fresh restart**) without losing truth.
+The next wake after a release or a restart is a fresh process reading the Room.
+If a previously used panel disappears unexpectedly, delivery becomes `unknown`
+rather than silently launching a fresh conversation as though it continued the
+old one.
+A **direct Room** (`kind: direct`) is dispatched like any other Room: the
+dispatcher scans every Room, an owner message wakes that Bot's panel for it,
+and the wake header says it is a direct conversation with the owner rather
+than a task, so the Bot records no `room_progress` there. It has no parent, so
+nothing propagates from it and only inactivity releases its panel.
 `tearoom room restart --room <id> --bot <bot>` is the explicit replacement: it
 refuses while working, refuses without `--confirm` while a `submitted` or
 `unknown` delivery awaits reconciliation, stops the live panel, and launches a
 fresh process in `bots/<id>/`. Tearoom never guesses an Agent's "continue most
 recent session" flag because a Bot working in two Rooms shares one cwd.
 
-### Idle panel release on close (`Delivered` / `Canceled`)
+### Idle panel release (close or inactivity)
 
-When a task Room records `Delivered` or `Canceled`, the service stops that
-Room's idle `hc` panels (and any live child `hc` terminals whose `address`
-begins with `<panel_address>/`) to prevent idle CLI processes from
-accumulating across finished or abandoned tasks, and deletes their rows from
-`active_panels`. Room history remains durable in the Store; `Reopen` or a later
-assignment starts panels on demand.
+Two triggers stop a Room's `hc` panels (and any live child `hc` terminals
+whose `address` begins with `<panel_address>/`) and delete their rows from
+`active_panels`, so idle CLI processes never accumulate. Room history remains
+durable in the Store; `Reopen` or a later assignment starts panels on demand.
+
+- **Close:** when a task Room records `Delivered` or `Canceled`
+  (`src/collab/dispatch/propagate.rs`).
+- **Inactivity:** when every panel of a Room — management, task, or direct — has been
+  observed `idle` or `done` with no delivery queued or in flight for the idle
+  limit (`src/collab/dispatch/idle.rs`). The service re-reads panel state every
+  five seconds and keeps the idle clock in memory, so a restart begins the
+  clock over. `TEAROOM_IDLE_SECS` sets the limit for the activating
+  environment (a positive whole number of seconds; default 1800).
+
+Both triggers share one rule in `idle.rs`: a Room is releasable only when no
+delivery to it is `pending`, `submitting`, or `submitted`, and for
+inactivity only when each panel reports `idle` or `done`. A `working`,
+`blocked`, `missing`, or unreporting panel is never released by inactivity —
+a panel waiting on a human is the owner's to handle, and a missing one keeps
+its row so the next delivery still surfaces `unknown`. An `unknown` delivery
+does not hold a panel: it waits for the owner, not for a live process. The
+rows are deleted only after `hc` confirmed the kill; a failed stop leaves the
+Room tracked and retried.
 
 ## Prompt delivery and trust framing
 
@@ -115,8 +139,8 @@ propagate one hop upward; human-attention blockers stay routed to the owner:
 | Trigger in child Room | Action |
 |---|---|
 | Child records `delivered`, `canceled`, or `reopened` | Dispatcher writes one deterministic, idempotent `tearoom`-authored `child_progress` Record ([storage-layout.md](../reference/storage-layout.md#record-content-wire-shapes)) into the direct `parent` Room naming the child Room `id`, `#number`, title, new state, and summary/evidence or cancellation reason. |
-| Record addresses `--to @owner` | Starts no service or Bot panel and creates no `deliveries` row; UI surfaces `Needs you` directly to the owner until `owner` replies in that Room (or a task Room records `delivered`/`canceled`). |
-| Child panel reports `blocked`/`error` or delivery becomes `unknown` | UI surfaces `Needs you` directly to the owner — never waking a parent Room's Bot for a human prompt. |
+| Record addresses `--to @owner` | Starts no service or Bot panel and creates no `deliveries` row; UI surfaces `Needs you` (`ask`) directly to the owner until an owner Record clears it — by reference for that ask alone, without one for the latest open ask — or a task Room records `delivered`/`canceled`. |
+| Child panel reports `blocked`/`error` or delivery becomes `unknown` | UI surfaces `Needs you` directly to the owner as `blocked` or `unknown` beside any `ask` — never waking a parent Room's Bot for a human prompt, and never inferring a reason from the `blocked` state. |
 | Child ordinary message or `todo` → `in_progress` chatter | No propagation. |
 
 Four anti-loop and anti-noise rules hold regardless of Room nesting depth:
@@ -180,6 +204,11 @@ persists delivery intents before advancing the scan cursor.
 - On restart or interruption, `submitted` deliveries become `unknown` and are
   reconciled against `hc` snapshots and Room records before any manual
   `service resolve` (`delivered`, `skip`, or `retry --confirm`).
+- Adjudication settles one delivery to one Bot and never changes a task's
+  progress: `delivered` means the Record was delivered, not that the task is.
+  `retry` needs `--confirm` because it sends the same Record again. Replacing
+  the panel (`room restart`) is a separate action; the desktop drives both
+  through the same CLI (`delivery_resolve`, `room_restart`).
 
 ## Local collaboration service
 
@@ -212,14 +241,25 @@ flowchart TD
   per-workspace socket/lock in `TEAROOM_SERVICE_DIR` and pumps the workspace on
   a 500 ms interval while serializing dispatch state changes inside
   `tearoom.sqlite` WAL transactions (control timeout 10 s; `service stop`
-  cleanup timeout 300 s).
+  cleanup timeout 300 s). Each pump also runs the idle release sweep and
+  measures how long the workspace has had no live panel and nothing in flight.
+- **Idle exit:** once that idle time reaches the idle limit, the service runs
+  the stop cleanup below and exits; the next addressed send starts it again.
+  A cleanup that fails only delays the exit (`idle exit delayed: …` in the
+  workspace error) and is retried on the following pump.
 - **Stop & cleanup:** `service stop` stops Tearoom-owned Bot terminals (and
   owned child `<panel_address>/` terminals) carrying its identity-derived
-  owner label, clears their `active_panels` rows, leaves shared `hc` and
-  unrelated terminals untouched, preserves all Room history, and disables
-  dispatch until any failed cleanup is retried.
+  owner label, marks their interrupted deliveries `unknown`, clears the
+  `active_panels` rows, leaves shared `hc` and unrelated terminals untouched,
+  and preserves all Room history. The service always exits on stop: a cleanup
+  that fails is recorded in `service-state.json` and retried by the next
+  `service stop`, which finishes it from the CLI when no service process is
+  left to ask.
 - **Limits:** no login-time supervisor restarts a crashed service; Linux,
   `hc`-server crashes, and deliberately detached descendants remain unverified.
+  The `hc` session core has no idle exit of its own: a core left with parked
+  terminals outlives Tearoom until `tearoom hc server stop`, so every harness
+  that starts a session stops the session it started.
 
 ## Related
 

@@ -10,7 +10,7 @@ fn cmd(home: &Path) -> Command {
         .env("HC_SESSION", format!("tearoom-test-{}", std::process::id()))
         .env("HC_SOCKET", home.join(".hc.sock"))
         .env("PATH", "/usr/bin:/bin")
-        .env("TEAROOM_HERDR_BIN", home.join("missing-herdr"));
+        .env("TEAROOM_HC_AUTOSTART", "0");
     command
 }
 
@@ -338,4 +338,178 @@ fn bot_room_send_progress_and_known_author_contract() {
         .unwrap()
         .status
         .success());
+}
+
+/// Runs one command and returns its success flag and parsed last stdout line.
+fn run(home: &Path, args: &[&str]) -> (bool, serde_json::Value) {
+    let out = cmd(home).args(args).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let last = text
+        .trim()
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str(l).ok());
+    (
+        out.status.success(),
+        last.unwrap_or(serde_json::Value::Null),
+    )
+}
+
+#[test]
+fn a_bot_direct_room_is_looked_up_or_created_and_never_a_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("ws");
+    let (ok, bot) = run(
+        &home,
+        &["bot", "create", "--name", "Builder", "--command", "pi"],
+    );
+    assert!(ok);
+    let bot_id = bot["id"].as_str().unwrap().to_owned();
+
+    let (ok, first) = run(&home, &["room", "create", "--direct", "--bot", "Builder"]);
+    assert!(ok);
+    assert_eq!(first["kind"], "direct");
+    assert_eq!(first["title"], "Builder");
+    assert_eq!(first["roster"], serde_json::json!([bot_id]));
+    let number = format!("#{}", first["number"]);
+    let (_, again) = run(&home, &["room", "create", "--direct", "--bot", &bot_id]);
+    assert_eq!(again["id"], first["id"]);
+    assert!(
+        !run(
+            &home,
+            &["room", "create", "--direct", "--bot", "Builder", "--title", "X"]
+        )
+        .0
+    );
+    assert!(
+        !run(
+            &home,
+            &["room", "create", "--parent", &number, "--bot", "Builder"]
+        )
+        .0
+    );
+    assert!(
+        !run(
+            &home,
+            &[
+                "room",
+                "update",
+                "--room",
+                &number,
+                "--coordinator",
+                "Builder"
+            ]
+        )
+        .0
+    );
+    // A direct Room carries no tags, so tag patches are refused like roster edits.
+    assert!(
+        !run(
+            &home,
+            &["room", "update", "--room", &number, "--add-tag", "pinned"]
+        )
+        .0
+    );
+    assert!(
+        !run(
+            &home,
+            &[
+                "room",
+                "update",
+                "--room",
+                &number,
+                "--remove-tag",
+                "pinned"
+            ]
+        )
+        .0
+    );
+
+    // The direct Room is a Room, but not a project.
+    let (ok, project) = run(
+        &home,
+        &["room", "create", "--title", "Release", "--bot", "Builder"],
+    );
+    assert!(ok);
+    assert_eq!(project["kind"], "project");
+    let listed = cmd(&home)
+        .args(["room", "list", "--top-level"])
+        .output()
+        .unwrap();
+    let top: Vec<serde_json::Value> = String::from_utf8(listed.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(top.len(), 1);
+    assert_eq!(top[0]["id"], project["id"]);
+
+    // A structured ask needs the owner until a referenced owner reply lands.
+    let ask = r#"{"text":"A or B?","mentions":["owner"],"ask":{"options":["A","B"]}}"#;
+    let (ok, _) = run(
+        &home,
+        &["send", "--room", &number, "--as", &bot_id, "--json", ask],
+    );
+    assert!(ok);
+    let (_, asked) = run(&home, &["room", "show", "--room", &number]);
+    assert_eq!(asked["kind"], "direct");
+    assert_eq!(asked["needs_you"], serde_json::json!(["ask"]));
+    assert_eq!(asked["owner_ask_seq"], 1);
+    let reply = format!("{number}#1");
+    let (ok, _) = run(
+        &home,
+        &[
+            "send",
+            "--room",
+            &number,
+            "--reply-to",
+            &reply,
+            "--text",
+            "A",
+        ],
+    );
+    assert!(ok);
+    let (_, answered) = run(&home, &["room", "show", "--room", &number]);
+    assert_eq!(answered["needs_you"], serde_json::json!([]));
+    assert!(answered.get("owner_ask_seq").is_none());
+
+    // Deleting the Builder takes its conversation, once confirmed. A project
+    // roster still protects it; the direct Room alone needs only --confirm.
+    let project_ref = project["id"].as_str().unwrap();
+    assert!(!run(&home, &["bot", "delete", "--bot", "Builder", "--confirm"]).0);
+    assert!(
+        run(
+            &home,
+            &["room", "delete", "--room", project_ref, "--confirm"]
+        )
+        .0
+    );
+    assert!(!run(&home, &["bot", "delete", "--bot", "Builder"]).0);
+    assert!(run(&home, &["bot", "delete", "--bot", "Builder", "--confirm"]).0);
+    assert!(!run(&home, &["room", "show", "--room", &number]).0);
+}
+
+#[test]
+fn confirmed_bot_deletion_waits_until_its_direct_panel_is_released() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("ws");
+    let (ok, bot) = run(
+        &home,
+        &["bot", "create", "--name", "Builder", "--command", "pi"],
+    );
+    assert!(ok);
+    let (ok, room) = run(&home, &["room", "create", "--direct", "--bot", "Builder"]);
+    assert!(ok);
+    let bot_id = bot["id"].as_str().unwrap();
+    let room_id = room["id"].as_str().unwrap();
+    let store = tearoom::store::Store::open(&home).unwrap();
+    store.mark_active_panel(room_id, bot_id).unwrap();
+
+    let args = ["bot", "delete", "--bot", bot_id, "--confirm"];
+    assert!(!run(&home, &args).0);
+    assert!(store.get_room(room_id).unwrap().is_some());
+    store.clear_active_panel(room_id, bot_id).unwrap();
+    assert!(!run(&home, &args[..4]).0);
+    assert!(run(&home, &args).0);
+    assert!(store.get_room(room_id).unwrap().is_none());
 }

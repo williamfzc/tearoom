@@ -1,6 +1,6 @@
 //! Room editing, filtered listing, and inspection: `room update|list|show`.
 use super::{open_store, parse, print_json};
-use crate::collab::progress::{project_owner_ask, project_progress};
+use crate::collab::progress::{needs_you_reasons, project_owner_ask, project_progress};
 use crate::collab::{panel_name, terminal_report};
 use crate::core::Room;
 use crate::hc::{HcClient, HcError};
@@ -123,7 +123,7 @@ pub(super) fn list_rooms_command(args: &[String]) -> Result<()> {
         )?;
         if let Some(ref want) = status {
             let matches = if want == "needs_you" {
-                val["needs_you"] == true
+                val["needs_you"].as_array().is_some_and(|r| !r.is_empty())
             } else {
                 val["progress"].as_str() == Some(want.as_str())
             };
@@ -189,15 +189,24 @@ fn room_summary_from(
 ) -> Result<serde_json::Value> {
     let progress = project_progress(room.parent.is_some(), records);
     let owner_ask = project_owner_ask(records);
+    let panels = if observe {
+        observe_panels(store, room)?
+    } else {
+        Vec::new()
+    };
+    let blocked = panels
+        .iter()
+        .any(|panel| matches!(panel["status"].as_str(), Some("blocked" | "error")));
     let mut val = json!({
         "id": room.id,
         "number": room.number,
         "title": room.title,
+        "kind": room.kind,
         "parent": room.parent,
         "roster": room.roster,
         "coordinator": room.coordinator,
         "tags": room.tags,
-        "needs_you": owner_ask.is_some() || unknown_delivery,
+        "needs_you": needs_you_reasons(records, blocked, unknown_delivery),
         "files": store.room_files_dir(&room.id).display().to_string(),
         "created": room.created,
     });
@@ -217,32 +226,28 @@ fn room_summary_from(
         }
     }
     if observe {
-        let client = HcClient::from_env().ok();
-        let mut panels = Vec::with_capacity(room.roster.len());
-        let mut any_blocked = false;
-        for bot_id in &room.roster {
-            let name = store
-                .get_bot(bot_id)?
-                .map(|b| b.name)
-                .unwrap_or_else(|| bot_id.clone());
-            let panel = panel_name(store.root(), &room.id, bot_id)?;
-            let status = observe_panel(client.as_ref(), &panel);
-            if matches!(status.as_str(), Some("blocked" | "error")) {
-                any_blocked = true;
-            }
-            panels.push(json!({
-                "id": bot_id,
-                "name": name,
-                "panel": panel,
-                "status": status,
-            }));
-        }
         val["panels"] = json!(panels);
-        if any_blocked {
-            val["needs_you"] = json!(true);
-        }
     }
     Ok(val)
+}
+
+fn observe_panels(store: &Store, room: &Room) -> Result<Vec<serde_json::Value>> {
+    let client = HcClient::from_env().ok();
+    let mut panels = Vec::with_capacity(room.roster.len());
+    for bot_id in &room.roster {
+        let name = store
+            .get_bot(bot_id)?
+            .map(|b| b.name)
+            .unwrap_or_else(|| bot_id.clone());
+        let panel = panel_name(store.root(), &room.id, bot_id)?;
+        panels.push(json!({
+            "id": bot_id,
+            "name": name,
+            "panel": panel,
+            "status": observe_panel(client.as_ref(), &panel),
+        }));
+    }
+    Ok(panels)
 }
 
 fn observe_panel(client: Option<&HcClient>, panel: &str) -> serde_json::Value {

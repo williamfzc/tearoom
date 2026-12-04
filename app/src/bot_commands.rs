@@ -1,4 +1,4 @@
-//! Desktop IPC for Bot CRUD (via CLI) and scoped Bot-home Markdown file access.
+//! Desktop IPC for Bot CRUD (via CLI), a Bot's direct Room, and scoped Bot-home file access.
 use crate::cli_runner::run_checked;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -34,13 +34,34 @@ pub async fn bot_update(
     .map_err(|e| format!("bot update task failed: {e}"))?
 }
 
+/// `confirm` is required once the Bot has a direct Room: it goes with the Bot.
 #[tauri::command]
-pub async fn bot_delete(bot: String) -> Result<Value, String> {
+pub async fn bot_delete(bot: String, confirm: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        run_checked(&["bot", "delete", "--bot", &bot]).map_err(|e| format!("{e:#}"))
+        let mut args = vec![
+            "bot".to_owned(),
+            "delete".to_owned(),
+            "--bot".to_owned(),
+            bot,
+        ];
+        if confirm.unwrap_or(false) {
+            args.push("--confirm".into());
+        }
+        run_checked(&args).map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| format!("bot delete task failed: {e}"))?
+}
+
+/// The Bot's direct Room with the owner, created on first use.
+#[tauri::command]
+pub async fn bot_direct_room(bot: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_checked(&["room", "create", "--direct", "--bot", bot.as_str()])
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| format!("bot direct room task failed: {e}"))?
 }
 
 #[tauri::command]

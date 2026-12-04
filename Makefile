@@ -28,7 +28,10 @@ test:
 app-build:
 	$(CARGO) build --locked --manifest-path $(APP_MANIFEST)
 
-app-test:
+# The desktop app is an Outside face over the same Store; its command-layer
+# tests join the check chain like the CLI's. They drive the real `tearoom`
+# binary, so it is built first and they exercise this tree, not the last build.
+app-test: cli
 	$(CARGO) test --locked --manifest-path $(APP_MANIFEST)
 
 app-fmt:

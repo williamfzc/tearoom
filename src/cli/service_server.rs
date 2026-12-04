@@ -1,6 +1,7 @@
-//! Background service loop: serves the Unix socket and pumps the single workspace.
+//! Background service loop: serves the Unix socket, pumps the single workspace,
+//! and exits once the workspace has been idle for the configured limit.
 use super::{identity, read_state, write_state, Request, ServiceState};
-use crate::collab::dispatch::Dispatcher;
+use crate::collab::dispatch::{idle_limit, Dispatcher, IdleClock};
 use crate::store::Store;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -11,10 +12,8 @@ use std::time::Duration;
 
 #[path = "service_actions.rs"]
 pub(super) mod actions;
+use super::shutdown::{cleanup, hc_runtime_for, mark_uncertain, report_cleanup};
 use actions::handle;
-#[path = "service_shutdown.rs"]
-mod shutdown;
-use shutdown::{hc_runtime_for, mark_uncertain, report_cleanup};
 
 pub(super) fn serve() -> Result<()> {
     use fs2::FileExt;
@@ -53,6 +52,7 @@ pub(super) fn serve() -> Result<()> {
     }
     write_state(&state)?;
 
+    let mut idle = IdleClock::new(idle_limit());
     loop {
         if let Ok((mut stream, _)) = listener.accept() {
             let result = (|| -> Result<Value> {
@@ -78,30 +78,36 @@ pub(super) fn serve() -> Result<()> {
             }
         }
         if !state.stopping {
-            pump_workspace(&mut state);
+            if let Some(errors) = pump_workspace(&mut state, &mut idle) {
+                let _ = fs::remove_file(socket);
+                return report_cleanup(errors);
+            }
         }
         std::thread::sleep(Duration::from_millis(500));
     }
 }
 
-fn pump_workspace(state: &mut ServiceState) {
+/// Pumps the workspace; `Some(cleanup errors)` means it has been idle for the
+/// whole limit and the service should exit now.
+fn pump_workspace(state: &mut ServiceState, idle: &mut IdleClock) -> Option<Vec<String>> {
     let Some(ws) = &mut state.workspace else {
-        return;
+        return None;
     };
     if ws.error.starts_with("workspace identity") || ws.error.starts_with("workspace unavailable") {
-        return;
+        return None;
     }
     if !matches!(identity(&ws.root), Ok(found) if found == ws.identity) {
         ws.error = format!("workspace identity changed at {}", ws.root.display());
-        return;
+        return None;
     }
     if ws.error.starts_with("recovery paused") {
         if let Err(error) = mark_uncertain(&ws.root) {
             ws.error = format!("recovery paused: {error:#}");
-            return;
+            return None;
         }
         ws.error.clear();
     }
+    let mut idle_exit = false;
     let result = (|| -> Result<()> {
         let store = Store::open(&ws.root)?;
         if !matches!(identity(store.root()), Ok(found) if found == ws.identity) {
@@ -111,12 +117,34 @@ fn pump_workspace(state: &mut ServiceState) {
             bail!("hc did not provide a parent terminal ID; refusing to launch unmanaged Agents");
         }
         let dispatcher = Dispatcher {
-            store,
+            store: store.clone(),
             runtime: hc_runtime_for(ws)?,
         };
-        dispatcher.pump()
+        dispatcher.pump()?;
+        dispatcher.release_idle(idle)?;
+        if matches!(
+            idle.workspace_idle_for(&store)?,
+            Some(idle_for) if idle_for >= idle.limit()
+        ) {
+            idle_exit = true;
+        }
+        Ok(())
     })();
     ws.error = result
         .err()
         .map_or_else(String::new, |e| format!("dispatch delayed: {e:#}"));
+    if !idle_exit {
+        return None;
+    }
+    // The same cleanup as an explicit stop; a failure only delays the exit.
+    let errors = cleanup(state);
+    if let Some(error) = errors.first() {
+        if let Some(ws) = &mut state.workspace {
+            ws.error = format!("idle exit delayed: {error}");
+        }
+        return None;
+    }
+    state.workspace = None;
+    let _ = write_state(state);
+    Some(Vec::new())
 }

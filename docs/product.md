@@ -1,9 +1,9 @@
 ---
 type: product
 title: Product definition
-description: Authoritative definition of Tearoom's Bots, Rooms (management and task Rooms), Records, state-event propagation, and completion standard.
+description: Authoritative definition of Tearoom's Bots, Rooms (project, task, and direct Rooms), Records, state-event propagation, and completion standard.
 tags: [product, scope, authority]
-timestamp: 2026-12-03
+timestamp: 2026-12-04
 ---
 
 # Product definition
@@ -27,7 +27,7 @@ Agents and process restarts.**
 | Entity | Sole responsibility |
 |---|---|
 | **Bot** | A long-lived collaborator with an immutable `id`, an editable display `name`, and a global home directory holding its identity, memory, and `herdr core` launch configuration. Its `id` signs everything it writes. |
-| **Room** | One conversation and work unit: an immutable id, a workspace-monotonic short `number` (`#1`, `#2`, ...), an editable title, optional normalized `tags`, an optional `parent` pointer, a roster of Bots, an optional coordinator, and one ordered record stream. |
+| **Room** | One conversation and work unit: an immutable id, a workspace-monotonic short `number` (`#1`, `#2`, ...), an immutable `kind` (`project` or `direct`), an editable title, optional normalized `tags`, an optional `parent` pointer, a roster of Bots, an optional coordinator, and one ordered record stream. |
 | **Record** | One immutable entry in a Room's stream: dense sequence number, timestamp, known author, and JSON content. Append-only; never edited. |
 
 Bot answers *who*, Room answers *which project or task*, Record carries *what
@@ -61,6 +61,11 @@ entity:
   history, or **Reopened** back to **In progress**) projected from its Record
   stream. Each Room also owns a `files/` directory for task-scoped evidence and
   scratch so Bot homes stay clean.
+- **Direct Room (`kind: direct`) = a Bot's conversation with the owner.** One
+  per Bot, created on first use and staffed by that Bot alone. It has no
+  `parent`, carries no task lifecycle, and never appears among projects, so a
+  quick message no longer has to become a task under whichever project comes
+  first.
 
 Tearoom never binds a Room to a Git repository or external working directory:
 a Bot starts in its own home directory (`bots/<id>/`), drops task scratch and
@@ -127,74 +132,92 @@ A Bot is defined by its immutable `id`, editable `name`, standing instructions
 This section defines the design target (see [app.md](reference/app.md) and the
 [implementation status](architecture/status.md#bot-model-cutover)). Rather than
 styling asynchronous Agent work as left/right chat bubbles or flat multi-column
-IDE dashboards, Tearoom pairs quiet **Task + Comments** and **Bot Status**
+IDE dashboards, Tearoom pairs quiet **Task + Comments** and **Bot page**
 views with a unified **Progressive Side Peek** (slide-over sheet) drill-down:
 
 - **Progressive Side Peek (three-layer drill-down):** every primary list stays
   calm and uncluttered (**Layer 0**), with zero permanent sidebars, zero
-  pill-soup header borders, and zero tutorial prose. Selecting any task row or
-  Bot configuration slides out a floating rounded **Side Peek** card from the
-  right (**Layer 1**) without losing list scroll position (`⤢` promotes to
+  pill-soup header borders, and zero tutorial prose. Selecting any task row
+  slides out a floating rounded **Side Peek** card from the right (**Layer 1**)
+  without losing list scroll position (`⤢` promotes to
   full-screen focus; `Esc` or `×` slides it away). Deliverable previews stay
   collapsed to one compact card row until expanded, and live Agent terminals
-  slide out on demand as a **Terminal Side Peek** overlay (**Layer 2**, `Esc`
+  open on demand as a **Terminal Side Peek** (**Layer 2**, `Esc`
   detaches without stopping Agents).
 - **Navigation rail:** global search (`Cmd/Ctrl+K`), **Bots** list (name,
   plain active/needs-you count, and expandable active tasks — never a global
   single status dot), and top-level **Projects** (management Rooms). Selecting
-  a Bot opens its **Bot Status** page; selecting a project opens its management
+  a Bot opens its **Bot page**; selecting a project opens its management
   Room and status-grouped task list (**Active**: `Needs you`, `In progress`,
   `Waiting`, `To do`; **History**: `Delivered`, `Canceled`).
-- **Bot Status page (per-Bot home):** leads with a single calm column of
-  grouped task cards across every project (`Needs you`, `In progress`,
-  `Waiting`, `To do`, `Delivered`, `Canceled`), paired with status/keyword
-  filtering. Clicking any row opens its **Task Side Peek**; Bot **Memory &
-  Config** (editable `name`, full `command` argv, `SOUL.md`, `MEMORY.md`, and
-  `memory/`) opens on demand in a **Side Peek** sheet rather than permanently
-  crowding the primary canvas.
+- **Bot page (per-Bot home):** three tabs. **Chat** is the default: the
+  direct conversation with that Bot, with a **Needs you** strip on top that
+  summarises each of its tasks waiting for the owner and opens the task
+  (answering happens there, not in the strip). **Tasks** keeps the single calm
+  column of status-grouped task cards across every project (`Needs you`, `In
+  progress`, `Waiting`, `To do`, `Delivered`, `Canceled`) with status/keyword
+  filtering; clicking any row opens its **Task Side Peek**. **Config** holds
+  Memory & Config (editable `name`, full `command` argv, `SOUL.md`,
+  `MEMORY.md`, and `memory/`), so nothing crowds the primary canvas.
 - **Task Room view (Task + Comments):** each child task Room renders as a
   structured Issue/Item stream (either inside the floating **Side Peek** card
   or expanded to full-screen focus via `⤢`) rather than chat bubbles. The
   header holds the short Room number (`#108`), an inline-editable title, parent
-  project link, derived progress stage, compact tags/roster metadata, and a
-  quiet `>_` terminal trigger. Below it, Records render as tactile
-  chronological Markdown cards (author, timestamp, explicit `@Bot`/`@owner`
-  wake indicator, reply jumps, `Delivered`/`Canceled`/`Reopened` verdicts, and
+  project link, the **Needs you** reasons when the task waits for the owner,
+  and compact tags/roster metadata, followed by one line of current state
+  (stage, `waiting_on`, the latest handoff, and each Bot's panel) and a quiet
+  `>_` terminal trigger. Below it, Records render as tactile chronological
+  Markdown cards (author, timestamp, explicit `@Bot`/`@owner` wake indicator,
+  reply jumps, `Delivered`/`Canceled`/`Reopened` verdicts, and
   collapsed-by-default deliverable cards for images, videos, and local `.html`
-  walkthrough reports under `rooms/<id>/files/` that expand on click). The Room
-  menu also offers **Duplicate as sibling task** to spin up a parallel
-  comparison/racing task under the same project with another Bot. Single-Bot
-  and multi-Bot Rooms share the exact same layout.
+  walkthrough reports under `rooms/<id>/files/` that expand on click). A
+  **structured ask** shows its numbered choices; picking one (or writing an
+  answer) replies by reference and wakes the asking Bot, and the answered card
+  stays as a receipt. A **Delivered** task pins its delivery Record with
+  **Reopen** and **Reply**: the owner reviews, reopens, or answers, and no
+  separate confirm-delivery step exists. An uncertain delivery shows an
+  **adjudication card** scoped to that one delivery (**Mark delivered**,
+  **Skip**, or **Retry** behind a second confirmation), separate from replacing
+  the panel. The Room menu also offers **Duplicate as sibling task** to spin up
+  a parallel comparison/racing task under the same project with another Bot.
+  Single-Bot and multi-Bot Rooms share the exact same layout.
 - **Project management Room view:** pairs the project's inline-editable header
   and filterable grouped task cards (`Tasks` / `Thread` tabs, `Needs you`
   highlighted at the top, collapsible `Delivered`/`Canceled` overflow, and
   composable tag/Bot/keyword filters) with click-to-peek task triage and its
   coordination comment thread (where direction is discussed, child tasks are
   broken out, and one-hop `Delivered`/`Canceled`/`Reopened` events land).
+  Adjacent events from one task fold into a single line whose every stage still
+  opens the Record behind it; a written event never claims a Bot was woken.
 - **Task composer:** creates a child task Room under the selected project,
   requires at least one Bot chosen via `@`, accepts an optional title (falling
   back to the brief's first line when omitted) and optional `tags`, and offers
   **Save as To do** or **Assign**.
 - **Live Terminal Side Peek:** starts closed by default; clicking `>_` (or a
-  Bot status entry) slides out a floating dark-ink `hc` terminal sheet over the
-  right edge (showing actual cwd, branch when available, and an explicit
+  Bot status entry) opens the `hc` terminal without replacing the task
+  (showing actual cwd, branch when available, and an explicit
   **Fresh restart** action backed by `room restart`), allows switching between
-  Bots in the Room, and closes via `Esc` or `×` without losing drafts or
-  stopping Agents.
-- **Needs you:** a distinct warm-amber owner-facing indicator for (a) an
-  unresolved explicit `--to @owner` ask (cleared when `owner` replies in that
-  Room, or when a task Room records `Delivered` or `Canceled`), (b) a live
-  `blocked`/`error` panel, or (c) an unresolved `unknown` delivery. It routes
-  directly to the owner in the UI (both on the project list and on the Bot's
-  Status page) and opens the affected Record or Bot terminal — it never wakes a
-  parent Room's Bot.
+  Bots in the Room, expands to **Full screen** and back without detaching, and
+  closes via `Esc` or `×` without losing drafts or stopping Agents. A panel
+  that is not running is a normal state, reported plainly as **Not running**
+  with the way to start it; nothing claims a session can be restored.
+- **Needs you:** a warm-amber owner-facing indicator with three sources, each
+  named and cleared separately, and several can hold for one task at once:
+  **Needs your answer** (an unresolved explicit `--to @owner` ask; an owner
+  reply clears the ask it references, and closing the task clears all),
+  **Blocked terminal** (a live `blocked`/`error` panel, cleared only in the
+  terminal), and **Uncertain delivery** (an unresolved `unknown` delivery,
+  cleared only by adjudication). Lists show the reason and an entry into the
+  task, never a place to answer. It routes directly to the owner in the UI
+  (project list and Bot page) — it never wakes a parent Room's Bot.
 
 ## Concept budget
 
 The product has three entities: **Bot**, **Room**, and **Record**. A new need
 extends one of them or is a view over them; it does not add a fourth entity.
-Launch configuration, memory, `Room.tags`, panels, progress projections, and
-delivery state are fields, files, or runtime state — never peer entities.
+Launch configuration, memory, `Room.tags`, `Room.kind`, panels, progress
+projections, open asks, and delivery state are fields, files, or runtime state
+— never peer entities.
 
 ## Invariants
 
@@ -232,12 +255,14 @@ Full delivery mechanics live in
   and its own Agent conversation. The same Bot in two Rooms has two panels and
   two conversations sharing one Bot home and memory.
 - **Continuity, fresh-panel hygiene, and explicit replacement:** a live panel
-  keeps its conversation across wakes; a busy panel queues later addressed
-  messages. Because durable truth lives in the Store rather than inside an
-  immortal chat transcript, project management Rooms stay isolated per project
-  and any panel whose context grows heavy can be cleanly restarted via
-  `room restart` (or the desktop drawer's **Fresh restart**) without losing
-  state. A missing previously used panel becomes `unknown` and requires explicit
+  keeps its conversation across wakes until the idle limit releases it; a busy
+  panel queues later addressed messages. Because durable truth lives in the
+  Store rather than inside an immortal chat transcript, project management
+  Rooms stay isolated per project and any panel whose context grows heavy can
+  be cleanly restarted via `room restart` (or the desktop drawer's **Fresh
+  restart**) without losing state. The next wake after a release or a restart
+  is a fresh conversation reading the Room. Only a previously used panel that
+  disappears unexpectedly becomes `unknown` and requires explicit
   reconciliation or `room restart`, never silent replacement.
 - **Waiting without an internal scheduler:** a task Room blocked on an external
   condition (outside both Bots and the owner — such as teammate MR review, CI,
@@ -245,10 +270,14 @@ Full delivery mechanics live in
   distinguish it from active work and `Needs you`. Any external script, checker,
   parent `coordinator`, or owner resumes it by sending an ordinary addressed
   `tearoom send --to @bot --idempotency-key <key>`; Tearoom embeds no timer
-  scheduler or cron engine.
-- **Idle panel release on close (`Delivered` / `Canceled`):** once a task Room
-  records `Delivered` or `Canceled`, the service stops that Room's idle `hc`
-  panels to reclaim resources. Durable history remains in the Store; `Reopen`
+  scheduler or cron engine (the idle-release timer only reclaims resources and
+  never resumes work).
+- **Idle panel release (close or inactivity):** once a task Room records
+  `Delivered` or `Canceled`, the service stops that Room's idle `hc` panels.
+  The same happens to any Room, management or task, whose panels have all been
+  idle with nothing queued or in flight for the idle limit (`TEAROOM_IDLE_SECS`,
+  30 minutes by default). Working, blocked, missing, or unreporting panels are
+  never released by inactivity. Durable history remains in the Store; `Reopen`
   or a later assignment starts panels on demand.
 - **Prompt handoff, parent context pointers, and trust framing:** Tearoom
   delivers lightweight wakes with Room CLI pointers (plus the direct `parent`
@@ -271,17 +300,22 @@ Full delivery mechanics live in
   the UI rather than waking a parent Room's Bot.
 - **Addressing:** only explicitly addressed Bots (`--to @name`) are woken;
   explicit `--to @owner` starts no Bot panel and instead raises `Needs you` to
-  the owner until `owner` replies (or the task closes). Names in message text
-  are plain text. Recipients live in structured record content, not on the
-  Record envelope.
+  the owner until `owner` replies (or the task closes). An ask may carry
+  numbered choices; the answer is an owner Record that references the ask and
+  addresses the asking Bot, so only that ask clears and the Bot is woken. Names
+  in message text are plain text. Recipients live in structured record content,
+  not on the Record envelope.
 - **Independent review:** an executor can check its own work but cannot certify
   independent review; a different Bot records an evidence-based verdict in the
   same Room.
 - **Per-user local service:** short-lived CLI commands and one on-demand
   background service per user handle dispatch over the embedded `herdr core`
   runtime. Only addressed sends (or explicit `service start`) start the service
-  after the Record is safely saved. External Herdr app session management and
-  remote/LAN faces are out of scope for the core cutover.
+  after the Record is safely saved. Left with no live panel and nothing in
+  flight for the idle limit, the service exits by itself, and `service stop`
+  always ends it; the next addressed send starts it again. External Herdr app
+  session management and remote/LAN faces are out of scope for the core
+  cutover.
 
 ## Interfaces (App and CLI)
 

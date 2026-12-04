@@ -72,6 +72,7 @@ fn generated_guide(bot: &Bot) -> String {
 - Read Room history: `tearoom read --room <room> [--after e<seq>] [--tail <n>]`\n\
 - Post shared comment: `tearoom send --room <room> --text \"...\" [--reply-to <room>#<seq>]`\n\
 - Wake a teammate or ask the owner: `tearoom send --room <room> --to @<bot|owner> --text \"...\"`\n\
+- Ask the owner with numbered choices: `tearoom send --room <room> --json '{{\"text\":\"<question>\",\"mentions\":[\"owner\"],\"ask\":{{\"options\":[\"<choice 1>\",\"<choice 2>\"]}}}}'`\n\
 - Refine a Room's title or tags: `tearoom room update --room <room> [--title \"...\"] [--add-tag <tag>]`\n\
 - Record task progress (child task Rooms only, unaddressed):\n\
   - Waiting on external dependency: `tearoom send --room <room> --progress waiting --text \"Waiting on ...\"`\n\

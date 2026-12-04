@@ -1,5 +1,5 @@
-//! Recovery and safe cleanup for Tearoom-owned Agent terminals.
-use super::super::{identity, ServiceState, WorkspaceEntry};
+//! Stop, recovery, and safe cleanup for Tearoom-owned Agent terminals.
+use super::{identity, write_state, ServiceState, WorkspaceEntry};
 use crate::collab::runtime::HcRuntime;
 use crate::store::Store;
 use anyhow::{bail, Result};
@@ -51,6 +51,25 @@ pub(super) fn cleanup(state: &ServiceState) -> Vec<String> {
         Ok(()) => Vec::new(),
         Err(error) => vec![format!("{}: {error:#}", ws.root.display())],
     }
+}
+
+/// Runs the stop sequence and records the outcome: cleanup, then whether it
+/// finished. A failed cleanup stays in the state file, so the next `service stop`
+/// retries it whether or not a service process is alive to answer.
+pub(super) fn stop(state: &mut ServiceState) -> Result<Vec<String>> {
+    state.stopping = true;
+    let errors = cleanup(state);
+    if let Some(ws) = &mut state.workspace {
+        ws.error = errors
+            .first()
+            .map_or_else(String::new, |error| format!("cleanup failed: {error}"));
+    }
+    if errors.is_empty() {
+        state.stopping = false;
+        state.workspace = None;
+    }
+    write_state(state)?;
+    Ok(errors)
 }
 
 pub(super) fn report_cleanup(failures: Vec<String>) -> Result<()> {

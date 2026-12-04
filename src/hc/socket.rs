@@ -29,7 +29,9 @@ impl HcClient {
         let socket = socket_path(&session, env("HC_SOCKET"), configured, runtime, state)?;
         Ok(Self {
             socket,
-            autostart: true,
+            // `TEAROOM_HC_AUTOSTART=0` forbids starting a core: hc must already
+            // be running, and a call that cannot connect fails instead.
+            autostart: std::env::var_os("TEAROOM_HC_AUTOSTART").is_none_or(|v| v != "0"),
         })
     }
 }

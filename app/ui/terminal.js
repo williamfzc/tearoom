@@ -1,6 +1,6 @@
 // Live Bot-panel drawer over framed terminal.attach.
 import { createChannel, transport } from "./transport.js";
-import { avatarFill, element, renderDeliveryGuidance, roleActivity } from "./ui.js";
+import { avatarFill, deliveryGuidance, element, roleActivity } from "./ui.js";
 import { wireDrawerResize, restoreDrawerWidth } from "./drawer-resize.js";
 
 const encoder = new TextEncoder();
@@ -27,8 +27,10 @@ export class TerminalDrawer {
     this.context = null;
     this.contextText = null;
     this.bots = [];
+    this.full = false;
 
     this.els.close.addEventListener("click", () => this.close());
+    this.els.full?.addEventListener("click", () => this.setFullScreen(!this.full));
     this.els.restart?.addEventListener("click", () => this.#freshRestart());
     this.els.drawer.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !this.els.term.contains(e.target)) { e.stopPropagation(); this.close(); }
@@ -43,6 +45,14 @@ export class TerminalDrawer {
   }
 
   get open() { return !this.els.drawer.hidden; }
+
+  /// Full screen keeps the same attached session; only the layout changes.
+  setFullScreen(on) {
+    this.full = on;
+    document.getElementById("app")?.classList.toggle("drawer-full", on);
+    if (this.els.full) this.els.full.textContent = on ? "Split view" : "Full screen";
+    this.#fit();
+  }
 
   status(text, state = "") {
     this.els.status.textContent = text || "";
@@ -99,11 +109,16 @@ export class TerminalDrawer {
             : (info.deliveryState === "pending" || info.deliveryState === "submitting" ? "starting" : ""));
         this.status(roleActivity(info), info.deliveryState === "unknown" ? "blocked" : state || "");
         this.#renderContext(info);
-        const uncertain = renderDeliveryGuidance(this.els.feedback, info, this.context);
+        const guidance = deliveryGuidance(info);
+        const uncertain = Boolean(guidance);
+        if (uncertain) this.#feedback(guidance);
+        else if (this.deliveryUncertain) this.#feedback("");
         this.deliveryUncertain = uncertain;
         if (!uncertain && !info.live) {
+          const name = this.bots.find((b) => b.id === botId)?.name || botId;
           this.#feedback(info.launchError || (info.deliveryState === "pending" || info.deliveryState === "submitting"
-            ? "Starting terminal for queued wake…" : "This Bot is idle here. Type @ in the Room to wake it."));
+            ? "Starting terminal for queued wake…"
+            : `Not running (normal between tasks). Tearoom does not restore sessions: send a message to @${name} in the Room to start a fresh process that reads its Records and files.`));
         } else if (!uncertain && info.live && info.status === "blocked") {
           const isClaude = Array.isArray(info.command) && info.command[0]?.toLowerCase().includes("claude");
           this.#feedback(isClaude
@@ -229,6 +244,7 @@ export class TerminalDrawer {
     this.els.term.replaceChildren();
     this.els.drawer.hidden = true;
     document.getElementById("app")?.classList.remove("drawer-open");
+    if (this.full) this.setFullScreen(false);
     this.context = null;
     this.contextText = null;
     this.deliveryUncertain = false;
@@ -247,6 +263,7 @@ export function createTerminalDrawer() {
     status: document.getElementById("drawer-status"),
     restart: document.getElementById("drawer-restart"),
     close: document.getElementById("drawer-close"),
+    full: document.getElementById("drawer-fullscreen"),
     feedback: document.getElementById("drawer-feedback"),
     term: document.getElementById("drawer-term"),
     location: document.getElementById("drawer-location"),

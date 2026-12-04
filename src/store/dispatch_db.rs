@@ -204,6 +204,23 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Every panel row, including Bots since removed from a roster and deleted Rooms.
+    pub fn list_active_panels(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.conn()?;
+        let mut stmt =
+            conn.prepare("SELECT room_id, bot_id FROM active_panels ORDER BY room_id, bot_id")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn has_active_panels(&self) -> Result<bool> {
+        let conn = self.conn()?;
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM active_panels", [], |r| r.get(0))?;
+        Ok(n > 0)
+    }
+
     pub fn mark_active_panel(&self, room_id: &str, bot_id: &str) -> Result<()> {
         let conn = self.conn()?;
         conn.execute(

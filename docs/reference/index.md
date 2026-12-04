@@ -15,8 +15,8 @@ lives in [product.md](../product.md), pre-cutover implementation gaps in
 
 | Document | Contract |
 |---|---|
-| [cli.md](cli.md) | Command surface (`bot`, `room`, `send`, `read`, `collab`, `service`, `hc`, `skill`) |
-| [app.md](app.md) | Optional desktop window (Task + Comments rooms and Bot Status pages) |
+| [cli.md](cli.md) | Command surface (`bot`, `room`, `send`, `read`, `service`, `hc`, `skill`) |
+| [app.md](app.md) | Optional desktop window (Bot pages, Task + Comments rooms, terminal drawer) |
 | [lan-face.md](lan-face.md) | Pre-cutover opt-in LAN HTTP face (deferred outside core cutover) |
 | [exit-codes.md](exit-codes.md) | Machine-readable CLI outcomes |
 | [storage-layout.md](storage-layout.md) | On-disk format-5 single-workspace layout |

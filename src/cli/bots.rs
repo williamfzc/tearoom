@@ -90,8 +90,8 @@ fn update_bot(args: &[String]) -> Result<()> {
 }
 
 fn delete_bot(args: &[String]) -> Result<()> {
-    let args = parse(args, &["bot"], &[])?;
-    if args.help("Usage: tearoom bot delete --bot <bot>") {
+    let args = parse(args, &["bot"], &["confirm"])?;
+    if args.help("Usage: tearoom bot delete --bot <bot> [--confirm]\n\nA Bot that has a direct Room takes that conversation with it and needs --confirm.") {
         return Ok(());
     }
     args.no_positional()?;
@@ -100,7 +100,7 @@ fn delete_bot(args: &[String]) -> Result<()> {
         bail!("--bot is required");
     }
     let store = open_store()?;
-    let deleted = store.delete_bot(bot_ref)?;
+    let deleted = store.delete_bot(bot_ref, args.switches.contains("confirm"))?;
     print_json(&json!({"id": deleted.id, "name": deleted.name, "deleted": true}))
 }
 

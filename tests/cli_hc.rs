@@ -24,8 +24,7 @@ impl EmbeddedHc {
             .env("XDG_CONFIG_HOME", &self.config)
             .env("XDG_STATE_HOME", &self.state)
             .env("HOME", &self.home)
-            .env("PATH", "/usr/bin:/bin")
-            .env("TEAROOM_HERDR_BIN", self.home.join("missing-herdr"));
+            .env("PATH", "/usr/bin:/bin");
         command
     }
 
@@ -176,8 +175,7 @@ fn cli_delivers_a_room_mention_to_hc() {
             .env("XDG_CONFIG_HOME", &config)
             .env("XDG_STATE_HOME", &state)
             .env("HOME", &home)
-            .env("PATH", "/usr/bin:/bin")
-            .env("TEAROOM_HERDR_BIN", dir.path().join("missing-herdr"));
+            .env("PATH", "/usr/bin:/bin");
         command
     };
     let run = |args: &[&str]| {

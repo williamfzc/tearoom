@@ -23,9 +23,14 @@ Tearoom is a single-workspace collaboration system built on three entities:
   or unique `title`.
 - Top-level Rooms (`parent` absent) organize projects (`--top-level`).
 - Child Rooms (`--parent <room>`) track concrete deliverables.
+- A Bot's conversation with the owner is a `direct` Room (`kind: "direct"`):
+  created on first use and returned by `tearoom room create --direct --bot <bot>`,
+  never listed by `--top-level`, and never a `--parent`. Record no task progress
+  in it.
 - Filter/list tasks: `tearoom room list --parent <room> [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]`
 - Create a child task Room: `tearoom room create [--title "..."] --parent <room> --bot <bot,...> [--tag <tag>...] [--note "..."]`
 - Inspect metadata & live panels: `tearoom room show --room <room> [--observe]`
+  (`needs_you` lists why the owner is needed: `ask`, `blocked`, or `unknown`.)
 - Update title, roster, coordinator, or tags: `tearoom room update --room <room> [--title "..."] [--add-bot <bot,...>] [--remove-bot <bot,...>] [--coordinator <bot>] [--add-tag <tag>...] [--remove-tag <tag>...]`
 
 3. Reading, sending, and task progress
@@ -33,6 +38,9 @@ Tearoom is a single-workspace collaboration system built on three entities:
 - Share a comment without waking anyone: `tearoom send --room <room> --text "..." [--reply-to <room>#<seq>]`
 - Wake a Bot or ask the owner: `tearoom send --room <room> --to @<bot|owner> --text "..."`
   (`--to @owner` surfaces `Needs you` to the owner without waking Bots; `@name` in body text stays plain text.)
+- Ask the owner with numbered choices:
+  `tearoom send --room <room> --json '{"text":"<question>","mentions":["owner"],"ask":{"options":["<choice 1>","<choice 2>"]}}'`
+  The answer arrives as an owner Record whose `reply_to` names the ask.
 - Record child task progress (unaddressed, non-blank `--text` required):
   - External blocker: `tearoom send --room <room> --progress waiting --text "Waiting on ..."`
   - Complete with Gate-ready summary (what changed, evidence paths in `$TEAROOM_ROOM_FILES`, decisions/debt): `tearoom send --room <room> --progress delivered --text "..."`

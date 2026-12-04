@@ -1,7 +1,7 @@
 //! Scans Room records from dispatch cursors, completes replies, and queues deliveries.
 use super::super::{panel_name, Message};
 use super::propagate::handle_progress;
-use crate::core::{Record, Room, Room as CoreRoom, OWNER_AUTHOR, RUNTIME_AUTHOR};
+use crate::core::{Record, Room, Room as CoreRoom, RoomKind, OWNER_AUTHOR, RUNTIME_AUTHOR};
 use crate::store::dispatch_db::{DeliveryRow, DeliveryState};
 use crate::store::Store;
 use anyhow::Result;
@@ -114,6 +114,11 @@ pub(super) fn format_wake(root: &std::path::Path, room: &Room, record: &Record) 
     } else {
         String::new()
     };
+    let direct_line = if room.kind == RoomKind::Direct {
+        "This is your direct conversation with the owner, not a task.\n"
+    } else {
+        ""
+    };
     let parent_lines = match room.parent.as_deref() {
         Some(parent_id) => format!(
             "Parent room: {parent_id}\nParent files dir (TEAROOM_PARENT_FILES): {}\n",
@@ -133,7 +138,7 @@ pub(super) fn format_wake(root: &std::path::Path, room: &Room, record: &Record) 
         .unwrap_or_default();
     format!(
         "Room: #{number} {room_title} ({room})\n\
-{parent_lines}Record: {room}#{seq}\n\
+{direct_line}{parent_lines}Record: {room}#{seq}\n\
 Author: {author}\n\
 {reply_line}Files dir (TEAROOM_ROOM_FILES): {files}\n\
 Read history: {home_prefix}{exe} read --room {room}\n\

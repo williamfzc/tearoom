@@ -4,7 +4,7 @@ title: Domain concepts
 description: Bot, Room, and Record — immutable IDs, mutable configs, Bot homes, ephemeral workhorses, write/read contract, and trust model.
 resource: docs/product.md
 tags: [domain, concepts, invariants]
-timestamp: 2026-12-02
+timestamp: 2026-12-04
 ---
 
 # Domain concepts
@@ -58,12 +58,14 @@ process.
 
 ## Room
 
-A Room is one project management group or task conversation.
+A Room is one project management group, one task conversation, or one Bot's
+direct conversation with the owner.
 
 | Field | Rule |
 |---|---|
 | `id` | Required, immutable identifier (`rooms/<id>/files/`; no `/`, no leading dot, never `.` or `..`). References, rosters, and delivery state anchor to `id`. |
 | `number` | Required, unique, immutable workspace-monotonic positive integer (`#1`, `#2`, ..., never reused on delete) for short human and Agent references (`--room #108` or `108`). |
+| `kind` | Required, immutable: `project` (management and task Rooms) or `direct` (the one Room a Bot holds with the owner). A direct Room is created on first use by lookup-or-create, is staffed by its Bot alone, is never a `parent`, and is left out of `--top-level`. It replaces parking a quick message in whichever project comes first. |
 | `title` | Required on persisted Rooms, editable human label (`room update --title`, usable by owner or Bots). When creating a Room with an initial brief/note and an omitted title, callers may derive a starter title from the brief's first line. Changing `title` never breaks references. |
 | `tags` | Optional set of normalized lowercase classification tags (`^[a-z0-9][a-z0-9:_-]{0,31}$`, supporting optional `prefix:value` convention such as `p0`, `bug`, `race`, `area:ui`). Mutable Room metadata (never a fourth entity, never emitted into the Record stream). |
 | `parent` | Optional immutable reference to an existing Room `id`. Absent on top-level project/management Rooms; set on child task Rooms. Cycles are refused; the Store imposes no hard 2-level cap beyond a cycle/depth guardrail. |
@@ -83,6 +85,14 @@ note, `delivered`, `canceled` with required reason, and `reopened` →
 a separate mutable table. Top-level management Rooms carry no delivery
 lifecycle.
 
+An open ask is projected the same way. A Record that addresses `owner` without
+`room_progress` is an ask; it may carry `ask.options`. An owner Record whose
+`reply_to` names an open ask in the same Room clears that ask alone, an owner
+Record with no reference clears the latest open ask, and a task closing clears
+all of them.
+`Needs you` has three sources that are named and cleared separately — an open
+ask, a live `blocked`/`error` panel, an unresolved `unknown` delivery — and a
+Room can carry several at once.
 Each Room owns `rooms/<id>/files/` for task-scoped scratch, logs, screenshots,
 and review artifacts shared across its Bots and inspectable from the UI. This
 keeps `bots/<id>/` clean without reintroducing Git repository or working-tree
@@ -136,10 +146,14 @@ variable, `author` defaults to `owner`.
 | Removing a Room's last Bot | Refused; add a replacement first |
 | Child Room ordinary message | Stays strictly in child Room; never propagates to `parent` |
 | Child Room records `delivered`, `canceled`, or `reopened` | Runtime emits one idempotent, coalesced `tearoom` event record to direct `parent` (no upward cascade); wakes parent `coordinator` if set |
-| Record addresses `--to @owner` | Starts no service or Bot panel; raises `Needs you` directly to the owner until `owner` replies in that Room (or a task Room closes via `delivered`/`canceled`) |
-| Child panel hits `blocked`/`error` or `unknown` delivery | UI routes `Needs you` directly to the owner without waking a parent Room's Bot |
+| `room create --direct` for a Bot that already has a direct Room | Returns the existing Room; nothing is created |
+| `--parent` names a direct Room, or `room update` changes its roster, coordinator, or tags | Refused; a direct Room keeps exactly its Bot, carries no tags, and never has children |
+| Record addresses `--to @owner` | Starts no service or Bot panel; raises `Needs you` (`ask`) directly to the owner until an owner Record clears it by reference, or without one clears the latest open ask (or a task Room closes via `delivered`/`canceled`) |
+| Child panel hits `blocked`/`error` or `unknown` delivery | UI routes `Needs you` directly to the owner without waking a parent Room's Bot, naming `blocked` or `unknown` beside any `ask`; settling one source leaves the others |
+| `bot delete` for a Bot that has a direct Room | Refused without `--confirm`; with it the direct Room and its Records go with the Bot |
 | Child Room records `waiting` | Projected status becomes `waiting` (with `waiting_on` note); wakes nobody until an external checker, parent coordinator, or owner sends an addressed comment |
 | Task Room records `delivered` or `canceled` | Runtime stops idle `hc` panels in that Room; history stays intact |
+| Every panel of a Room idle with nothing queued or in flight for the idle limit | Runtime stops that Room's panels; the next wake starts a fresh process and is never `unknown` |
 | Same Bot works in two Rooms | Two panels and two conversations share one Bot home and memory |
 | Bot launch fields change | Newly started panels use them; running panels keep their process |
 | Bot panel fails or disappears | History stays in Store; [delivery recovery](../architecture/collaboration.md#delivery-and-recovery) exposes ambiguity as `unknown` |

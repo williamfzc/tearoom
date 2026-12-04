@@ -7,8 +7,10 @@ function resolveDefaultRecipient(detail, records) {
   if (!roster.length) return null;
   if (roster.length === 1) return roster[0].id;
   const rosterIds = new Set(roster.map((b) => b.id));
-  if (detail?.ownerAskSeq && Array.isArray(records)) {
-    const ask = records.find((r) => r.seq === detail.ownerAskSeq);
+  // The latest ask still open is the one a plain reply most likely answers.
+  const latestAsk = detail?.openAsks?.[detail.openAsks.length - 1]?.seq;
+  if (latestAsk && Array.isArray(records)) {
+    const ask = records.find((r) => r.seq === latestAsk);
     if (ask && rosterIds.has(ask.author)) return ask.author;
   }
   if (detail?.coordinator && rosterIds.has(detail.coordinator)) return detail.coordinator;
@@ -20,7 +22,7 @@ function resolveDefaultRecipient(detail, records) {
   return roster[0].id;
 }
 
-export function createComposer(host, { onSend }) {
+export function createComposer(host, { onSend, fixedRecipient = false }) {
   const el = element("form", "composer");
   el.autocomplete = "off";
   const inner = element("div", "composer-inner");
@@ -65,6 +67,7 @@ export function createComposer(host, { onSend }) {
   const activeTargets = () => (explicitIds.length ? explicitIds : (!mutedDefault && defaultId ? [defaultId] : []));
 
   const candidates = () => {
+    if (fixedRecipient) return [];
     const rosterSet = new Set((detail?.roster || []).map((b) => b.id));
     return allBots.map((b) => ({
       id: b.id,
@@ -85,6 +88,7 @@ export function createComposer(host, { onSend }) {
         const suffix = rosterSet.has(id) ? "" : " · joins Room";
         const chip = element("button", isDefault ? "address-chip default-chip" : "address-chip", `→ @${name}${suffix} ×`);
         chip.type = "button";
+        if (fixedRecipient) return element("span", "address-chip", `→ @${name}`);
         chip.title = isDefault ? `Auto-wakes @${name} · click × for a quiet note` : `Remove @${name}`;
         chip.addEventListener("click", () => {
           if (isDefault) mutedDefault = true;
@@ -141,11 +145,12 @@ export function createComposer(host, { onSend }) {
 
   el.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (sendBtn.disabled) return;
     const text = input.value.trim();
     if (!text) return;
     errEl.hidden = true;
     const targets = activeTargets();
-    const sig = JSON.stringify([detail?.id, text, targets]);
+    const sig = JSON.stringify([fixedRecipient ? null : detail?.id, text, targets]);
     if (sig !== lastPayloadSig || !pendingKey) {
       pendingKey = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       lastPayloadSig = sig;

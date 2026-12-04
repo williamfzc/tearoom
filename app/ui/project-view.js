@@ -4,7 +4,7 @@ import { createComposer } from "./composer.js";
 import { renderParticipantsPanel } from "./participants.js";
 import { filterTaskList, renderGroupedTasks, renderTagStrip } from "./room-tags.js";
 import { transport } from "./transport.js";
-import { avatarFill, cliBadgeNode, copyText, element, inlineTitleNode } from "./ui.js";
+import { avatarFill, cliBadgeNode, copyText, element, inlineTitleNode, taskStateKey } from "./ui.js";
 
 export function createProjectView(container, handlers) {
   let activeProjectId = null;
@@ -20,10 +20,13 @@ export function createProjectView(container, handlers) {
   let toastText = "";
   let errorText = "";
   let searchInputEl = null;
+  let tasksKey = "";
 
   function render(project, detail, records, snapshot) {
     const isNewRoom = activeProjectId !== project.id;
+    const keptScroll = isNewRoom ? 0 : (container.querySelector(".view-scroll")?.scrollTop || 0);
     activeProjectId = project.id;
+    tasksKey = taskStateKey(project.active.concat(project.history));
     if (isNewRoom) { activeTab = "tasks"; showParticipants = false; showTagEditor = false; expandedGroups = new Set(); toastText = ""; errorText = ""; }
 
     const head = element("header", "room-head");
@@ -163,7 +166,19 @@ export function createProjectView(container, handlers) {
       threadWrap.style.display = "flex";
       threadWrap.style.flexDirection = "column";
       threadWrap.style.gap = "10px";
-      comments = createCommentList(threadWrap, { onJump: (seq) => comments.flash(seq), onOpenRoom: handlers.onPeekRoom || handlers.onOpenRoom });
+      comments = createCommentList(threadWrap, {
+        onJump: (seq) => comments.flash(seq),
+        onOpenRoom: handlers.onPeekRoom || handlers.onOpenRoom,
+        onOpenRecord: handlers.onOpenRecord,
+        onAnswer: async (ask, text) => {
+          try {
+            await handlers.onSend(project.id, { text, to: [ask.author], replyTo: `${detail.id}#${ask.seq}` });
+          } catch (error) {
+            errorText = String(error?.message || error);
+            render(project, detail, records, snapshot);
+          }
+        },
+      });
       comments.render(records, detail, snapshot.bots);
       inner.append(threadWrap);
     }
@@ -183,6 +198,8 @@ export function createProjectView(container, handlers) {
     }
     composer.setContext(detail, snapshot.bots, records);
     lastAfter = records.length ? records[records.length - 1].seq : 0;
+    const scrolled = container.querySelector(".view-scroll");
+    if (scrolled) scrolled.scrollTop = keptScroll;
   }
 
   function renderTaskListHost(listHost, project, detail, records, snapshot) {
@@ -265,5 +282,7 @@ export function createProjectView(container, handlers) {
     },
     currentId: () => activeProjectId,
     lastAfter: () => lastAfter,
+    tasksChanged: (project) => taskStateKey(project.active.concat(project.history)) !== tasksKey,
+    isEditing: () => Boolean(container.querySelector("input:focus, textarea:focus")),
   };
 }

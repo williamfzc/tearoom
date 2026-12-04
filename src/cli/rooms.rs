@@ -28,19 +28,12 @@ fn create_room(args: &[String]) -> Result<()> {
     let args = parse(
         args,
         &["title", "bot", "parent", "coordinator", "tag", "note"],
-        &[],
+        &["direct"],
     )?;
-    if args.help("Usage: tearoom room create [--title <title>] --bot <bot,...> [--parent <room>] [--coordinator <bot>] [--tag <tag>...] [--note <text>]") {
+    if args.help("Usage: tearoom room create [--title <title>] --bot <bot,...> [--parent <room>] [--coordinator <bot>] [--tag <tag>...] [--note <text>]\n       tearoom room create --direct --bot <bot>") {
         return Ok(());
     }
     args.no_positional()?;
-    let note_opt = args.values.get("note").map(String::as_str);
-    let title = match args.get("title").trim() {
-        "" => note_opt
-            .and_then(derive_starter_title)
-            .ok_or_else(|| anyhow!("--title is required when --note is omitted or blank"))?,
-        explicit => explicit.to_owned(),
-    };
     let bots_raw = args.get("bot").trim();
     if bots_raw.is_empty() {
         bail!("--bot is required: a Room must start with at least one Bot");
@@ -51,6 +44,27 @@ fn create_room(args: &[String]) -> Result<()> {
     }
     let tags = args.repeated.get("tag").cloned().unwrap_or_default();
     let store = open_store()?;
+    if args.switches.contains("direct") {
+        if bot_refs.len() != 1 {
+            bail!("--direct takes exactly one --bot");
+        }
+        if ["title", "parent", "coordinator", "note"]
+            .iter()
+            .any(|flag| args.values.contains_key(*flag))
+            || !tags.is_empty()
+        {
+            bail!("--direct takes only --bot: a direct Room is named after its Bot and has no parent, coordinator, tags, or note");
+        }
+        let (room, _) = store.ensure_direct_room(&bot_refs[0])?;
+        return print_json(&room);
+    }
+    let note_opt = args.values.get("note").map(String::as_str);
+    let title = match args.get("title").trim() {
+        "" => note_opt
+            .and_then(derive_starter_title)
+            .ok_or_else(|| anyhow!("--title is required when --note is omitted or blank"))?,
+        explicit => explicit.to_owned(),
+    };
     let room = store.create_room(
         &title,
         args.values.get("parent").map(String::as_str),

@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 BIN="$PWD/bin/tearoom"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-export TEAROOM_HERDR_BIN="$WORK/missing-herdr"
+export TEAROOM_HC_AUTOSTART=0
 export TEAROOM_SERVICE_DIR="$WORK/service"
 export TEAROOM_HOME="$WORK/ws"
 export HOME="$WORK/home"

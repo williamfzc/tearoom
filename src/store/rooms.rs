@@ -4,7 +4,7 @@ mod query;
 
 use super::bots::resolve_bot_tx;
 use super::Store;
-use crate::core::{generate_id, normalize_tag, valid_id, Room, MAX_ROOM_DEPTH};
+use crate::core::{generate_id, normalize_tag, valid_id, Room, RoomKind, MAX_ROOM_DEPTH};
 use anyhow::{bail, Result};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-pub(crate) use query::resolve_room_tx;
+pub(crate) use query::{direct_room_tx, resolve_room_tx};
 pub use query::{DeletePreview, RoomFilter};
 
 #[derive(Default, Clone, Debug)]
@@ -57,6 +57,9 @@ impl Store {
         let parent = match parent_ref.map(str::trim).filter(|s| !s.is_empty()) {
             Some(p) => {
                 let p_room = resolve_room_tx(&tx, p)?;
+                if p_room.kind == RoomKind::Direct {
+                    bail!("a direct Room cannot have child Rooms; pass a project Room as --parent");
+                }
                 check_parent_depth(&tx, &p_room.id)?;
                 Some(p_room.id)
             }
@@ -64,41 +67,44 @@ impl Store {
         };
         let roster = resolve_unique_bots(&tx, roster_refs)?;
         let coordinator = resolve_coordinator(&tx, &roster, coordinator_ref)?;
-        let number: u64 = tx.query_row(
-            "INSERT INTO counters (name, value) VALUES ('room_number', 1)
-             ON CONFLICT(name) DO UPDATE SET value = value + 1
-             RETURNING value",
-            [],
-            |r| r.get::<_, i64>(0).map(|n| n as u64),
-        )?;
-        let mut id = generate_id(title, "room");
-        while !valid_id(&id) || room_exists(&tx, &id)? {
-            id = generate_id(title, "room");
-        }
-        let created = Utc::now().to_rfc3339();
-        tx.execute(
-            "INSERT INTO rooms (id, number, title, parent, coordinator, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![id, number as i64, title, parent, coordinator, created],
-        )?;
-        write_roster(&tx, &id, &roster)?;
-        write_tags(&tx, &id, &tags)?;
+        let mut room = insert_room_tx(&tx, title, RoomKind::Project, parent, coordinator)?;
+        write_roster(&tx, &room.id, &roster)?;
+        write_tags(&tx, &room.id, &tags)?;
         tx.commit()?;
-        Ok(Room {
-            id,
-            number,
-            title: title.to_owned(),
-            parent,
-            roster,
-            coordinator,
-            tags,
-            created,
-        })
+        room.roster = roster;
+        room.tags = tags;
+        Ok(room)
+    }
+
+    /// The one direct Room a Bot holds with the owner, created on first use.
+    /// Returns the Room and whether this call created it.
+    pub fn ensure_direct_room(&self, bot_ref: &str) -> Result<(Room, bool)> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let bot = resolve_bot_tx(&tx, bot_ref)?;
+        if let Some(room) = query::direct_room_tx(&tx, &bot.id)? {
+            return Ok((room, false));
+        }
+        let mut room = insert_room_tx(&tx, &bot.name, RoomKind::Direct, None, None)?;
+        write_roster(&tx, &room.id, std::slice::from_ref(&bot.id))?;
+        tx.commit()?;
+        room.roster = vec![bot.id];
+        Ok((room, true))
     }
 
     pub fn update_room(&self, room_ref: &str, patch: &RoomUpdate<'_>) -> Result<Room> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut room = resolve_room_tx(&tx, room_ref)?;
+        if room.kind == RoomKind::Direct
+            && (!patch.add_bots.is_empty()
+                || !patch.remove_bots.is_empty()
+                || patch.coordinator.is_some()
+                || !patch.add_tags.is_empty()
+                || !patch.remove_tags.is_empty())
+        {
+            bail!("a direct Room keeps exactly its Bot and carries no tags; --add-bot, --remove-bot, --coordinator, --add-tag, and --remove-tag do not apply");
+        }
         if let Some(raw_title) = patch.title {
             let title = raw_title.trim();
             if title.is_empty() {
@@ -150,14 +156,43 @@ impl Store {
         tx.commit()?;
         Ok(room)
     }
+}
 
-    pub fn list_workspace_tags(&self) -> Result<Vec<String>> {
-        let conn = self.conn()?;
-        let mut stmt = conn.prepare("SELECT DISTINCT tag FROM room_tags ORDER BY tag ASC")?;
-        let rows = stmt.query_map([], |r| r.get(0))?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(Into::into)
+/// Insert a Room row and return it with an empty roster and tag list.
+fn insert_room_tx(
+    conn: &Connection,
+    title: &str,
+    kind: RoomKind,
+    parent: Option<String>,
+    coordinator: Option<String>,
+) -> Result<Room> {
+    let number: u64 = conn.query_row(
+        "INSERT INTO counters (name, value) VALUES ('room_number', 1)
+         ON CONFLICT(name) DO UPDATE SET value = value + 1
+         RETURNING value",
+        [],
+        |r| r.get::<_, i64>(0).map(|n| n as u64),
+    )?;
+    let mut id = generate_id(title, "room");
+    while !valid_id(&id) || room_exists(conn, &id)? {
+        id = generate_id(title, "room");
     }
+    let created = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO rooms (id, number, title, kind, parent, coordinator, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![id, number as i64, title, kind.as_str(), parent, coordinator, created],
+    )?;
+    Ok(Room {
+        id,
+        number,
+        title: title.to_owned(),
+        kind,
+        parent,
+        coordinator,
+        roster: Vec::new(),
+        tags: Vec::new(),
+        created,
+    })
 }
 
 fn resolve_coordinator(
@@ -248,4 +283,87 @@ fn room_exists(conn: &Connection, room_id: &str) -> Result<bool> {
         |r| r.get(0),
     )?;
     Ok(count > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn new_bot(store: &Store, name: &str) -> crate::core::Bot {
+        store.create_bot(name, &["pi".into()]).unwrap()
+    }
+
+    fn numbers(rooms: &[Room]) -> Vec<u64> {
+        rooms.iter().map(|r| r.number).collect()
+    }
+
+    #[test]
+    fn a_bot_has_at_most_one_direct_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = new_bot(&store, "builder");
+        let (first, created) = store.ensure_direct_room(&bot.id).unwrap();
+        assert!(created);
+        assert_eq!(first.kind, RoomKind::Direct);
+        assert_eq!(first.roster, [bot.id.as_str()]);
+        assert_eq!(first.parent, None);
+        assert_eq!(first.title, "builder");
+        let (again, created_again) = store.ensure_direct_room("builder").unwrap();
+        assert!(!created_again);
+        assert_eq!(again, first);
+    }
+
+    #[test]
+    fn a_direct_room_is_no_parent_and_keeps_its_bot() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = new_bot(&store, "builder");
+        let (direct, _) = store.ensure_direct_room(&bot.id).unwrap();
+        let project = store
+            .create_room("Proj", None, std::slice::from_ref(&bot.id), None, &[])
+            .unwrap();
+
+        let child = store.create_room(
+            "Child",
+            Some(&direct.id),
+            std::slice::from_ref(&bot.id),
+            None,
+            &[],
+        );
+        assert!(child
+            .unwrap_err()
+            .to_string()
+            .contains("cannot have child Rooms"));
+        let other = new_bot(&store, "reviewer");
+        assert!(store
+            .update_room(
+                &direct.id,
+                &RoomUpdate {
+                    add_bots: std::slice::from_ref(&other.id),
+                    ..Default::default()
+                }
+            )
+            .is_err());
+        let renamed = store
+            .update_room(
+                &direct.id,
+                &RoomUpdate {
+                    title: Some("Renamed"),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(renamed.title, "Renamed");
+
+        let top = store
+            .list_rooms(&RoomFilter {
+                top_level: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(numbers(&top), [project.number]);
+        let all = store.list_rooms(&Default::default()).unwrap();
+        assert_eq!(numbers(&all), [direct.number, project.number]);
+        assert_eq!(all[1].kind, RoomKind::Project);
+    }
 }

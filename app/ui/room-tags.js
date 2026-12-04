@@ -1,6 +1,9 @@
 // Inline Room tag strip/editor (L shortcut) and shared task filtering helper.
 import { transport } from "./transport.js";
-import { avatarFill, element, relativeAge, stageDotClass, tagPill } from "./ui.js";
+import { avatarFill, element, needsYouLabel, needsYouReasons, needsYouSummary, NEEDS_YOU_SHORT, relativeAge, stageDotClass, tagPill } from "./ui.js";
+
+// Typed tag text per Room, so a poll-driven re-render cannot discard it.
+const tagDrafts = new Map();
 
 export function renderTagStrip(detail, { onChanged, onError, openEditor = false, onToggleEditor }) {
   const wrap = element("div", "tag-strip");
@@ -37,15 +40,18 @@ export function renderTagStrip(detail, { onChanged, onError, openEditor = false,
     }
     const closeBtn = element("button", "secondary", "Done");
     closeBtn.type = "button";
-    closeBtn.addEventListener("click", () => onToggleEditor?.(false));
+    closeBtn.addEventListener("click", () => { tagDrafts.delete(detail.id); onToggleEditor?.(false); });
     form.append(input, dl, closeBtn);
+    input.value = tagDrafts.get(detail.id) || "";
+    input.addEventListener("input", () => tagDrafts.set(detail.id, input.value));
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const raw = input.value.trim();
-      if (!raw) { onToggleEditor?.(false); return; }
+      if (!raw) { tagDrafts.delete(detail.id); onToggleEditor?.(false); return; }
       const tags = raw.split(",").map((s) => s.trim()).filter(Boolean);
       try {
         await transport.roomUpdate({ room: detail.id, addTags: tags });
+        tagDrafts.delete(detail.id);
         input.value = "";
         await onChanged?.();
       } catch (err) { onError?.(String(err?.message || err)); }
@@ -60,7 +66,7 @@ export function filterTaskList(tasks, state, bots = []) {
   const kw = String(state.query || "").trim().toLowerCase();
   const botMap = new Map((bots || []).map((b) => [b.id, b.name.toLowerCase()]));
   return (tasks || []).filter((t) => {
-    if (state.status === "needs_you" && !t.needsYou) return false;
+    if (state.status === "needs_you" && !needsYouReasons(t).length) return false;
     else if (state.status === "active" && (t.progress === "delivered" || t.progress === "canceled")) return false;
     else if (state.status !== "all" && state.status !== "active" && state.status !== "needs_you" && t.progress !== state.status) return false;
     if (state.tag && !(t.tags || []).includes(state.tag)) return false;
@@ -118,11 +124,17 @@ export function renderTaskRow(task, bots, onOpenRoom, { showParent = false, onTa
     if (roster.childElementCount) row.append(roster);
   }
 
-  if (task.ownerAskSeq && showNeedsBadge) row.append(element("span", "needs-you-badge", "@you"));
-  else if (task.needsYou && showNeedsBadge) row.append(element("span", "needs-you-badge", "Blocked"));
+  const reasons = needsYouReasons(task);
+  if (reasons.length && showNeedsBadge) row.append(element("span", "needs-you-badge", needsYouLabel(reasons, NEEDS_YOU_SHORT)));
   else if (task.progress === "canceled") row.append(element("span", "row-context", "Canceled"));
   const age = relativeAge(task.updatedAt);
   if (age) row.append(element("span", "task-age", age));
+  // Rows that need the owner carry a one-line reason; answering happens in the task.
+  const summary = needsYouSummary(task);
+  if (summary) {
+    row.classList.add("has-attention");
+    row.append(element("span", "row-needs-you", summary));
+  }
 
   row.addEventListener("click", () => onOpenRoom?.(task.id));
   return row;
@@ -138,12 +150,12 @@ export function renderGroupedTasks(host, tasks, bots, onOpenRoom, {
 } = {}) {
   host.replaceChildren();
   const groups = [
-    ["needs_you", "Needs you", tasks.filter((t) => t.needsYou)],
-    ["in_progress", "Working", tasks.filter((t) => !t.needsYou && t.progress === "in_progress")],
-    ["waiting", "Waiting", tasks.filter((t) => !t.needsYou && t.progress === "waiting")],
-    ["todo", "To do", tasks.filter((t) => !t.needsYou && t.progress === "todo")],
-    ["delivered", "Delivered", tasks.filter((t) => !t.needsYou && t.progress === "delivered")],
-    ["canceled", "Canceled", tasks.filter((t) => !t.needsYou && t.progress === "canceled")],
+    ["needs_you", "Needs you", tasks.filter((t) => needsYouReasons(t).length)],
+    ["in_progress", "Working", tasks.filter((t) => !needsYouReasons(t).length && t.progress === "in_progress")],
+    ["waiting", "Waiting", tasks.filter((t) => !needsYouReasons(t).length && t.progress === "waiting")],
+    ["todo", "To do", tasks.filter((t) => !needsYouReasons(t).length && t.progress === "todo")],
+    ["delivered", "Delivered", tasks.filter((t) => !needsYouReasons(t).length && t.progress === "delivered")],
+    ["canceled", "Canceled", tasks.filter((t) => !needsYouReasons(t).length && t.progress === "canceled")],
   ];
   let rendered = 0;
   for (const [id, label, list] of groups) {

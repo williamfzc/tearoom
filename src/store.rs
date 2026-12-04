@@ -31,6 +31,7 @@ CREATE TABLE rooms (
     id          TEXT    PRIMARY KEY,
     number      INTEGER NOT NULL UNIQUE,
     title       TEXT    NOT NULL,
+    kind        TEXT    NOT NULL DEFAULT 'project' CHECK (kind IN ('project','direct')),
     parent      TEXT    NULL REFERENCES rooms(id) ON DELETE RESTRICT,
     coordinator TEXT    NULL REFERENCES bots(id)  ON DELETE RESTRICT,
     created     TEXT    NOT NULL
@@ -225,6 +226,14 @@ fn check_version(conn: &Connection) -> Result<()> {
     if has_tables != 2 {
         bail!("incompatible store format 5 (missing counters/room_tags): recreate workspace");
     }
+    let has_kind: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('rooms') WHERE name = 'kind'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_kind != 1 {
+        bail!("incompatible store format 5 (missing rooms.kind): recreate workspace");
+    }
     Ok(())
 }
 
@@ -266,6 +275,32 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("legacy store format 3"));
+    }
+
+    #[test]
+    fn refuses_format_5_database_missing_rooms_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(dir.path().join("tearoom.sqlite")).unwrap();
+            conn.pragma_update(None, "user_version", 5u32).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+                 CREATE TABLE room_tags (room_id TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (room_id, tag));
+                 CREATE TABLE rooms (
+                     id          TEXT PRIMARY KEY,
+                     number      INTEGER NOT NULL UNIQUE,
+                     title       TEXT NOT NULL,
+                     parent      TEXT NULL,
+                     coordinator TEXT NULL,
+                     created     TEXT NOT NULL
+                 );",
+            )
+            .unwrap();
+        }
+        assert!(Store::open(dir.path())
+            .unwrap_err()
+            .to_string()
+            .contains("missing rooms.kind"));
     }
 
     #[test]

@@ -104,6 +104,7 @@ fn start_hc_service_terminal() -> Result<bool> {
         "HC_SESSION",
         "HC_SOCKET",
         "TEAROOM_HOME",
+        "TEAROOM_IDLE_SECS",
         "XDG_CONFIG_HOME",
         "XDG_RUNTIME_DIR",
         "XDG_STATE_HOME",
@@ -181,10 +182,23 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
         },
         "stop" => {
             if UnixStream::connect(socket()?).is_err() {
-                let state = read_state()?;
+                let mut state = read_state()?;
                 if state.workspace.is_none() && !state.stopping {
                     return print_json(&json!({"running": false, "stopped": true}));
                 }
+                // No service answers: finish its cleanup from here, so a dead
+                // service is never started just to be stopped.
+                let errors = super::shutdown::stop(&mut state)?;
+                let stopped = errors.is_empty();
+                print_json(&json!({
+                    "stopping": !stopped,
+                    "stopped": stopped,
+                    "cleanup_errors": errors,
+                }))?;
+                if !stopped {
+                    bail!("service stop did not finish cleanly; retry 'tearoom service stop'");
+                }
+                return Ok(());
             }
             let result = call(&json!({"action": "stop"}))?;
             print_json(&result)?;

@@ -1,5 +1,5 @@
 // Navigation rail: global search, Bots (with expandable active tasks), and Projects (Needs you first + collapsible History).
-import { avatarFill, element, stageDotClass } from "./ui.js";
+import { avatarFill, element, needsYouLabel, needsYouReasons, NEEDS_YOU_SHORT, stageDotClass } from "./ui.js";
 
 const openHistoryProjects = new Set();
 const expandedBots = new Set();
@@ -10,7 +10,7 @@ function matchesQuery(q, fields) {
 }
 
 function rankTask(a, b) {
-  const rank = (t) => (t.needsYou ? 0 : t.progress === "in_progress" ? 1 : t.progress === "waiting" ? 2 : 3);
+  const rank = (t) => (needsYouReasons(t).length ? 0 : t.progress === "in_progress" ? 1 : t.progress === "waiting" ? 2 : 3);
   return rank(a) - rank(b);
 }
 
@@ -97,7 +97,7 @@ export function renderRail(els, snapshot, route, handlers, searchQuery = "") {
       const c = element("span", "rail-count-warn", String(proj.counts.needsYou));
       c.title = `${proj.counts.needsYou} Needs you`;
       pBtn.append(c);
-    } else if (proj.needsYou) {
+    } else if (needsYouReasons(proj).length) {
       pBtn.append(element("span", "status-dot needs-you"));
     } else if (proj.active.length > 0) {
       pBtn.append(element("span", "rail-meta", String(proj.active.length)));
@@ -136,10 +136,9 @@ function taskRow(task, route, handlers) {
     element("span", stageDotClass(task.progress, task.needsYou)),
     titleWrap,
   );
-  if (task.ownerAskSeq) {
-    btn.append(element("span", "needs-you-badge", "@you"));
-  } else if (task.needsYou) {
-    btn.append(element("span", "needs-you-badge", "Blocked"));
+  const reasons = needsYouReasons(task);
+  if (reasons.length) {
+    btn.append(element("span", "needs-you-badge", needsYouLabel(reasons, NEEDS_YOU_SHORT)));
   } else if (task.progress === "waiting") {
     btn.append(element("span", "rail-meta", "Waiting"));
   } else if (task.progress === "canceled") {

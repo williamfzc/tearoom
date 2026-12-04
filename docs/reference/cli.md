@@ -4,7 +4,7 @@ title: CLI reference
 description: Authoritative command contract for the tearoom CLI under the Bot, Room, and Record model.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-12-03
+timestamp: 2026-12-04
 ---
 
 # CLI reference
@@ -22,11 +22,12 @@ via `TEAROOM_HOME`).
 ```text
 tearoom bot create --name <name> --command <program> [--arg <arg>...] [--soul <text>]
 tearoom bot update --bot <bot> [--name <new-name>] [--command <program> [--arg <arg>...]] [--soul <text>]
-tearoom bot delete --bot <bot>
+tearoom bot delete --bot <bot> [--confirm]
 tearoom bot list
 tearoom bot show --bot <bot>
 
 tearoom room create [--title <title>] --bot <bot,...> [--parent <room>] [--coordinator <bot>] [--tag <tag>...] [--note <text>]
+tearoom room create --direct --bot <bot>
 tearoom room update --room <room> [--title <new-title>] [--add-bot <bot,...>] [--remove-bot <bot,...>] [--coordinator <bot>] [--add-tag <tag>...] [--remove-tag <tag>...]
 tearoom room list [--parent <room> | --top-level] [--bot <bot>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
 tearoom room show --room <room> [--observe]
@@ -63,9 +64,11 @@ tearoom --version
   files regenerate without overwriting `MEMORY.md`. Launch-command changes
   affect newly started panels only; running panels keep their process and the
   CLI prints a notice on stderr.
-- `bot delete --bot <bot>` refuses while any Room still lists the Bot or
-  unresolved deliveries exist for it; it never alters Room history or stops
-  running processes.
+- `bot delete --bot <bot>` refuses while any project or task Room still
+  lists the Bot or unresolved deliveries exist for it; it never alters that
+  Room history or stops running processes. A Bot's direct Room is its
+  conversation with the owner and goes with the Bot, so a Bot that has one is
+  deleted only with `--confirm` and after its active panel has been released.
 - `bot list` and `bot show --bot <bot>` output JSON (JSONL for `list`),
   including immutable `id`, current `name`, `command` argv, `home` path
   (`bots/<id>/`), and the first paragraph of `SOUL.md` as `purpose`.
@@ -82,6 +85,13 @@ tearoom --version
   wakes nobody. When `--title` is omitted and `--note` is non-blank, Tearoom
   derives a starter title from the first trimmed line of `--note` (otherwise
   `--title` is required).
+- `room create --direct --bot <bot>` returns the Bot's direct Room, creating it
+  on first use (lookup-or-create, so at most one exists per Bot). It is named
+  after the Bot, staffed by that Bot alone, takes no `--title`, `--parent`,
+  `--coordinator`, `--tag`, or `--note`, is never a valid `--parent`, and
+  `room update` refuses roster, coordinator, and tag patches on it (a direct
+  Room carries no tags). Every Room JSON carries its immutable `kind`
+  (`project` or `direct`).
 - `room update --room <room>` edits any combination of `--title`, roster
   (`--add-bot`, `--remove-bot`), `--coordinator` (`""` clears it), and tags
   (`--add-tag`, `--remove-tag`). Removing the final Bot is always refused, and
@@ -91,18 +101,24 @@ tearoom --version
   `parent`, `roster`, `coordinator`, `tags`, and projected `progress` with
   `waiting_on` or latest outcome note for child task Rooms). `--parent <room>`
   lists direct children of one management Room; `--top-level` lists top-level
-  management Rooms; `--bot <bot>` filters to Rooms whose roster includes that
-  Bot (matching the desktop Bot Status view); `--status` filters child task
+  management Rooms (direct Rooms are left out); `--bot <bot>` filters to Rooms
+  whose roster includes that Bot, its direct Room included (matching the
+  desktop Bot page); `--status` filters child task
   Rooms by projected progress (`todo`, `in_progress`, `waiting`, `delivered`,
   `canceled`, or `needs_you`); repeatable `--tag` filters to Rooms carrying all
   listed tags (AND semantics); and `--query <text>` filters case-insensitively
   across `#number`, `title`, `tags`, and `waiting_on`.
-- `room show` prints one Room's metadata (`id`, `number`, `title`, `parent`,
-  `roster`, `coordinator`, `tags`, `files` path) and (for task Rooms) derived
+- `room show` prints one Room's metadata (`id`, `number`, `title`, `kind`,
+  `parent`, `roster`, `coordinator`, `tags`, `files` path) and (for task Rooms) derived
   `progress` (`todo`, `in_progress`, `waiting` with `waiting_on`, `delivered`,
   or `canceled`) without starting the collaboration service. Passing `--observe`
   also queries `hc` for each roster Bot's live panel status (`unknown` on
   lookup failure) and folds live `blocked`/`error` panels into `needs_you`.
+- `needs_you` is a list of the reasons a Room still needs the owner, in a
+  fixed order: `ask` (an unanswered `--to @owner` ask; `owner_ask_seq` names
+  the latest), `blocked` (only with `--observe`), and `unknown` (an unresolved
+  delivery). Several can hold at once; `--status needs_you` selects any
+  non-empty list. Older builds returned a boolean for this field.
 - `room restart --room <room> --bot <bot> [--confirm]` explicitly replaces one
   Room-Bot `hc` panel with a fresh conversation in `bots/<id>/`, refusing while
   working and refusing without `--confirm` while a `submitted` or `unknown`
@@ -133,6 +149,12 @@ tearoom --version
   `Needs you` directly to the owner until `owner` replies in that Room (or a
   task Room records `delivered` or `canceled`). Unknown recipients, `@all`,
   and empty `--to` are refused.
+- **Structured asks:** a Bot asks with numbered choices through
+  `send --json '{"text":"<question>","mentions":["owner"],"ask":{"options":["<choice 1>","<choice 2>"]}}'`.
+  The owner answers with one Record in the same Room that references the ask
+  and addresses the asking Bot, so only that ask clears and the Bot is woken;
+  an owner Record without `--reply-to` clears only the latest open ask, and
+  recording `delivered` or `canceled` clears all of them.
 - `--reply-to <room>#<seq>` records a structured `reply_to` reference anchored
   to immutable Room `id`. `--idempotency-key <key>` is scoped per
   `(room, author, key)`.
@@ -167,7 +189,20 @@ one-hop lifecycle event propagation to the direct `parent` Room
 - `service start` ensures the per-user collaboration service is running;
   `service status` reports service state; `service stop` stops Tearoom-owned
   Bot terminals and the service while preserving Room history and unrelated
-  `hc` terminals.
+  `hc` terminals. The service always exits on stop: a cleanup that fails is
+  recorded and retried by the next `service stop`, which finishes it from the
+  CLI when no service is running. Left with no live Bot panel and nothing in
+  flight for `TEAROOM_IDLE_SECS` (a positive whole number of seconds, default
+  1800), the service first releases idle panels and then exits by itself; the
+  next addressed send starts it again.
+- Idle release applies to every Room, management or task, and only to panels
+  observed `idle` with no delivery queued or in flight: a working or blocked
+  panel is never released by inactivity. The next wake after a release starts
+  a fresh conversation reading the Room and is never reported `unknown`.
+- A CLI call that cannot reach `hc` starts an `hc` core on demand. Set
+  `TEAROOM_HC_AUTOSTART=0` to forbid that (checks and harnesses that must not
+  leave a process behind): `hc` then has to be running already, and a call
+  that cannot connect fails.
 - `service deliveries [--room <room>]` prints durable delivery intents;
   `service resolve` settles only `unknown` deliveries (`delivered`, `skip`, or
   `retry --confirm`).

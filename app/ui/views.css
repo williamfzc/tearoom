@@ -161,10 +161,10 @@
 }
 .tab-btn:hover { color: var(--ink); }
 .tab-btn[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-.filter-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.filter-bar { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
 .filter-pill {
   border: 0; border-bottom: 1.5px solid transparent; background: transparent; color: var(--muted);
-  border-radius: 5px 5px 0 0; padding: 4px 8px; font-size: 12px; cursor: pointer; font-variant-numeric: tabular-nums;
+  border-radius: 5px 5px 0 0; padding: 4px 5px; font-size: 12px; cursor: pointer; font-variant-numeric: tabular-nums;
   transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
 }
 .filter-pill:hover { background: var(--hover); color: var(--ink); }

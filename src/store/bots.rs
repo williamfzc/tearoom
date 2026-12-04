@@ -68,12 +68,16 @@ impl Store {
         Ok(bot)
     }
 
-    pub fn delete_bot(&self, bot_ref: &str) -> Result<Bot> {
+    /// Deleting a Bot also deletes its direct Room (the Bot's conversation with
+    /// the owner), so a Bot that has one is deleted only with `confirm`.
+    pub fn delete_bot(&self, bot_ref: &str, confirm: bool) -> Result<Bot> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let bot = resolve_bot_tx(&tx, bot_ref)?;
+        let direct = super::rooms::direct_room_tx(&tx, &bot.id)?;
         let room_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM room_bots WHERE bot_id = ?1",
+            "SELECT COUNT(*) FROM room_bots rb JOIN rooms r ON r.id = rb.room_id
+             WHERE rb.bot_id = ?1 AND r.kind = 'project'",
             params![bot.id],
             |r| r.get(0),
         )?;
@@ -96,12 +100,39 @@ impl Store {
                 bot.id
             );
         }
+        if let Some(room) = &direct {
+            if !confirm {
+                bail!(
+                    "bot {:?} ({}) has direct Room #{} ({}); deleting the Bot deletes that conversation too; repeat with --confirm",
+                    bot.name,
+                    bot.id,
+                    room.number,
+                    room.id
+                );
+            }
+            let active: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM active_panels WHERE room_id = ?1)",
+                params![room.id],
+                |r| r.get(0),
+            )?;
+            if active {
+                bail!("direct Room #{} still has an active panel; let it retire or stop the collaboration service before deleting the Bot", room.number);
+            }
+            tx.execute("DELETE FROM rooms WHERE id = ?1", params![room.id])?;
+        }
         tx.execute(
             "DELETE FROM active_panels WHERE bot_id = ?1",
             params![bot.id],
         )?;
         tx.execute("DELETE FROM bots WHERE id = ?1", params![bot.id])?;
         tx.commit()?;
+        if let Some(room) = &direct {
+            let dir = self.root.join("rooms").join(&room.id);
+            if dir.exists() {
+                fs::remove_dir_all(&dir)
+                    .with_context(|| format!("remove direct Room {}", dir.display()))?;
+            }
+        }
         let home = self.bot_home_dir(&bot.id);
         if home.exists() {
             fs::remove_dir_all(&home)
@@ -242,9 +273,33 @@ mod tests {
             .create_room("Proj", None, std::slice::from_ref(&bot.id), None, &[])
             .unwrap();
         assert!(store
-            .delete_bot(&bot.id)
+            .delete_bot(&bot.id, false)
             .unwrap_err()
             .to_string()
             .contains("roster"));
+    }
+
+    #[test]
+    fn deleting_a_bot_takes_its_direct_room_once_confirmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Solo", &["pi".into()]).unwrap();
+        let (direct, _) = store.ensure_direct_room(&bot.id).unwrap();
+        store
+            .append(
+                &direct.id,
+                crate::core::AppendRequest {
+                    author: "owner",
+                    content: "\"hi\"",
+                    idempotency_key: "",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+        let refused = store.delete_bot(&bot.id, false).unwrap_err().to_string();
+        assert!(refused.contains("direct Room"), "{refused}");
+        store.delete_bot(&bot.id, true).unwrap();
+        assert!(store.get_room(&direct.id).unwrap().is_none());
+        assert!(store.list_bots().unwrap().is_empty());
     }
 }

@@ -1,4 +1,9 @@
 //! Durable Room-to-panel dispatch over SQLite and herdr-core panels.
+#[path = "dispatch/idle.rs"]
+mod idle;
+#[cfg(test)]
+#[path = "dispatch/mock_runtime.rs"]
+mod mock_runtime;
 #[path = "dispatch/propagate.rs"]
 mod propagate;
 #[path = "dispatch/routing.rs"]
@@ -10,6 +15,7 @@ use super::runtime::{PanelStatus, Runtime};
 use crate::store::dispatch_db::{DeliveryRow, DeliveryState};
 use crate::store::Store;
 use anyhow::{bail, Context, Result};
+pub use idle::{idle_limit, IdleClock};
 
 pub struct Dispatcher<R> {
     pub store: Store,
@@ -41,6 +47,11 @@ impl<R: Runtime> Dispatcher<R> {
             self.deliver(&row)?;
         }
         Ok(())
+    }
+
+    /// Gives back the panels of every Room idle for the configured limit.
+    pub fn release_idle(&self, clock: &mut IdleClock) -> Result<Vec<String>> {
+        clock.sweep(&self.store, &self.runtime)
     }
 
     fn reconcile_submitted(&self) -> Result<()> {

@@ -1,5 +1,6 @@
 //! Direct Store read projection for `room_detail` and the Copy room link recipe.
 use crate::agent_discovery::cli_badge_label;
+use crate::blocked_panels::blocked_panels_nonblocking;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -7,7 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tearoom::collab::bot_home::extract_purpose;
-use tearoom::collab::progress::{project_owner_ask, project_progress};
+use tearoom::collab::panel_name;
+use tearoom::collab::progress::{needs_you_reasons, project_asks, project_progress};
 use tearoom::store::dispatch_db::DeliveryState;
 use tearoom::store::Store;
 
@@ -41,7 +43,7 @@ pub(super) fn room_detail_impl(room_ref: &str) -> Result<Value> {
     let room = store.resolve_room(room_ref)?;
     let records = store.read(&room.id, 0, None)?;
     let progress = project_progress(room.parent.is_some(), &records);
-    let owner_ask_seq = project_owner_ask(&records);
+    let (open_asks, answered_asks) = project_asks(&records);
     let workspace_tags = store.list_workspace_tags()?;
     let parent_title = match &room.parent {
         Some(pid) => store.get_room(pid)?.map(|p| p.title),
@@ -81,12 +83,18 @@ pub(super) fn room_detail_impl(room_ref: &str) -> Result<Value> {
         .filter(|d| d.state == DeliveryState::Unknown)
         .map(|d| json!({ "seq": d.seq, "botId": d.bot_id, "error": d.error }))
         .collect();
-    let needs_you = owner_ask_seq.is_some() || !unresolved.is_empty();
+    // A live `blocked`/`error` panel is read from the non-blocking cache; the
+    // roster pills show the fresh per-panel status.
+    let live_blocked = blocked_panels_nonblocking();
+    let blocked_panel = room.roster.iter().any(|bot_id| {
+        panel_name(store.root(), &room.id, bot_id).is_ok_and(|panel| live_blocked.contains(&panel))
+    });
 
     Ok(json!({
         "id": room.id,
         "number": room.number,
         "title": room.title,
+        "kind": room.kind,
         "parent": room.parent,
         "parentTitle": parent_title,
         "tags": room.tags,
@@ -97,8 +105,9 @@ pub(super) fn room_detail_impl(room_ref: &str) -> Result<Value> {
         "waitingOn": progress.as_ref().and_then(|p| p.waiting_on.as_deref()),
         "deliverySeq": progress.as_ref().and_then(|p| p.delivery_seq),
         "outcome": progress.as_ref().and_then(|p| p.outcome_text.as_deref()),
-        "ownerAskSeq": owner_ask_seq,
-        "needsYou": needs_you,
+        "openAsks": open_asks,
+        "answeredAsks": answered_asks,
+        "needsYou": needs_you_reasons(&records, blocked_panel, !unresolved.is_empty()),
         "filesDir": files_dir.display().to_string(),
         "files": files,
         "copyLink": copy_link_recipe(store.root(), room.number, &room.id),

@@ -8,6 +8,99 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-04 — Give each Bot a direct Room, name the three Needs-you sources, and answer asks by reference
+
+The Bot page turned every quick message into a task under whichever project
+came first, `Needs you` was one flag standing for three different jobs, and a
+question from a Bot could only be answered by typing into a composer with no
+link back to what was asked. A review with Codex and Antigravity Design
+settled seven decisions on four mockups
+([product.md](product.md#conversation-event-propagation-and-runtime-policy),
+[app.md](reference/app.md#desktop-behavior)); this is the implementation.
+
+- **Direct Rooms:** `Room.kind` joins `id`, `number`, and `tags` as an
+  immutable field. `project` covers management and task Rooms; `direct` is
+  the one Room a Bot holds with the owner, opened by the first message
+  (`room create --direct --bot`, lookup-or-create), staffed by that Bot alone,
+  never a parent, and left out of `--top-level`. It is dispatched like any
+  other Room and its wake header says it is a conversation, not a task.
+  This replaces "attach to the first project, or create `General`"
+  ([storage-layout.md](reference/storage-layout.md#database-contract-tearoomsqlite)).
+- **Structured asks:** an ask is a Record addressed to `owner` that may carry
+  `ask.options` (`send --json`, no new flag). The owner answers with one
+  Record that references the ask and addresses the asking Bot, so that ask
+  alone clears and the Bot is woken; an unreferenced owner Record clears the
+  latest open ask; closing the task clears all. Answered cards stay as
+  receipts. Settles the first half of the open owner-review question
+  ([open-questions.md](domain/open-questions.md#structured-owner-decision-cards-and-post-delivery-owner-ack)).
+- **Three Needs-you sources:** `needs_you` was a boolean; it is now the list
+  of reasons `ask`, `blocked`, `unknown`, in that order, from one projection
+  (`needs_you_reasons`) shared by the CLI and the desktop. A task can carry
+  several, settling one leaves the others, and lists summarise the reason
+  without offering a place to answer.
+- **Adjudication apart from replacement:** an `unknown` delivery gets a card
+  scoped to that delivery and Bot — mark delivered, skip, or retry behind a
+  second confirmation — over the existing `service resolve`. It never changes
+  task progress; replacing the panel stays `room restart`.
+- **No owner gate, restated:** a Bot records `Delivered` with evidence and the
+  owner has Reopen and Reply. Refused: a confirm-delivery step, a PASS banner,
+  and an acknowledgement state. Reopen when Tasks sit `Delivered` without the
+  evidence their brief asked for.
+- **Desktop:** the Bot page is **Chat** | **Tasks** | **Config**, with Chat on
+  the direct Room and a Needs-you strip above it; Memory & Config moved from a
+  Side Peek into the Config tab. The task page adds a reason chip, one line of
+  current state, ask cards, a blocked-terminal banner that quotes only what
+  the terminal reported, the adjudication card, and a pinned Delivered
+  summary. Project Thread folds adjacent child events of one task, each stage
+  still opening its own Record. The terminal expands to full screen without
+  re-attaching.
+- **What the data cannot prove is not drawn:** the word `PASS` no longer
+  styles a card as a delivery, a written child event no longer shows a wake
+  arrow, a panel that is not running reads **Not running** with no release
+  reason unless one was recorded, and the latest handoff links its Record
+  instead of naming a recipient.
+- **Deleting a Bot** that has a direct Room now takes that conversation with
+  it, so it needs `--confirm` (the desktop's second click supplies it) and
+  refuses to orphan an active panel.
+- **Cost:** following the `tags` and `number` precedent, `rooms.kind` joins
+  format 5 in place; a format-5 database created before it is refused with
+  exit 4 rather than upgraded. An in-place `ALTER TABLE` was not added.
+
+## 2026-12-04 — Release idle panels, let the service exit, and never retain a stopping service
+
+A cleanup of the development machine found 111 orphan processes up to eleven
+days old: `hc` cores with their holders, per-workspace services, parked Agent
+terminals, and attach viewers left behind by test and evaluation runs.
+Nothing Tearoom starts had an idle exit. Three changes close that without
+adding an entity or a command:
+
+- **Idle panel release**
+  ([collaboration.md](architecture/collaboration.md#idle-panel-release-close-or-inactivity),
+  [product.md](product.md#conversation-event-propagation-and-runtime-policy)):
+  a Room whose panels are all observed `idle` with nothing queued or in flight
+  for `TEAROOM_IDLE_SECS` (default 1800) gives them back through the same path
+  as `Delivered` / `Canceled`, and its rows are cleared only after `hc`
+  confirmed the kill. This qualifies the 2026-11-10 continuity rule: a live
+  panel keeps its conversation across wakes only until the idle limit, and the
+  next wake after a release is a fresh process reading the Room — never
+  `unknown`, which stays reserved for an unexpected disappearance.
+- **Service idle exit and an always-exiting stop:** the service leaves once
+  the workspace has had no live panel and nothing in flight for the same
+  limit, and `service stop` always ends the process. A failed cleanup is
+  recorded in `service-state.json` and finished by the next `service stop`,
+  from the CLI when no service is left to ask.
+- **Refused:** a two-minute default (Orca's documented default is thirty
+  minutes, and Orca resumes the same session, which Tearoom cannot do);
+  releasing `blocked`, `working`, or unreporting panels; per-panel release
+  inside a Room (the Room is the unit `stop_room` already owns); and retaining
+  the service for a cleanup retry, the mechanism that had kept one service
+  alive for five days.
+
+Reopen the default when real workspaces show which idle window keeps
+conversations warm without hoarding Agent processes, and per-panel release
+when one Room routinely mixes a long-running Bot with finished ones. Evidence
+is in [evaluations.md](evaluations.md#hand-run-evidence).
+
 ## 2026-12-03 — Add S8/E9 batch orchestration, eliminate SQLite/IPC desktop stalls, and adopt Progressive Side Peek UX
 
 Real-Agent batch testing and desktop performance/UX reviews settled three

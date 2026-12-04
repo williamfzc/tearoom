@@ -1,5 +1,5 @@
 //! Request actions for the single-workspace collaboration service.
-use super::shutdown::{cleanup, hc_runtime_for};
+use super::super::shutdown::{hc_runtime_for, stop};
 use crate::cli::service::{
     canonical_hc_socket, identity, write_state, Request, ServiceState, WorkspaceEntry,
 };
@@ -84,25 +84,14 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
             "workspace": state.workspace,
         })),
         "stop" => {
-            state.stopping = true;
-            let errors = cleanup(state);
-            if let Some(ws) = &mut state.workspace {
-                if let Some(err) = errors.first() {
-                    ws.error = format!("cleanup failed: {err}");
-                } else {
-                    ws.error.clear();
-                }
-            }
-            let exited = errors.is_empty();
-            if exited {
-                state.stopping = false;
-                state.workspace = None;
-            }
-            write_state(state)?;
+            // The service always exits on stop; an unfinished cleanup is retried
+            // by the next `service stop`, from the CLI if no service is left.
+            let errors = stop(state)?;
+            let stopped = errors.is_empty();
             Ok(json!({
-                "stopping": !exited,
-                "stopped": exited,
-                "exited": exited,
+                "stopping": !stopped,
+                "stopped": stopped,
+                "exited": true,
                 "cleanup_errors": errors,
             }))
         }

@@ -1,4 +1,4 @@
-//! Projects a child task Room's progress stage from its append-only Record stream.
+//! Projects a Room's progress stage, open asks, and Needs-you reasons from its Records.
 use crate::core::{Record, OWNER_AUTHOR, RUNTIME_AUTHOR};
 use crate::mentions::valid_bot_name;
 use serde::Serialize;
@@ -112,34 +112,124 @@ pub fn project_progress(is_child_room: bool, records: &[Record]) -> Option<RoomP
     Some(progress)
 }
 
-/// Latest unresolved explicit `--to @owner` seq in any Room (cleared on owner reply or close).
-pub fn project_owner_ask(records: &[Record]) -> Option<u64> {
-    let mut ask_seq = None;
+/// One `--to @owner` ask that still waits for the owner, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OpenAsk {
+    pub seq: u64,
+    pub author: String,
+    pub text: String,
+    /// Choices a structured ask offered, in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+}
+
+/// Every `--to @owner` ask still unresolved, in order.
+///
+/// An owner reply that references an ask (`reply_to`) resolves that ask only;
+/// an owner record with no such reference resolves the latest open one; a task
+/// that records `delivered` or `canceled` resolves all of them.
+pub fn project_open_asks(records: &[Record]) -> Vec<OpenAsk> {
+    project_asks(records).0
+}
+
+/// Open asks and the owner response sequence for each answered ask.
+pub fn project_asks(records: &[Record]) -> (Vec<OpenAsk>, std::collections::BTreeMap<u64, u64>) {
+    let mut open: Vec<OpenAsk> = Vec::new();
+    let mut answered = std::collections::BTreeMap::new();
     for record in records {
-        if record.author == OWNER_AUTHOR {
-            ask_seq = None;
-            continue;
-        }
-        if record.author == RUNTIME_AUTHOR {
-            continue;
-        }
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(record.content.get()) else {
+            if record.author == OWNER_AUTHOR {
+                if let Some(ask) = open.pop() {
+                    answered.insert(ask.seq, record.seq);
+                }
+            }
             continue;
         };
-        if obj
+        let mentions_owner = obj
             .get("mentions")
             .and_then(Value::as_array)
-            .is_some_and(|vals| vals.iter().any(|v| v.as_str() == Some(OWNER_AUTHOR)))
-        {
-            ask_seq = Some(record.seq);
-        } else if matches!(
+            .is_some_and(|vals| vals.iter().any(|v| v.as_str() == Some(OWNER_AUTHOR)));
+        let closed = matches!(
             obj.get("room_progress").and_then(Value::as_str),
             Some("delivered" | "canceled")
-        ) {
-            ask_seq = None;
+        );
+        if record.author == OWNER_AUTHOR {
+            if closed {
+                open.clear();
+            } else if let Some(reply) = obj.get("reply_to") {
+                if reply.get("room").and_then(Value::as_str) == Some(record.room.as_str()) {
+                    if let Some(seq) = reply.get("seq").and_then(Value::as_u64) {
+                        if let Some(index) = open.iter().position(|ask| ask.seq == seq) {
+                            answered.insert(open.remove(index).seq, record.seq);
+                        }
+                    }
+                }
+            } else if let Some(ask) = open.pop() {
+                answered.insert(ask.seq, record.seq);
+            }
+        } else if record.author != RUNTIME_AUTHOR {
+            if closed {
+                open.clear();
+            } else if mentions_owner {
+                open.push(OpenAsk {
+                    seq: record.seq,
+                    author: record.author.clone(),
+                    text: obj
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    options: obj
+                        .get("ask")
+                        .and_then(|ask| ask.get("options"))
+                        .and_then(Value::as_array)
+                        .map(|vals| {
+                            vals.iter()
+                                .filter_map(Value::as_str)
+                                .filter(|s| !s.trim().is_empty())
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                });
+            }
         }
     }
-    ask_seq
+    (open, answered)
+}
+
+/// Latest unresolved explicit `--to @owner` seq in any Room (cleared on owner reply or close).
+pub fn project_owner_ask(records: &[Record]) -> Option<u64> {
+    project_open_asks(records).last().map(|ask| ask.seq)
+}
+
+/// Why a Room still needs the owner. Several can hold at once, and each is
+/// cleared by its own action: answering, unblocking the terminal, adjudicating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedsYou {
+    Ask,
+    Blocked,
+    Unknown,
+}
+
+/// The reasons a Room needs the owner right now, in a fixed order.
+pub fn needs_you_reasons(
+    records: &[Record],
+    blocked_panel: bool,
+    unknown_delivery: bool,
+) -> Vec<NeedsYou> {
+    let mut reasons = Vec::new();
+    if project_owner_ask(records).is_some() {
+        reasons.push(NeedsYou::Ask);
+    }
+    if blocked_panel {
+        reasons.push(NeedsYou::Blocked);
+    }
+    if unknown_delivery {
+        reasons.push(NeedsYou::Unknown);
+    }
+    reasons
 }
 
 fn has_recipients(mentions: Option<&Value>) -> bool {
@@ -248,5 +338,135 @@ mod tests {
             ProgressStage::Canceled
         );
         assert_eq!(project_owner_ask(&canceled), None);
+    }
+
+    fn ask(seq: u64, author: &str, text: &str, options: &str) -> Record {
+        rec(
+            seq,
+            author,
+            &format!(r#"{{"text":"{text}","mentions":["owner"],"ask":{{"options":[{options}]}}}}"#),
+        )
+    }
+
+    fn owner(seq: u64, content: &str) -> Record {
+        rec(seq, OWNER_AUTHOR, content)
+    }
+
+    fn open_seqs(records: &[Record]) -> Vec<u64> {
+        project_open_asks(records)
+            .into_iter()
+            .map(|ask| ask.seq)
+            .collect()
+    }
+
+    #[test]
+    fn an_owner_reply_resolves_only_the_ask_it_references() {
+        let records = vec![
+            ask(1, "b-1", "A or B?", r#""A","B""#),
+            ask(2, "b-2", "C or D?", r#""C","D""#),
+        ];
+        let asks = project_open_asks(&records);
+        assert_eq!(open_seqs(&records), [1, 2]);
+        assert_eq!(asks[0].text, "A or B?");
+        assert_eq!(asks[0].options, ["A", "B"]);
+        assert_eq!(asks[1].author, "b-2");
+        assert_eq!(asks[1].options, ["C", "D"]);
+        assert_eq!(project_owner_ask(&records), Some(2));
+
+        let first_answered = [
+            records[..2].to_vec(),
+            vec![owner(
+                3,
+                r#"{"text":"A","mentions":["b-1"],"reply_to":{"room":"r","seq":1}}"#,
+            )],
+        ]
+        .concat();
+        assert_eq!(open_seqs(&first_answered), [2]);
+    }
+
+    #[test]
+    fn an_owner_reply_without_a_reference_resolves_the_latest_ask() {
+        let records = [
+            ask(1, "b-1", "A or B?", r#""A","B""#),
+            ask(2, "b-2", "Ready?", ""),
+            owner(3, r#"{"text":"go on","mentions":["b-2"]}"#),
+        ];
+        assert_eq!(open_seqs(&records), [1]);
+        let unreferenced = [records.as_slice(), &[owner(4, r#""done""#)]].concat();
+        assert_eq!(open_seqs(&unreferenced), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn a_reference_to_something_else_answers_no_ask() {
+        let records = [
+            rec(1, "b-1", r#"{"text":"notes"}"#),
+            ask(2, "b-1", "A or B?", r#""A","B""#),
+            owner(
+                3,
+                r#"{"text":"thanks","mentions":["b-1"],"reply_to":{"room":"r","seq":1}}"#,
+            ),
+        ];
+        assert_eq!(open_seqs(&records), [2]);
+    }
+
+    #[test]
+    fn cross_room_or_invalid_references_do_not_answer_a_local_ask() {
+        let records = [
+            ask(1, "b-1", "A or B?", r#""A","B""#),
+            owner(2, r#"{"text":"A","reply_to":{"room":"other","seq":1}}"#),
+            owner(3, r#"{"text":"A","reply_to":{"room":"r","seq":"1"}}"#),
+        ];
+        assert_eq!(open_seqs(&records), [1]);
+    }
+
+    #[test]
+    fn receipts_pair_explicit_and_plain_replies_with_the_correct_asks() {
+        let records = [
+            ask(1, "b-1", "First?", ""),
+            ask(2, "b-1", "Second?", ""),
+            owner(3, r#"{"text":"first","reply_to":{"room":"r","seq":1}}"#),
+            owner(4, r#""second""#),
+            owner(5, r#"{"text":"follow-up","reply_to":{"room":"r","seq":1}}"#),
+        ];
+        let (open, answered) = project_asks(&records);
+        assert!(open.is_empty());
+        assert_eq!(answered.into_iter().collect::<Vec<_>>(), [(1, 3), (2, 4)]);
+    }
+
+    #[test]
+    fn closing_the_task_resolves_every_ask() {
+        for outcome in ["delivered", "canceled"] {
+            let records = [
+                ask(1, "b-1", "A or B?", r#""A","B""#),
+                ask(2, "b-2", "Ready?", ""),
+                rec(
+                    3,
+                    "b-1",
+                    &format!(r#"{{"text":"done","room_progress":"{outcome}"}}"#),
+                ),
+            ];
+            assert_eq!(open_seqs(&records), Vec::<u64>::new(), "{outcome}");
+        }
+    }
+
+    #[test]
+    fn blank_ask_options_are_dropped() {
+        let records = [ask(1, "b-1", "A or B?", r#""A","","  ""#)];
+        assert_eq!(project_open_asks(&records)[0].options, ["A"]);
+    }
+
+    #[test]
+    fn needs_you_reasons_hold_several_sources_at_once() {
+        assert_eq!(needs_you_reasons(&[], false, false), Vec::<NeedsYou>::new());
+        let asked = [ask(1, "b-1", "A or B?", "")];
+        assert_eq!(
+            needs_you_reasons(&asked, true, true),
+            [NeedsYou::Ask, NeedsYou::Blocked, NeedsYou::Unknown]
+        );
+        let answered = [asked.as_slice(), &[owner(2, r#"{"text":"A"}"#)]].concat();
+        assert_eq!(
+            needs_you_reasons(&answered, false, true),
+            [NeedsYou::Unknown]
+        );
     }
 }

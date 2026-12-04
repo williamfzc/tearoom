@@ -1,5 +1,5 @@
 //! Room lookups (id, #number, unique title), filtered listings, and guarded deletion.
-use crate::core::{normalize_tag, Room};
+use crate::core::{normalize_tag, Room, RoomKind};
 use crate::store::bots::resolve_bot_tx;
 use crate::store::Store;
 use anyhow::{bail, Result};
@@ -28,7 +28,7 @@ impl Store {
         let conn = self.conn()?;
         let Some(mut room) = conn
             .query_row(
-                "SELECT id, number, title, parent, coordinator, created FROM rooms WHERE id = ?1",
+                "SELECT id, number, title, kind, parent, coordinator, created FROM rooms WHERE id = ?1",
                 params![room_id],
                 read_room_row,
             )
@@ -45,6 +45,14 @@ impl Store {
         resolve_room_tx(&conn, room_ref)
     }
 
+    pub fn list_workspace_tags(&self) -> Result<Vec<String>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare("SELECT DISTINCT tag FROM room_tags ORDER BY tag ASC")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
     pub fn list_rooms(&self, filter: &RoomFilter) -> Result<Vec<Room>> {
         let conn = self.conn()?;
         let parent_id = match &filter.parent {
@@ -56,9 +64,9 @@ impl Store {
             None => None,
         };
         let mut stmt = conn.prepare(
-            "SELECT r.id, r.number, r.title, r.parent, r.coordinator, r.created FROM rooms r \
+            "SELECT r.id, r.number, r.title, r.kind, r.parent, r.coordinator, r.created FROM rooms r \
              WHERE (?1 IS NULL OR r.parent = ?1) \
-               AND (?2 = 0 OR r.parent IS NULL) \
+               AND (?2 = 0 OR (r.parent IS NULL AND r.kind = 'project')) \
                AND (?3 IS NULL OR EXISTS (SELECT 1 FROM room_bots rb WHERE rb.room_id = r.id AND rb.bot_id = ?3)) \
              ORDER BY r.created ASC, r.number ASC",
         )?;
@@ -137,7 +145,7 @@ pub(crate) fn resolve_room_tx(conn: &Connection, room_ref: &str) -> Result<Room>
     }
     if let Some(mut room) = conn
         .query_row(
-            "SELECT id, number, title, parent, coordinator, created FROM rooms WHERE id = ?1",
+            "SELECT id, number, title, kind, parent, coordinator, created FROM rooms WHERE id = ?1",
             params![key],
             read_room_row,
         )
@@ -149,7 +157,7 @@ pub(crate) fn resolve_room_tx(conn: &Connection, room_ref: &str) -> Result<Room>
     if let Some(num) = parse_room_number(key) {
         if let Some(mut room) = conn
             .query_row(
-                "SELECT id, number, title, parent, coordinator, created FROM rooms WHERE number = ?1",
+                "SELECT id, number, title, kind, parent, coordinator, created FROM rooms WHERE number = ?1",
                 params![num as i64],
                 read_room_row,
             )
@@ -160,7 +168,7 @@ pub(crate) fn resolve_room_tx(conn: &Connection, room_ref: &str) -> Result<Room>
         }
     }
     let mut stmt = conn.prepare(
-        "SELECT id, number, title, parent, coordinator, created FROM rooms WHERE title = ?1 ORDER BY number ASC",
+        "SELECT id, number, title, kind, parent, coordinator, created FROM rooms WHERE title = ?1 ORDER BY number ASC",
     )?;
     let mut matches = stmt
         .query_map(params![key], read_room_row)?
@@ -248,10 +256,30 @@ pub(crate) fn read_room_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Room> {
         id: row.get(0)?,
         number: row.get::<_, i64>(1)? as u64,
         title: row.get(2)?,
-        parent: row.get(3)?,
+        kind: match row.get::<_, String>(3)?.as_str() {
+            "direct" => RoomKind::Direct,
+            _ => RoomKind::Project,
+        },
+        parent: row.get(4)?,
         roster: Vec::new(),
-        coordinator: row.get(4)?,
+        coordinator: row.get(5)?,
         tags: Vec::new(),
-        created: row.get(5)?,
+        created: row.get(6)?,
     })
+}
+
+/// The direct Room holding this Bot, when the owner has opened one.
+pub(crate) fn direct_room_tx(conn: &Connection, bot_id: &str) -> Result<Option<Room>> {
+    conn.query_row(
+        "SELECT id, number, title, kind, parent, coordinator, created FROM rooms
+         WHERE kind = 'direct' AND id IN (SELECT room_id FROM room_bots WHERE bot_id = ?1)",
+        params![bot_id],
+        read_room_row,
+    )
+    .optional()?
+    .map(|mut room| {
+        load_relations(conn, &mut room)?;
+        Ok(room)
+    })
+    .transpose()
 }

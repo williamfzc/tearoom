@@ -49,8 +49,7 @@ impl EmbeddedHc {
             .env("XDG_CONFIG_HOME", self.env("config"))
             .env("XDG_STATE_HOME", self.env("state"))
             .env("HOME", self.env("home"))
-            .env("PATH", "/usr/bin:/bin")
-            .env("TEAROOM_HERDR_BIN", self.env("home").join("missing-herdr"));
+            .env("PATH", "/usr/bin:/bin");
         command
     }
 }

@@ -20,11 +20,32 @@ pub struct Bot {
     pub created: String,
 }
 
+/// What a Room is for, fixed at creation: work organized under projects, or
+/// one Bot's direct conversation with the owner.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoomKind {
+    #[default]
+    Project,
+    Direct,
+}
+
+impl RoomKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Direct => "direct",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Room {
     pub id: String,
     pub number: u64,
     pub title: String,
+    #[serde(default)]
+    pub kind: RoomKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub roster: Vec<String>,
