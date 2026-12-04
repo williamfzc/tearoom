@@ -1,14 +1,15 @@
 ---
 type: domain
 title: Collaboration journeys
-description: The eight user-facing journeys (S1–S8) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, hc delivery, and large-batch orchestration.
+description: The nine user-facing journeys (S1–S9) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, hc delivery, large-batch orchestration, and waiting without a panel.
 tags: [user-stories, collaboration, acceptance]
 timestamp: 2026-12-04
 ---
 
 # Collaboration journeys
 
-These eight journeys define how the owner and Bots use Tearoom end to end.
+These nine journeys define how the owner and Bots use Tearoom end to end; S9
+is specified ahead of its implementation.
 [product.md](../product.md) owns product scope and invariants; this document
 owns story triggers and observable acceptance criteria;
 [evaluations.md](../evaluations.md) owns proof status and hand-run evidence.
@@ -258,9 +259,50 @@ runtime resources bounded without adding entities beyond Bot, Room, and Record.
   release automatically on `Delivered` or `Canceled`, or once a Room has been
   idle for the idle limit, so large completed batches and abandoned
   conversations do not leak dozens of idle Agent processes.
-- **CLI-driven hygiene and recurring sweeps without an internal scheduler:**
-  external scripts or scheduled coordinator turns can query open/waiting/stalled
-  Rooms (`room list --parent --status --tag --query`), normalize titles and tags
-  (`room update`), and nudge or resume stalled items (`send --to @bot
-  --idempotency-key <key>`) idempotently through the CLI, keeping large batches
-  orderly without embedding a cron engine or adding a fourth Tearoom entity.
+- **CLI-driven hygiene and recurring sweeps:** external scripts or scheduled
+  coordinator turns can query open/waiting/stalled Rooms (`room list --parent
+  --status --tag --query`), normalize titles and tags (`room update`), and
+  nudge or resume stalled items (`send --to @bot --idempotency-key <key>`)
+  idempotently through the CLI; a recurring wake
+  ([wakes.md](../architecture/wakes.md), design) will do the same from inside
+  the Room — all without cron syntax or a fourth Tearoom entity.
+
+## S9: Wait without holding a panel, then resume
+
+**When** an Agent's next step depends on something that is not a message — a
+binary that runs for hours, a time tomorrow morning, or an event outside
+Tearoom — **it can** hand the wait to the Room, let its panel go idle, and be
+woken with the result, so a plan spans hours or days without a live process
+per Agent and without the owner relaying by hand. Specified in
+[wakes.md](../architecture/wakes.md); not implemented.
+
+**Accept when:**
+
+- **Hand over a command:** with one write the Agent leaves a wake — a Record
+  naming a command and who to wake — and ends its turn. The Room runs the
+  command; the Agent's panel is released on idle as usual and the command
+  keeps running.
+- **Wake with the result:** when the command ends, the Room holds exactly one
+  system Record stating what happened — the exit code, or why it was killed,
+  timed out, or lost, how long it ran, and the tail of its output — addressed
+  to the Agent, which wakes and continues from Room history. An outcome the
+  system could not observe is reported as unknown, never guessed.
+- **Come back at a time:** a wake may name a time instead of a command
+  ("resume tomorrow at nine") or repeat on an interval; each firing is one
+  ordinary addressed Record. Occurrences missed while the service was down
+  are caught up at most once or reported as missed, never silently dropped
+  and never in bursts.
+- **Check without polling by Agent:** a repeating wake runs a command first
+  and wakes the Agent only when the exit says something happened.
+- **Wait from outside:** an event in another system reaches the Room as a
+  blocking command's exit or as an ordinary addressed `tearoom send`;
+  Tearoom itself polls no outside system.
+- **State stays truthful:** a task parked on a wake shows `Waiting` with the
+  wait as its `waiting_on` and is `In progress` again when the firing lands;
+  closing the task closes its remaining waits, as it clears its asks.
+- **The owner stays in charge:** the Room shows each open wake, its schedule,
+  and any running command; one reply to the wake's Record ends it and its
+  command. Deleting the Room or the Bot that wrote it ends the wake too.
+- **Nothing is left behind:** a service restart reconciles every open wake
+  with the process layer, `service stop` ends running commands, and no
+  terminal outlives its wake.

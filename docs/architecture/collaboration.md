@@ -164,20 +164,22 @@ Four anti-loop and anti-noise rules hold regardless of Room nesting depth:
   on lifecycle events (when busy, queued rather than spawning a second
   instance); if no coordinator is set, the event is recorded silently.
 
-## Waiting without an internal scheduler
+## Waiting and wakes
 
 When a task Room is waiting on something outside both Bots and the owner (such
 as teammate MR review, CI, or external permissions), it records a `waiting`
 progress Record carrying a non-blank `waiting_on` note rather than staying
-falsely `in_progress` or raising a human `Needs you` alert.
-
-Tearoom embeds no timer daemon, cron engine, or external connector poller: any
-external checker script, cron job, webhook bridge, parent `coordinator`, or
-owner resumes a `waiting` Room by calling ordinary
+falsely `in_progress` or raising a human `Needs you` alert. Any external
+checker script, cron job, webhook bridge, parent `coordinator`, or owner
+resumes it by calling ordinary
 `tearoom send --room <id> --to @bot --idempotency-key <key>`, which moves
-projected progress back to `in_progress` and wakes the target Bot. Keeping
-cheap event polling outside Tearoom avoids LLM polling noise and keeps the
-runtime minimal.
+projected progress back to `in_progress` and wakes the target Bot.
+
+Wakes — Records that let a Bot park on a command, a time, or the outside world
+and be woken with the result — are specified in [wakes.md](wakes.md) and are
+**not implemented**: today every resume is an outside `send`. The boundary
+wakes keep is stated once in
+[product.md](../product.md#conversation-event-propagation-and-runtime-policy).
 
 ## Delivery and recovery
 

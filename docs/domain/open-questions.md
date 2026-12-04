@@ -43,12 +43,14 @@ Settled cutover decisions are recorded in [../log.md](../log.md).
 
 ## Built-in timers, conditional checkers, and external webhooks
 
-Today Tearoom embeds no timer or event scheduler: external scripts, cron jobs,
-or webhooks check cheap conditions outside Tearoom and call
-`tearoom send --room <id> --to @bot --idempotency-key <key>` only when an event
-actually fires (zero LLM polling noise). Whether Tearoom should later add a
-built-in lightweight conditional checker (`--check "<cmd>"` + timer inside
-`tearoom-service`) stays open until real `Waiting` workflows show friction.
+Settled on 2026-12-04: the owner reopened the 2026-12-01 refusal of an internal
+scheduler, because real daily work waits on commands, times, and outside
+events. Wakes — Records that schedule a command, a time, or an outside event
+and wake a Bot with the result — are specified in
+[wakes.md](../architecture/wakes.md) (design, not implemented). That page owns
+the refusals that survived and their reopening conditions: no cron language, no
+event bus or network listener, no ledger beside the Records, no chaining. The
+decision is recorded in [../log.md](../log.md).
 
 ## LAN phone face and mobile approvals
 

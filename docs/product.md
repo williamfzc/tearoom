@@ -264,14 +264,17 @@ Full delivery mechanics live in
   is a fresh conversation reading the Room. Only a previously used panel that
   disappears unexpectedly becomes `unknown` and requires explicit
   reconciliation or `room restart`, never silent replacement.
-- **Waiting without an internal scheduler:** a task Room blocked on an external
-  condition (outside both Bots and the owner — such as teammate MR review, CI,
-  or external permissions) records `Waiting` with a `waiting_on` note so lists
-  distinguish it from active work and `Needs you`. Any external script, checker,
-  parent `coordinator`, or owner resumes it by sending an ordinary addressed
-  `tearoom send --to @bot --idempotency-key <key>`; Tearoom embeds no timer
-  scheduler or cron engine (the idle-release timer only reclaims resources and
-  never resumes work).
+- **Wakes — waiting without holding a panel (design, not shipped):** a task
+  Room blocked on something that is not a message — a long-running command, a
+  time, or an event outside Tearoom — parks on a **wake**: a Record that says
+  when to act, which command to run first if any, and which Bots to wake with
+  what. A wait implies `Waiting` with a `waiting_on` note so lists distinguish
+  it from active work and `Needs you`; each firing is one ordinary addressed
+  Record that resumes the Room. Anything outside a Room enters as a command's
+  exit or as an addressed `tearoom send --to @bot --idempotency-key <key>`;
+  Tearoom polls no outside system and ships no cron language
+  ([wakes.md](architecture/wakes.md)). Until wakes ship, only the `send` path
+  exists ([status.md](architecture/status.md#bot-model-cutover)).
 - **Idle panel release (close or inactivity):** once a task Room records
   `Delivered` or `Canceled`, the service stops that Room's idle `hc` panels.
   The same happens to any Room, management or task, whose panels have all been

@@ -1,7 +1,7 @@
 ---
 type: evaluations
 title: Evaluation set
-description: The eight acceptance journeys (S1–S8), staged proof (E1–E9), and supporting hand-run evidence.
+description: The nine acceptance journeys (S1–S9), staged proof (E1–E10), and supporting hand-run evidence.
 tags: [evaluations, stories, testing, registry]
 timestamp: 2026-12-03
 ---
@@ -12,7 +12,7 @@ This is the proof registry for [product.md](product.md). A story is `open`
 while any mapped evaluation is planned and `proven` only when every mapped
 evaluation ships. Evaluation status is `planned` or `shipped`.
 
-The eight acceptance journeys (S1–S8) are defined in
+The nine acceptance journeys (S1–S9) are defined in
 [domain/user-stories.md](domain/user-stories.md); retired pre-cutover stories
 (the old 13-story map including Room-tree S9 and standalone silence-mediation
 S12) are recorded in [log.md](log.md).
@@ -27,7 +27,7 @@ guards, and cross-process replay.
 
 ### Acceptance journeys
 
-S1–S8 require real Agent runs and cannot run in `make check`; evidence is
+S1–S9 require real Agent runs and cannot run in `make check`; evidence is
 recorded under [Hand-run evidence](#hand-run-evidence). Pre-cutover runs from
 2026-11-28/29 remain below as historical evidence; fresh runs are required
 after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
@@ -44,6 +44,7 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 | S6 | Resume across sessions, Agents, and interruptions | open | acceptance | [user-stories.md](domain/user-stories.md#s6-resume-across-sessions-agents-and-interruptions) |
 | S7 | External assistant joins a Room from the CLI | open | acceptance | [user-stories.md](domain/user-stories.md#s7-external-assistant-joins-a-room-from-the-cli) |
 | S8 | Orchestrate large batches of parallel Agents in an orderly way | open | acceptance | [user-stories.md](domain/user-stories.md#s8-orchestrate-large-batches-of-parallel-agents-in-an-orderly-way) |
+| S9 | Wait without holding a panel, then resume | open | acceptance | [user-stories.md](domain/user-stories.md#s9-wait-without-holding-a-panel-then-resume) |
 
 ## Evaluations
 
@@ -58,6 +59,7 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 | E7 | Next-day resume (including swapping the Agent behind a Bot) from Room history alone, plus runtime/panel interruption reconciliation (`unknown` → `service resolve` / `room restart`) without blind duplicate side effects | hand-run | — | planned |
 | E8 | External assistant takes over a Room from the single workspace using only the copied CLI link, registers/uses a known Bot identity, updates the roster, and wakes worker Bots while desktop stays in sync | hand-run | — | planned |
 | E9 | High-volume batch orchestration: coordinator Bot fans out concurrent tagged child shard Rooms across real Agents with per-Room panel isolation, local-only shard chatter, coalesced one-hop parent reporting, automatic idle-panel release on close, exception-first `Needs you` triage, high-density scannable views over 20+ Rooms, and idempotent CLI hygiene/resume sweeps | hand-run | — | planned |
+| E10 | Wakes ([design](architecture/wakes.md), not implemented): an Agent hands a long command to the Room and is woken with its exit; one-shot and repeating wakes fire on time; a gated check wakes only on a matching exit; a deadline, a cancel by reference, a service restart, and `service stop` are each reconciled; the task shows `waiting` meanwhile and `in_progress` after; no terminal is left behind | hand-run | — | planned |
 
 ## Story → evaluation
 
@@ -71,6 +73,7 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 | S6 | E2, E7 |
 | S7 | E8 |
 | S8 | E1, E4, E9 |
+| S9 | E10 |
 
 ## Evaluation → story
 
@@ -85,6 +88,7 @@ after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
 | E7 | S6 |
 | E8 | S7 |
 | E9 | S8 |
+| E10 | S9 |
 
 ## Hand-run evidence
 

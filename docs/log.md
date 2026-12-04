@@ -8,6 +8,34 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-04 — Specify wakes: the automation substrate, modeled on Orca
+
+The owner reopened the 2026-12-01 "no timer scheduler" decision: real daily
+work waits on commands, times, and events outside Tearoom, and holding a panel
+open or polling by Agent is what idle release exists to prevent. The design
+([wakes.md](architecture/wakes.md)) is a direct study of Orca 1.4.280's
+Automations, landed on Tearoom's three entities.
+
+- **A wake is a Record** with a `wake` clause: *when* (now, at a time, or every
+  interval), an optional command to run first, and which Bots to wake with
+  what. Each firing appends one ordinary addressed Record, so dispatch, the
+  Store, and the process layer are unchanged. It replaces the external
+  cron-and-wrapper-script pattern for local waits, and reopens — without
+  reviving — `collab wake`/`wakes.json`: there is no ledger beside the
+  Records.
+- **Learned from Orca, read from its bundle:** a wait is a schedule entry,
+  never a sleeping command; a command gate keeps a recurring check from
+  costing an Agent turn until something happens; a one-shot wait records
+  whether it ended by event or by deadline; a missed occurrence gets a grace
+  window and is otherwise skipped, never silently dropped.
+- **Refused:** cron/RRULE/presets/time zones, an event bus or listener, a
+  default expiry, a pause state — each with a reopening condition in
+  [wakes.md](architecture/wakes.md#refused-here-with-reopening-conditions).
+- **Status:** design only. [product.md](product.md),
+  [collaboration.md](architecture/collaboration.md), and story S9 state the
+  target; [status.md](architecture/status.md#bot-model-cutover) carries the
+  gap.
+
 ## 2026-12-04 — Give each Bot a direct Room, name the three Needs-you sources, and answer asks by reference
 
 The Bot page turned every quick message into a task under whichever project

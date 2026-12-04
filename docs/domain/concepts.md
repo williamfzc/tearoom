@@ -93,6 +93,11 @@ all of them.
 `Needs you` has three sources that are named and cleared separately — an open
 ask, a live `blocked`/`error` panel, an unresolved `unknown` delivery — and a
 Room can carry several at once.
+A wake — a Record that schedules a command, a time, or an outside event and
+wakes a Bot with the result — is the same kind of object, projected from the
+stream and closed by reference; it is specified in
+[wakes.md](../architecture/wakes.md) and is not implemented.
+
 Each Room owns `rooms/<id>/files/` for task-scoped scratch, logs, screenshots,
 and review artifacts shared across its Bots and inspectable from the UI. This
 keeps `bots/<id>/` clean without reintroducing Git repository or working-tree
