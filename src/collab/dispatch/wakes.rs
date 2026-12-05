@@ -1632,6 +1632,47 @@ mod tests {
     }
 
     #[test]
+    fn an_unconfirmed_launch_with_no_terminal_is_lost_never_a_timeout() {
+        let mut f = fixture();
+        // A scheduled check: its default timeout is 60 s.
+        let routine = write_wake(
+            &mut f,
+            json!({"every": 60, "when": "success", "run": {"command": ["check"]}}),
+        );
+        let name = term_name(&f, routine.seq);
+        f.runtime.unconfirm_launch(&name);
+        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(61)).is_err());
+        // Down past the launch grace and past the check's timeout; no
+        // terminal ever appears and no stop was ever requested.
+        let mut fresh = WakeScheduler::default();
+        fresh.tick(&f.store, &f.runtime, &[], at(153)).unwrap();
+        assert_eq!(firings(&f), [(routine.seq, 1)]);
+        let text = firing_text_of_occurrence(&f, routine.seq, 1);
+        assert!(text.contains("lost: exit code unknown"), "{text}");
+        assert!(!text.contains("timeout"), "{text}");
+        // Never sent again: the occurrence keeps its one firing and its one
+        // row. (The occurrence that fell due while the service was down is
+        // launched on its own — that is a catch-up, not a resend.)
+        fresh.tick(&f.store, &f.runtime, &[], at(154)).unwrap();
+        assert_eq!(
+            firings(&f)
+                .iter()
+                .filter(|(seq, occurrence)| *seq == routine.seq && *occurrence == 1)
+                .count(),
+            1
+        );
+        assert_eq!(
+            f.store
+                .list_wake_runs(Some(&f.room))
+                .unwrap()
+                .iter()
+                .filter(|row| row.occurrence == 1)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn a_refusal_recorded_before_until_settles_failed_after_a_restart() {
         let mut f = fixture();
         let until = at(120).to_rfc3339();

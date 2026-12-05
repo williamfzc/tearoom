@@ -123,9 +123,10 @@ impl WakeScheduler {
         // timeout; the observed finish is compared with it on every path —
         // tick, watch, follow, and restart alike. A finish observed after it
         // ends the occurrence as a timeout whatever the stop bit says, and
-        // the `when` gate is not consulted; an unknown end observed after it
-        // counts as after it, by the same rule `until` uses. A finish at or
-        // before it is the command's own outcome, gate and all.
+        // the `when` gate is not consulted. A terminal that never appeared is
+        // not a finish: with no observed finish and no stop Tearoom requested,
+        // the occurrence is lost, never a timeout. A finish at or before the
+        // due time is the command's own outcome, gate and all.
         let scheduled_check = matches!(clause.trigger, WakeTrigger::Every { .. });
         let timeout_due = clause
             .run
@@ -137,7 +138,8 @@ impl WakeScheduler {
                     .started_ms
                     .saturating_add(secs.saturating_mul(1000))
             });
-        if timeout_due.is_some_and(|due| ended.finished_ms > due) {
+        let running_at_due = ended.finish_observed || ended.timed_out;
+        if running_at_due && timeout_due.is_some_and(|due| ended.finished_ms > due) {
             return self.settle_timeout(store, room_id, seq, &scheduled, &ended, recipients);
         }
         let duration = ended.finished_ms.saturating_sub(ended.run.started_ms);
