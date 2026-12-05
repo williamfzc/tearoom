@@ -3,22 +3,20 @@
 [![Test](https://github.com/williamfzc/tearoom/actions/workflows/test.yml/badge.svg)](https://github.com/williamfzc/tearoom/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Stop pasting context between agent chats: a team of Bots, project management Rooms, child task Rooms, and durable history that survives sessions.**
+**Stop pasting context between agent chats: a team of Bots, Project conversations, Task boards, disposable Workers over `herdr core`, and durable history that survives sessions.**
 
-Tearoom is a local workspace where you first set up a team of **Bots** — each
-with a name, its own home directory (`SOUL.md`, `MEMORY.md`, `memory/`), and an
-editable `herdr core` launch command — organize work into top-level project
-management **Rooms**, and break deliverables into child task **Rooms** with
-shared append-only **Record** streams. Bots can use different Agent CLIs and
-models, so a builder, reviewer, or custom team can collaborate without a single
-provider.
+Tearoom is a local workspace where you set up a team of **Bots** — each with a
+name, persistent home (`SOUL.md`, `MEMORY.md`, `memory/`), and editable
+`herdr core` launch command — talk with them inside **Projects** (a 1-Bot
+Project is a direct chat; a multi-Bot Project is a group), organize concrete
+deliverables as **Tasks**, and let Bots instantiate task-bound **Workers** that
+run in isolated `herdr core` sessions and call back when each turn ends.
 
-> **Cutover notice:** On 2026-11-30, the docs cut over cleanly to the **Bot,
-> Room, and Record** single-workspace model ([product.md](docs/product.md),
-> [cli.md](docs/reference/cli.md)). The currently shipped binary (`v0.3.0` and
-> `main`) still runs the pre-cutover `role` / `.tearoom` implementation; track
-> the cutover gap in
-> [docs/architecture/status.md](docs/architecture/status.md#bot-model-cutover).
+> **Cutover notice:** On 2026-12-05, the docs cut over cleanly to the Format-6
+> **Bot, Project, Task, and Worker** model ([product.md](docs/product.md),
+> [cli.md](docs/reference/cli.md)). The currently shipped binary on `main` still
+> runs the Format-5 `Bot / Room / Record` implementation; track the cutover gap
+> in [docs/architecture/status.md](docs/architecture/status.md#format-6-cutover).
 
 ## Install
 
@@ -47,22 +45,27 @@ cargo install --path . --locked
 
 ## How Tearoom works
 
-- **Bots** live globally with metadata (`id`, editable `name`, `command` argv)
-  in `tearoom.sqlite` and pure Markdown homes under `~/.tearoom/bots/<id>/`
-  (`SOUL.md`, `MEMORY.md`, `memory/`, and Tearoom-generated `AGENTS.md` /
-  `CLAUDE.md`), launching via their editable `herdr core` `command` argv. Heavy
-  execution can be delegated to ephemeral `hc` child workhorse terminals owned
-  by the Bot.
-- **Rooms** organize projects (top-level management Rooms) and deliverables
-  (child task Rooms via optional `parent`). Every Room has at least one Bot and
-  one shared append-only **Record** stream with known-author validation.
-- **Events, not chatter:** child Room discussion stays local; explicit task
-  lifecycle transitions (`delivered`, `reopened`) propagate one hop to the
-  direct parent Room, while `Needs you` (`blocked`/`error`/`unknown`) routes
-  directly to the owner.
-- **Embedded `herdr core` (`tearoom hc`):** manages Bot terminals rendered in
-  the desktop terminal drawer. Only explicit `@Bot` recipients wake; *PTY
-  writes prove handoff, not consumption.* See
+- **Bots** are long-lived collaborators with persistent Markdown homes under
+  `~/.tearoom/bots/<id>/` (`SOUL.md`, `MEMORY.md`, `memory/`, and generated
+  `AGENTS.md` / `CLAUDE.md`). A Bot operates across the workspace through the
+  `tearoom` CLI.
+- **Projects** hold the conversation between the owner and one or more Bots
+  (a 1-Bot Project is a direct chat; a multi-Bot Project wakes whichever Bot is
+  explicitly `@`-addressed) and group child **Tasks**. Within a Project, each
+  Bot has at most one `herdr core` session, woken by an aggregated push-hook
+  doorbell when its `bot_inbox` has unread items.
+- **Tasks** are work items with a title, description, tags, explicit status
+  (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`), a `files/`
+  directory for evidence, and an append-only audit Record stream. Tasks never
+  hold persistent Bot conversation panels.
+- **Workers** are temporary, one-shot execution instances
+  (`Agent CLI + Prompt + cwd`) bound to one **Task** and running in their own
+  `herdr core` session without touching any Bot's `MEMORY.md`. Each run writes
+  its result to the Task, enqueues a callback in the spawning `(Project, Bot)`
+  inbox, and tears down its terminal cleanly on settlement.
+- **Embedded `herdr core` (`tearoom hc`):** hosts both Bot sessions and Worker
+  sessions, rendered on demand in the desktop terminal drawer. *PTY writes prove
+  handoff, not consumption.* See
   [agent-integration.md](docs/reference/agent-integration.md).
 
 Tearoom is local first: the single workspace is a single-user trust boundary,
@@ -70,7 +73,7 @@ not a hosted service or an access-control system.
 
 For build checks, run `make check`. Read [product.md](docs/product.md) for
 scope, [concepts.md](docs/domain/concepts.md) for entity rules,
-[status.md](docs/architecture/status.md#bot-model-cutover) for the cutover gap,
+[status.md](docs/architecture/status.md#format-6-cutover) for the cutover gap,
 [cli.md](docs/reference/cli.md) for the command contract, and
 [evaluations.md](docs/evaluations.md) for proof status. See the
 [open-source references](docs/architecture/index.md#open-source-references) for

@@ -1,73 +1,59 @@
 ---
 type: reference
 title: Storage layout
-description: Authoritative format-5 single-workspace hybrid layout — tearoom.sqlite (WAL) for Rooms/Records/dispatch and plain files for Bot homes and Room attachments.
+description: Authoritative Format-6 single-workspace hybrid layout — tearoom.sqlite (WAL, user_version = 6) for Bots, Projects, Tasks, Workers, Records, and Wakes, plus plain files.
 resource: src/store.rs
 tags: [reference, storage, sqlite, migration]
-timestamp: 2026-12-04
+timestamp: 2026-12-05
 ---
 
 # Storage layout
 
-This page is the sole owner of Tearoom's on-disk workspace layout. Persistence
-rules live in [persistence.md](../architecture/persistence.md); pre-cutover
-format-4 implementation status lives in
-[status.md](../architecture/status.md#bot-model-cutover).
+This page is the sole owner of Tearoom's Format-6 on-disk workspace layout and
+SQLite DDL. Persistence rules live in
+[persistence.md](../architecture/persistence.md); implementation status lives
+in [status.md](../architecture/status.md#format-6-cutover).
 
-## Workspace layout (format 5)
+## Workspace layout (Format 6)
 
-One per-user workspace root holds every Bot, Room, and runtime state:
-`~/.tearoom` by default, overridable with `TEAROOM_HOME` (for isolation and
-tests). Format 5 follows a clean hybrid split: human- and Agent-edited files
-stay plain files on disk, while concurrent transactional state lives in one
-SQLite database.
+One per-user workspace root holds all durable state: `~/.tearoom` by default,
+overridable via `TEAROOM_HOME`.
 
 ```text
 ~/.tearoom/                           (or $TEAROOM_HOME)
-  tearoom.sqlite                      SQLite (WAL, user_version = 5): bots, rooms, records, idempotency, dispatch state
+  tearoom.sqlite                      SQLite (WAL, user_version = 6)
   bots/
-    <id>/
-      SOUL.md                         owner-written identity, purpose (first paragraph), standing rules
-      MEMORY.md                       Bot-owned dated facts (one per line)
-      memory/                         longer Bot-owned topic notes
-      AGENTS.md                       Tearoom-generated cwd entry (replaced on update)
-      CLAUDE.md                       Tearoom-generated cwd entry (replaced on update)
-  rooms/
-    <id>/
-      files/                          per-Room scratch, logs, screenshots, and review artifacts (created on demand)
+    <bot_id>/
+      SOUL.md                         owner-written identity, purpose, standing rules
+      MEMORY.md                       Bot-owned durable cross-project facts
+      memory/                         Bot-owned topic notes
+      AGENTS.md                       Tearoom-generated cwd guide (replaced on update)
+      CLAUDE.md                       Tearoom-generated cwd guide (replaced on update)
+  projects/
+    <project_id>/
+      files/                          project-level shared specs and context
+  tasks/
+    <task_id>/
+      files/                          task-scoped deliverables, logs, screenshots, walkthroughs
 ```
 
-Runtime socket and single-dispatcher admission files for `tearoom-service` live
-outside the durable workspace under the per-user service directory
-(`TEAROOM_SERVICE_DIR` / `XDG_STATE_HOME`; see
-[collaboration.md](../architecture/collaboration.md#local-collaboration-service)).
+Runtime socket and admission lock files for `tearoom-service` live outside the
+durable workspace under `TEAROOM_SERVICE_DIR` (`XDG_STATE_HOME` derived).
 
 ## Database contract (`tearoom.sqlite`)
 
-`tearoom.sqlite` lives at `<workspace>/tearoom.sqlite` (`~/.tearoom` or
-`$TEAROOM_HOME`), runs with `journal_mode = WAL`, `foreign_keys = ON`,
-`busy_timeout = 5000`, `synchronous = NORMAL`, and gates the workspace format
-with `PRAGMA user_version = 5` (no JSON config/metadata sidecar files or
-workspace `.lock` files).
+`tearoom.sqlite` runs with `journal_mode = WAL` (set once at creation),
+`foreign_keys = ON`, `busy_timeout = 5000`, `synchronous = NORMAL`, and
+`PRAGMA user_version = 6`.
 
-- **Open and init gate:** `Store::open` refuses missing workspaces (exit code 4);
-  `bot create` creates the workspace on first write (`0700` on Unix) with
-  `bots/`, `rooms/`, and `tearoom.sqlite`. Opening any retired format —
-  format-4 `store.json` (`.tearoom` project trees or task-catalog Stores),
-  legacy SQLite `user_version` 2/3, markerless legacy `rooms/` directories, or
-  unknown versions — is refused with exit code 4 and no in-place migration.
-- **IDs, names, and depth:** `Bot.id` and `Room.id` are immutable
-  `<ascii-slug>-<8hex>` tokens (fallback `bot-<8hex>` / `room-<8hex>`; no `/`,
-  `\`, `\0`, leading `.`, never `.` or `..`). `owner`, `tearoom`, and `all` are
-  reserved and invalid as `Bot.id` or `Bot.name`. `Bot.name` is unique and
-  disjoint from all `bots.id`. `rooms.parent` is guarded against cycles up to
-  `MAX_ROOM_DEPTH = 32`.
-- **Room kind:** `rooms.kind` is fixed at creation. `project` covers management
-  and task Rooms; `direct` is the one Room a Bot holds with the owner, staffed
-  by that Bot alone, never a parent, and left out of `room list --top-level`.
-  A format-5 database created before the column existed is refused with exit
-  code 4 (`missing rooms.kind`), like any other shape drift: format 5 carries
-  no in-place migration.
+- **Open and init gate:** `Store::open` refuses missing workspaces (exit 4);
+  `bot create` initializes the workspace on first write (`0700` on Unix). Any
+  retired format — Format-5 `tearoom.sqlite` (`user_version = 5`), Format-4
+  `store.json`, legacy SQLite 2/3, or unknown versions — is refused with exit
+  4 and zero in-place migration.
+- **IDs & names:** `Bot.id`, `Project.id`, and `Task.id` are immutable
+  `<ascii-slug>-<8hex>` tokens; `Worker.id` is `w-<8hex>`. `owner`, `tearoom`,
+  and `all` are reserved. `Bot.name` is unique and disjoint from all `bots.id`.
 
 ```sql
 CREATE TABLE bots (
@@ -78,114 +64,189 @@ CREATE TABLE bots (
 );
 
 CREATE TABLE counters (
-    name  TEXT    PRIMARY KEY,
+    name  TEXT    PRIMARY KEY, -- 'project_number', 'task_number'
     value INTEGER NOT NULL
 );
 
-CREATE TABLE rooms (
-    id          TEXT    PRIMARY KEY,
-    number      INTEGER NOT NULL UNIQUE, -- workspace-monotonic (#1, #2, ...), never reused on delete
-    title       TEXT    NOT NULL,
-    kind        TEXT    NOT NULL DEFAULT 'project' CHECK (kind IN ('project','direct')), -- immutable; direct = one Bot's conversation with the owner
-    parent      TEXT    NULL REFERENCES rooms(id) ON DELETE RESTRICT,
-    coordinator TEXT    NULL REFERENCES bots(id)  ON DELETE RESTRICT,
-    created     TEXT    NOT NULL
+CREATE TABLE projects (
+    id      TEXT    PRIMARY KEY,
+    number  INTEGER NOT NULL UNIQUE, -- workspace-monotonic (#1, #2, ...)
+    title   TEXT    NOT NULL,
+    created TEXT    NOT NULL
 );
-CREATE INDEX idx_rooms_parent ON rooms(parent);
 
-CREATE TABLE room_bots (
-    room_id  TEXT    NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-    bot_id   TEXT    NOT NULL REFERENCES bots(id)  ON DELETE RESTRICT,
-    position INTEGER NOT NULL,
-    PRIMARY KEY (room_id, bot_id)
+CREATE TABLE project_bots (
+    project_id TEXT    NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    bot_id     TEXT    NOT NULL REFERENCES bots(id)     ON DELETE RESTRICT,
+    position   INTEGER NOT NULL,
+    PRIMARY KEY (project_id, bot_id)
 );
-CREATE INDEX idx_room_bots_bot ON room_bots(bot_id);
+CREATE INDEX idx_project_bots_bot ON project_bots(bot_id);
 
-CREATE TABLE room_tags (
-    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+CREATE TABLE tasks (
+    id               TEXT    PRIMARY KEY,
+    number           INTEGER NOT NULL UNIQUE, -- workspace-monotonic (#1, #2, ...)
+    project_id       TEXT    NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title            TEXT    NOT NULL,
+    description      TEXT    NOT NULL DEFAULT '',
+    status           TEXT    NOT NULL DEFAULT 'todo'
+                     CHECK (status IN ('todo','in_progress','waiting','delivered','canceled')),
+    status_note      TEXT    NOT NULL DEFAULT '',
+    waiting_wake_seq INTEGER NULL, -- bound Project wake seq while status = 'waiting'
+    created          TEXT    NOT NULL,
+    updated          TEXT    NOT NULL
+);
+CREATE INDEX idx_tasks_project_status ON tasks(project_id, status);
+
+CREATE TABLE task_tags (
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     tag     TEXT NOT NULL, -- normalized lowercase ^[a-z0-9][a-z0-9:_-]{0,31}$
-    PRIMARY KEY (room_id, tag)
+    PRIMARY KEY (task_id, tag)
 );
-CREATE INDEX idx_room_tags_tag ON room_tags(tag);
+CREATE INDEX idx_task_tags_tag ON task_tags(tag);
 
-CREATE TABLE records (
-    room_id TEXT    NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+CREATE TABLE project_records (
+    project_id TEXT    NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    seq        INTEGER NOT NULL,
+    author     TEXT    NOT NULL, -- 'owner', 'tearoom', or bot id
+    at         TEXT    NOT NULL,
+    content    TEXT    NOT NULL, -- compact JSON
+    PRIMARY KEY (project_id, seq)
+);
+
+CREATE TABLE task_records (
+    task_id TEXT    NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     seq     INTEGER NOT NULL,
-    author  TEXT    NOT NULL, -- 'owner', 'tearoom', or bot id (kept after bot delete)
+    author  TEXT    NOT NULL, -- 'owner', 'tearoom', bot id, or bound worker id
     at      TEXT    NOT NULL,
-    content TEXT    NOT NULL,
-    PRIMARY KEY (room_id, seq)
+    content TEXT    NOT NULL, -- compact JSON
+    PRIMARY KEY (task_id, seq)
 );
 
 CREATE TABLE idempotency (
-    room_id     TEXT    NOT NULL,
+    scope_type  TEXT    NOT NULL CHECK (scope_type IN ('project','task')),
+    scope_id    TEXT    NOT NULL,
     author      TEXT    NOT NULL,
     key         TEXT    NOT NULL,
     fingerprint TEXT    NOT NULL,
     seq         INTEGER NOT NULL,
-    PRIMARY KEY (room_id, author, key),
-    FOREIGN KEY (room_id, seq) REFERENCES records(room_id, seq) ON DELETE CASCADE
+    PRIMARY KEY (scope_type, scope_id, author, key)
 );
 
-CREATE TABLE dispatch_cursors (
-    room_id  TEXT    PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
-    last_seq INTEGER NOT NULL
+CREATE TABLE bot_inbox (
+    project_id TEXT    NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    bot_id     TEXT    NOT NULL REFERENCES bots(id)     ON DELETE CASCADE,
+    inbox_seq  INTEGER NOT NULL, -- dense monotonic per (project_id, bot_id)
+    source_key TEXT    NOT NULL, -- e.g. 'msg:<proj>:<seq>', 'worker:<wid>', 'wake:<proj>:<seq>:<occ>'
+    kind       TEXT    NOT NULL CHECK (kind IN ('message','worker_done','wake')),
+    ref_id     TEXT    NOT NULL, -- project seq, worker_id, or wake firing seq
+    summary    TEXT    NOT NULL DEFAULT '',
+    created    TEXT    NOT NULL,
+    acked_at   TEXT    NULL,
+    PRIMARY KEY (project_id, bot_id, inbox_seq),
+    UNIQUE (project_id, bot_id, source_key)
+);
+CREATE INDEX idx_bot_inbox_unread ON bot_inbox(project_id, bot_id, inbox_seq)
+    WHERE acked_at IS NULL;
+
+CREATE TABLE bot_knocks (
+    project_id     TEXT    NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    bot_id         TEXT    NOT NULL REFERENCES bots(id)     ON DELETE CASCADE,
+    panel          TEXT    NOT NULL,
+    in_flight      INTEGER NOT NULL DEFAULT 0,
+    last_knock_seq INTEGER NOT NULL DEFAULT 0, -- highest inbox_seq covered by last knock
+    launch_fails   INTEGER NOT NULL DEFAULT 0,
+    knock_retries  INTEGER NOT NULL DEFAULT 0,
+    next_retry_ms  INTEGER NOT NULL DEFAULT 0,
+    attention      TEXT    NOT NULL DEFAULT '', -- non-empty when budget exhausted -> Needs you
+    PRIMARY KEY (project_id, bot_id)
 );
 
-CREATE TABLE deliveries (
-    room_id           TEXT    NOT NULL,
-    seq               INTEGER NOT NULL,
-    bot_id            TEXT    NOT NULL,
+CREATE TABLE active_bot_panels (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    bot_id     TEXT NOT NULL,
+    PRIMARY KEY (project_id, bot_id)
+);
+
+CREATE TABLE workers (
+    id                TEXT    PRIMARY KEY, -- w-<8hex>
+    task_id           TEXT    NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    caller_project_id TEXT    NULL REFERENCES projects(id) ON DELETE SET NULL,
+    caller_bot_id     TEXT    NULL,
+    command_json      TEXT    NOT NULL,
+    cwd               TEXT    NOT NULL,
     panel             TEXT    NOT NULL,
-    state             TEXT    NOT NULL CHECK (state IN ('pending','submitting','submitted','completed','skipped','unknown')),
+    hc_address        TEXT    NULL, -- exact terminal instance address bound on launch/adopt
+    baseline_turn     INTEGER NULL, -- hc turn counter observed prior to prompt submit
+    state             TEXT    NOT NULL CHECK (state IN (
+                          'pending','launching','running',
+                          'done','empty','failed','canceled','lost','unconfirmed'
+                      )),
+    stop_requested    INTEGER NOT NULL DEFAULT 0, -- persisted stop intent before hc kill
+    prompt_seq        INTEGER NOT NULL,
+    result_seq        INTEGER NULL, -- explicit worker report Record seq only
+    diagnostic_tail   TEXT    NULL, -- bounded raw terminal snapshot on empty/error (never formal result)
+    exit_code         INTEGER NULL,
+    signal            INTEGER NULL,
     error             TEXT    NOT NULL DEFAULT '',
-    source_child_room TEXT    NULL,
-    PRIMARY KEY (room_id, seq, bot_id),
-    FOREIGN KEY (room_id, seq) REFERENCES records(room_id, seq) ON DELETE CASCADE
+    created           TEXT    NOT NULL,
+    started_ms        INTEGER NULL,
+    finished_ms       INTEGER NULL,
+    cleaned_up        INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX idx_deliveries_room_bot_state ON deliveries(room_id, bot_id, state);
+CREATE INDEX idx_workers_task_state ON workers(task_id, state);
+CREATE INDEX idx_workers_active ON workers(state, cleaned_up)
+    WHERE state IN ('pending','launching','running') OR cleaned_up = 0;
 
-CREATE TABLE active_panels (
-    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-    bot_id  TEXT NOT NULL,
-    PRIMARY KEY (room_id, bot_id)
+CREATE TABLE wake_runs (
+    project_id  TEXT    NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    wake_seq    INTEGER NOT NULL,
+    occurrence  INTEGER NOT NULL,
+    name        TEXT    NOT NULL,
+    started_ms  INTEGER NOT NULL,
+    finished_ms INTEGER NULL,
+    exit_code   INTEGER NULL,
+    signal      INTEGER NULL,
+    timed_out   INTEGER NOT NULL DEFAULT 0,
+    settled     TEXT    NULL,
+    refusal     TEXT    NULL,
+    PRIMARY KEY (project_id, wake_seq, occurrence)
+);
+CREATE INDEX idx_wake_runs_unfinished ON wake_runs(project_id, wake_seq, occurrence)
+    WHERE finished_ms IS NULL OR settled IS NULL;
+
+CREATE TABLE wake_progress (
+    project_id TEXT    NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    wake_seq   INTEGER NOT NULL,
+    attempted  INTEGER NOT NULL,
+    PRIMARY KEY (project_id, wake_seq)
 );
 ```
 
 ## Record content wire shapes
 
-`records.content` stores compact JSON; CLI-written text/message records escape
-`&`, `<`, `>`, `\u2028`, and `\u2029`.
+Both `project_records.content` and `task_records.content` store compact JSON
+with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
 
-| Kind | Exact JSON shape | Rules |
+| Stream | Kind | Exact JSON shape |
 |---|---|---|
-| Plain unaddressed note | `"<text>"` | Written by `send --text` (no `--to`/`--reply-to`/`--progress`) or `room create --note` |
-| Structured message | `{"text":"...","mentions":["<bot-id>\|owner"],"reply_to":{"room":"<id>","seq":42}}` | `mentions` (canonical Bot IDs and/or `"owner"`) and `reply_to` omitted when absent/empty; `"owner"` raises `Needs you` without waking a Bot |
-| Structured ask | `{"text":"<question>","mentions":["owner"],"ask":{"options":["<choice 1>","<choice 2>"]}}` | Written with `send --json`. Stays open until an owner Record in the same Room carries `reply_to` naming its `seq` (that ask alone clears); an owner Record with no `reply_to` clears the latest open ask; `delivered`/`canceled` clears all. The answer is an ordinary structured message whose `mentions` name the asking Bot |
-| Task progress (`--progress`) | `{"text":"<non-blank>","room_progress":"waiting"\|"delivered"\|"canceled"\|"reopened"}` | Child task Rooms only; `waiting` projects `waiting_on` from `text.trim()` (or explicit `waiting_on` in `--json`) |
-| Propagated child event | `{"type":"child_progress","child_room":"<id>","child_number":108,"child_title":"...","source_seq":12,"progress":"delivered"\|"canceled"\|"reopened","text":"...","mentions":["<coord-id>"]}` | Written into direct `parent` Room with `author = "tearoom"` only; `mentions` omitted if parent has no `coordinator` |
+| Project / Task | Plain note | `"<text>"` |
+| Project | Addressed message | `{"text":"...","mentions":["<bot-id>\|owner"],"reply_to":42}` |
+| Project | Structured ask | `{"text":"<question>","mentions":["owner"],"ask":{"options":["<opt1>","<opt2>"]}}` |
+| Project | Standing wake | `{"text":"...","wake":{"to":["<bot-id>"],"task":"<task-id>",...}}` |
+| Project | Wake firing (`tearoom`) | `{"type":"wake_event","source_seq":12,"mentions":["<bot-id>"],"text":"...","wake_event":{"ending":"fired",...}}` |
+| Task | Status transition | `{"type":"task_status","from":"todo","to":"in_progress","text":"..."}` |
+| Task | Worker spawn | `{"type":"worker_spawn","worker_id":"w-...","command":["..."],"cwd":"...","prompt":"..."}` |
+| Task | Worker report (`w-...`) | `{"type":"worker_report","worker_id":"w-...","text":"..."}` |
+| Task | Worker settled (`tearoom`) | `{"type":"worker_done","worker_id":"w-...","ending":"done\|empty\|failed\|canceled\|lost\|unconfirmed","result_seq":7,"exit_code":0,"duration_ms":42000,"text":"..."}` |
 
 ## File contracts
 
-- **`bots/<id>/SOUL.md`, `MEMORY.md`, `memory/`, `AGENTS.md`, `CLAUDE.md`**
-  stay 100% plain Markdown files (no `bot.json`) because the owner edits
-  `SOUL.md` directly and every Agent CLI runs with `cwd = bots/<id>/` and
-  reads/edits `MEMORY.md` natively.
-- **`rooms/<id>/files/`** holds task-scoped scratch, logs, screenshots,
-  walkthrough HTML reports, and review artifacts shared by every Bot in that
-  Room (exposed to Bots as `TEAROOM_ROOM_FILES` on wake) and removed on
-  `room delete`. For top-level project management Rooms, `rooms/<parent-id>/files/`
-  also serves as the project's shared context directory (exposed to child task
-  Room wakes as a lightweight `TEAROOM_PARENT_FILES` pointer). Keeping task and
-  project files here prevents temporary files from cluttering `bots/<id>/`.
-
-## Serialization and portability
-
-`tearoom.sqlite` in WAL mode lets readers run concurrently without blocking
-writers (supporting fast cross-Room queries for Bot pages) while
-serializing writers across processes inside `BEGIN IMMEDIATE` transactions.
-Keyed appends commit the `records` and `idempotency` rows in one atomic
-transaction, eliminating two-file crash recovery. Reads are pure and store no
-cursor. SQLite is compiled into the binary (`rusqlite` bundled), so release
-binaries remain single-file with zero external runtime dependencies and native
-cross-process locking across platforms.
+- **`bots/<bot_id>/{SOUL.md,MEMORY.md,memory/,AGENTS.md,CLAUDE.md}`** stay
+  plain Markdown files read natively by Bot sessions; Workers never access
+  them.
+- **`projects/<project_id>/files/`** holds project-wide specs and reference
+  documents (`TEAROOM_PROJECT_FILES`).
+- **`tasks/<task_id>/files/`** holds task-scoped deliverables, logs,
+  screenshots, and `.html` walkthroughs (`TEAROOM_TASK_FILES`), serving as the
+  default `cwd` for Workers bound to that Task.

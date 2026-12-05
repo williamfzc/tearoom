@@ -21,9 +21,10 @@ S12) are recorded in [log.md](log.md).
 
 ### Foundation
 
-Evaluations E1 and E2 are shipped and run in `make check`, verifying the
-Format-5 Bot/Room/Record contract, known-author validation, acyclic `parent`
-guards, and cross-process replay.
+Evaluations E1 and E2 are shipped and run in `make check` against the current
+Format-5 baseline binary (`make target-room`, `make target-replay`); they will
+cut over cleanly to Format-6 (`Bot`, `Project`, `Task`, `Worker`) in Phase 2/4
+([status.md](architecture/status.md#format-6-cutover)).
 
 ### Acceptance journeys
 
@@ -31,41 +32,40 @@ S1–S10 close only on real Agent runs, and that evidence is recorded under
 [Hand-run evidence](#hand-run-evidence). The mechanism of S9 and S10 also
 runs in `make check` (`make journeys`) with a mock Agent
 ([tests/mock/mock_agent.py](../tests/mock/mock_agent.py)) where a real one
-would run: that proves the Room, the wake, and the delivery ledger, not that
-the Bot briefing makes a real Agent use them. Pre-cutover runs from
-2026-11-28/29 remain below as historical evidence; fresh runs are required
-after the [Bot-model cutover](architecture/status.md#bot-model-cutover) ships.
+would run. Earlier Format-5 runs remain below as historical evidence; fresh
+runs are required after the
+[Format-6 cutover](architecture/status.md#format-6-cutover) ships.
 
 ## Stories
 
 | ID | Story | Status | Stage | Defined in |
 |---|---|---|---|---|
 | S1 | Set up and manage your team of Bots | open | acceptance | [user-stories.md](domain/user-stories.md#s1-set-up-and-manage-your-team-of-bots) |
-| S2 | Organize projects in management Rooms and break out child tasks | open | acceptance | [user-stories.md](domain/user-stories.md#s2-organize-projects-in-management-rooms-and-break-out-child-tasks) |
-| S3 | Start and deliver a task with one Bot | open | acceptance | [user-stories.md](domain/user-stories.md#s3-start-and-deliver-a-task-with-one-bot) |
-| S4 | Collaborate and review with multiple Bots in one Room | open | acceptance | [user-stories.md](domain/user-stories.md#s4-collaborate-and-review-with-multiple-bots-in-one-room) |
-| S5 | Inspect live work and intervene without leaving the Room | open | acceptance | [user-stories.md](domain/user-stories.md#s5-inspect-live-work-and-intervene-without-leaving-the-room) |
+| S2 | Organize workstreams in Projects and break out Tasks | open | acceptance | [user-stories.md](domain/user-stories.md#s2-organize-workstreams-in-projects-and-break-out-tasks) |
+| S3 | Execute and deliver a Task through isolated Workers | open | acceptance | [user-stories.md](domain/user-stories.md#s3-execute-and-deliver-a-task-through-isolated-workers) |
+| S4 | Collaborate across multiple Bots and perform independent Worker review | open | acceptance | [user-stories.md](domain/user-stories.md#s4-collaborate-across-multiple-bots-and-perform-independent-worker-review) |
+| S5 | Inspect live work and intervene without leaving the Task or Project | open | acceptance | [user-stories.md](domain/user-stories.md#s5-inspect-live-work-and-intervene-without-leaving-the-task-or-project) |
 | S6 | Resume across sessions, Agents, and interruptions | open | acceptance | [user-stories.md](domain/user-stories.md#s6-resume-across-sessions-agents-and-interruptions) |
-| S7 | External assistant joins a Room from the CLI | open | acceptance | [user-stories.md](domain/user-stories.md#s7-external-assistant-joins-a-room-from-the-cli) |
-| S8 | Orchestrate large batches of parallel Agents in an orderly way | open | acceptance | [user-stories.md](domain/user-stories.md#s8-orchestrate-large-batches-of-parallel-agents-in-an-orderly-way) |
-| S9 | Wait without holding a panel, then resume | open | acceptance | [user-stories.md](domain/user-stories.md#s9-wait-without-holding-a-panel-then-resume) |
-| S10 | A new panel takes the plan over | open | acceptance | [user-stories.md](domain/user-stories.md#s10-a-new-panel-takes-the-plan-over) |
+| S7 | External assistant joins the workspace from the CLI | open | acceptance | [user-stories.md](domain/user-stories.md#s7-external-assistant-joins-the-workspace-from-the-cli) |
+| S8 | Orchestrate large batches of parallel Tasks and Workers cleanly | open | acceptance | [user-stories.md](domain/user-stories.md#s8-orchestrate-large-batches-of-parallel-tasks-and-workers-cleanly) |
+| S9 | Wait without holding a Bot session, then resume | open | acceptance | [user-stories.md](domain/user-stories.md#s9-wait-without-holding-a-bot-session-then-resume) |
+| S10 | A fresh Bot session takes the Plan over | open | acceptance | [user-stories.md](domain/user-stories.md#s10-a-fresh-bot-session-takes-the-plan-over) |
 
 ## Evaluations
 
 | ID | Evaluation | Target | Script | Status |
 |---|---|---|---|---|
-| E1 | Foundation Bot, Room, and Record contract through the shipped binary (format 5, known authors, and acyclic `parent`) | `make target-room` | [target-room.sh](../scripts/target-room.sh) | shipped |
+| E1 | Foundation Store and entity contract through the shipped binary (Format-5 baseline today; Format-6 Bot/Project/Task/Worker cutover pending) | `make target-room` | [target-room.sh](../scripts/target-room.sh) | shipped |
 | E2 | Replay across real processes using caller-supplied read boundaries | `make target-replay` | [target-replay.sh](../scripts/target-replay.sh) | shipped |
-| E3 | First-run Bot onboarding (no silent auto-bootstrap or hidden Rooms), immutable Bot `id` + editable `name`/`command` in `tearoom.sqlite`, pure Markdown Bot home (`bots/<id>/`), and verbatim `herdr core` launch `command` argv | hand-run | — | planned |
-| E4 | Top-level management Room, child task creation from management Room via CLI, local-only child chatter, one-hop deterministic/coalesced `delivered`/`reopened` lifecycle event propagation to direct `parent`, and optional `coordinator` wake | hand-run | — | planned |
-| E5 | Staffed solo task lifecycle (`Save as To do` quiet, `Assign` → Bot home cwd + task artifacts in `rooms/<id>/files/` + `--progress waiting` resumed via external `tearoom send` → evidence → `--progress delivered` with idle panel release → History jump → `--progress reopened`) plus Task + Comments view, Bot page (Chat / Tasks / Config), live `hc` terminal drawer, and owner-routed `Needs you` intervention | hand-run | — | planned |
-| E6 | Multi-Bot collaboration and independent review in one Room across distinct Agent CLIs: roster/purpose discovery, known-author enforcement, broadcast vs explicit `@Bot` wakes, revision loop, and per-Room panel isolation for reused Bots | hand-run | — | planned |
-| E7 | Next-day resume (including swapping the Agent behind a Bot) from Room history alone, plus runtime/panel interruption reconciliation (`unknown` → `service resolve` / `room restart`) without blind duplicate side effects | hand-run | — | planned |
-| E8 | External assistant takes over a Room from the single workspace using only the copied CLI link, registers/uses a known Bot identity, updates the roster, and wakes worker Bots while desktop stays in sync | hand-run | — | planned |
-| E9 | High-volume batch orchestration: coordinator Bot fans out concurrent tagged child shard Rooms across real Agents with per-Room panel isolation, local-only shard chatter, coalesced one-hop parent reporting, automatic idle-panel release on close, exception-first `Needs you` triage, high-density scannable views over 20+ Rooms, and idempotent CLI hygiene/resume sweeps | hand-run | — | planned |
-| E10 | Wakes ([spec](architecture/wakes.md), shipped on the CLI): an Agent hands a long command to the Room and is woken with its exit; one-shot and repeating wakes fire on time; a gated check wakes only on a matching exit; a deadline, an explicit cancel, a service restart, and `service stop` are each reconciled; a dormant wake launches nothing; the task shows `waiting` meanwhile and `in_progress` after; no terminal is left behind | `make test` and `make journeys`, then a real-Agent hand-run | 2026-12-05: `make journeys` passes the hand-over, release, waking, and resuming from the Room with the mock Agent, and the `known_gap_` test beside [the S9 journey](../tests/service/s9_wait_and_resume.rs) fails as the real Agent did: a worker that follows the envelope alone is woken and only answers; with a real Agent the hand-over, release, and waking passed 3 of 3 and resuming without being told passed 1 of 3, so E10 stays planned | planned |
-| E11 | Plan takeover ([spec](architecture/collaboration.md)): a real coordinator Agent writes a plan, dispatches two bounded jobs, and loses its panel; the service restarts between the dispatch and the resumption, and the owner changes one constraint mid-way that affects the final result; the two results return separately, in a controlled order, so that the first shows exactly what is still outstanding; a fresh panel started by the normal entry finds the plan, applies the constraint published after it, waits for both results without integrating early or dispatching again, uses the owner's by-reference answer to one structured ask, and integrates once with checkable evidence | `make journeys`, then a real-Agent hand-run | 2026-12-05: `make journeys` passes the takeover with the mock Agent — a plan naming both tasks, panels released between steps, two results in a controlled order, no early integration, one summary by reference, nothing repeated — and the `known_gap_` test beside [the S10 journey](../tests/service/s10_plan_takeover.rs) fails as the real coordinator did at its first hop: a task started with `room create --note` wakes nobody; with a real coordinator the relay trunk held once the owner had corrected how it starts a task; a service restart, a constraint changed mid-way, and a structured ask are not covered | planned |
+| E3 | First-run Bot onboarding (no silent auto-bootstrap or hidden Projects), immutable Bot `id` + editable `name`/`command` in `tearoom.sqlite`, pure Markdown Bot home (`bots/<id>/`), and verbatim `herdr core` launch `command` argv | hand-run | — | planned |
+| E4 | Projects (1-Bot direct chat with explicit persisted `mentions` and multi-Bot explicit `@Bot` groups), per-`(Project, Bot)` `hc` session isolation, read-only `bot_inbox` + explicit `ack` + single aggregated `[TEAROOM HOOK]` doorbell knock, and Bot-driven Task CRUD | hand-run | — | planned |
+| E5 | Task + one-shot Worker lifecycle (`task create` in `todo`, `worker spawn` atomically promoting to `in_progress`, isolated Worker execution without Bot `MEMORY.md`, instance-bound settlement with explicit `worker report` or `empty` + diagnostic tail, atomic callback into `caller`'s `bot_inbox`, immediate terminal teardown on settlement or `task status --set delivered` or `canceled`, live `hc` terminal drawer, and live-derived `Needs you`) | hand-run | — | planned |
+| E6 | Multi-Bot Project collaboration (`@Bot` targeted inbox hooks) and independent Task review using distinct Agent CLI one-shot Workers reading shared `tasks/<id>/files/` evidence and recording verdicts | hand-run | — | planned |
+| E7 | Next-day resume (including swapping the Agent behind a Bot) from durable Project/Task history, plus crash/interruption reconciliation (kill after `project inbox` read before `ack`, kill after `worker spawn` intent before `hc` ack, kill after PTY write; `working -> blocked -> idle` non-settlement; interrupted Worker → `lost`/`unconfirmed` without duplicate execution) | hand-run | — | planned |
+| E8 | External CLI assistant operates Projects, Tasks, and Workers from the single workspace using only the copied CLI link while desktop stays in sync | hand-run | — | planned |
+| E9 | High-volume batch orchestration: one `(Project, Bot)` session fans out 20+ tagged Tasks and parallel one-shot Workers under slot caps (8/Task, 16/workspace), keeps Bot context free of Worker chatter, coalesces parallel callbacks into one `bot_inbox` knock, auto-reclaims settled Workers and idle Bot sessions, filters Tasks via indexed `tasks.status`, and surfaces only real `Needs you` exceptions | hand-run | — | planned |
+| E10 | Wakes ([spec](architecture/wakes.md)): a Bot parks on a long command or time, linked Task atomically binds `tasks.waiting_wake_seq` and moves `in_progress` → `waiting` → `in_progress` (with late replaced Wake unable to resume a newer wait), Bot session releases on idle while command runs, firing enqueues into `bot_inbox` and knocks a fresh `(Project, Bot)` session, restart/cancel/dormancy reconcile cleanly, and zero wake terminals remain | `make test` and `make journeys`, then a real-Agent hand-run | Format-5 CLI wake journeys green with mock Agent; Format-6 Project/Task alignment + real-Agent walk planned | planned |
+| E11 | Plan takeover ([spec](architecture/collaboration.md#the-plan-record)): a fresh `(Project, Bot)` session after idle release or restart reads `project inbox`, finds its latest `## Plan`, applies newer owner constraints and answered asks, inspects referenced Tasks/Workers, waits for full batches without early integration or duplicate `worker spawn` (via idempotency keys), explicitly acknowledges `project inbox ack`, and delivers once with checkable evidence | `make journeys`, then a real-Agent hand-run | Format-5 mock journey green; Format-6 alignment + real-Agent walk planned | planned |
 
 ## Story → evaluation
 

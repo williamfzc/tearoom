@@ -1,17 +1,16 @@
 ---
 type: domain
 title: Collaboration journeys
-description: The ten user-facing journeys (S1–S10) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, hc delivery, large-batch orchestration, waiting without a panel, and taking a plan over.
+description: The ten user-facing journeys (S1–S10) and acceptance criteria for Bots, Projects, Tasks, Workers, push-hook delivery, Wakes, and Plan takeover.
 tags: [user-stories, collaboration, acceptance]
 timestamp: 2026-12-05
 ---
 
 # Collaboration journeys
 
-These ten journeys define how the owner and Bots use Tearoom end to end; S10
-is specified ahead of the walk that would close it.
-[product.md](../product.md) owns product scope and invariants; this document
-owns story triggers and observable acceptance criteria;
+These ten journeys define how the owner, Bots, and Workers use Tearoom end to
+end. [product.md](../product.md) owns product scope and invariants; this
+document owns story triggers and observable acceptance criteria;
 [evaluations.md](../evaluations.md) owns proof status and hand-run evidence.
 
 ## S1: Set up and manage your team of Bots
@@ -25,331 +24,232 @@ names/configs, persistent homes, and editable `herdr core` launch commands.
 - On first launch with no Bots, the desktop guides creation of the first Bot
   using locally detected Agents to prefill defaults, saving nothing until the
   owner confirms (no silent auto-generated Bots and no hidden auto-created
-  Rooms).
+  Projects).
 - Each Bot has an immutable `id` (`bots/<id>/`) and fully editable `name`,
   `SOUL.md` (first paragraph shown as its purpose), and full `command` argv
-  (prefilled with unattended presets such as skip-permissions/yolo and model
-  flags, executed verbatim). Renaming a Bot updates its display name and
-  `@name` address without breaking past records or Room rosters.
+  (prefilled with unattended presets and executed verbatim). Renaming a Bot
+  updates its display name and `@name` address without breaking past records or
+  Project membership.
 - Tearoom keeps generated cwd instruction files (`AGENTS.md`, `CLAUDE.md`)
   inside `bots/<id>/` pointing at `SOUL.md`, `MEMORY.md`, and Tearoom CLI
-  conventions without overwriting `SOUL.md` or `MEMORY.md`. Generated guidance
-  keeps task-specific scratch out of `MEMORY.md` so parallel tasks do not
-  overwrite long-term notes.
-- Selecting a Bot in the desktop opens its **Bot page** on **Chat**: a direct
-  conversation with that Bot in its own direct Room, opened by the first
-  message and never listed as a project or a task. A **Needs you** strip on
-  top summarises each of its tasks that wait for the owner. **Tasks** shows its
-  live active-work count and every task Room it belongs to grouped by status
-  (`Needs you`, `In progress`, `Waiting`, `To do`, `Delivered`); **Config**
-  edits `name`, `command` argv, `SOUL.md`, `MEMORY.md`, and `memory/`.
-- Deleting a Bot that has a direct conversation takes that conversation with
-  it, so it asks for confirmation first.
-- Changing launch fields affects only newly started panels; missing or
-  unavailable executables are reported clearly rather than silently substituted.
+  conventions without overwriting `SOUL.md` or `MEMORY.md`.
+- Selecting a Bot in the desktop opens its **Bot page** showing its active
+  Projects, attention summary, editable `name`/`command`, `SOUL.md`,
+  `MEMORY.md`, `memory/`, and delete action. Direct conversation happens inside
+  a 1-Bot Project with no separate direct-chat entity.
+- Changing launch fields affects only newly started `(Project, Bot)` sessions;
+  missing or unavailable executables are reported clearly rather than silently
+  substituted.
 
-## S2: Organize projects in management Rooms and break out child tasks
+## S2: Organize workstreams in Projects and break out Tasks
 
-**When** the owner works across distinct workstreams (for example different
-products, research tracks, or personal work), **they can** keep a top-level
-management Room per project, break concrete work into child task Rooms
-underneath, and receive task-lifecycle summaries without child chatter
-polluting the management Room.
+**When** the owner works across distinct workstreams (including a 1-Bot
+personal Project for direct chat or multi-Bot Projects for products), **they
+can** keep one Project per workstream with isolated per-Bot `hc` sessions and
+manage filterable Tasks underneath.
 
 **Accept when:**
 
-- The owner can create top-level management Rooms (each staffed with at least
-  one Bot and an optional `coordinator`), reference any Room by its short
-  workspace `#number` (`#108`), rename any Room inline in desktop or via
-  `room update --title`, and filter each project's child task list by status
-  (`Needs you`, `In progress`, `Waiting`, `To do`, `Delivered`, `Canceled`),
-  `tags`, Bot, and keyword — with no Git repository or directory binding.
-- From a management Room, a Bot can list and filter child task Rooms
-  (`room list --parent <id> [--status ...] [--tag ...] [--query ...]`), create
-  a child task Room staffed with chosen Bots and optional `--tag`s, and send
-  its first addressed assignment through the CLI.
-- Child task Room wakes include lightweight pointers to the direct `parent`
-  Room ID and `TEAROOM_PARENT_FILES` (`rooms/<parent-id>/files/`) so Bots can
-  consult shared project context without stuffing parent history into the PTY;
-  ordinary discussion inside a child task Room still stays strictly local and
-  never appears in the parent management Room.
-- When a child task Room explicitly records `Delivered`, `Canceled`, or
-  `Reopened`, the runtime writes one deterministic, coalesced
-  `tearoom`-authored state event into the direct parent Room (never cascading
-  further upward) carrying the summary/reason and wakes the parent's
-  `coordinator` if one is designated.
+- The owner can create Projects staffed with one or more Bots (1 Bot = direct
+  chat; N Bots = multi-Bot group), reference any Project or Task by its short
+  workspace `#number`, rename them inline or via CLI, and filter Tasks by
+  `status` (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`),
+  `needs_you`, `tags`, and keyword — with no Git repository binding required.
+- Within a Project, each Bot has at most one `hc` session; the same Bot in two
+  Projects has two isolated `hc` sessions that never block or bleed context
+  into each other.
+- In a 1-Bot Project, owner messages default to waking that Bot; in a multi-Bot
+  Project, only explicitly `@`-addressed Bots receive a lightweight push-hook
+  wake and pull full context via `tearoom project read`.
+- From any Project session, a Bot can CRUD Tasks (`task create|update|status|list|show`)
+  and consult shared project context in `projects/<id>/files/`
+  (`TEAROOM_PROJECT_FILES`).
 
-## S3: Start and deliver a task with one Bot
+## S3: Execute and deliver a Task through isolated Workers
 
-**When** the owner creates a task Room under a project and assigns it to a Bot,
-**that Bot can** run in its own home directory, navigate to any repository the
-task names, optionally delegate heavy execution to its own child processes,
-subagents, or `hc` terminals, finish the work with zero human relays, and
-reach recorded acceptance.
+**When** a Bot (or the owner) breaks out a Task and instantiates a one-shot
+Worker on it, **that Worker can** run cleanly in its own `hc` session, report
+its result to the Task, enqueue a callback in the spawning Bot's inbox, tear
+down cleanly, and reach recorded delivery with zero human relays.
 
 **Accept when:**
 
-- Creating a task Room from desktop (`@` Bot selection) or CLI requires at
-  least one Bot and accepts an optional title (when omitted with a brief/note,
-  derives a starter title from the brief's first line) and optional `tags`;
-  both owner and Bots can refine the title later without breaking references.
-  **Save as To do** creates the Room and optional first brief without waking
-  any Bot and returns a stable Room `id`; **Assign** appends the first
-  addressed assignment and moves projected progress to **In progress**.
-- The task Room opens as a structured **Task + Comments** view (header with
-  inline-editable title, parent link, progress stage, inline tag pills/editor,
-  roster Bots, and initial brief; full-width Markdown comments below), so
-  single-Bot parallel execution reads cleanly without chat-bubble self-talk.
-  The Room menu also offers **Duplicate as sibling task** to spin up a parallel
-  comparison/racing task under the same project with another Bot.
-- The Bot starts in `bots/<id>/` with `TEAROOM_ACTOR=<bot-id>`, reads the Room,
-  stores task-scoped scratch and evidence in `rooms/<id>/files/` (keeping
-  `bots/<id>/` clean), does the work (using any direct child processes,
-  subagents, or optional `tearoom hc` terminals without polluting the Bot
-  library or Room roster), and writes signed progress and evidence back to the
-  same Room. An explicit `--to @self` assignment from a parent Room wakes the
-  Bot's child Room panel normally.
-- When work is blocked on an external condition (such as teammate review, CI,
-  or external permissions), the Bot records `Waiting` with a `waiting_on` note;
-  any later addressed `tearoom send` (from the owner, a parent coordinator, or
-  an external checker script) moves it back to **In progress** and wakes the
-  Bot.
-- Recording explicit acceptance with evidence moves the task to **Delivered**
-  (and recording `--progress canceled` with a reason moves an abandoned task to
-  **Canceled** without deleting its history); both stop idle `hc` panels.
-  Comment cards render native inline previews for images/videos and one-click
-  local previews for `.html` walkthrough files inside `rooms/<id>/files/` so
-  the owner can review delivery in under a minute. **History** / status filters
-  find tasks by `#number`, title, tag, or outcome and jump directly to the
-  acceptance/cancellation record even beneath newer messages. Recording an
-  explicit **Reopen** returns either state to **In progress**.
+- Creating a Task starts it in `todo` without waking any process. Calling
+  `worker spawn --task <t> (--agent <preset> | --command ...) --prompt "..."`
+  atomically transitions a `todo` Task to `in_progress` (appending a
+  `task_status` audit Record), launches a dedicated Worker `hc` session
+  (default `cwd` = `tasks/<id>/files/`, or explicit `--cwd`), and lets the
+  spawning Bot end its turn immediately.
+- The Worker runs with `TEAROOM_WORKER=<wid>` and `TEAROOM_TASK=<tid>`, never
+  reads or writes any Bot's `MEMORY.md`, places deliverables in
+  `tasks/<id>/files/`, and reports its result via `tearoom worker report`.
+- When the Worker finishes, Tearoom freezes its explicit report as `result_seq`
+  (or settles honestly as `empty` with a raw diagnostic terminal tail if no
+  report was written), appends a `tearoom`-authored `worker_done` Record,
+  enqueues one callback item into `caller`'s `bot_inbox` atomically, knocks on
+  `(Project, Bot)` with a push hook, and tears down the Worker terminal.
+- Recording `task status --set delivered` (or `canceled`) with evidence/reason
+  updates `tasks.status` atomically with an audit Record, marks stop intent on
+  active Workers, and refuses new spawns; inline previews in the desktop render
+  images, videos, and `.html` walkthroughs from `tasks/<id>/files/`. Recording
+  `reopened` returns the Task to `in_progress`.
 
-## S4: Collaborate and review with multiple Bots in one Room
+## S4: Collaborate across multiple Bots and perform independent Worker review
 
-**When** work needs multiple Bots (such as a builder and an independent
-reviewer backed by different Agent CLIs), **they can** share one Room stream,
-discover who can help, exchange targeted wakes, and complete review/revision
-cycles without human relays.
+**When** work needs multiple Bots in a Project (e.g., `@pm` and `@arch`) or
+independent build-and-review across distinct Agent CLIs on one Task, **they
+can** collaborate through targeted `@Bot` pushes and distinct Worker instances
+without human relays.
 
 **Accept when:**
 
-- Bots can inspect the Room roster and workspace Bots with their `SOUL.md`
-  purposes and launch commands to choose whom to address.
-- All records in the Room are shared and validated against known authors; only
-  explicit `@Bot` addressing wakes that Bot's Room-scoped panel (plain names in
-  text never wake). Adding a Bot to the roster wakes nobody; removing the final
-  Bot is refused.
-- Builder and reviewer run in separate `hc` panels in the same Room; the
-  reviewer evaluates shared evidence, requests revisions by addressing the
-  builder, and records a pass/fail verdict without the builder certifying its
-  own work.
-- The same Bot working in two Rooms gets two separate panels and conversations
-  sharing one Bot home.
+- In a multi-Bot Project, explicit `@Bot` addressing wakes only the targeted
+  Bot's `(Project, Bot)` session with a push hook; plain names in text never
+  wake.
+- On a single Task, a Bot can spawn a builder Worker (e.g., `codex`), receive
+  its completion callback, then spawn an independent reviewer Worker (e.g.,
+  `claude`) bound to the same Task to read `tasks/<id>/files/` and `task read`
+  history and report an evidence-based pass/fail verdict.
+- If review finds issues, the Bot spawns a fresh fix Worker on the same Task
+  reading the review Record and `tasks/<id>/files/`, never letting the builder
+  certify its own work.
 
-## S5: Inspect live work and intervene without leaving the Room
+## S5: Inspect live work and intervene without leaving the Task or Project
 
-**When** Bots are working or an Agent hits a trust, sign-in, permission, or
-delivery snag, **the owner can** see accurate observed state from the
-conversation and intervene directly in the Bot's live terminal.
+**When** Bots or Workers are running or hit a trust, sign-in, permission, or
+delivery snag, **the owner can** see accurate observed state and intervene
+directly in the live `hc` terminal.
 
 **Accept when:**
 
-- Each Bot's status pill shows only observed lifecycle/activity states plus
-  elapsed/freshness signals (without deriving `Needs you` from silence);
-  working animations stop when work stops and respect reduced motion.
-- `Needs you` surfaces directly to the owner in the UI under three names,
-  each cleared only by its own action, and one task can carry several at once
-  (never waking a parent Bot to handle a human prompt): **Needs your answer**
-  for an unresolved explicit `--to @owner` ask (cleared by the owner reply that
-  references it, or by closing the task), **Blocked terminal** for a live
-  `blocked`/`error` panel quoting only what the terminal reported, and
-  **Uncertain delivery** for an `unknown` delivery. Lists show the reason and
-  open the asking Room record or affected Bot's terminal.
-- A structured ask shows its numbered choices inside the task; choosing one (or
-  writing an answer) replies by reference, wakes the asking Bot, and leaves the
-  answered card in place as a receipt. Several open asks clear one at a time.
-- An `unknown` delivery shows an adjudication card scoped to that one delivery
-  and Bot: **Mark delivered** (a settled delivery, not a delivered task),
-  **Skip**, or **Retry** behind a second explicit confirmation. Replacing the
-  panel stays a separate action.
-- A delivered task keeps its delivery Record pinned with **Reopen** and
-  **Reply**; there is no confirm-delivery step, and only a recorded
-  `delivered` is drawn as a delivery.
-- Clicking a Bot's avatar opens its interactive `hc` terminal drawer (showing
-  actual cwd, Git branch when available, and an explicit **Fresh restart**
-  action backed by `room restart`), lets the owner clear interactive prompts,
-  switch between Bots in the Room, expand to full screen and back without
-  detaching, and close the drawer without losing composer drafts, scroll
-  position, or running Agents. A panel that is not running is shown plainly as
-  **Not running** with the way to start it again.
+- Status pills show only observed lifecycle states (`Working`, `Ready`,
+  `Needs you`, `Not running`, etc.) without deriving `Needs you` from silence.
+- `Needs you` is derived live under three separately named and cleared sources:
+  **Needs your answer** (`ask` — unresolved `--to @owner` ask with optional
+  numbered `ask.options`, cleared by owner reply by reference), **Blocked
+  terminal** (`blocked` — live `blocked`/`error` Bot or Worker terminal,
+  cleared only in the terminal), and **Runtime attention** (`attention` — a Bot
+  session failing launch/inbox knock retries with unacknowledged items, or an
+  `unconfirmed`/`lost` Worker).
+- A blocked Worker never settles as finished and never wakes its calling Bot
+  with a false completion; it surfaces directly to the owner on the Task card.
+- Business questions a Worker cannot decide are returned via `worker report` to
+  its calling Bot, which decides (spawning a follow-up Worker) or escalates
+  cleanly to the owner as a structured `ask`.
+- Clicking `>_` on any Bot (in Project) or Worker (in Task) opens the Layer-2
+  Terminal Side Peek (`hc attach`), supports interactive unblock, full screen,
+  **Fresh restart** (for Bots) or **Stop** (for Workers), and closes cleanly
+  via `Esc` without stopping running processes.
 
 ## S6: Resume across sessions, Agents, and interruptions
 
-**When** a day passes, an Agent CLI is swapped behind a Bot, or the runtime /
-panel stops mid-delivery, **work continues cleanly from durable Room history
-without silent data loss or blind duplicate side effects.**
+**When** a day passes, an Agent CLI is swapped behind a Bot, or the service /
+panel stops mid-delivery or mid-Worker turn, **work continues cleanly from
+durable Store history without silent data loss or blind duplicate execution.**
 
 **Accept when:**
 
-- A day later, a new process — optionally a different Agent behind the same
-  Bot — reads only the Room and answers the goal, prior work, whether
-  acceptance is met, and the next step.
-- After a runtime or panel interruption, durable dispatch state reconciles
-  Room records against `hc` snapshots before retrying: previously used missing
-  panels and interrupted submissions surface as `unknown` for explicit
-  resolution (`service resolve`: `delivered` / `skip` / `retry --confirm`) or
-  `room restart`, never silently repeating uncertain side effects.
-- A panel released after the idle limit is not an interruption: the next
-  addressed message starts a fresh process from Room history and is never
-  reported `unknown`. Only a panel that disappears unexpectedly with a
-  delivery in flight becomes `unknown`.
+- A day later, a fresh Bot session — optionally backed by a different Agent CLI
+  — reads Project history, active Tasks, and `tasks/<id>/files/` and resumes
+  cleanly.
+- After a runtime or panel interruption, durable inbox and Worker state
+  reconciles against `hc` snapshots before retrying: unacknowledged `bot_inbox`
+  items remain durable and trigger one clean doorbell knock once the Bot
+  session is ready (never dropped on crash after a read); interrupted Worker
+  launches/prompts reconcile by stable terminal name and surface `lost` or
+  `unconfirmed` without ever silently re-running an uncertain execution prompt.
+- Planned idle release of a `(Project, Bot)` session or normal teardown of a
+  settled Worker is normal lifecycle, never `attention` or `lost`.
 
-## S7: External assistant joins a Room from the CLI
+## S7: External assistant joins the workspace from the CLI
 
 **When** the owner coordinates with an external assistant running outside
-Tearoom, **they can** copy one join recipe from the Room so that assistant
-reads the Room, uses or registers a known Bot identity, updates the roster, and
-drives worker Bots while the owner watches in desktop.
+Tearoom (such as a terminal Claude Code or Codex session), **they can** copy
+one CLI recipe from a Project or Task so that assistant reads history, CRUDs
+Tasks, spawns Workers, and inspects results while the desktop stays in sync.
 
 **Accept when:**
 
-- The desktop offers one **Copy room link** action per Room whose pasted CLI
-  recipe targets that exact Room in the single workspace (carrying
-  `TEAROOM_HOME` when a non-default root is active).
-- Using only that recipe, the external assistant reads Room history, registers
-  or uses a known Bot identity, adjusts the roster, and sends shared or
-  addressed records that wake worker Bots identically to desktop assignments.
-- Every appended record passes known-author checks and renders in the desktop
-  with reply references, progress projections, and delivery states intact.
+- The desktop offers **Copy CLI link** on Projects and Tasks carrying the exact
+  target ID/number and workspace environment (`TEAROOM_HOME`,
+  `TEAROOM_SERVICE_DIR`, `HC_SOCKET`, `HC_SESSION` when non-default).
+- Using only that recipe, the external assistant reads Project/Task records,
+  creates or updates Tasks, spawns Workers, and sends addressed Project
+  messages identically to in-workspace Bots.
 
-## S8: Orchestrate large batches of parallel Agents in an orderly way
+## S8: Orchestrate large batches of parallel Tasks and Workers cleanly
 
-**When** the owner runs dozens of parallel tasks, shards, or verification runs
-across multiple Bots (the core ambition of Tearoom), **they can** fan out work
-from management Rooms into structured child task Rooms, monitor high-volume
-progress at a glance, intervene only on real exceptions, and keep history and
-runtime resources bounded without adding entities beyond Bot, Room, and Record.
+**When** the owner or a Bot fans out 20–100+ parallel Tasks or concurrent
+Workers across a Project, **they can** run them concurrently, keep Bot context
+clean, triage only real exceptions, and bound live terminal processes.
 
 **Accept when:**
 
-- **Structured batch fan-out:** from a top-level management Room, the owner or
-  a coordinator Bot can split a large workload into many tagged child task Rooms
-  (`#N`, normalized `tags`, shared parent brief in `TEAROOM_PARENT_FILES`) and
-  dispatch them concurrently across one or more Bots — while each Bot may also
-  delegate inner execution to its own private child processes, subagents, or
-  `hc` terminals without polluting the Bot library or Room roster.
-- **Exception-first triage (`Needs you` stays above the noise):** when 10–100+
-  child Rooms exist across `In progress`, `Waiting`, `To do`, `Delivered`, and
-  `Canceled`, only unresolved `--to @owner` asks, live `blocked`/`error` panels,
-  or `unknown` deliveries rise to the top-level `Needs you` count and section —
-  never drowned out by healthy concurrent shards or completed history — and
-  each row names its source so the owner knows whether to answer, open the
-  terminal, or adjudicate.
-- **High-density, scannable views and fast switching:** Bot page and Project
-  views group Rooms cleanly by stage with compact, single-line scannable rows
-  (status dot, `#number`, title, tags/CLI context, and relative freshness) and
-  collapsible history overflow, paired with fast filtering/search across
-  `#number`, title, tags, `waiting_on`, and Bot, so the owner can scan 15–20+
-  parallel items at once and jump across active Rooms and the coordinator Room
-  without losing context.
-- **Bounded noise and bounded runtime resources:** ordinary chatter inside each
-  child shard Room stays strictly local while only explicit `Delivered`,
-  `Canceled`, and `Reopened` transitions propagate one hop (coalesced) to the
-  direct parent management Room; idle `hc` panels and owned child terminals
-  release automatically on `Delivered` or `Canceled`, or once a Room has been
-  idle for the idle limit, so large completed batches and abandoned
-  conversations do not leak dozens of idle Agent processes.
-- **CLI-driven hygiene and recurring sweeps:** external scripts or scheduled
-  coordinator turns can query open/waiting/stalled Rooms (`room list --parent
-  --status --tag --query`), normalize titles and tags (`room update`), and
-  nudge or resume stalled items (`send --to @bot --idempotency-key <key>`)
-  idempotently through the CLI; a recurring wake
-  ([wakes.md](../architecture/wakes.md), shipped on the CLI) does the same
-  from inside the Room — all without cron syntax or a fourth Tearoom entity.
+- **High-volume fan-out with clean Bot context:** a single `(Project, Bot)`
+  session creates dozens of tagged Tasks, spawns parallel Workers (bounded by
+  slot caps: 8 per Task, 16 per workspace, queued cleanly without refusal), and
+  ends its turn. Worker tool chatter stays inside isolated Worker sessions;
+  multiple settled callbacks coalesce into one doorbell push hook to `bot_inbox`
+  so the Bot handles batches in one turn and explicitly acknowledges them.
+- **Exception-first triage:** `Needs you` aggregates only live open asks,
+  blocked Bot/Worker terminals, and runtime attention items above healthy
+  parallel work, naming each source clearly.
+- **Bounded process resources:** Workers tear down immediately on settlement
+  (or Task `delivered`/`canceled`), and idle Bot sessions auto-release after
+  `TEAROOM_IDLE_SECS`, so large batches never leak idle Agent processes.
+- **Fast indexed queries:** filtering 100+ Tasks by `project`, `status`,
+  `tags`, and `query` reads directly from indexed `tasks` rows without
+  replaying full Record histories.
 
-## S9: Wait without holding a panel, then resume
+## S9: Wait without holding a Bot session, then resume
 
-**When** an Agent's next step depends on something that is not a message — a
-binary that runs for hours, a time tomorrow morning, or an event outside
-Tearoom — **it can** hand the wait to the Room, let its panel go idle, and be
-woken with the result, so a plan spans hours or days without a live process
-per Agent and without the owner relaying by hand. Specified in
-[wakes.md](../architecture/wakes.md) and shipped on the CLI on 2026-12-04;
-the real-Agent walk that would close this story has not run yet.
+**When** a Bot's next step depends on a long-running command, a scheduled time,
+or an external event, **it can** register a standing **Wake** Record, let its
+`(Project, Bot)` session go idle, and be woken with the outcome when the wake
+fires ([wakes.md](../architecture/wakes.md)).
 
 **Accept when:**
 
-- **Hand over a command:** with one write the Agent leaves a wake — a Record
-  naming a command and who to wake — and ends its turn. The Room runs the
-  command; the Agent's panel is released on idle as usual and the command
-  keeps running.
-- **Wake with the result:** when the command ends, the Room holds exactly one
-  system Record stating what happened — the exit code, or why it was killed,
-  timed out, or lost, how long it ran, and the tail of its output — addressed
-  to the Agent, which wakes and continues from Room history. An outcome the
-  system could not observe is reported as unknown, never guessed.
-- **Come back at a time:** a wake may name a time instead of a command
-  ("resume tomorrow at nine") or repeat on an interval; each firing is one
-  ordinary addressed Record. Occurrences missed while the service was down
-  are caught up at most once or reported as missed, never silently dropped
-  and never in bursts.
-- **Check without polling by Agent:** a repeating wake runs a command first
-  and wakes the Agent only when the exit says something happened.
-- **Wait from outside:** an event in another system reaches the Room as a
-  blocking command's exit or as an ordinary addressed `tearoom send`;
-  Tearoom itself polls no outside system.
-- **State stays truthful:** a task parked on a wake shows `Waiting` with the
-  wait as its `waiting_on` and is `In progress` again when the firing lands;
-  closing the task closes its remaining waits, as it clears its asks.
-- **The owner stays in charge:** the Room shows each open wake, its schedule,
-  and any running command; one reply to the wake's Record ends it and its
-  command. Deleting the Room or the Bot that wrote it ends the wake too.
-- **Nothing is left behind:** a service restart reconciles every open wake
-  with the process layer, `service stop` ends running commands, and no
-  terminal outlives its wake.
+- **Hand over a command or time:** the Bot writes a wake Record (command wait,
+  one-shot `at`/`in`, or recurring `every` with optional `run` + `when` gate
+  and `once` / `until`) and ends its turn. If linked to an `in_progress` Task,
+  a one-shot wait atomically sets `tasks.status = waiting` with `status_note`.
+- **Wake with the result:** the command runs in its own Room/Project-independent
+  wake `hc` terminal while the Bot session releases on idle. When it finishes
+  (or the clock hits), Tearoom writes exactly one `tearoom`-authored
+  `wake_event` Record (exit code/signal/duration/20-line tail, or `deadline` /
+  `missed` / `failed`), restores any linked `waiting` Task to `in_progress`,
+  and pushes a wake hook to the target `(Project, Bot)` session.
+- **Owner control & clean teardown:** open wakes are visible and explicitly
+  cancelable (`--reply-to <seq> --cancel`); closing a linked Task closes its
+  one-shot waits; service restart reconciles all `wake_runs` rows and leaves no
+  orphan terminal behind.
 
-## S10: A new panel takes the plan over
+## S10: A fresh Bot session takes the Plan over
 
-**When** a coordinator's panel is replaced mid-plan — it went idle, the
-service restarted, the Bot was replaced — **it can** pick the plan up from
-the Room alone: find the current plan, read what was decided after it, and
-go on under the owner's latest constraint, so a plan spans days and many
-panels without the owner restating anything. The convention is specified in
-[collaboration.md](../architecture/collaboration.md) (the plan Record) and
-taught in the Bot briefing; the walk that would close this story has not
-run yet.
+**When** a `(Project, Bot)` session is replaced mid-plan — it went idle, the
+service restarted, or the owner ran `Fresh restart` — **the next session can**
+pick the plan up from durable Project and Task state alone, apply the owner's
+latest constraint, and finish without repeating dispatched work.
 
 **Accept when:**
 
-- **The plan has one current version:** the coordinator writes a plan
-  Record — the first line, trimmed, is `## Plan` or begins with `## Plan`
-  followed by a space, so `## Plan update`, `## Plan: integration` and
-  `## Plan (2)` count, and `## Planned work` does not — whenever a decision
-  changes the next step, or it hands the task to the next turn or another
-  Bot. The current
-  plan is the one with the greatest seq in the Task Room, and saving it
-  wakes nobody.
-- **A new panel finds the current Plan from the Room alone:** told only
-  the Room, a fresh Agent reads the tail and, when the tail holds no
-  plan, widens it and finally reads from the Room's start; it finds the
-  current plan, reads what came after it including the owner's
-  decisions, checks the results the plan references, and states the next
-  step and what it is still waiting on — without asking the owner to
-  restate anything.
-- **The owner's latest constraint wins:** a constraint published after the
-  last plan is found by reading the Records after it and is applied. Where
-  it touches dispatched work, the next plan says whether that work stays
-  usable, needs review, or is canceled and sent again.
-- **An answered ask stays answered:** an ask the owner already answered by
-  reference is read and applied — the coordinator finds the owner's reply
-  to the right ask and does not ask again.
-- **A batch is waited on as a batch:** when the next step needs several
-  dispatched jobs, the plan names every dispatch of the batch and the
-  condition to continue. The first result back does not trigger an early
-  integration; the one that completes the batch finds the condition met
-  and integrates once.
-- **Nothing is repeated:** no job is dispatched twice, the owner answers
-  no question twice, and the integration happens once, with a delivery the
-  owner can check by reference.
-- **A stop is nameable:** when the work stops, the coordinator says what it
-  is waiting for or what it could not find, by reference.
+- **One current Plan per Bot:** each coordinating Bot maintains its own
+  `## Plan` Record in the Project thread (first trimmed line is `## Plan` or
+  begins with `## Plan `, saved unaddressed so it wakes nobody) naming stage
+  goal/acceptance, active constraints by reference, open Task/Worker/Wake batch
+  references, and the next-step continue condition. In a multi-Bot Project,
+  each Bot reads the latest `## Plan` authored by itself or the owner so peers
+  never overwrite each other's Plan.
+- **Fresh session takeover:** woken by a doorbell hook on `bot_inbox`, a fresh
+  `(Project, Bot)` session reads `project inbox` (read-only), reads the Project
+  tail (widening as needed) to find its latest `## Plan`, reads newer Records
+  after it (including owner constraints and answered asks), inspects referenced
+  Tasks/Workers via `task show` / `worker list`, acts (using idempotency keys
+  on `worker spawn`), updates its Plan if needed, and then calls
+  `project inbox ack --up-to <inbox_seq>` without asking the owner to restate
+  anything.
+- **Batch discipline & no duplicates:** when a step waits on multiple Tasks or
+  Workers, early callbacks do not trigger premature integration; the callback
+  that satisfies the batch integrates once, and no already-spawned Worker is
+  dispatched twice.

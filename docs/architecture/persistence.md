@@ -1,82 +1,109 @@
 ---
 type: architecture
 title: Persistence direction
-description: Single-workspace Store contract, format-5 hybrid SQLite and filesystem persistence, known-author enforcement, and clean-break cutover discipline.
+description: Single-workspace Format-6 hybrid SQLite and filesystem persistence, explicit Task status with atomic audit Records, and clean-break cutover discipline.
 tags: [architecture, persistence, sqlite, migration]
-timestamp: 2026-12-03
+timestamp: 2026-12-05
 ---
 
 # Persistence direction
 
-This page defines the persistence contract for **Bot, Room, and Record** in
-[product.md](../product.md). The concrete on-disk directory tree, SQLite tables,
-and file schemas live in [storage-layout.md](../reference/storage-layout.md);
-current pre-cutover implementation gaps live in
-[status.md](status.md#bot-model-cutover).
+This page defines the persistence contract for **Bot, Project, Task, and
+Worker** in [product.md](../product.md). Concrete directory layout and SQLite
+DDL live in [storage-layout.md](../reference/storage-layout.md); implementation
+gaps live in [status.md](status.md#format-6-cutover).
 
 ## Single workspace seam
 
 One per-user workspace root (`~/.tearoom`, overridable via `TEAROOM_HOME`)
 combines plain files for human/Agent-edited artifacts with one WAL-mode SQLite
-database (`tearoom.sqlite`, `PRAGMA user_version = 5`) for concurrent
+database (`tearoom.sqlite`, `PRAGMA user_version = 6`) for concurrent
 transactional state:
 
-- **Filesystem (`bots/<id>/`, `rooms/<id>/files/`):** Bot Markdown home files
-  (`SOUL.md`, `MEMORY.md`, `memory/`, Tearoom-generated `AGENTS.md`/`CLAUDE.md`)
-  and per-Room attachment/scratch directories stay plain files so the owner and
-  Agent CLIs can read and edit them directly.
-- **SQLite (`tearoom.sqlite`):** `bots` (`id`, unique `name`, `command` argv),
-  `rooms` (with optional acyclic `parent` FK), immutable append-only `records`,
-  `idempotency`, and separate collaboration dispatch tables live in one
-  database. All uniqueness, `bot delete`, and known-author invariants hold
-  inside atomic SQLite transactions with no JSON sidecar files. Child lists are
-  queried via indexed `parent` lookups and never cached or denormalized.
-- There are no per-project `.tearoom` directories, no separate task-list Store,
-  no task-directory binding files, no hand-rolled JSONL WAL/lock files, and no
-  credential/admission files.
+- **Filesystem (`bots/<id>/`, `projects/<id>/files/`, `tasks/<id>/files/`):**
+  Bot Markdown homes (`SOUL.md`, `MEMORY.md`, `memory/`, Tearoom-generated
+  `AGENTS.md`/`CLAUDE.md`), Project shared reference directories, and per-Task
+  artifact directories stay plain files so the owner, Bots, and Workers can
+  read and write them directly.
+- **SQLite (`tearoom.sqlite`, `user_version = 6`):**
+  - Core entities: `bots`, `counters`, `projects`, `project_bots`, `tasks`,
+    `task_tags`.
+  - Append-only streams: `project_records`, `task_records`, `idempotency`
+    (with native SQLite foreign keys and `ON DELETE CASCADE`).
+  - Runtime mailbox, Worker & Wake bookkeeping: `bot_inbox`, `bot_knocks`,
+    `active_bot_panels`, `workers`, `wake_runs`, `wake_progress`.
+- There are no per-project `.tearoom` directories, no Room hierarchy tables,
+  no JSON sidecar state files, and no credential/admission files.
 
 ## Ownership
 
-- `src/core.rs` owns Bot, Room, and Record data types, known-author validation
-  rules, content compaction, and idempotency fingerprints.
-- `src/store.rs` and `store/` own the single workspace root, the format-5
+- `src/core.rs` owns `Bot`, `Project`, `Task`, `TaskStatus`, `Worker`,
+  `WorkerState`, and `Record` domain types, ID generation, tag normalization,
+  known-author rules, content compaction, and idempotency fingerprints.
+- `src/store.rs` and `src/store/` own the workspace root, the Format-6
   `user_version` gate, `tearoom.sqlite` schema and WAL transactions, and
-  `bots/` / `rooms/<id>/files/` directory lifecycle.
+  `bots/` / `projects/<id>/files/` / `tasks/<id>/files/` directory lifecycles.
 - CLI, desktop, and collaboration layers depend on the Store seam, never on
-  raw SQL queries or ad-hoc file manipulation outside Store APIs.
+  raw SQL queries outside Store APIs.
 
-## Append and read contract
+## Transactional invariants
 
-Every append executes inside one SQLite `BEGIN IMMEDIATE` transaction that
-verifies Room existence, validates **known-author** (`owner`, a row in `bots`,
-or `tearoom` for runtime-written state events), resolves idempotency per
-`(room, author, key)`, assigns the next dense `seq` for that Room, and commits
-both `records` and `idempotency` atomically. Unknown, empty, or spoofed
-runtime authors are refused before any write.
+### Append-only Record writes
 
-Because `records` and `idempotency` commit in one SQLite transaction, an
-interrupted process leaves either the complete accepted Record or nothing.
-Reads run concurrently under WAL snapshot isolation, never modify state or save
-cursors, and replay from a caller-supplied exclusive `--after` boundary.
+Every Project or Task Record append executes inside one SQLite
+`BEGIN IMMEDIATE` transaction that:
 
-Each `Store` instance holds a persistent `Connection` (`Arc<Mutex<Connection>>`)
-and issues `PRAGMA journal_mode = WAL` only when creating a new database file,
-avoiding repeated open/close cycles on read paths (closing the last `READ_WRITE`
-WAL handle on macOS APFS triggers `walClose` `F_FULLFSYNC` stalls of ~200ms).
-Snapshot callers (`room list`, desktop `workspace_snapshot`) use bulk Store
-reads (`read_all_records`, `load_all_relations`) rather than per-Room N+1 opens.
+1. Verifies target Project or Task existence;
+2. Validates `author` (`owner`, existing Bot `id`, bound Worker `id` on its
+   own Task only, or `tearoom` when explicitly permitted by the runtime);
+3. Resolves any idempotency key per `(scope_type, scope_id, author, key)`;
+4. Assigns the next dense `seq` for that stream and commits `*_records` and
+   `idempotency` atomically.
+
+### Explicit `tasks.status` with atomic audit
+
+`tasks.status` (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`) and
+`tasks.status_note` are stored directly on `tasks` and indexed by
+`(project_id, status)` so listing/filtering 100–1,000+ Tasks is a direct SQL
+query without replaying full Record streams.
+
+To prevent state/history drift, **every mutation of `tasks.status` runs
+through one Store transition guard that verifies preconditions and commits
+`tasks` (`status`, `status_note`, `waiting_wake_seq`) together with an
+immutable `task_status` Record in `task_records` inside one `BEGIN IMMEDIATE`
+transaction**, including:
+
+- Explicit `task status --set ...` transitions (closing a Task also records
+  stop intent on active Workers and refuses new spawns);
+- Automatic `todo` → `in_progress` promotion on `worker spawn` (refused on
+  closed Tasks);
+- Automatic `in_progress` → `waiting` (binding `tasks.waiting_wake_seq`) and
+  `waiting` → `in_progress` (verifying `waiting_wake_seq == wake_seq`) when a
+  Task-linked one-shot `wake` is registered, canceled, replaced, or fires.
+
+`Needs you` is **never** persisted as a mutable column; it is derived live from
+open asks, live `blocked`/`error` `hc` terminals, budget-exhausted `bot_knocks`
+with unacknowledged `bot_inbox` items, and `unconfirmed`/`lost` Workers.
+
+### Connection & read performance
+
+Each `Store` holds a persistent `Arc<Mutex<Connection>>` and sets
+`PRAGMA journal_mode = WAL` only on database creation (avoiding macOS APFS
+`walClose` `F_FULLFSYNC` stalls). Reads run concurrently under WAL snapshot
+isolation, save no read cursor, and replay purely from caller-supplied
+`--after` boundaries.
 
 ## Clean-break cutover discipline
 
-Schema versions are gated by `PRAGMA user_version = 5` on `tearoom.sqlite`.
-Format 5 refuses all retired formats on open — format-4 `store.json`
-(`.tearoom` project trees and task-catalog Stores), legacy SQLite formats 2/3,
-markerless legacy directories, and unknown versions — with no in-place
-migration, import, or dual decoder. Rollback uses a matched release with a data
+Schema versions are gated by `PRAGMA user_version = 6` on `tearoom.sqlite`.
+Format 6 refuses Format-5 `tearoom.sqlite` (`user_version = 5`), Format-4
+`store.json`, and all older/unknown versions with exit code 4 and zero
+in-place migration or dual decoder. Rollback uses a matched release with a data
 backup.
 
 ## Related
 
 - [layers.md](layers.md)
-- [status.md](status.md#bot-model-cutover)
+- [workers.md](workers.md)
+- [status.md](status.md#format-6-cutover)
 - [../reference/storage-layout.md](../reference/storage-layout.md)

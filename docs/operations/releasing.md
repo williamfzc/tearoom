@@ -93,7 +93,7 @@ is only a default author name, not a credential. See
 Use a previously verified release rather than overwriting a published version.
 Storage formats are gated explicitly (`store.json` with `format: 4` in
 pre-cutover releases, `tearoom.sqlite` `PRAGMA user_version = 5` after the
-[Bot-model cutover](../architecture/status.md#bot-model-cutover)); an older
+[Format-6 cutover](../architecture/status.md#format-6-cutover)); an older
 binary does not read a newer layout. Before a storage-changing release,
 preserve the operator-owned data snapshot needed by the prior binary. To roll
 back after cutover, use the matched prior binary and restore its matching

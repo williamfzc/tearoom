@@ -8,6 +8,61 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-05 — Cut over the product model to Bot, Project, Task, and Worker (Format 6)
+
+Reviewing the entity model across Bots, Rooms, persistent Task panels, and the
+unshipped `dispatches` draft surfaced a structural collision: the codebase had
+inherited a Slack-style `(Room, Bot)` panel matrix while layering Orca-style
+orchestrator-and-worker delegation on top. A single `rooms` table carried three
+distinct objects (`Direct`, `Management`, and `Task`), parallel delegation had
+two overlapping paths (child Task Rooms via `parent.coordinator` vs. in-Room
+dispatches via `dispatch.author`), and Bots were split between stateful
+collaborators with `MEMORY.md` and stateless concurrent workers.
+
+The docs cut over cleanly to **Format 6 (`PRAGMA user_version = 6`)** with
+four orthogonal entities ([AGENTS.md](../AGENTS.md), [product.md](product.md),
+[concepts.md](domain/concepts.md), [workers.md](architecture/workers.md),
+[storage-layout.md](reference/storage-layout.md), [cli.md](reference/cli.md),
+[app.md](reference/app.md)):
+
+- **Four entities, two `hc` session types:** **Bot** (long-lived free-floating
+  collaborator with `bots/<id>/` home and memory), **Project** (conversation
+  space + Task container; 1-Bot Project = direct chat, multi-Bot Project =
+  group; at most one `(Project, Bot)` `hc` session), **Task** (first-class work
+  item with `title`, `description`, `tags`, explicit `status` + `status_note`,
+  `tasks/<id>/files/`, and audit stream — zero Bot roster and zero persistent
+  `(Task, Bot)` panels), and **Worker** (stateless temporary execution instance
+  created from an Agent CLI command + prompt + cwd, bound strictly to one Task
+  and running in its own `hc` session without touching any Bot's `MEMORY.md`).
+- **Bot mailbox (`bot_inbox`) + aggregated doorbell hooks & strict one-shot
+  Workers (hardened after independent Codex source review against pinned
+  `herdr-core`):** every Project mention, Worker callback, and Wake firing
+  inserts atomically into `bot_inbox` with a monotonic `inbox_seq` and unique
+  `source_key`. `project inbox` is strictly read-only; Bots explicitly
+  acknowledge handled batches via `project inbox ack --up-to <seq>`, letting
+  burst events coalesce into one `[TEAROOM HOOK]` knock and replacing
+  per-message Bot `unknown` adjudication with bounded retry backoff. Workers
+  are strictly **one-shot in v1** (no 2-minute `idle` grace or `worker send`
+  until real journeys prove context reload dominates, and no nested Worker
+  spawning), settling on terminal instance + baseline + verified clean end
+  (never `hc.turn` alone, which increments on `blocked`/`error`), settling
+  missing reports honestly as `empty` with a raw diagnostic tail only, and
+  tearing down immediately on settlement or Task closure.
+- **Explicit `tasks.status` + `waiting_wake_seq` with atomic audit:**
+  `tasks.status`, `status_note`, and `waiting_wake_seq` live as indexed columns
+  on `tasks` and update exclusively through one Store transition guard
+  appending immutable `task_status` entries in `task_records` inside one SQLite
+  transaction (`worker spawn` promotes `todo` → `in_progress` and refuses
+  closed Tasks; at most one blocking Wake binds `waiting_wake_seq` so late or
+  replaced Wakes cannot resume a newer wait). `Needs you` stays live-derived.
+- **Retired (clean break, no migration):** `Room`, `RoomKind::Direct` and
+  `room create --direct`, nested `rooms.parent` trees, `Task` rosters,
+  `Project.coordinator`, one-hop `child_progress` propagation, `(Task, Bot)`
+  panels, per-message Bot `unknown` adjudication, and the Bot-aliased
+  `dispatches.md` draft (replaced by [workers.md](architecture/workers.md)).
+  Format-5 workspaces are discarded cleanly (refused with exit 4). Code cutover
+  gap is tracked in [status.md](architecture/status.md#format-6-cutover).
+
 ## 2026-12-05 — The plan Record: a fresh panel can take the plan over
 
 Codex compared the design with Orca, Pi Durable, Temporal and Restate, the
@@ -28,8 +83,8 @@ changed:
   on the desktop, the latest Record addressed to a Bot, so the Record is
   called a plan. A stable marker (`"plan": true`, projected as
   `latestPlanSeq`) is refused until a real recovery needs it.
-- **The dispatch briefing lost its absolutes**; the cuts are in
-  [dispatches.md](architecture/dispatches.md), "What Bots are told".
+- **The dispatch briefing lost its absolutes**; superseded on 2026-12-05 by
+  [workers.md](architecture/workers.md).
 - **Nothing else was added**: no default expiry, no cron, no event bus, no
   chained wakes — each with the evidence that would reopen it.
 
@@ -63,7 +118,7 @@ of it was walked with a real Agent.
 
 ## 2026-12-04 — Specify dispatches: disposable workers that call back
 
-The dispatch design ([dispatches.md](architecture/dispatches.md)) went six
+The dispatch design (later superseded by [workers.md](architecture/workers.md)) went six
 rounds with Codex to APPROVE, modeled on Orca's workers. A Bot that reads a
 task starts a one-shot worker bound to it and withdraws; the worker's result
 is explicit and tagged with the dispatch it answers, and a callback event

@@ -1,110 +1,114 @@
 ---
 type: decision
 title: Open questions
-description: Unsettled design and runtime questions under the Bot, Room, and Record model, with reopening conditions.
+description: Settled architectural choices and unsettled design/runtime questions under the Bot, Project, Task, and Worker model, with reopening conditions.
 tags: [domain, decision, open]
-timestamp: 2026-12-04
+timestamp: 2026-12-05
 ---
 
 # Open questions
 
 Each entry here needs real usage evidence before adding code or concepts.
-Settled cutover decisions are recorded in [../log.md](../log.md).
+Dated cutover decisions live in [../log.md](../log.md).
 
-## Standing v1 boundaries
+## Settled on 2026-12-05 (Format-6 cutover)
 
-- **No separate `model` or `agent` field.** Both model flags and the CLI
-  program live directly in the Bot's `command` argv in `tearoom.sqlite` (UI
-  creation forms may still prefill presets from detected local CLIs). Reopen
-  only if a separate non-command metadata need emerges.
+- **Four orthogonal entities (`Bot`, `Project`, `Task`, `Worker`) replace overloaded `Room`.**
+  Separating control-plane conversations (`Project`, one `hc` session per
+  `(Project, Bot)`) from work items (`Task`) and disposable execution instances
+  (`Worker`) eliminates the collision between `Direct Room`, nested Task Rooms,
+  Task rosters, `(Task, Bot)` panels, and Bot-aliased dispatches. Reopen only
+  if a multi-level Project hierarchy proves necessary beyond flat Projects +
+  Tasks.
+- **No separate `Direct Room` entity.** A 1-Bot Project is a direct chat; a
+  multi-Bot Project is a group. Reopen only if 1-Bot Projects need semantics
+  that cannot be expressed cleanly as a single-member Project.
+- **Workers are stateless CLI instances, decoupled from Bot memory.** A Worker
+  is instantiated from an Agent CLI command/preset + Prompt + cwd and bound to
+  one Task; it never reads or writes any Bot's `MEMORY.md` and requires no
+  membership roster. Reopen if reusable Worker-specific instruction profiles
+  become a repeated daily need beyond Bot-supplied prompts or shared skill
+  files.
+- **Strict one-shot Workers in v1 (no warm grace / `worker send` yet).**
+  A Worker executes one bounded job, writes its result (or settles `empty` with
+  a raw diagnostic tail), enqueues a callback in `caller`'s `bot_inbox`, and
+  tears down its `hc` terminal. Follow-up or review work spawns a fresh Worker
+  reading Task history and `tasks/<id>/files/`. Reopen warm grace (`120s`
+  `idle` + `worker send`) once real-Agent journeys prove context reload is the
+  dominant bottleneck, adding atomic turn-claim vs expiry locking.
+- **No nested Worker spawning through Tearoom (`worker spawn` refused inside
+  `TEAROOM_WORKER`).** Even a `max_depth = 1` synchronous `--wait` can
+  deadlock when all Task slots fill with waiting parents. Intra-turn
+  parallelism uses the Agent's own subagents; cross-turn splits return to the
+  Bot. Reopen only with explicit slot-reservation and cascade-cancel design.
+- **Bot mailbox (`bot_inbox`) with read-only `project inbox` and explicit
+  `ack`.** Multiple unread Project mentions, Worker callbacks, and Wake firings
+  coalesce into one doorbell push hook per `(Project, Bot)` session. Reading
+  never advances state; the Bot explicitly acknowledges handled items after
+  acting (or writing its `## Plan`), eliminating per-message `unknown`
+  adjudication for Bot notifications while keeping strict `unconfirmed`/`lost`
+  guards for Worker execution.
+- **Explicit `tasks.status` with `waiting_wake_seq` and atomic `task_records`
+  audit.** Status lives on `tasks` (indexed for fast filtering across 100+
+  Tasks), every mutation runs through one Store transition guard appending a
+  `task_status` Record atomically, and at most one blocking Wake binds
+  `tasks.waiting_wake_seq` so late or replaced Wakes never resume the wrong
+  wait. `Needs you` remains live-derived.
+- **Worker escalation boundary.** Terminal blockers (`blocked`/`error`) route
+  directly to the owner as `Needs you`; business/design questions return via
+  `worker report` to `caller` so the Bot decides (and spawns a follow-up
+  Worker) or escalates to the owner cleanly. Reopen direct Worker-to-owner
+  structured asks if Bot mediation proves slow in practice.
+
+## Standing boundaries
+
+- **No separate `model` or `agent` column on `bots`.** Both model flags and the
+  CLI executable live verbatim in `command` argv (UI forms prefill presets from
+  detected local CLIs). Reopen only if non-command metadata is required.
 - **No external Herdr app session management.** Tearoom embeds `herdr-core`
-  (`tearoom hc`) and renders live terminals directly in the desktop drawer;
-  maintaining `herdr.json` session/tab bindings for the separate Herdr GUI app
-  is retired. Reopen only if standalone Herdr session sync is genuinely needed.
+  (`tearoom hc`) and renders live terminals directly in the desktop drawer.
 - **No usage or quota display.** Installed CLIs do not emit usage over OSC
   7501. Reopen when a lifecycle report carries one.
 - **No service protocol version field.** CLI and service ship in one binary; a
-  stale running service gets `tearoom service stop`. Reopen when the service
-  must outlive a release across upgrades.
+  stale running service gets `tearoom service stop`.
 - **Desktop and service resolve `hc` independently.** Mismatched process
-  environments leave Bots showing "Not running" in desktop
+  environments leave panels reading "Not running" in desktop
   ([collaboration.md](../architecture/collaboration.md#local-collaboration-service)).
   Reopen on a second report of a silent desktop.
-- **No `Needs you` derived from silence.** An agent that emits no status cannot
-  be distinguished from a silent healthy process (the UI may still display
-  elapsed activity/freshness signals for human judgment). Reopen when every
-  supported CLI reports startup/trust/sign-in conditions over OSC 7501.
-- **No separate `Tag`/`Label` catalog entity.** `Room.tags` uses free-form
-  normalized lowercase tags (with optional `prefix:value` convention,
-  deterministic muted colors, and autocomplete from existing tags) rather than
-  a fourth `Tag` catalog with CRUD, custom colors, or label-group tables.
-  Reopen only if bulk tag renaming or custom tag descriptions become a real
-  daily pain point.
-
-## Built-in timers, conditional checkers, and external webhooks
-
-Settled on 2026-12-04: the owner reopened the 2026-12-01 refusal of an internal
-scheduler, because real daily work waits on commands, times, and outside
-events. Wakes — Records that schedule a command, a time, or an outside event
-and wake a Bot with the result — are specified in
-[wakes.md](../architecture/wakes.md) (shipped on the CLI the same day). That page owns
-the refusals that survived and their reopening conditions: no cron language, no
-event bus or network listener, no ledger beside the Records, no chaining. The
-decision is recorded in [../log.md](../log.md).
+- **No `Needs you` derived from silence.** An Agent that emits no status cannot
+  be distinguished from a silent healthy process. Reopen when every supported
+  CLI emits startup/trust/sign-in conditions over OSC 7501.
+- **No separate `Tag`/`Label` catalog entity.** `Task.tags` uses free-form
+  normalized lowercase tags with autocomplete from existing tags. Reopen only
+  if bulk tag renaming or custom tag descriptions become a real daily pain
+  point.
+- **No cron expressions, event bus, or external polling in Wakes.** Settled in
+  [wakes.md](../architecture/wakes.md#refused-here-with-reopening-conditions).
+- **No post-delivery owner Ack gate.** A Task transitions directly to
+  `delivered` with evidence; the owner reviews, replies, or reopens.
 
 ## LAN phone face and mobile approvals
 
 The pre-cutover opt-in LAN HTTP face and iOS phone build
-([lan-face.md](../reference/lan-face.md)) are deferred outside the core
-format-5 cutover so core Bot/Room/Record work is not coupled to a second HTTP
-and iOS surface. Reopen once the desktop + CLI Bot model stabilizes.
+([lan-face.md](../reference/lan-face.md)) remain deferred outside the core
+Format-6 cutover. Reopen once the desktop + CLI Format-6 model stabilizes.
 
-## Structured owner decision cards and post-delivery owner Ack
+## Shared Bot home memory across concurrent Projects
 
-Inline previews for images, videos, and local `.html` walkthrough reports under
-`rooms/<id>/files/` are part of the target desktop contract
-([app.md](../reference/app.md#desktop-behavior)). The two owner-review
-questions that stayed open beside them were settled on 2026-12-04
-([../log.md](../log.md)):
-
-- **Structured asks: accepted.** An ask is an ordinary Record addressed to
-  `owner` that may carry `ask.options`; the owner answers with one Record that
-  references it. No card format, command flag, or entity was added — the
-  contract is in [concepts.md](concepts.md#room) and
-  [storage-layout.md](../reference/storage-layout.md#record-content-wire-shapes).
-- **Post-delivery owner Ack: refused for now.** A Bot records `Delivered` with
-  its evidence and the owner has **Reopen** and **Reply**; there is no
-  confirm-delivery step, no PASS banner, and therefore no acknowledgement state
-  to keep consistent. Reopen when Tasks sit `Delivered` without the evidence
-  their brief asked for, or when unreviewed deliveries pile up faster than
-  Reopen and reply can clear them at 20–100+ Rooms.
-
-## Shared Bot home memory across concurrent Rooms
-
-The same Bot working in two Rooms runs independent panels that share one
-`MEMORY.md` / `memory/` tree. Tearoom does not lock `MEMORY.md` or push live
-`SOUL.md` diffs into running panels. Reopen if concurrent multi-Room runs
-corrupt memory or stall on stale instructions.
+The same Bot participating in two Projects runs two independent `(Project, Bot)`
+`hc` sessions sharing `bots/<id>/MEMORY.md` and `memory/`. (Workers no longer
+touch `MEMORY.md`, which removes the highest-concurrency contention.) Tearoom
+still does not lock `MEMORY.md` between concurrent Project sessions; reopen if
+cross-Project writes corrupt memory.
 
 ## Serving beyond one machine
 
-Local execution is implicit today, so Bot metadata carries no placeholder
-`device` field or `--device local` flag. When cross-machine execution is
-needed, add an optional execution target (defaulting to local when absent) and
-state its own transport, remote `hc` boundary, and trust model without
-reintroducing the removed v1 hosted control plane, owner tokens, or per-Actor
-bearer credentials (removed 2026-11-07; see [../log.md](../log.md)).
+Local execution is implicit today, so Bot and Worker definitions carry no
+placeholder `device` field. When cross-machine execution is needed, design an
+explicit remote execution target, transport, remote `hc` boundary, and trust
+model without reintroducing removed v1 bearer tokens.
 
-## Retention and multi-level UI
+## Retention and history compaction
 
-Record streams grow forever; measure real workspace growth before designing
-compaction or snapshots. Similarly, the Store already allows arbitrary acyclic
-`parent` chains while the UI shows two levels (project management Room → task
-Rooms); reopen deeper UI nesting only if real multi-project use demands it.
-
-## Delivery recovery and wake scanning
-
-The Store has no push channel; the dispatcher scans from its durable boundary
-and reconciles against `hc` snapshots after interruption. Validate interruption
-and ambiguous spawn/send recovery across multiple real Agent products before
-claiming S6 proven.
+Project and Task Record streams grow monotonically; measure real workspace
+growth before designing archival or compaction.

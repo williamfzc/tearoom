@@ -23,9 +23,11 @@ Before creating a file, a layer, a flag, or an abstraction, ask whether somethin
 that already exists can carry the weight. If it can, let it.
 Concept count and module count are budgets, not growth metrics. Every addition
 states what it replaces, or what count it keeps from growing.
-The product has three entities: Bot, Room, and Record. A new need extends one
-of them, or is a view over them; it does not add a fourth noun. A new entity is
-a product decision that must name what it replaces. A page that could
+The product has four entities: Bot, Project, Task, and Worker (with Record as
+the underlying append-only log entry inside Projects and Tasks). This replaced
+the overloaded Room/Direct/Task-Panel/Dispatch model on 2026-12-05. A new need
+extends one of them, or is a view over them; it does not add a fifth noun. A new
+entity is a product decision that must name what it replaces. A page that could
 be a paragraph in an existing page is a bug, not a contribution. Unsure means
 no change: the correct action is a question or a no-op, not an artifact.
 The line-budget ratchet (`make line-budget`) limits production file length;

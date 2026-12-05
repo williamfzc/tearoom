@@ -13,7 +13,7 @@ timestamp: 2026-12-01
 > desktop + CLI core can cut over cleanly without maintaining a parallel HTTP
 > and iOS surface in lockstep (see
 > [open-questions.md](../domain/open-questions.md#lan-phone-face-and-mobile-approvals)
-> and [status.md](../architecture/status.md#bot-model-cutover)). The contract
+> and [status.md](../architecture/status.md#format-6-cutover)). The contract
 > below describes the pre-cutover LAN face shipped in `src/lan.rs`.
 
 The LAN face is the opt-in network view of the local user workspace, hosted
@@ -23,7 +23,7 @@ Rooms and appends records through the CLI `send` command, so delivery and
 known-author rules stay under one owner. The [desktop app](app.md) remains the
 local face; pre-cutover payload field names (`roles`, free-form `author`) in
 the current binary are tracked in
-[status.md](../architecture/status.md#bot-model-cutover).
+[status.md](../architecture/status.md#format-6-cutover).
 
 ## Enabling and pairing
 
