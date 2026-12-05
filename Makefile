@@ -6,7 +6,7 @@ RELEASE_TAG ?= v0.0.0-dev
 RELEASE_DIR ?= dist/releases/$(RELEASE_TAG)
 RELEASE_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 RELEASE_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
-.PHONY: all build cli app-build app-test app-fmt app-vet test target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
+.PHONY: all build cli app-build app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
 
 all: build
 
@@ -22,6 +22,15 @@ cli:
 
 test:
 	$(CARGO) test --locked --manifest-path $(RUST_MANIFEST)
+
+# Story journeys S9 and S10 at process level (docs/evaluations.md): the built
+# binary, an isolated service and hc core per test, and a mock Agent
+# (tests/mock/mock_agent.py) where a real one would run. A test named
+# `known_gap_*` states what the owner expects and fails today
+# (docs/architecture/status.md), so it is skipped here; to watch one fail:
+#   cargo test --locked --manifest-path $(RUST_MANIFEST) --test service known_gap_ -- --ignored
+journeys:
+	$(CARGO) test --locked --manifest-path $(RUST_MANIFEST) --test service -- --ignored --skip known_gap_
 
 # The desktop app is an Outside face over the same Store; its command-layer
 # tests join the check chain like the CLI's.
@@ -84,7 +93,7 @@ docs:
 release-test:
 	python3 scripts/test-release-package.py
 
-check: fmt vet test app-test target-room target-replay check-evals line-budget docs release-test
+check: fmt vet test app-test journeys target-room target-replay check-evals line-budget docs release-test
 
 # Each target must be built on a matching native runner, then assembled.
 release-target:

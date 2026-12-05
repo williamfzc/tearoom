@@ -150,16 +150,21 @@ pub(super) fn format_wake(root: &std::path::Path, room: &Room, record: &Record) 
             ))
         })
         .unwrap_or_default();
-    // A firing names the wake it came from and how it ended, so the woken
-    // Bot knows this prompt is its own parked attention, not a peer's order.
+    // A firing opens a fresh conversation: the parked work lives in the
+    // Room's history, not in the woken panel's memory, so the envelope
+    // orders the Room read before anything else and names the wake and its
+    // ending. Only the runtime's own event is a wake-up; a look-alike
+    // Record a user wrote is rendered as the ordinary Record it is.
     let wake_line = match val.get("type").and_then(Value::as_str) {
-        // Only the runtime's own event is a wake-up; a look-alike Record
-        // a user wrote is rendered as the ordinary Record it is.
         Some(WAKE_EVENT_TYPE) if record.author == RUNTIME_AUTHOR => format!(
-            "Woken by wake {room}#{source} — {ending}.\n",
+            "This is a wake firing: this conversation is new, so what to do next is in the Room, not in your memory.\n\
+             Woken by wake {room}#{source} — {ending}.\n\
+             First action, before anything else: `{home_prefix}{exe} read --room {room} --tail <n>` — take the latest Plan first, then the Records after it.\n",
             room = record.room,
             source = val["source_seq"].as_u64().unwrap_or(record.seq),
             ending = val["wake_event"]["ending"].as_str().unwrap_or("fired"),
+            home_prefix = home_prefix,
+            exe = exe,
         ),
         _ => String::new(),
     };
@@ -200,9 +205,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_firing_envelope_names_the_wake_and_its_ending_after_the_record_line() {
-        let room = Room {
+    fn room() -> Room {
+        Room {
             id: "room-1".into(),
             number: 3,
             title: "Ops".into(),
@@ -212,7 +216,11 @@ mod tests {
             coordinator: None,
             tags: vec![],
             created: String::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_firing_envelope_names_the_wake_and_its_ending_after_the_record_line() {
         let firing = record(json!({
             "type": WAKE_EVENT_TYPE,
             "source_seq": 12,
@@ -220,21 +228,58 @@ mod tests {
             "text": "CI finished",
             "wake_event": {"ending": "fired"},
         }));
-        let text = format_wake(std::path::Path::new("/tmp"), &room, &firing);
+        let text = format_wake(std::path::Path::new("/tmp"), &room(), &firing);
         let record_line = text
             .lines()
             .position(|line| line.starts_with("Record: "))
             .unwrap();
         assert_eq!(
             text.lines().nth(record_line + 1),
+            Some(
+                "This is a wake firing: this conversation is new, so what to do next is in the Room, not in your memory."
+            )
+        );
+        assert_eq!(
+            text.lines().nth(record_line + 2),
             Some("Woken by wake room-1#12 — fired.")
         );
-        // An ordinary Record gains no wake line.
+        // An ordinary Record gains no wake lines.
         let plain = format_wake(
             std::path::Path::new("/tmp"),
-            &room,
+            &room(),
             &record(json!({"text": "hello"})),
         );
         assert!(!plain.contains("Woken by wake"));
+        assert!(!plain.contains("First action"));
+    }
+
+    #[test]
+    fn a_wake_firing_orders_the_room_read_before_any_reply_command() {
+        let firing = record(json!({
+            "type": WAKE_EVENT_TYPE,
+            "source_seq": 12,
+            "mentions": ["b-1"],
+            "text": "CI finished",
+            "wake_event": {"ending": "fired"},
+        }));
+        let text = format_wake(std::path::Path::new("/tmp"), &room(), &firing);
+        let first = text
+            .lines()
+            .find(|line| line.starts_with("First action"))
+            .unwrap();
+        assert!(
+            first.contains("read --room room-1 --tail <n>"),
+            "first action: {first}"
+        );
+        assert!(first.contains("Plan"), "first action: {first}");
+        let first_pos = text
+            .lines()
+            .position(|line| line.starts_with("First action"))
+            .unwrap();
+        let reply_pos = text
+            .lines()
+            .position(|line| line.starts_with("Reply in Room:"))
+            .unwrap();
+        assert!(first_pos < reply_pos);
     }
 }

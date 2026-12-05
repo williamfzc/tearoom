@@ -23,11 +23,12 @@ the same version when reproducing release artifacts.
 make build          # bin/tearoom
 make cli            # the shipped binary, built fresh
 make test           # unit and independent-process concurrency tests
+make journeys       # S9 and S10 at process level, with a mock Agent
 make target-room    # E1: the room-tree contract through the shipped binary
 make target-replay  # E2: replay across real processes, no read progress
 make check-evals    # the evaluation set stays bidirectionally consistent
 make docs           # the docs bundle stays consistent (frontmatter, links)
-make check          # formatting, Clippy, tests, E1/E2, docs, line budget and release checks
+make check          # formatting, Clippy, tests, the story journeys, E1/E2, docs, line budget and release checks
 ```
 
 The [evaluation set](../evaluations.md) is the authority for what each suite
@@ -37,10 +38,16 @@ marker and its place in `make check`.
 The [Test workflow](../../.github/workflows/test.yml) runs `make check` for
 branch pushes and pull requests on Ubuntu using the release toolchain.
 
-Go compatibility tests are marked ignored because they require external
-binaries. The hc runtime is built into Tearoom; real-Agent integration journeys
-still require an installed and authenticated Agent CLI. Run ignored integration
-tests explicitly when validating those boundaries.
+Process-level tests are marked ignored because each starts its own isolated
+service and hc core; `make journeys` runs those in `tests/service.rs`, with
+[a mock Agent](../../tests/mock/mock_agent.py) where a real one would run.
+The mock follows or misreads the Bot guide on purpose, so those tests prove
+the mechanism and not that a real Agent reads the guide that way: a
+real-Agent journey still needs an installed and authenticated Agent CLI and
+is recorded by hand in the [evaluation set](../evaluations.md). The remaining
+ignored tests (`tests/cli_hc.rs`, `tests/hc_rpc.rs`, `tests/panel_attach.rs`)
+each start an isolated hc core; run them explicitly when validating that
+boundary.
 
 ## Focused checks
 
@@ -59,8 +66,8 @@ runs `make check-browser` in a separate job.
 | Change | Smallest relevant check |
 |---|---|
 | Desktop chat or composer | `make desktop-chat` for the page and `cargo test --locked --manifest-path app/Cargo.toml --test app_commands` for desktop command wiring |
-| Phone polling, drafts, or send retry | `make phone-poll` for the page and `cargo test --locked --test lan` for the LAN service |
-| Dispatch decisions or service-crash recovery | `cargo test --locked --lib collab::dispatch` for dispatch decisions and `cargo test --locked --test service crashed_service_can_continue_the_room_after_reconciliation -- --ignored --exact` for recovery with an isolated service and a scripted role |
+| Dispatch decisions | `cargo test --locked --lib collab::dispatch` for the decisions and `make journeys` for the service carrying them out at process level |
+| Wakes, plan takeover, the firing envelope, or the Bot guide | `make journeys`; `cargo test --locked --test service known_gap_ -- --ignored` to watch a known gap fail |
 
 `make check-browser` runs both browser checks. They serve the production UI
 in Chromium with controlled desktop command or LAN responses. A desktop

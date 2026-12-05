@@ -73,7 +73,10 @@ is already dispatched, and what happens next. That is carried by an
 ordinary Record — a **plan** — a writing convention over Records with no
 new entity, marker, or projection.
 
-- **Finding it.** A plan's first line is exactly `## Plan`; the title
+- **Finding it.** A plan's first line, trimmed, is `## Plan` or begins
+  with `## Plan` followed by a space — so `## Plan update`, `## Plan:
+  integration` and `## Plan (2)` count, and `## Planned work` does not.
+  The title
   matches the first line only, never the same words quoted in a body. The
   current plan is the one with the greatest seq in the Task Room.
   `tearoom read --room <room> --tail <n>` is the fast path; widen the tail

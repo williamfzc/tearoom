@@ -322,8 +322,11 @@ run yet.
 **Accept when:**
 
 - **The plan has one current version:** the coordinator writes a plan
-  Record — first line `## Plan` — whenever a decision changes the next
-  step, or it hands the task to the next turn or another Bot. The current
+  Record — the first line, trimmed, is `## Plan` or begins with `## Plan`
+  followed by a space, so `## Plan update`, `## Plan: integration` and
+  `## Plan (2)` count, and `## Planned work` does not — whenever a decision
+  changes the next step, or it hands the task to the next turn or another
+  Bot. The current
   plan is the one with the greatest seq in the Task Room, and saving it
   wakes nobody.
 - **A new panel finds the current Plan from the Room alone:** told only

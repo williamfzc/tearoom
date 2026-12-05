@@ -29,6 +29,8 @@ Tearoom is a single-workspace collaboration system built on three entities:
   in it.
 - Filter/list tasks: `tearoom room list --parent <room> [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]`
 - Create a child task Room: `tearoom room create [--title "..."] --parent <room> --bot <bot,...> [--tag <tag>...] [--note "..."]`
+- `--note` stores the brief on record and wakes nobody; a task starts when
+  you address the worker: `tearoom send --room <child> --to @<bot> --text "<brief>"`
 - Inspect metadata & live panels: `tearoom room show --room <room> [--observe]`
   (`needs_you` lists why the owner is needed: `ask`, `blocked`, or `unknown`.)
 - Update title, roster, coordinator, or tags: `tearoom room update --room <room> [--title "..."] [--add-bot <bot,...>] [--remove-bot <bot,...>] [--coordinator <bot>] [--add-tag <tag>...] [--remove-tag <tag>...]`
@@ -44,15 +46,20 @@ Tearoom is a single-workspace collaboration system built on three entities:
   instead of sleeping or polling in your panel.
 - To wait — for a long command, a time, or an outside event — leave a wake
   and end the turn. The reported exit is the program Tearoom started, never
-  a detached child's:
+  a detached child's. The wake's `text` is the message to whoever it wakes
+  (with `"to":["@self"]`, a fresh panel of you): say what the result is for
+  and what to do once it lands, e.g.
+  `"text":"Nightly check fired; on exit 0 record delivered, otherwise ask the owner"`:
   - Hand a command over: `tearoom send --room <room> --json '{"text":"<what to say>","wake":{"to":["@self"],"run":{"command":["<cmd>"]}}}'`
   - Come back at a time: `tearoom send --room <room> --json '{"text":"<what to say>","wake":{"to":["@self"],"at":"<RFC 3339 with offset>"}}'`
   - Check until something happens: `tearoom send --room <room> --json '{"text":"<what to say>","wake":{"to":["@self"],"every":600,"run":{"command":["<check>"]},"once":true}}'`
   - To stop a wake, cancel it explicitly: `tearoom send --room <room> --reply-to <room>#<seq> --cancel --text "<why>"` — a plain reply never ends it
 - Read Room history: `tearoom read --room <room> [--after e<seq>] [--tail <n>]`
 - Carry a multi-step plan in a plan Record so a fresh panel of yours can
-  take it over: write it unaddressed — saving it wakes nobody — with the
-  first line exactly `## Plan`:
+  take it over: write it unaddressed — saving it wakes nobody — with a
+  first line that counts: the first line, trimmed, is `## Plan` or begins
+  with `## Plan` followed by a space — so `## Plan update`, `## Plan:
+  integration` and `## Plan (2)` count, and `## Planned work` does not:
   `tearoom send --room <room> --text "## Plan
   <the plan>"`. Hold four parts: the stage goal and how to tell it is done;
   decisions still in force, with the owner's latest constraint and its
@@ -61,8 +68,9 @@ Tearoom is a single-workspace collaboration system built on three entities:
   when a decision changes the next step or you are about to end the turn
   with work outstanding. A callback that only shortens the wait leaves
   the Plan alone.
-- Taking a task over — in a fresh panel, or on a callback: read the latest
-  Plan for this task (`tearoom read --room <room> --tail <n>`; the Plan
+- Taking a task over — in a fresh panel, on a callback, or woken by a wake
+  firing: read the Room first, as the firing's envelope says. Read the
+  latest Plan for this task (`tearoom read --room <room> --tail <n>`; the Plan
   with the greatest seq is current). If the tail contains no Plan, widen
   it, then read from the Room's start. Proceed without a Plan only after
   that finds none. Then read the Records after it, and verify each

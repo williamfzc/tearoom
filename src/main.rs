@@ -24,6 +24,12 @@ fn main() {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
+            // `TEAROOM_HC_AUTOSTART=0` reaches the child only through this
+            // gate: the embedded hc CLI starts any core it cannot connect to.
+            if let Some(refusal) = tearoom::hc::HcClient::autostart_refusal() {
+                eprintln!("{refusal}");
+                std::process::exit(1);
+            }
             let error = std::process::Command::new(&args[0])
                 .arg0("tearoom-hc-internal")
                 .args(&args[2..])

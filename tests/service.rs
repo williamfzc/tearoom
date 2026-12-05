@@ -1,4 +1,6 @@
-//! Process-level checks for the Format-5 per-user collaboration service.
+//! Process-level checks for the Format-5 per-user collaboration service: the
+//! sandbox, the service's own behaviour, and — under `service/` — the story
+//! journeys run with the mock Agent.
 #![cfg(unix)]
 
 use std::fs;
@@ -7,6 +9,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[path = "service/hc_autostart.rs"]
+mod hc_autostart;
+#[path = "service/mock.rs"]
+mod mock;
+#[path = "service/s10_plan_takeover.rs"]
+mod s10_plan_takeover;
+#[path = "service/s9_wait_and_resume.rs"]
+mod s9_wait_and_resume;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -576,5 +587,56 @@ fn a_missing_bot_command_ends_unknown_and_leaves_nothing_behind() {
     assert!(
         !agent.status.success(),
         "a process for the missing command outlived its launches"
+    );
+}
+
+/// The same limit for a command that dies a few seconds after each launch, in
+/// the gap between two service passes: it too must end `unknown` after three
+/// launches, or a Bot that crashes on start is started forever.
+#[test]
+#[ignore = "starts an isolated user service and hc server"]
+fn a_command_that_dies_between_passes_ends_unknown_after_three_launches() {
+    let sb = ServiceSandbox::new();
+    let bot: serde_json::Value = serde_json::from_slice(
+        &sb.success(&[
+            "bot",
+            "create",
+            "--name",
+            "Slow",
+            "--command",
+            "sh",
+            "--arg",
+            "-c",
+            "--arg",
+            "sleep 3; exit 1",
+        ])
+        .stdout,
+    )
+    .unwrap();
+    let bot_id = bot["id"].as_str().unwrap().to_owned();
+    let room: serde_json::Value = serde_json::from_slice(
+        &sb.success(&["room", "create", "--title", "Untended", "--bot", &bot_id])
+            .stdout,
+    )
+    .unwrap();
+    let room_id = room["id"].as_str().unwrap().to_owned();
+
+    sb.success(&[
+        "send", "--room", &room_id, "--to", "@Slow", "--text", "Start",
+    ]);
+    let ledger = || mock::json(&sb.success(&["service", "deliveries", "--room", &room_id]));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline
+        && !ledger()
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(|row| row["state"] == "unknown"))
+    {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let ledger = ledger();
+    assert_eq!(
+        (ledger[0]["state"].clone(), ledger[0]["attempts"].clone()),
+        (serde_json::json!("unknown"), serde_json::json!(3)),
+        "after 30 s the ledger is {ledger}"
     );
 }

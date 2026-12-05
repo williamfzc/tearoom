@@ -81,8 +81,10 @@ tearoom --version
   and at least one existing Bot (`--bot`). Without `--parent`, it creates a
   top-level project/management Room; with `--parent <room>`, it creates a child
   task Room under that existing Room (cycles and depth-guard violations are
-  refused). `--note` appends an optional unaddressed first Record; creation
-  wakes nobody. `room create` prints the same projection `room list` gives, so
+  refused). `--note` appends the brief as an unaddressed first Record: the
+  note is the brief on record and wakes nobody; a task starts when the worker
+  is addressed with `send --to`. `room create` prints the same projection
+  `room list` gives, so
   a fresh child task Room reads `"progress": "todo"`, and creating with
   `--parent` makes sure the parent's files directory exists (the wake
   envelope advertises it as `TEAROOM_PARENT_FILES`). When `--title` is omitted
@@ -265,10 +267,12 @@ durably and propagates the next time the service runs.
   leave a process behind): `hc` then has to be running already, and a call
   that cannot connect fails.
 - `service deliveries [--room <room>]` prints durable delivery intents; each
-  row carries `attempts`, the number of launches of that panel that died
-  before the first prompt. `service resolve` settles only `unknown`
+  row carries `attempts`, the number of times Tearoom launched that panel for
+  the delivery; past three launches with no submitted turn, the delivery ends
+  `unknown`. `service resolve` settles only `unknown`
   deliveries (`delivered`, `skip`, or `retry --confirm`). A successful retry
-  queues the row and activates the service, starting it when it is not
+  queues the row with a fresh launch count and activates the service, starting
+  it when it is not
   running; if it cannot start, the command exits 1 with
   `retry queued; it starts when the service next runs: <error>`.
 - `tearoom hc` exposes the embedded `herdr-core` CLI (`tearoom hc update` is

@@ -34,6 +34,29 @@ impl HcClient {
             autostart: std::env::var_os("TEAROOM_HC_AUTOSTART").is_none_or(|v| v != "0"),
         })
     }
+
+    /// Whether the `tearoom hc` passthrough must be refused because
+    /// `TEAROOM_HC_AUTOSTART=0` is set and no core is listening: `Some`
+    /// reason, or `None` when the call may go through. The embedded hc CLI
+    /// reads no switch of its own here — its Unix client starts any core it
+    /// cannot connect to — so the passthrough, which inherits this switch,
+    /// checks before it execs the child. A core that stops between this
+    /// check and the child's connect can still be started by the child.
+    #[cfg(unix)]
+    pub fn autostart_refusal() -> Option<String> {
+        if std::env::var_os("TEAROOM_HC_AUTOSTART").is_none_or(|v| v != "0") {
+            return None;
+        }
+        let client = Self::from_env().ok()?;
+        match std::os::unix::net::UnixStream::connect(&client.socket) {
+            Ok(_) => None,
+            Err(error) => Some(format!(
+                "cannot connect to hc: {error}; no core is listening at {} and \
+                 TEAROOM_HC_AUTOSTART=0 forbids starting one",
+                client.socket.display()
+            )),
+        }
+    }
 }
 
 pub(super) fn socket_path(

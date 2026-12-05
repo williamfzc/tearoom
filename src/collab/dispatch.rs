@@ -49,8 +49,8 @@ pub struct Dispatcher<R> {
     pub runtime: R,
 }
 
-/// How many times one delivery's fresh panel may die before its first prompt;
-/// past this the delivery is handed to the owner as `unknown`.
+/// How many launches one delivery gets before its first prompt; past this
+/// the delivery is handed to the owner as `unknown`.
 const DEAD_LAUNCHES: u32 = 3;
 
 impl<R: Runtime> Dispatcher<R> {
@@ -151,8 +151,16 @@ impl<R: Runtime> Dispatcher<R> {
                 if !confirm {
                     bail!("--confirm is required to retry an unknown delivery");
                 }
-                self.store
-                    .update_delivery_state(room_id, seq, bot_id, DeliveryState::Pending, "")
+                self.store.update_delivery_state(
+                    room_id,
+                    seq,
+                    bot_id,
+                    DeliveryState::Pending,
+                    "",
+                )?;
+                // The owner adjudicated, so the row's earlier launches no
+                // longer count against this one.
+                self.store.set_delivery_attempts(&row, 0)
             }
             _ => bail!("unknown outcome {outcome:?}; expected delivered, skip, or retry"),
         }
@@ -221,17 +229,21 @@ impl<R: Runtime> Dispatcher<R> {
             // is in flight (a submitted or unknown row would block the queue),
             // so a fresh panel cannot duplicate a turn. A panel that vanished
             // after its turn was typed is `unknown` via reconcile_submitted.
+            // The launch is counted whatever killed the panel before it: one
+            // that died between two pumps is counted by this launch.
+            let previous_exit = self.runtime.exited(&row.panel)?;
             ensure_bot_home(self.store.root(), &bot, None)?;
             self.store.ensure_room_files_dir(&row.room_id)?;
             self.runtime
                 .launch(&row.panel, &row.room_id, &bot, self.store.root())?;
             self.store.mark_active_panel(&row.room_id, &row.bot_id)?;
+            if self.count_launch(row, previous_exit)? {
+                return Ok(());
+            }
             status = self.runtime.status(&row.panel)?;
         }
         if !matches!(status, PanelStatus::Idle | PanelStatus::Done) {
-            if let Some(why) = self.runtime.exited(&row.panel)? {
-                self.count_dead_launch(row, &why)?;
-            }
+            // Not ready for its prompt; the next pump reads the panel again.
             return Ok(());
         }
         if let Some(child_id) = row.source_child_room.as_deref() {
@@ -292,22 +304,24 @@ impl<R: Runtime> Dispatcher<R> {
         }
     }
 
-    /// Counts a fresh panel that died before its first prompt. At the limit
-    /// the delivery goes `unknown`, saying what happened and that nothing was
-    /// sent, so a broken Bot command cannot relaunch forever.
-    fn count_dead_launch(&self, row: &DeliveryRow, why: &str) -> Result<()> {
+    /// Counts one launch of this delivery's panel. At three launches with no
+    /// submitted turn the delivery goes `unknown`, saying what happened and
+    /// that nothing was sent, so a broken Bot command cannot relaunch forever.
+    fn count_launch(&self, row: &DeliveryRow, previous_exit: Option<String>) -> Result<bool> {
         let attempts = row.attempts + 1;
         self.store.set_delivery_attempts(row, attempts)?;
-        if attempts >= DEAD_LAUNCHES {
-            self.store.update_delivery_state(
-                &row.room_id,
-                row.seq,
-                &row.bot_id,
-                DeliveryState::Unknown,
-                &format!("the Bot's command exited at once ({why}); the message was not sent"),
-            )?;
+        if attempts < DEAD_LAUNCHES {
+            return Ok(false);
         }
-        Ok(())
+        let why = previous_exit.unwrap_or_else(|| "no exit was recorded".to_owned());
+        self.store.update_delivery_state(
+            &row.room_id,
+            row.seq,
+            &row.bot_id,
+            DeliveryState::Unknown,
+            &format!("the Bot's command exited at once ({why}); the message was not sent"),
+        )?;
+        Ok(true)
     }
 
     fn build_wake(&self, row: &DeliveryRow) -> Result<String> {
@@ -375,13 +389,17 @@ mod tests {
             .unwrap();
     }
 
-    /// A `MockRuntime` with one controllable delivery edge: fresh panels may
-    /// die at once with a named exit, and turns may never start.
+    /// A `MockRuntime` with controllable delivery edges: fresh panels may
+    /// die at launch or between pumps, and turns may never start.
     struct EdgeRuntime {
         inner: MockRuntime,
         dies_at_launch: bool,
+        /// Why an absent panel ended, as an hc record of a finished terminal
+        /// does; empty means absent panels leave no exit to read.
         exit_note: &'static str,
-        hold_submits: bool,
+        /// Submits still answered `pending` before one is accepted;
+        /// `u32::MAX` never accepts.
+        held_submits: std::cell::Cell<u32>,
     }
 
     impl EdgeRuntime {
@@ -390,7 +408,7 @@ mod tests {
                 inner: MockRuntime::new(),
                 dies_at_launch: true,
                 exit_note: "127: zsh: command not found: /nonexistent/x",
-                hold_submits: false,
+                held_submits: std::cell::Cell::new(0),
             }
         }
 
@@ -399,7 +417,18 @@ mod tests {
                 inner: MockRuntime::new(),
                 dies_at_launch: false,
                 exit_note: "",
-                hold_submits: true,
+                held_submits: std::cell::Cell::new(u32::MAX),
+            }
+        }
+
+        /// Panels die between pumps (never at launch), every turn stays
+        /// unstarted, and an absent panel names its exit.
+        fn dies_between_pumps() -> Self {
+            Self {
+                inner: MockRuntime::new(),
+                dies_at_launch: false,
+                exit_note: "1: startup failed",
+                held_submits: std::cell::Cell::new(u32::MAX),
             }
         }
     }
@@ -422,7 +451,9 @@ mod tests {
             self.inner.stop_room(room_id)
         }
         fn submit(&self, panel: &str, task: &str, status: PanelStatus) -> Result<SubmitResult> {
-            if self.hold_submits {
+            let held = self.held_submits.get();
+            if held > 0 {
+                self.held_submits.set(held - 1);
                 return Ok(SubmitResult {
                     pending: true,
                     ..Default::default()
@@ -430,8 +461,11 @@ mod tests {
             }
             self.inner.submit(panel, task, status)
         }
-        fn exited(&self, _: &str) -> Result<Option<String>> {
-            Ok(self.dies_at_launch.then_some(self.exit_note.to_owned()))
+        fn exited(&self, panel: &str) -> Result<Option<String>> {
+            Ok(
+                (self.inner.status(panel)? == PanelStatus::Missing && !self.exit_note.is_empty())
+                    .then_some(self.exit_note.to_owned()),
+            )
         }
     }
 
@@ -465,7 +499,7 @@ mod tests {
         let rows = deliveries(&f);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].state, DeliveryState::Pending);
-        assert_eq!(rows[0].attempts, 0);
+        assert_eq!(rows[0].attempts, 1);
     }
 
     #[test]
@@ -500,6 +534,85 @@ mod tests {
             rows[0].error
         );
         assert!(rows[0].error.contains("the message was not sent"));
+    }
+
+    /// The S10 walk's loss: a panel that comes up, never starts its turn,
+    /// and dies before the next pump. The launch that replaces it counts
+    /// the death, so three such launches end the delivery as `unknown`.
+    #[test]
+    fn a_panel_dead_between_pumps_is_counted_by_the_next_launch() {
+        let f = fixture();
+        address(&f, "build it");
+        let dispatcher = Dispatcher {
+            store: f.store.clone(),
+            runtime: EdgeRuntime::dies_between_pumps(),
+        };
+        dispatcher.pump().unwrap();
+        dispatcher
+            .runtime
+            .inner
+            .statuses
+            .borrow_mut()
+            .remove(&f.panel);
+        dispatcher.pump().unwrap();
+        dispatcher
+            .runtime
+            .inner
+            .statuses
+            .borrow_mut()
+            .remove(&f.panel);
+        dispatcher.pump().unwrap();
+        let launches = dispatcher
+            .runtime
+            .inner
+            .calls
+            .borrow()
+            .iter()
+            .filter(|c| c.starts_with("launch:"))
+            .count();
+        assert_eq!(launches, 3);
+        let rows = deliveries(&f);
+        assert_eq!(rows[0].state, DeliveryState::Unknown);
+        assert_eq!(rows[0].attempts, 3);
+        assert!(
+            rows[0].error.contains("1: startup failed"),
+            "error: {}",
+            rows[0].error
+        );
+        assert!(rows[0].error.contains("the message was not sent"));
+    }
+
+    /// One death between pumps, then a relaunch that works: the message is
+    /// delivered, and the two launches stay on the row.
+    #[test]
+    fn one_relaunch_that_then_works_is_delivered_with_two_launches() {
+        let f = fixture();
+        address(&f, "build it");
+        let runtime = EdgeRuntime::dies_between_pumps();
+        runtime.held_submits.set(1);
+        let dispatcher = Dispatcher {
+            store: f.store.clone(),
+            runtime,
+        };
+        dispatcher.pump().unwrap();
+        dispatcher
+            .runtime
+            .inner
+            .statuses
+            .borrow_mut()
+            .remove(&f.panel);
+        dispatcher.pump().unwrap();
+        assert_eq!(deliveries(&f)[0].state, DeliveryState::Submitted);
+        dispatcher
+            .runtime
+            .inner
+            .statuses
+            .borrow_mut()
+            .insert(f.panel.clone(), PanelStatus::Done);
+        dispatcher.pump().unwrap();
+        let rows = deliveries(&f);
+        assert_eq!(rows[0].state, DeliveryState::Completed);
+        assert_eq!(rows[0].attempts, 2);
     }
 
     #[test]
