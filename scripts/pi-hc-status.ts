@@ -1,5 +1,5 @@
 // Reports Pi's lifecycle and current tool call to hc over OSC 7501; task
-// results remain Room records. Words are colon-separated; `msg` is base64,
+// results remain Task Records. Words are colon-separated; `msg` is base64,
 // as hc's status protocol requires. Pi exposes no permission or question
 // event, so `kind` is never reported.
 export default function (pi: any) {
@@ -29,6 +29,8 @@ export default function (pi: any) {
     const msg = [event.toolName, preview(event.args)].filter(Boolean).join(": ");
     if (msg) report("working", msg.slice(0, 80));
   });
-  pi.on("agent_end", () => report("done"));
+  // A finished turn returns to Pi's ready input box. hc can guard the next
+  // send atomically on idle, while still observing the working-to-idle edge.
+  pi.on("agent_end", () => report("idle"));
   pi.on("agent_error", () => report("error"));
 }

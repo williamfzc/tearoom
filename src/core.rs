@@ -1,71 +1,34 @@
-//! Domain entities (Bot, Room, Record), ID generation, and JSON helpers.
+//! Stable domain values shared by the Store and the application-facing layers.
+//! Persistence owns transactions; this module owns names, IDs, Record wire
+//! values, and — in `entities` — the four product entities.
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+use unicode_general_category::{get_general_category, GeneralCategory};
 
-pub const MAX_ROOM_DEPTH: usize = 32;
+mod entities;
+pub use entities::{Bot, Project, Task, TaskStatus, Worker, WorkerState};
+
 pub const OWNER_AUTHOR: &str = "owner";
-pub const RUNTIME_AUTHOR: &str = "tearoom";
-/// The Record types the runtime alone writes, beside the author it alone may
-/// use: the one-hop child state event and the wake firing. `send` refuses
-/// them from anyone else, so no hand-written Record can pose as a system
-/// event.
-pub const CHILD_PROGRESS_TYPE: &str = "child_progress";
 pub const WAKE_EVENT_TYPE: &str = "wake_event";
-pub const RUNTIME_EVENT_TYPES: &[&str] = &[CHILD_PROGRESS_TYPE, WAKE_EVENT_TYPE];
+pub const RUNTIME_EVENT_TYPES: &[&str] = &[
+    WAKE_EVENT_TYPE,
+    "task_status",
+    "worker_spawn",
+    "worker_report",
+    "worker_done",
+];
+
+pub const RUNTIME_AUTHOR: &str = "tearoom";
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct Bot {
-    pub id: String,
-    pub name: String,
-    pub command: Vec<String>,
-    pub created: String,
-}
-
-/// What a Room is for, fixed at creation: work organized under projects, or
-/// one Bot's direct conversation with the owner.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum RoomKind {
-    #[default]
-    Project,
-    Direct,
-}
-
-impl RoomKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Project => "project",
-            Self::Direct => "direct",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct Room {
-    pub id: String,
-    pub number: u64,
-    pub title: String,
-    #[serde(default)]
-    pub kind: RoomKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<String>,
-    pub roster: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coordinator: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<String>,
-    pub created: String,
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Record {
-    pub room: String,
+    pub scope_id: String,
     pub seq: u64,
     pub author: String,
     pub at: String,
@@ -81,6 +44,32 @@ pub struct AppendRequest<'a> {
 
 pub fn is_reserved_name(value: &str) -> bool {
     matches!(value, "owner" | "tearoom" | "all")
+}
+
+/// A Bot name starts with a letter or digit and continues with letters,
+/// digits, `_`, or `-`; a reserved name is never a Bot name.
+pub fn valid_bot_name(name: &str) -> bool {
+    if is_reserved_name(name) {
+        return false;
+    }
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(ch) if letter_or_digit(ch)) && chars.all(name_char)
+}
+
+fn letter_or_digit(ch: char) -> bool {
+    matches!(
+        get_general_category(ch),
+        GeneralCategory::UppercaseLetter
+            | GeneralCategory::LowercaseLetter
+            | GeneralCategory::TitlecaseLetter
+            | GeneralCategory::ModifierLetter
+            | GeneralCategory::OtherLetter
+            | GeneralCategory::DecimalNumber
+    )
+}
+
+fn name_char(ch: char) -> bool {
+    letter_or_digit(ch) || ch == '_' || ch == '-'
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -188,24 +177,6 @@ pub fn normalize_tag(raw: &str) -> Result<String> {
         bail!("tag {raw:?} may only use lowercase ASCII letters, digits, ':', '_', and '-'");
     }
     Ok(tag)
-}
-
-/// Derive a starter Room title from the first non-blank line of a brief/note.
-pub fn derive_starter_title(note: &str) -> Option<String> {
-    let line = note
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())?
-        .trim_start_matches('#')
-        .trim();
-    if line.is_empty() {
-        return None;
-    }
-    let mut out = String::new();
-    for ch in line.chars().take(80) {
-        out.push(ch);
-    }
-    Some(out.trim_end().to_owned())
 }
 
 #[cfg(test)]

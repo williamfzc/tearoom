@@ -1,4 +1,4 @@
-//! How a wake clause behaves against its Room's Records: the life
+//! How a wake clause behaves against its Project's Records: the life
 //! classification, the open-wake projection beside `project_open_asks`, and
 //! the firing envelope (docs/architecture/wakes.md). Pure over Records and
 //! instants — no processes; the scheduler in `dispatch/wakes.rs` acts on it.
@@ -6,7 +6,7 @@ use crate::collab::wake_validation::stored_wake_clause;
 use crate::collab::wakes::{WakeClause, WakeTrigger};
 use crate::core::{Record, RUNTIME_AUTHOR};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 /// The `type` of a firing Record; the one `tearoom`-authored Record the progress projection reads.
@@ -41,7 +41,7 @@ impl WakeClause {
     }
 }
 
-/// One open wake of a Room, in seq order, with stored facts only.
+/// One open wake of a Project, in seq order, with stored facts only.
 #[derive(Clone, Debug)]
 pub struct OpenWake {
     pub seq: u64,
@@ -75,7 +75,7 @@ impl OpenWake {
             .is_some_and(|until| until <= now.fixed_offset())
     }
 
-    /// The read-side entry `room show` prints under `openWakes`.
+    /// The read-side entry `project show` prints under `openWakes`.
     pub fn entry_json(&self) -> Value {
         let scheduled_check = matches!(self.clause.trigger, WakeTrigger::Every { .. });
         let schedule = match &self.clause.trigger {
@@ -109,11 +109,11 @@ impl OpenWake {
     }
 }
 
-/// The wake Records of a Room that no closure has ended, in seq order
+/// The wake Records of a Project that no closure has ended, in seq order
 /// (docs/architecture/wakes.md, "How a wake closes"), read from the Records
 /// alone: a wait closes on the runtime's firing; a cancel — `reply_to`
 /// naming the wake with `"cancel": true` — closes any wake and a plain reply
-/// none; the task's `delivered`/`canceled` closes earlier waits; a
+/// none; a
 /// recipient-less wake stays open, dormant ([`OpenWake::is_dormant`]).
 pub fn project_open_wakes(records: &[Record]) -> Vec<OpenWake> {
     let mut open: Vec<OpenWake> = Vec::new();
@@ -132,12 +132,8 @@ pub fn project_open_wakes(records: &[Record]) -> Vec<OpenWake> {
             }
             continue;
         }
-        if closes_the_task(&obj) {
-            open.retain(|wake| !(wake.clause.life() == WakeLife::Wait && wake.seq < record.seq));
-            continue;
-        }
         if obj.get("cancel").and_then(Value::as_bool) == Some(true) {
-            if let Some(seq) = reply_in_this_room(record, &obj) {
+            if let Some(seq) = obj.get("reply_to").and_then(Value::as_u64) {
                 // A cancel may also carry the wake that replaces what it
                 // ends, so this falls through to the wake below.
                 open.retain(|wake| wake.seq != seq);
@@ -161,30 +157,6 @@ pub fn project_open_wakes(records: &[Record]) -> Vec<OpenWake> {
         wake.last_firing = firings.get(&wake.seq).copied();
     }
     open
-}
-
-/// A task-closing Record as `project_progress` reads it: a delivered/canceled word on a Record that says something and addresses nobody.
-fn closes_the_task(obj: &Map<String, Value>) -> bool {
-    let said = obj
-        .get("text")
-        .and_then(Value::as_str)
-        .is_some_and(|text| !text.trim().is_empty());
-    let addresses_nobody = obj
-        .get("mentions")
-        .is_none_or(|mentions| mentions.as_array().is_some_and(Vec::is_empty));
-    said && addresses_nobody
-        && matches!(
-            obj.get("room_progress").and_then(Value::as_str),
-            Some("delivered" | "canceled")
-        )
-}
-
-/// The seq a Record's `reply_to` names in its own Room, if it names one.
-fn reply_in_this_room(record: &Record, obj: &Map<String, Value>) -> Option<u64> {
-    let reply = obj.get("reply_to")?;
-    (reply.get("room").and_then(Value::as_str) == Some(record.room.as_str()))
-        .then(|| reply.get("seq").and_then(Value::as_u64))
-        .flatten()
 }
 
 /// What kind of wake-up a firing delivered: `fired`, `deadline`, `missed`, `failed`.
@@ -225,9 +197,9 @@ pub struct WakeOutcome {
     pub timeout_status: Option<String>,
 }
 
-/// Build the firing's Record content JSON and its key `wake:{room}:{wake seq}:{occurrence}`; mentions are the resolved `to`.
+/// Build the firing's Record content JSON and its key `wake:{project}:{wake seq}:{occurrence}`; mentions are the resolved `to`.
 pub fn firing_content(
-    room_id: &str,
+    project_id: &str,
     wake_seq: u64,
     occurrence: u64,
     text: &str,
@@ -251,7 +223,7 @@ pub fn firing_content(
     });
     (
         content.to_string(),
-        format!("wake:{room_id}:{wake_seq}:{occurrence}"),
+        format!("wake:{project_id}:{wake_seq}:{occurrence}"),
     )
 }
 
@@ -319,7 +291,7 @@ mod tests {
 
     fn rec(seq: u64, author: &str, content: serde_json::Value) -> Record {
         Record {
-            room: "r".into(),
+            scope_id: "r".into(),
             seq,
             author: author.into(),
             at: "2026-12-04T09:00:00+00:00".into(),
@@ -354,7 +326,7 @@ mod tests {
         rec(
             seq,
             author,
-            serde_json::json!({"text": "cancel", "reply_to": {"room": "r", "seq": of}, "cancel": true}),
+            serde_json::json!({"text": "cancel", "reply_to": of, "cancel": true}),
         )
     }
 
@@ -403,7 +375,7 @@ mod tests {
                 rec(
                     2,
                     author,
-                    serde_json::json!({"text": "why this command?", "reply_to": {"room": "r", "seq": 1}}),
+                    serde_json::json!({"text": "why this command?", "reply_to": 1}),
                 ),
             ];
             assert_eq!(
@@ -416,18 +388,18 @@ mod tests {
                 Vec::<u64>::new()
             );
         }
-        // A cancel names a wake of its own Room only.
+        // A cancel names a wake of its own Project only.
         let elsewhere = rec(
             2,
             OWNER_AUTHOR,
-            serde_json::json!({"text": "x", "reply_to": {"room": "other", "seq": 1}, "cancel": true}),
+            serde_json::json!({"text": "x", "reply_to": {"project": "other", "seq": 1}, "cancel": true}),
         );
         assert_eq!(open_seqs(&[every_routine(), elsewhere]), [1]);
         // `cancel` must say true.
         let not_cancel = rec(
             2,
             OWNER_AUTHOR,
-            serde_json::json!({"text": "x", "reply_to": {"room": "r", "seq": 1}, "cancel": false}),
+            serde_json::json!({"text": "x", "reply_to": 1, "cancel": false}),
         );
         assert_eq!(open_seqs(&[every_routine(), not_cancel]), [1]);
     }
@@ -440,7 +412,7 @@ mod tests {
             serde_json::json!({
                 "text": "CI finished",
                 "wake": {"to": [BOT], "every": 1200},
-                "reply_to": {"room": "r", "seq": 1},
+                "reply_to": 1,
                 "cancel": true,
             }),
         );
@@ -451,64 +423,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(2, clause(json!({"to": [BOT], "every": 1200})).trigger)]
         );
-    }
-
-    #[test]
-    fn delivered_and_canceled_close_only_the_earlier_waits() {
-        let records = [
-            in_wait(1),
-            rec(
-                2,
-                BOT,
-                serde_json::json!({"text": "done", "room_progress": "delivered"}),
-            ),
-            in_wait(3),
-        ];
-        assert_eq!(open_seqs(&records), [3]);
-        let canceled = [
-            in_wait(1),
-            rec(
-                2,
-                OWNER_AUTHOR,
-                serde_json::json!({"text": "no", "room_progress": "canceled"}),
-            ),
-        ];
-        assert_eq!(open_seqs(&canceled), Vec::<u64>::new());
-        // A routine keeps running through the task's end.
-        let routine_after = [
-            every_routine(),
-            rec(
-                2,
-                BOT,
-                serde_json::json!({"text": "done", "room_progress": "delivered"}),
-            ),
-        ];
-        assert_eq!(open_seqs(&routine_after), [1]);
-    }
-
-    #[test]
-    fn a_progress_word_alone_does_not_close_a_wait() {
-        // The way `project_progress` reads it: a blank Record, or one
-        // addressed to someone, records no stage — and ends no wait.
-        for content in [
-            serde_json::json!({"room_progress": "delivered"}),
-            serde_json::json!({"text": "  ", "room_progress": "delivered"}),
-            serde_json::json!({"text": "done", "room_progress": "delivered", "mentions": [PEER]}),
-            serde_json::json!({"text": "later", "room_progress": "reopened"}),
-        ] {
-            let records = [in_wait(1), rec(2, BOT, content.clone())];
-            assert_eq!(open_seqs(&records), [1], "{content}");
-        }
-        // An empty `mentions` addresses nobody, so this one does close it.
-        let records = [
-            in_wait(1),
-            rec(
-                2,
-                BOT,
-                serde_json::json!({"text": "done", "room_progress": "delivered", "mentions": []}),
-            ),
-        ];
-        assert_eq!(open_seqs(&records), Vec::<u64>::new());
     }
 
     #[test]
@@ -702,14 +616,14 @@ mod tests {
     fn the_firing_envelope_names_the_wake_and_its_key() {
         let run = clause(json!({"to": [BOT], "every": 600, "run": {"command": ["ci.sh"]}}));
         let (content, key) = firing_content(
-            "room-1",
+            "project-1",
             12,
             3,
             "CI finished",
             &run,
             &outcome(WakeEnding::Fired, Some(0), None),
         );
-        assert_eq!(key, "wake:room-1:12:3");
+        assert_eq!(key, "wake:project-1:12:3");
         let envelope: serde_json::Value = serde_json::from_str(&content).unwrap();
         assert_eq!(envelope["type"], "wake_event");
         assert_eq!(envelope["source_seq"], 12);

@@ -1,14 +1,17 @@
-//! CLI entry point, argument parsing, and shared single-workspace access.
+//! CLI boundary: Format-6 command routing, argument parsing, output, and
+//! exit codes. Store and collaboration modules own invariants; subcommands
+//! own presentation.
 mod bots;
-mod room_delete;
-mod room_info;
-mod room_observe;
-mod rooms;
-mod send_read;
+mod project_write;
+mod projects;
 mod service;
+mod tasks;
+mod views;
+mod workers;
 
 use crate::collab::runtime::HcRuntime;
 use crate::collab::workspace_label;
+use crate::core::{OWNER_AUTHOR, RUNTIME_AUTHOR};
 use crate::hc::HcClient;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
@@ -16,24 +19,27 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-const HELP: &str = "tearoom — Bots, Rooms, and durable Records\n\n\
+const HELP: &str = "tearoom — Bots, Projects, Tasks, Workers, and durable Records\n\n\
 Usage: tearoom <command> [flags]\n\n\
 Everyday work:\n\
   bot       create, edit, list, or delete Bots\n\
-  room      create or organize management and task Rooms\n\
-  send      write a message or progress transition to a Room\n\
-  read      read a Room's immutable Record stream\n\n\
+  project   create, organize, and message Projects\n\
+  task      create, inspect, and transition Tasks\n\
+  worker    spawn, inspect, report, and stop one-shot Workers\n\n\
 Runtime and recovery:\n\
-  service   manage the local collaboration service and deliveries\n\
+  service   manage the local collaboration service and inbox\n\
   hc        inspect or manage embedded terminals\n\
   skill     print the Agent guide\n\n\
 Options:\n\
   --version show build and store format information\n\n\
 Environment:\n\
-  TEAROOM_HOME   workspace directory override (default ~/.tearoom)\n\
-  TEAROOM_ACTOR  default author for send --as\n\
-  TEAROOM_IDLE_SECS  idle time before panels are released and the service exits (default 1800)\n\
-  TEAROOM_HC_AUTOSTART  set to 0 to never start an hc core; hc must already be running\n\n\
+  TEAROOM_HOME       workspace directory (default ~/.tearoom)\n\
+  TEAROOM_ACTOR      default Bot author for project/task writes\n\
+  TEAROOM_PROJECT    Project id for a Bot session\n\
+  TEAROOM_TASK       Task id for a Worker session\n\
+  TEAROOM_WORKER     Worker id for a Worker session\n\
+  TEAROOM_IDLE_SECS  idle release limit (default 1800)\n\
+  TEAROOM_HC_AUTOSTART=0 refuses embedded hc autostart\n\n\
 Use \"tearoom <command> --help\" for more information.\n";
 
 pub fn run() -> i32 {
@@ -64,13 +70,13 @@ fn execute(args: &[String]) -> Result<()> {
         print!("{HELP}");
         return Ok(());
     };
-    if command == "--help" || command == "-h" {
+    if matches!(command.as_str(), "--help" | "-h") {
         print!("{HELP}");
         return Ok(());
     }
     if command == "--version" {
         println!(
-            "tearoom version={} commit={} store-format=5",
+            "tearoom version={} commit={} store-format=6",
             option_env!("TEAROOM_BUILD_VERSION").unwrap_or("dev"),
             option_env!("TEAROOM_BUILD_COMMIT").unwrap_or("unknown")
         );
@@ -78,9 +84,7 @@ fn execute(args: &[String]) -> Result<()> {
     }
     if command == "skill" {
         let parsed = parse(rest, &[], &["pi-extension"])?;
-        if parsed.help(
-            "Usage: tearoom skill [--pi-extension]\n\nPrint the Agent guide, or print the Pi lifecycle extension with --pi-extension.",
-        ) {
+        if parsed.help("Usage: tearoom skill [--pi-extension]") {
             return Ok(());
         }
         parsed.no_positional()?;
@@ -93,11 +97,14 @@ fn execute(args: &[String]) -> Result<()> {
     }
     match command.as_str() {
         "bot" => bots::bot_command(rest),
-        "room" => rooms::room_command(rest),
-        "send" => send_read::send_command(rest),
-        "read" => send_read::read_command(rest),
+        "project" => projects::project_command(rest),
+        "task" => tasks::task_command(rest),
+        "worker" => workers::worker_command(rest),
         "service" => service::service_command(rest),
         "__service" => service::run_service(),
+        "room" | "send" | "read" => {
+            bail!("unknown command {command:?}; use project/task/worker (Format-6)")
+        }
         _ => bail!("unknown command {command:?}"),
     }
 }
@@ -105,7 +112,6 @@ fn execute(args: &[String]) -> Result<()> {
 pub(super) fn open_store() -> Result<Store> {
     Store::open_default()
 }
-
 pub(super) fn hc_runtime(store: &Store) -> Result<HcRuntime> {
     Ok(HcRuntime {
         client: HcClient::from_env()?,
@@ -114,9 +120,81 @@ pub(super) fn hc_runtime(store: &Store) -> Result<HcRuntime> {
         caller: None,
     })
 }
-
 pub(super) fn print_json(value: &impl Serialize) -> Result<()> {
     println!("{}", serde_json::to_string(value)?);
+    Ok(())
+}
+pub(super) fn split_refs(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+pub(super) fn require(value: &str, flag: &str) -> Result<()> {
+    if value.trim().is_empty() {
+        bail!("{flag} is required")
+    } else {
+        Ok(())
+    }
+}
+pub(super) fn parse_seq(raw: &str) -> Result<u64> {
+    if raw.is_empty() {
+        Ok(0)
+    } else {
+        raw.trim_start_matches('e')
+            .parse()
+            .map_err(|_| anyhow!("invalid sequence"))
+    }
+}
+pub(super) fn parse_tail(raw: &str) -> Result<Option<usize>> {
+    if raw.is_empty() {
+        Ok(None)
+    } else {
+        raw.parse()
+            .map(Some)
+            .map_err(|_| anyhow!("invalid --tail count"))
+    }
+}
+
+/// An environment value that is set and not blank; a blank one counts as unset.
+fn env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// Who a write is signed by: `--as`, else `TEAROOM_ACTOR`, else the owner.
+/// A Bot is named by id or name; the runtime's own name is refused.
+pub(super) fn author(store: &Store, flag: Option<&str>) -> Result<String> {
+    let named = match flag.map(str::trim) {
+        Some("") => bail!("--as cannot be empty"),
+        Some(name) => Some(name.to_owned()),
+        None => env("TEAROOM_ACTOR"),
+    };
+    match named.as_deref() {
+        None | Some(OWNER_AUTHOR) => Ok(OWNER_AUTHOR.to_owned()),
+        Some(RUNTIME_AUTHOR) => {
+            bail!("author \"tearoom\" is reserved for runtime state events")
+        }
+        Some(name) => Ok(store.resolve_bot(name)?.id),
+    }
+}
+
+/// The Worker this process runs as, if any: its id and the Task it is bound to.
+pub(super) fn worker_identity() -> Option<(String, String)> {
+    let id = env("TEAROOM_WORKER")?;
+    let task = env("TEAROOM_TASK")?;
+    Some((id, task))
+}
+
+/// A Worker may read anything and write only what its own Task allows; every
+/// other mutation is refused here, naming what it was refused for.
+pub(super) fn refuse_worker(action: &str) -> Result<()> {
+    if env("TEAROOM_WORKER").is_some() {
+        bail!("a Worker may not {action}");
+    }
     Ok(())
 }
 
@@ -129,7 +207,7 @@ pub(super) struct Args {
 }
 
 pub(super) fn parse(args: &[String], values: &[&str], switches: &[&str]) -> Result<Args> {
-    let mut result = Args::default();
+    let mut out = Args::default();
     let mut i = 0;
     let mut literal = false;
     while i < args.len() {
@@ -140,54 +218,49 @@ pub(super) fn parse(args: &[String], values: &[&str], switches: &[&str]) -> Resu
             continue;
         }
         if literal || !arg.starts_with('-') || arg == "-" {
-            result.positional.push(arg.clone());
+            out.positional.push(arg.clone());
             i += 1;
             continue;
         }
-        if arg == "--help" || arg == "-h" {
-            result.switches.insert("help".into());
+        if matches!(arg.as_str(), "--help" | "-h") {
+            out.switches.insert("help".into());
             i += 1;
             continue;
         }
-        let Some(flag) = arg.strip_prefix("--") else {
-            bail!("unknown flag {arg:?}");
-        };
-        let (name, inline) = match flag.split_once('=') {
-            Some((name, val)) => (name, Some(val.to_owned())),
-            None => (flag, None),
-        };
+        let flag = arg
+            .strip_prefix("--")
+            .ok_or_else(|| anyhow!("unknown flag {arg:?}"))?;
+        let (name, inline) = flag
+            .split_once('=')
+            .map_or((flag, None), |(n, v)| (n, Some(v.to_owned())));
         if switches.contains(&name) && inline.is_none() {
-            result.switches.insert(name.to_owned());
+            out.switches.insert(name.to_owned());
             i += 1;
-        } else if values.contains(&name) {
-            let value = match inline {
-                Some(v) => v,
-                None => {
-                    i += 1;
-                    args.get(i)
-                        .ok_or_else(|| anyhow!("--{name} requires a value"))?
-                        .clone()
-                }
-            };
-            result.values.insert(name.to_owned(), value.clone());
-            result
-                .repeated
-                .entry(name.to_owned())
-                .or_default()
-                .push(value);
-            i += 1;
-        } else {
-            bail!("unknown flag --{name}");
+            continue;
         }
+        if !values.contains(&name) {
+            bail!("unknown flag --{name}")
+        }
+        let value = match inline {
+            Some(v) => v,
+            None => {
+                i += 1;
+                args.get(i)
+                    .ok_or_else(|| anyhow!("--{name} requires a value"))?
+                    .clone()
+            }
+        };
+        out.values.insert(name.to_owned(), value.clone());
+        out.repeated.entry(name.to_owned()).or_default().push(value);
+        i += 1;
     }
-    Ok(result)
+    Ok(out)
 }
 
 impl Args {
     pub fn get(&self, name: &str) -> &str {
         self.values.get(name).map(String::as_str).unwrap_or("")
     }
-
     pub fn help(&self, usage: &str) -> bool {
         if self.switches.contains("help") {
             println!("{usage}");
@@ -196,11 +269,11 @@ impl Args {
             false
         }
     }
-
     pub fn no_positional(&self) -> Result<()> {
         if let Some(first) = self.positional.first() {
-            bail!("unexpected argument {first:?}");
+            bail!("unexpected argument {first:?}")
+        } else {
+            Ok(())
         }
-        Ok(())
     }
 }

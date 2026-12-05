@@ -47,15 +47,15 @@ pub struct WakeTermFacts {
 impl WakeTermFacts {
     /// Whether this terminal is the one `row` launched, by its wake labels.
     pub fn matches(&self, row: &WakeRunRow) -> bool {
-        self.matches_occurrence(&row.room_id, row.wake_seq, row.occurrence)
+        self.matches_occurrence(&row.project_id, row.wake_seq, row.occurrence)
     }
 
     /// Whether this terminal belongs to exactly this wake occurrence, by its
     /// labels: the terminal name is reused across a wake's occurrences, so a
     /// terminal counts only when its labels match the row in question.
-    pub fn matches_occurrence(&self, room_id: &str, wake_seq: u64, occurrence: u64) -> bool {
+    pub fn matches_occurrence(&self, project_id: &str, wake_seq: u64, occurrence: u64) -> bool {
         let label = |key: &str| self.labels.get(key).and_then(|value| value.parse().ok());
-        self.labels.get("tearoom.wake.room").map(String::as_str) == Some(room_id)
+        self.labels.get("tearoom.wake.project").map(String::as_str) == Some(project_id)
             && label("tearoom.wake.seq") == Some(wake_seq)
             && label("tearoom.wake.occ") == Some(occurrence)
     }
@@ -66,12 +66,12 @@ impl WakeTermFacts {
         self.address.as_deref().unwrap_or(&self.name)
     }
 
-    /// The `(room, wake seq, occurrence)` this terminal's wake labels name,
+    /// The `(project, wake seq, occurrence)` this terminal's wake labels name,
     /// if it is a wake terminal at all — by labels, never by its name.
     pub fn wake_claim(&self) -> Option<(String, u64, u64)> {
         let label = |key: &str| self.labels.get(key).and_then(|value| value.parse().ok());
         Some((
-            self.labels.get("tearoom.wake.room")?.clone(),
+            self.labels.get("tearoom.wake.project")?.clone(),
             label("tearoom.wake.seq")?,
             label("tearoom.wake.occ")?,
         ))
@@ -121,14 +121,14 @@ pub trait WakeProc {
     fn wake_terminals(&self) -> Result<Vec<WakeTermFacts>>;
 }
 
-/// `tr-wake-<12 hex>` derived from the canonical workspace, the Room, the
+/// `tr-wake-<12 hex>` derived from the canonical workspace, the Project, the
 /// word `wake`, the wake seq, and the occurrence — mirroring `panel_name`,
 /// unique among live terminals. Two occurrences of one wake never share a
 /// name; a run row written under the earlier, per-wake naming still carries
 /// its own name and recovery honors it.
 pub fn wake_terminal_name(
     workspace: &Path,
-    room_id: &str,
+    project_id: &str,
     wake_seq: u64,
     occurrence: u64,
 ) -> Result<String> {
@@ -142,7 +142,7 @@ pub fn wake_terminal_name(
     #[cfg(not(unix))]
     hash.update(canonical.to_string_lossy().as_bytes());
     hash.update([0]);
-    hash.update(room_id.as_bytes());
+    hash.update(project_id.as_bytes());
     hash.update([0]);
     hash.update(b"wake");
     hash.update([0]);
@@ -153,11 +153,11 @@ pub fn wake_terminal_name(
 }
 
 /// The `tearoom.wake.*` labels naming one occurrence; the runtime adds the
-/// workspace label. Wake terminals never carry `tearoom.room`, which idle
+/// workspace label. Wake terminals never carry `tearoom.project`, which idle
 /// release and `Delivered` release kill by.
-pub fn wake_labels(room_id: &str, wake_seq: u64, occurrence: u64) -> BTreeMap<String, String> {
+pub fn wake_labels(project_id: &str, wake_seq: u64, occurrence: u64) -> BTreeMap<String, String> {
     BTreeMap::from([
-        ("tearoom.wake.room".to_owned(), room_id.to_owned()),
+        ("tearoom.wake.project".to_owned(), project_id.to_owned()),
         ("tearoom.wake.seq".to_owned(), wake_seq.to_string()),
         ("tearoom.wake.occ".to_owned(), occurrence.to_string()),
     ])
@@ -167,9 +167,17 @@ pub fn wake_labels(room_id: &str, wake_seq: u64, occurrence: u64) -> BTreeMap<St
 pub const FIRING_TAIL_LINES: usize = 20;
 
 /// The command's working directory: as given when absolute, else under the
-/// Room files directory (the default when unset).
-pub fn resolve_cwd(root: &Path, room_id: &str, cwd: Option<&str>) -> std::path::PathBuf {
-    let files = root.join("rooms").join(room_id).join("files");
+/// Project files directory (the default when unset).
+pub fn resolve_cwd(
+    root: &Path,
+    project_id: &str,
+    task_id: Option<&str>,
+    cwd: Option<&str>,
+) -> std::path::PathBuf {
+    let files = match task_id {
+        Some(id) => root.join("tasks").join(id).join("files"),
+        None => root.join("projects").join(project_id).join("files"),
+    };
     match cwd {
         None => files,
         Some(cwd) => {
@@ -211,10 +219,10 @@ pub fn outcome(
 }
 
 /// Appends the firing Record (author `tearoom`) under its idempotency key
-/// `wake:{room}:{wake seq}:{occurrence}`; a replay returns the existing Record.
+/// `wake:{project}:{wake seq}:{occurrence}`; a replay returns the existing Record.
 pub fn fire(
     store: &Store,
-    room_id: &str,
+    project_id: &str,
     wake: &OpenWake,
     occurrence: u64,
     outcome: &WakeOutcome,
@@ -222,10 +230,11 @@ pub fn fire(
 ) -> anyhow::Result<()> {
     let mut clause = wake.clause.clone();
     clause.to = recipients.to_owned();
-    let (content, key) =
-        firing_content(room_id, wake.seq, occurrence, &wake.text, &clause, outcome);
-    store.append(
-        room_id,
+    let (content, key) = firing_content(
+        project_id, wake.seq, occurrence, &wake.text, &clause, outcome,
+    );
+    store.append_project(
+        project_id,
         AppendRequest {
             author: RUNTIME_AUTHOR,
             content: &content,
@@ -244,7 +253,7 @@ mod tests {
     #[test]
     fn a_terminal_matches_its_launch_row_by_labels() {
         let row = WakeRunRow {
-            room_id: "room-1".into(),
+            project_id: "project-1".into(),
             wake_seq: 12,
             occurrence: 3,
             name: "tr-wake-ab".into(),
@@ -256,7 +265,7 @@ mod tests {
             settled: None,
             refusal: None,
         };
-        let mut labels = wake_labels("room-1", 12, 3);
+        let mut labels = wake_labels("project-1", 12, 3);
         labels.insert("tearoom.workspace".into(), "ws".into());
         let term = WakeTermFacts {
             address: Some("t7".into()),
@@ -381,12 +390,12 @@ mod tests {
             named: RefCell::new(BTreeMap::new()),
             stopped: RefCell::new(Vec::new()),
         };
-        seam.put("t7", "tr-wake-x", wake_labels("room-1", 1, 1));
+        seam.put("t7", "tr-wake-x", wake_labels("project-1", 1, 1));
         // Observe the terminal under its name, as the scheduler does.
         let observed = seam.facts("tr-wake-x").unwrap().unwrap();
         assert_eq!(observed.address.as_deref(), Some("t7"));
         // Before the stop, another terminal takes the name.
-        seam.put("t9", "tr-wake-x", wake_labels("room-1", 1, 2));
+        seam.put("t9", "tr-wake-x", wake_labels("project-1", 1, 2));
         seam.rebind("tr-wake-x", "t9");
         seam.kill(&observed).unwrap();
         assert_eq!(

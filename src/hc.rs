@@ -2,6 +2,8 @@
 //! Delivery policy belongs to the collaboration layer, not this transport.
 
 pub mod attach;
+#[cfg(unix)]
+pub mod events;
 mod socket;
 
 use serde_json::{json, Value};
@@ -45,8 +47,9 @@ impl HcError {
 
     /// A remote refusal where hc confirms nothing was typed and retry is safe.
     pub fn is_retryable_submit_rejection(&self) -> bool {
-        matches!(self, Self::Remote(error) if error["data"]["kind"] == "unavailable"
-            || error["data"]["hint"].as_str().is_some_and(|h| h.contains("nothing was typed")))
+        matches!(self, Self::Remote(error)
+            if matches!(error["data"]["kind"].as_str(), Some("status_mismatch" | "blocked"))
+                || error["data"]["hint"].as_str().is_some_and(|hint| hint.starts_with("nothing was typed")))
     }
 }
 

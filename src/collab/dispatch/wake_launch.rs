@@ -25,8 +25,12 @@ pub(super) const LAUNCH_GRACE_MS: u64 = 30_000;
 
 /// The wake's launch row that never finished and never settled, if any: the
 /// occurrence whose answer [`WakeScheduler::follow`] owes.
-pub(super) fn pending_launch(store: &Store, room_id: &str, seq: u64) -> Result<Option<WakeRunRow>> {
-    store.unfinished_wake_run(room_id, seq)
+pub(super) fn pending_launch(
+    store: &Store,
+    project_id: &str,
+    seq: u64,
+) -> Result<Option<WakeRunRow>> {
+    store.unfinished_wake_run(project_id, seq)
 }
 
 impl WakeScheduler {
@@ -38,16 +42,21 @@ impl WakeScheduler {
         &mut self,
         store: &Store,
         proc: &impl WakeProc,
-        room_id: &str,
+        project_id: &str,
         wake: &OpenWake,
         run: &WakeRun,
         due: &Due,
     ) -> Result<bool> {
-        let name = wake_terminal_name(store.root(), room_id, wake.seq, due.occurrence)?;
-        store.ensure_room_files_dir(room_id)?;
-        let cwd = resolve_cwd(store.root(), room_id, run.cwd.as_deref());
+        let name = wake_terminal_name(store.root(), project_id, wake.seq, due.occurrence)?;
+        store.ensure_project_files_dir(project_id)?;
+        let cwd = resolve_cwd(
+            store.root(),
+            project_id,
+            wake.clause.task.as_deref(),
+            run.cwd.as_deref(),
+        );
         let row = WakeRunRow {
-            room_id: room_id.to_owned(),
+            project_id: project_id.to_owned(),
             wake_seq: wake.seq,
             occurrence: due.occurrence,
             name: name.clone(),
@@ -61,7 +70,7 @@ impl WakeScheduler {
         };
         if !store.insert_wake_run(&row)? {
             // Replayed tick: this occurrence is already out; answer for it.
-            return self.follow(store, proc, room_id, wake, due, &row);
+            return self.follow(store, proc, project_id, wake, due, &row);
         }
         let launch = WakeLaunch {
             name: name.clone(),
@@ -70,14 +79,14 @@ impl WakeScheduler {
             env: vec![
                 ("TEAROOM_ACTOR".into(), wake.author.clone()),
                 ("TEAROOM_HOME".into(), store.root().display().to_string()),
-                ("TEAROOM_ROOM".into(), room_id.to_owned()),
+                ("TEAROOM_PROJECT".into(), project_id.to_owned()),
             ],
-            labels: wake_labels(room_id, wake.seq, due.occurrence),
+            labels: wake_labels(project_id, wake.seq, due.occurrence),
         };
         if !cwd.exists() {
             return self.refuse_launch(
                 store,
-                room_id,
+                project_id,
                 wake,
                 &row,
                 due,
@@ -87,12 +96,12 @@ impl WakeScheduler {
         if let Err(failure) = proc.start(&launch) {
             return match failure {
                 LaunchFailure::Refused(reason) => {
-                    self.refuse_launch(store, room_id, wake, &row, due, reason)
+                    self.refuse_launch(store, project_id, wake, &row, due, reason)
                 }
                 LaunchFailure::Unreachable(reason) => {
                     // Nothing started and the request never left: the row
                     // goes with it, and the next tick launches again.
-                    store.delete_wake_run(room_id, wake.seq, due.occurrence)?;
+                    store.delete_wake_run(project_id, wake.seq, due.occurrence)?;
                     Err(anyhow!("wake launch unreachable: {reason}"))
                 }
                 LaunchFailure::Unconfirmed(reason) => {
@@ -104,7 +113,7 @@ impl WakeScheduler {
         }
         self.advance(
             store,
-            room_id,
+            project_id,
             wake.seq,
             due.occurrence,
             Some(Running {
@@ -126,7 +135,7 @@ impl WakeScheduler {
         &mut self,
         store: &Store,
         proc: &impl WakeProc,
-        room_id: &str,
+        project_id: &str,
         wake: &OpenWake,
         due: &Due,
         row: &WakeRunRow,
@@ -134,17 +143,17 @@ impl WakeScheduler {
         if let Some(reason) = row.refusal.clone() {
             // This occurrence was already decided: report the stored refusal,
             // never launch it again.
-            return self.settle_refusal(store, room_id, wake, row, due, &reason);
+            return self.settle_refusal(store, project_id, wake, row, due, &reason);
         }
         let facts = match proc.facts(&row.name)? {
-            Some(facts) if !facts.matches_occurrence(room_id, wake.seq, row.occurrence) => {
+            Some(facts) if !facts.matches_occurrence(project_id, wake.seq, row.occurrence) => {
                 // Another occurrence's terminal at the reused name — the
                 // naming of an older row: the exact labels decide whether
                 // this round was observed, and a finished leftover is removed.
                 if !facts.live {
                     let _ = proc.remove(&facts);
                 }
-                observed_by_labels(proc, room_id, wake.seq, row.occurrence)?
+                observed_by_labels(proc, project_id, wake.seq, row.occurrence)?
             }
             facts => facts,
         };
@@ -152,7 +161,7 @@ impl WakeScheduler {
             Some(facts) if facts.live => {
                 self.advance(
                     store,
-                    room_id,
+                    project_id,
                     wake.seq,
                     row.occurrence,
                     Some(Running {
@@ -178,11 +187,11 @@ impl WakeScheduler {
                     timed_out: row.timed_out,
                     output: proc.output(&facts).ok().flatten(),
                 };
-                let kept = self.settle(store, room_id, wake.seq, ended, &due.recipients)?;
+                let kept = self.settle(store, project_id, wake.seq, ended, &due.recipients)?;
                 let _ = proc.remove(&facts);
                 Ok(kept)
             }
-            None => self.await_answer(store, room_id, wake, row, due),
+            None => self.await_answer(store, project_id, wake, row, due),
         }
     }
 
@@ -191,7 +200,7 @@ impl WakeScheduler {
     fn await_answer(
         &mut self,
         store: &Store,
-        room_id: &str,
+        project_id: &str,
         wake: &OpenWake,
         row: &WakeRunRow,
         due: &Due,
@@ -213,26 +222,21 @@ impl WakeScheduler {
             timed_out: row.timed_out,
             output: None,
         };
-        self.settle(store, room_id, wake.seq, ended, &due.recipients)
+        self.settle(store, project_id, wake.seq, ended, &due.recipients)
     }
 
-    /// A launch that provably started nothing: the refusal and its reason
-    /// are recorded on the intent row first — once recorded, the decision
-    /// survives any later failure — then the `failed` firing is appended and
-    /// the row settled. A failed append propagates, the tick resets, and the
-    /// next tick repeats the refusal from the row — idempotent under the
-    /// occurrence's key.
+    /// Persist the refusal before appending the idempotent failure event.
     fn refuse_launch(
         &mut self,
         store: &Store,
-        room_id: &str,
+        project_id: &str,
         wake: &OpenWake,
         row: &WakeRunRow,
         due: &Due,
         reason: String,
     ) -> Result<bool> {
-        store.record_wake_run_refusal(room_id, wake.seq, due.occurrence, &reason)?;
-        self.settle_refusal(store, room_id, wake, row, due, &reason)
+        store.record_wake_run_refusal(project_id, wake.seq, due.occurrence, &reason)?;
+        self.settle_refusal(store, project_id, wake, row, due, &reason)
     }
 
     /// Settles a refusal from its recorded reason: the `failed` firing (a
@@ -245,7 +249,7 @@ impl WakeScheduler {
     pub(super) fn settle_refusal(
         &mut self,
         store: &Store,
-        room_id: &str,
+        project_id: &str,
         wake: &OpenWake,
         row: &WakeRunRow,
         due: &Due,
@@ -253,7 +257,7 @@ impl WakeScheduler {
     ) -> Result<bool> {
         let occurrence = row.occurrence;
         let committed = self
-            .cached(room_id)
+            .cached(project_id)
             .iter()
             .any(|record| firing_occurrence(record, wake.seq) == Some(occurrence));
         if !committed {
@@ -265,10 +269,17 @@ impl WakeScheduler {
                 None,
                 None,
             );
-            fire(store, room_id, wake, occurrence, &outcome, &due.recipients)?;
+            fire(
+                store,
+                project_id,
+                wake,
+                occurrence,
+                &outcome,
+                &due.recipients,
+            )?;
         }
         store.finish_wake_run(
-            room_id,
+            project_id,
             wake.seq,
             occurrence,
             WakeEnd {
@@ -279,9 +290,9 @@ impl WakeScheduler {
                 settled: Settled::Fired,
             },
         )?;
-        self.advance(store, room_id, wake.seq, occurrence, None)?;
+        self.advance(store, project_id, wake.seq, occurrence, None)?;
         if wake.clause.life() == WakeLife::Wait {
-            self.drop_wake(room_id, wake.seq);
+            self.drop_wake(project_id, wake.seq);
             return Ok(false);
         }
         Ok(true)

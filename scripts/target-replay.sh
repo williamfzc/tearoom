@@ -34,15 +34,15 @@ print(" ".join(str(s) for s in seqs))
 }
 
 echo
-echo "E2: one Format-5 workspace across real processes"
+echo "E2: one Format-6 workspace across real processes"
 
 expect "process 1: bot create creates the workspace" "$BIN" bot create --name alice --command alice
-expect "process 1: room create creates main-line" "$BIN" room create --title main-line --bot alice
-expect "process 1: records event one" "$BIN" send --room main-line --as alice --text "first"
-expect "process 1: records event two" "$BIN" send --room main-line --as alice --json '{"plan":2}'
-expect "process 1: records event three" "$BIN" send --room main-line --as alice --text "third"
+expect "process 1: project create creates main-line" "$BIN" project create --title main-line --bot alice
+expect "process 1: records event one" "$BIN" project send --project main-line --as alice --text "first"
+expect "process 1: records event two" "$BIN" project send --project main-line --as alice --text '## Plan second'
+expect "process 1: records event three" "$BIN" project send --project main-line --as alice --text "third"
 
-replay="$("$BIN" read --room main-line --after e1)"
+replay="$("$BIN" project read --project main-line --after e1)"
 rc=0
 printf '%s\n' "$replay" | python3 -c '
 import json, sys
@@ -52,8 +52,8 @@ sys.exit(0 if seqs == [2, 3] and all(r["author"].startswith("alice-") for r in r
 ' || rc=$?
 check "process 2 replays records 2 and 3 from e1 boundary" "$rc"
 
-expect "process 3: alice appends record four" "$BIN" send --room main-line --as alice --text "fourth"
-full="$("$BIN" read --room main-line)"
+expect "process 3: alice appends record four" "$BIN" project send --project main-line --as alice --text "fourth"
+full="$("$BIN" project read --project main-line)"
 rc=0
 printf '%s\n' "$full" | python3 -c '
 import json, sys
@@ -68,15 +68,21 @@ echo "E2: no session or cursor files in HOME"
 leftovers="$(find "$HOME" -type f | head -5)"
 check "client HOME directory holds no session/cursor files" "$([ -z "$leftovers" ] && echo 0 || echo 1)"
 
-one="$("$BIN" read --room main-line --after e1 | seqs_of)"
-two="$("$BIN" read --room main-line --after e1 | seqs_of)"
+one="$("$BIN" project read --project main-line --after e1 | seqs_of)"
+two="$("$BIN" project read --project main-line --after e1 | seqs_of)"
 check "independent invocations replay the same boundary (e1 -> 2 3 4)" \
   "$([ "$one" = "$two" ] && [ "$one" = "2 3 4" ] && echo 0 || echo 1)"
 
-expect "process 4: alice appends fifth record" "$BIN" send --room main-line --as alice --text "fifth"
-final="$("$BIN" read --room main-line | seqs_of)"
+expect "process 4: alice appends fifth record" "$BIN" project send --project main-line --as alice --text "fifth"
+final="$("$BIN" project read --project main-line | seqs_of)"
 check "history stays consistent across processes: 1..5" \
   "$(printf '%s' "$final" | grep -q '^1 2 3 4 5$' && echo 0 || echo 1)"
+
+expect "process 5: create a Task with a fresh Record stream" "$BIN" task create --project main-line --title inspect
+expect "process 5: append a Task note" "$BIN" task note --task inspect --text first
+expect "process 6: append another Task note" "$BIN" task note --task inspect --text second
+task_boundary="$("$BIN" task read --task inspect --after e1 | seqs_of)"
+check "a Task owns its own e1 boundary" "$([ "$task_boundary" = "2" ] && echo 0 || echo 1)"
 
 echo
 if [ "$fail" -eq 0 ]; then

@@ -1,27 +1,10 @@
 //! Stop, recovery, and safe cleanup for Tearoom-owned Agent terminals.
 use super::{identity, write_state, ServiceState, WorkspaceEntry};
 use crate::collab::runtime::HcRuntime;
+use crate::core::WorkerState;
 use crate::store::Store;
 use anyhow::{bail, Result};
-use std::path::Path;
 use std::time::Duration;
-
-pub(super) fn mark_uncertain(root: &Path) -> Result<()> {
-    let store = Store::open(root)?;
-    store.recover_submitting()?;
-    for d in store.list_deliveries(None)? {
-        if d.state == crate::store::dispatch_db::DeliveryState::Submitted {
-            store.update_delivery_state(
-                &d.room_id,
-                d.seq,
-                &d.bot_id,
-                crate::store::dispatch_db::DeliveryState::Unknown,
-                "service restarted; inspect before resolving",
-            )?;
-        }
-    }
-    Ok(())
-}
 
 pub(super) fn cleanup(state: &ServiceState) -> Vec<String> {
     let Some(ws) = &state.workspace else {
@@ -33,17 +16,25 @@ pub(super) fn cleanup(state: &ServiceState) -> Vec<String> {
         }
         let runtime = hc_runtime_for(ws)?;
         let stopped = runtime.stop_workspace()?;
-        if let Ok(store) = Store::open(&ws.root) {
-            if matches!(identity(&ws.root), Ok(found) if found == ws.identity) {
-                store.mark_submitted_unknown_for_panels(
-                    &stopped.stopped,
-                    "service stopped; inspect the Room before resolving this interrupted delivery",
-                )?;
-                store.clear_all_active_panels()?;
-            }
-        }
         if !stopped.failed.is_empty() {
             bail!("{}", stopped.failed.join("; "));
+        }
+        if matches!(identity(&ws.root), Ok(found) if found == ws.identity) {
+            let store = Store::open(&ws.root)?;
+            store.clear_bot_runtime()?;
+            for worker in store.list_workers(None)? {
+                let ending = match worker.state {
+                    WorkerState::Running => Some(WorkerState::Lost),
+                    WorkerState::Launching => Some(WorkerState::Unconfirmed),
+                    _ => None,
+                };
+                if let Some(ending) = ending {
+                    store.settle_worker(&worker.id, ending, None, None, None)?;
+                }
+                if worker.state != WorkerState::Pending {
+                    store.mark_worker_cleaned(&worker.id)?;
+                }
+            }
         }
         Ok(())
     })();

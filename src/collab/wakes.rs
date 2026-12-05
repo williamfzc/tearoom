@@ -1,7 +1,7 @@
 //! The wake clause: the plan a Bot or the owner parks in one Record
 //! (docs/architecture/wakes.md). This file owns the clause types and the
 //! clause's own occurrence arithmetic; their parsing and validation live in
-//! `wake_validation.rs`, and a clause's life against its Room's Records —
+//! `wake_validation.rs`, and a clause's life against its Project's Records —
 //! the open-wake projection and the firing envelope — in `wake_records.rs`.
 //! The stored clause is kept as written except `wake.to`, rewritten to
 //! resolved Bot ids before the Record is stored: Bots can be renamed, ids
@@ -34,7 +34,7 @@ pub enum WakeGate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WakeRun {
     pub command: Vec<String>,
-    /// As written; a relative path resolves against the Room files directory.
+    /// As written; a relative path resolves against Task files or Project files.
     pub cwd: Option<String>,
     pub timeout_secs: Option<u64>,
 }
@@ -66,6 +66,7 @@ pub enum WakeTrigger {
 /// One parsed `wake` clause; `to` holds resolved Bot ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WakeClause {
+    pub task: Option<String>,
     pub to: Vec<String>,
     pub trigger: WakeTrigger,
     pub run: Option<WakeRun>,
@@ -194,6 +195,7 @@ mod tests {
 
     fn clause(trigger: WakeTrigger) -> WakeClause {
         WakeClause {
+            task: None,
             to: vec!["b-1".into()],
             trigger,
             run: None,

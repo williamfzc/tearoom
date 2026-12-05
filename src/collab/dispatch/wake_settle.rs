@@ -82,15 +82,15 @@ impl WakeScheduler {
     pub(super) fn settle(
         &mut self,
         store: &Store,
-        room_id: &str,
+        project_id: &str,
         seq: u64,
         ended: Ended,
         recipients: &[String],
     ) -> Result<bool> {
-        let Some(t) = self.tracked(room_id, seq) else {
+        let Some(t) = self.tracked(project_id, seq) else {
             // The wake closed while the command was out: no firing can follow.
             store.finish_wake_run(
-                room_id,
+                project_id,
                 seq,
                 ended.run.occurrence,
                 wake_end(&ended, Settled::Skipped),
@@ -117,7 +117,7 @@ impl WakeScheduler {
             .until
             .is_some_and(|until| ended.finished_ms > until.timestamp_millis() as u64)
         {
-            return self.settle_deadline(store, room_id, seq, &scheduled, &ended, recipients);
+            return self.settle_deadline(store, project_id, seq, &scheduled, &ended, recipients);
         }
         // The occurrence's due time is its persisted start plus its effective
         // timeout; the observed finish is compared with it on every path —
@@ -140,7 +140,7 @@ impl WakeScheduler {
             });
         let running_at_due = ended.finish_observed || ended.timed_out;
         if running_at_due && timeout_due.is_some_and(|due| ended.finished_ms > due) {
-            return self.settle_timeout(store, room_id, seq, &scheduled, &ended, recipients);
+            return self.settle_timeout(store, project_id, seq, &scheduled, &ended, recipients);
         }
         let duration = ended.finished_ms.saturating_sub(ended.run.started_ms);
         // The exit gate applies whenever the clause has a `when` — a
@@ -153,12 +153,12 @@ impl WakeScheduler {
         };
         if !lost(&ended) && !matched {
             store.finish_wake_run(
-                room_id,
+                project_id,
                 seq,
                 ended.run.occurrence,
                 wake_end(&ended, Settled::Skipped),
             )?;
-            self.advance(store, room_id, seq, ended.run.occurrence, None)?;
+            self.advance(store, project_id, seq, ended.run.occurrence, None)?;
             return Ok(true); // the run fired nothing: a routine stays open
         }
         let outcome = outcome(
@@ -171,19 +171,19 @@ impl WakeScheduler {
         );
         fire(
             store,
-            room_id,
+            project_id,
             &wake,
             ended.run.occurrence,
             &outcome,
             recipients,
         )?;
         store.finish_wake_run(
-            room_id,
+            project_id,
             seq,
             ended.run.occurrence,
             wake_end(&ended, Settled::Fired),
         )?;
-        self.advance(store, room_id, seq, ended.run.occurrence, None)?;
+        self.advance(store, project_id, seq, ended.run.occurrence, None)?;
         Ok(clause.life() != WakeLife::Wait)
     }
 
@@ -194,7 +194,7 @@ impl WakeScheduler {
     fn settle_timeout(
         &mut self,
         store: &Store,
-        room_id: &str,
+        project_id: &str,
         seq: u64,
         scheduled: &Scheduled<'_>,
         ended: &Ended,
@@ -213,28 +213,28 @@ impl WakeScheduler {
         if scheduled.clause.life() == WakeLife::Wait {
             fire(
                 store,
-                room_id,
+                project_id,
                 scheduled.wake,
                 ended.run.occurrence,
                 &timeout,
                 recipients,
             )?;
             store.finish_wake_run(
-                room_id,
+                project_id,
                 seq,
                 ended.run.occurrence,
                 wake_end(ended, Settled::Fired),
             )?;
-            self.advance(store, room_id, seq, ended.run.occurrence, None)?;
+            self.advance(store, project_id, seq, ended.run.occurrence, None)?;
             return Ok(false); // the wait closed on its firing
         }
         store.finish_wake_run(
-            room_id,
+            project_id,
             seq,
             ended.run.occurrence,
             wake_end(ended, Settled::Skipped),
         )?;
-        self.advance(store, room_id, seq, ended.run.occurrence, None)?;
+        self.advance(store, project_id, seq, ended.run.occurrence, None)?;
         Ok(true) // a routine's stopped check fired nothing: it stays open
     }
 
@@ -245,7 +245,7 @@ impl WakeScheduler {
     fn settle_deadline(
         &mut self,
         store: &Store,
-        room_id: &str,
+        project_id: &str,
         seq: u64,
         scheduled: &Scheduled<'_>,
         ended: &Ended,
@@ -263,18 +263,23 @@ impl WakeScheduler {
             );
             fire(
                 store,
-                room_id,
+                project_id,
                 scheduled.wake,
                 occurrence,
                 &outcome,
                 recipients,
             )?;
-            store.finish_wake_run(room_id, seq, occurrence, wake_end(ended, Settled::Fired))?;
-            self.advance(store, room_id, seq, occurrence, None)?;
+            store.finish_wake_run(project_id, seq, occurrence, wake_end(ended, Settled::Fired))?;
+            self.advance(store, project_id, seq, occurrence, None)?;
             return Ok(false); // the wait closed on its firing
         }
-        store.finish_wake_run(room_id, seq, occurrence, wake_end(ended, Settled::Skipped))?;
-        self.advance(store, room_id, seq, occurrence, None)?;
+        store.finish_wake_run(
+            project_id,
+            seq,
+            occurrence,
+            wake_end(ended, Settled::Skipped),
+        )?;
+        self.advance(store, project_id, seq, occurrence, None)?;
         Ok(true) // a routine is closed by the deadline itself, silently
     }
 }

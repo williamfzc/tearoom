@@ -1,4 +1,4 @@
-//! The `room show --json` openWakes entry (docs/architecture/wakes.md): one
+//! The `project show --json` openWakes entry (docs/architecture/wakes.md): one
 //! open wake's stored clause facts beside its runtime rows — the running
 //! command, the newest finished check, and how many firings it has. Read
 //! from Store facts only; the scheduler's tick policy lives in `wakes.rs`.
@@ -9,7 +9,7 @@ use crate::core::{Record, RUNTIME_AUTHOR};
 use chrono::DateTime;
 use serde_json::{json, Value};
 
-/// One `room show --json` openWakes entry: the stored clause facts, whether
+/// One `project show --json` openWakes entry: the stored clause facts, whether
 /// the wake is dormant on the current roster, and this wake's runtime rows —
 /// the running command and the newest finished check — and how many firings
 /// it has. Store facts only.

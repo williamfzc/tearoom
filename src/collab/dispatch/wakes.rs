@@ -1,8 +1,8 @@
 //! The wake scheduler's tick policy (docs/architecture/wakes.md): what one
-//! service tick does to a Room's open wakes — which occurrences are due, how
+//! service tick does to a Project's open wakes — which occurrences are due, how
 //! lateness, grace, overlap, the command slots, and `until` play — and the
 //! firing decisions. The command lifecycle lives in `wake_run.rs`, what an
-//! end deserves in `wake_settle.rs`, the tracked state and Room streams in
+//! end deserves in `wake_settle.rs`, the tracked state and Project streams in
 //! `wake_sync.rs`, the process seam and launch bookkeeping in
 //! `wake_runtime.rs`, the row-driven cleanup pass in `wake_reconcile.rs`,
 //! and the terminal sweep in `wake_sweep.rs`; this module sits on top.
@@ -12,31 +12,24 @@ use super::wake_launch::pending_launch;
 use super::wake_run::{Due, TickCtx, Watched};
 use super::wake_runtime::{fire, outcome, WakeProc};
 use super::wake_sync::{Ended, Running, WakeScheduler};
-use super::RoomPulse;
-use crate::core::Room;
+use crate::core::Project;
 use crate::store::Store;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 
-/// At most four wake commands run per Room; one due while four run waits for
+/// At most four wake commands run per Project; one due while four run waits for
 /// a free slot on a later tick.
-const ROOM_COMMAND_SLOTS: usize = 4;
+const PROJECT_COMMAND_SLOTS: usize = 4;
 
 impl WakeScheduler {
     /// One service tick: build state at start, fold the pump's new Records,
     /// then evaluate the time rules for every tracked wake.
-    pub fn tick(
-        &mut self,
-        store: &Store,
-        proc: &impl WakeProc,
-        pulse: &[RoomPulse],
-        now: DateTime<Utc>,
-    ) -> Result<()> {
-        let tick = self.tick_inner(store, proc, pulse, now);
+    pub fn tick(&mut self, store: &Store, proc: &impl WakeProc, now: DateTime<Utc>) -> Result<()> {
+        let tick = self.tick_inner(store, proc, now);
         if tick.is_err() {
             // Memory never runs ahead of the Store: after a failed tick every
-            // Room is rebuilt from the Records and `wake_runs`, as at a start.
+            // Project is rebuilt from the Records and `wake_runs`, as at a start.
             self.reset();
         }
         tick
@@ -46,39 +39,33 @@ impl WakeScheduler {
         &mut self,
         store: &Store,
         proc: &impl WakeProc,
-        pulse: &[RoomPulse],
         now: DateTime<Utc>,
     ) -> Result<()> {
         let now_ms = now.timestamp_millis() as u64;
-        if self.synced.as_deref() != Some(store.root()) {
-            store.ensure_wake_runs()?;
-            for (room_id, seq) in Self::sync_at_start(self, store, now)? {
-                self.drop_wake(&room_id, seq);
-            }
+        let starting = self.synced.as_deref() != Some(store.root());
+        if starting {
+            self.reset();
+        }
+        for (project_id, seq) in self.sync_projects(store, now)? {
+            self.drop_wake(&project_id, seq);
+        }
+        if starting {
             self.reconcile_runs(store, proc, now_ms)?;
             self.synced = Some(store.root().to_path_buf());
         }
-        for item in pulse {
-            self.absorb(&item.room.id, &item.records);
-            for seq in self.resync(store, &item.room, now)? {
-                // The wake left the projection: dropped from memory at once,
-                // its row carries the cleanup.
-                self.drop_wake(&item.room.id, seq);
-            }
-        }
-        // A Room whose evaluation fails does not hold the others back: its
+        // A Project whose evaluation fails does not hold the others back: its
         // error is kept for the report, its rows for a tick that can see its
-        // projection, while every other Room is evaluated in full.
+        // projection, while every other Project is evaluated in full.
         let mut failed = BTreeSet::new();
         let mut first = None;
-        for room_id in self.rooms.keys().cloned().collect::<Vec<_>>() {
-            if let Err(error) = self.evaluate_room(store, proc, &room_id, now) {
-                failed.insert(room_id);
+        for project_id in self.projects.keys().cloned().collect::<Vec<_>>() {
+            if let Err(error) = self.evaluate_project(store, proc, &project_id, now) {
+                failed.insert(project_id);
                 first.get_or_insert(error);
             }
         }
         // Every tick ends with the cleanup pass over the durable rows, so a
-        // wake closed this tick — by cancel, deadline, or a gone Room — has
+        // wake closed this tick — by cancel, deadline, or a gone Project — has
         // its command stopped and its row settled from the rows, not memory;
         // the sweep follows it, never lost behind its errors.
         let cleanup = self.cleanup_closed(store, proc, now_ms, &failed);
@@ -90,27 +77,27 @@ impl WakeScheduler {
         first.or(cleanup.err()).or(sweep.err()).map_or(Ok(()), Err)
     }
 
-    /// The time rules for one Room. A Room that has gone drops its wakes at
+    /// The time rules for one Project. A Project that has gone drops its wakes at
     /// once — their rows carry the cleanup; each remaining wake meets its
     /// deadline, its running command, and its due occurrences, in that
     /// order. A wake outlives its author: a roster change never closes one,
     /// it only makes it dormant.
-    fn evaluate_room(
+    fn evaluate_project(
         &mut self,
         store: &Store,
         proc: &impl WakeProc,
-        room_id: &str,
+        project_id: &str,
         now: DateTime<Utc>,
     ) -> Result<()> {
-        let Some(room) = store.get_room(room_id)? else {
-            for seq in self.open_seqs(room_id) {
-                self.drop_wake(room_id, seq);
+        let Some(project) = store.get_project(project_id)? else {
+            for seq in self.open_seqs(project_id) {
+                self.drop_wake(project_id, seq);
             }
             return Ok(());
         };
-        for seq in self.open_seqs(room_id) {
-            if !self.step(store, proc, &room, room_id, seq, now)? {
-                self.drop_wake(room_id, seq);
+        for seq in self.open_seqs(project_id) {
+            if !self.step(store, proc, &project, project_id, seq, now)? {
+                self.drop_wake(project_id, seq);
             }
         }
         Ok(())
@@ -121,13 +108,13 @@ impl WakeScheduler {
         &mut self,
         store: &Store,
         proc: &impl WakeProc,
-        room: &Room,
-        room_id: &str,
+        project: &Project,
+        project_id: &str,
         seq: u64,
         now: DateTime<Utc>,
     ) -> Result<bool> {
         let now_offset = now.fixed_offset();
-        let Some(t) = self.tracked(room_id, seq) else {
+        let Some(t) = self.tracked(project_id, seq) else {
             return Ok(false);
         };
         let wake = t.wake.clone();
@@ -135,19 +122,19 @@ impl WakeScheduler {
         let clause = wake.clause.clone();
         let wait = clause.life() == WakeLife::Wait;
         let attempted = t.attempted;
-        let recipients = wake.recipients(&room.roster);
-        if let Some(t) = self.tracked_mut(room_id, seq) {
+        let recipients = wake.recipients(&project.bots);
+        if let Some(t) = self.tracked_mut(project_id, seq) {
             // Dormancy is a fact about this tick's roster, never a closure.
             t.dormant = recipients.is_empty();
         }
         let due = clause.latest_due(written_at, attempted, now_offset);
         let busy = self
-            .rooms
-            .get(room_id)
+            .projects
+            .get(project_id)
             .map(|wakes| wakes.iter().filter(|t| t.running.is_some()).count())
             .unwrap_or(0);
         let ctx = TickCtx {
-            room_id,
+            project_id,
             seq,
             clause: &clause,
             recipients: recipients.clone(),
@@ -164,7 +151,7 @@ impl WakeScheduler {
         // deadline rule touches this launch.
         if clause.until.is_some_and(|until| now_offset >= until) {
             if clause.run.is_some() {
-                if let Some(row) = store.unfinished_wake_run(room_id, seq)? {
+                if let Some(row) = store.unfinished_wake_run(project_id, seq)? {
                     if let Some(reason) = row.refusal.clone() {
                         let due = Due {
                             occurrence: row.occurrence,
@@ -174,7 +161,7 @@ impl WakeScheduler {
                             recipients,
                             now_ms: ctx.now_ms,
                         };
-                        return self.settle_refusal(store, room_id, &wake, &row, &due, &reason);
+                        return self.settle_refusal(store, project_id, &wake, &row, &due, &reason);
                     }
                     if let Some(facts) = proc.facts(&row.name)? {
                         if !facts.live && facts.matches(&row) {
@@ -192,7 +179,7 @@ impl WakeScheduler {
                                 timed_out: row.timed_out,
                                 output: proc.output(&facts).ok().flatten(),
                             };
-                            let kept = self.settle(store, room_id, seq, ended, &recipients)?;
+                            let kept = self.settle(store, project_id, seq, ended, &recipients)?;
                             let _ = proc.remove(&facts);
                             if !kept {
                                 return Ok(false);
@@ -202,7 +189,7 @@ impl WakeScheduler {
                 }
             }
             if wait {
-                let attempted = self.tracked(room_id, seq).map_or(0, |t| t.attempted);
+                let attempted = self.tracked(project_id, seq).map_or(0, |t| t.attempted);
                 let at = clause
                     .occurrence_time(written_at, attempted + 1)
                     .unwrap_or(written_at);
@@ -214,13 +201,20 @@ impl WakeScheduler {
                     None,
                     None,
                 );
-                fire(store, room_id, &wake, attempted + 1, &outcome, &recipients)?;
+                fire(
+                    store,
+                    project_id,
+                    &wake,
+                    attempted + 1,
+                    &outcome,
+                    &recipients,
+                )?;
             }
             return Ok(false);
         }
         // The command out for this wake, if one is out.
-        if let Some(run) = self.tracked(room_id, seq).and_then(|t| t.running) {
-            return match self.watch(store, proc, room_id, seq, run, &ctx)? {
+        if let Some(run) = self.tracked(project_id, seq).and_then(|t| t.running) {
+            return match self.watch(store, proc, project_id, seq, run, &ctx)? {
                 Watched::Live => {
                     if wait {
                         return Ok(true);
@@ -230,8 +224,8 @@ impl WakeScheduler {
                     let latest = clause
                         .latest_index(written_at, now_offset)
                         .unwrap_or(attempted);
-                    let running = self.tracked(room_id, seq).and_then(|t| t.running);
-                    self.advance(store, room_id, seq, latest, running)?;
+                    let running = self.tracked(project_id, seq).and_then(|t| t.running);
+                    self.advance(store, project_id, seq, latest, running)?;
                     Ok(true)
                 }
                 Watched::Settled(kept) => Ok(kept),
@@ -240,7 +234,7 @@ impl WakeScheduler {
         // An unsettled launch left over from a lost tick or a restart. A
         // clause without a command never has a row; the query is skipped.
         if clause.run.is_some() {
-            if let Some(row) = pending_launch(store, room_id, seq)? {
+            if let Some(row) = pending_launch(store, project_id, seq)? {
                 let due = Due {
                     occurrence: row.occurrence,
                     scheduled_for: clause
@@ -249,7 +243,7 @@ impl WakeScheduler {
                     recipients,
                     now_ms: ctx.now_ms,
                 };
-                return self.follow(store, proc, room_id, &wake, &due, &row);
+                return self.follow(store, proc, project_id, &wake, &due, &row);
             }
         }
         // Due occurrences: at most the latest one runs.
@@ -260,27 +254,27 @@ impl WakeScheduler {
         if later_than_grace(scheduled_for, now) {
             if wait {
                 let outcome = outcome(WakeEnding::Missed, scheduled_for, None, None, None, None);
-                fire(store, room_id, &wake, occurrence, &outcome, &recipients)?;
+                fire(store, project_id, &wake, occurrence, &outcome, &recipients)?;
                 return Ok(false);
             }
-            self.advance(store, room_id, seq, occurrence, None)?; // a routine skips it
+            self.advance(store, project_id, seq, occurrence, None)?; // a routine skips it
             return Ok(true);
         }
         if recipients.is_empty() {
             if !wait {
                 // A dormant routine skips what it misses; its anchor stays.
-                self.advance(store, room_id, seq, occurrence, None)?;
+                self.advance(store, project_id, seq, occurrence, None)?;
             }
             // A dormant wait launches nothing, and waits for a recipient.
             return Ok(true);
         }
         let Some(run) = &clause.run else {
             let outcome = outcome(WakeEnding::Fired, scheduled_for, None, None, None, None);
-            fire(store, room_id, &wake, occurrence, &outcome, &recipients)?;
-            self.advance(store, room_id, seq, occurrence, None)?;
+            fire(store, project_id, &wake, occurrence, &outcome, &recipients)?;
+            self.advance(store, project_id, seq, occurrence, None)?;
             return Ok(!wait);
         };
-        if ctx.busy >= ROOM_COMMAND_SLOTS {
+        if ctx.busy >= PROJECT_COMMAND_SLOTS {
             return Ok(true); // waits for a free slot
         }
         let due = Due {
@@ -289,7 +283,7 @@ impl WakeScheduler {
             recipients,
             now_ms: ctx.now_ms,
         };
-        self.launch(store, proc, room_id, &wake, run, &due)
+        self.launch(store, proc, project_id, &wake, run, &due)
     }
 }
 
@@ -309,7 +303,7 @@ mod tests {
         _dir: tempfile::TempDir,
         store: Store,
         runtime: MockRuntime,
-        room: String,
+        project: String,
         bot: String,
         scheduler: WakeScheduler,
     }
@@ -318,17 +312,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_or_init(dir.path()).unwrap();
         let bot = store.create_bot("Builder", &["pi".into()]).unwrap();
-        // A second Bot keeps the Room valid when the first leaves its roster.
+        // A second Bot keeps the Project valid when the first leaves its roster.
         let peer = store.create_bot("Peer", &["pi".into()]).unwrap();
-        let room = store
-            .create_room("Ops", None, &[bot.id.clone(), peer.id], None, &[])
+        let project = store
+            .create_project("Ops", &[bot.id.clone(), peer.id])
             .unwrap();
         let bot_id = bot.id.clone();
         Fixture {
             _dir: dir,
             store,
             runtime: MockRuntime::new(),
-            room: room.id,
+            project: project.id,
             bot: bot_id,
             scheduler: WakeScheduler::default(),
         }
@@ -343,8 +337,8 @@ mod tests {
     fn write_wake(f: &mut Fixture, mut wake: serde_json::Value) -> crate::core::Record {
         wake["to"] = json!([f.bot]);
         f.store
-            .append(
-                &f.room,
+            .append_project(
+                &f.project,
                 AppendRequest {
                     author: &f.bot,
                     content: &json!({"text": "CI finished", "wake": wake}).to_string(),
@@ -357,8 +351,8 @@ mod tests {
 
     fn write_record(f: &mut Fixture, content: serde_json::Value) -> crate::core::Record {
         f.store
-            .append(
-                &f.room,
+            .append_project(
+                &f.project,
                 AppendRequest {
                     author: &f.bot,
                     content: &content.to_string(),
@@ -369,16 +363,8 @@ mod tests {
             .unwrap()
     }
 
-    fn tick(f: &mut Fixture, records: &[crate::core::Record], now: DateTime<Utc>) {
-        let pulse = if records.is_empty() {
-            Vec::new()
-        } else {
-            vec![RoomPulse {
-                room: f.store.get_room(&f.room).unwrap().unwrap(),
-                records: records.to_vec(),
-            }]
-        };
-        f.scheduler.tick(&f.store, &f.runtime, &pulse, now).unwrap()
+    fn tick(f: &mut Fixture, _records: &[crate::core::Record], now: DateTime<Utc>) {
+        f.scheduler.tick(&f.store, &f.runtime, now).unwrap()
     }
 
     /// The name of the wake's terminal in flight — its row's own name,
@@ -386,7 +372,7 @@ mod tests {
     fn term_name(f: &Fixture, seq: u64) -> String {
         let mut rows: Vec<_> = f
             .store
-            .list_wake_runs(Some(&f.room))
+            .list_wake_runs(Some(&f.project))
             .unwrap()
             .into_iter()
             .filter(|row| row.wake_seq == seq)
@@ -398,14 +384,14 @@ mod tests {
             .or_else(|| rows.last())
         {
             Some(row) => row.name.clone(),
-            None => wake_terminal_name(f.store.root(), &f.room, seq, 1).unwrap(),
+            None => wake_terminal_name(f.store.root(), &f.project, seq, 1).unwrap(),
         }
     }
 
     /// Every firing as `(wake seq, occurrence)`.
     fn firings(f: &Fixture) -> Vec<(u64, u64)> {
         f.store
-            .read(&f.room, 0, None)
+            .read_project(&f.project, 0, None)
             .unwrap()
             .iter()
             .filter_map(|r| serde_json::from_str::<serde_json::Value>(r.content.get()).ok())
@@ -421,7 +407,7 @@ mod tests {
 
     fn firing_text_of(f: &Fixture, seq: u64) -> String {
         f.store
-            .read(&f.room, 0, None)
+            .read_project(&f.project, 0, None)
             .unwrap()
             .iter()
             .filter_map(|r| serde_json::from_str::<serde_json::Value>(r.content.get()).ok())
@@ -433,7 +419,7 @@ mod tests {
     /// The firing text of one occurrence, when a wake has fired more than once.
     fn firing_text_of_occurrence(f: &Fixture, seq: u64, occurrence: u64) -> String {
         f.store
-            .read(&f.room, 0, None)
+            .read_project(&f.project, 0, None)
             .unwrap()
             .iter()
             .filter_map(|r| serde_json::from_str::<serde_json::Value>(r.content.get()).ok())
@@ -448,7 +434,7 @@ mod tests {
 
     fn endings(f: &Fixture) -> Vec<String> {
         f.store
-            .read(&f.room, 0, None)
+            .read_project(&f.project, 0, None)
             .unwrap()
             .iter()
             .filter_map(|r| serde_json::from_str::<serde_json::Value>(r.content.get()).ok())
@@ -458,7 +444,7 @@ mod tests {
     }
 
     fn open_wakes(f: &mut Fixture) -> Vec<u64> {
-        let records = f.store.read(&f.room, 0, None).unwrap();
+        let records = f.store.read_project(&f.project, 0, None).unwrap();
         project_open_wakes(&records)
             .iter()
             .map(|wake| wake.seq)
@@ -509,13 +495,13 @@ mod tests {
         );
         let name = term_name(&f, routine.seq);
         tick(&mut f, &[], at(61));
-        assert_eq!(f.store.list_wake_runs(Some(&f.room)).unwrap().len(), 1);
+        assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 1);
         // Replayed tick: the same occurrence never launches twice.
         tick(&mut f, &[], at(61));
-        assert_eq!(f.store.list_wake_runs(Some(&f.room)).unwrap().len(), 1);
+        assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 1);
         // Occurrence 2 comes due while occurrence 1 still runs: skipped.
         tick(&mut f, &[], at(121));
-        assert_eq!(f.store.list_wake_runs(Some(&f.room)).unwrap().len(), 1);
+        assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 1);
         assert!(firings(&f).is_empty());
         // The running occurrence fires once its exit lands.
         f.runtime.finish_terminal(&name, Some(0), "exited");
@@ -535,12 +521,12 @@ mod tests {
         f.runtime.finish_terminal(&name, Some(1), "exited");
         tick(&mut f, &[], at(62));
         assert!(firings(&f).is_empty());
-        let rows = f.store.list_wake_runs(Some(&f.room)).unwrap();
+        let rows = f.store.list_wake_runs(Some(&f.project)).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].exit_code, Some(1));
         // The next occurrence runs on cadence and its matching exit fires.
         tick(&mut f, &[], at(121));
-        assert_eq!(f.store.list_wake_runs(Some(&f.room)).unwrap().len(), 2);
+        assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 2);
         let name = term_name(&f, routine.seq); // a name per occurrence
         f.runtime.finish_terminal(&name, Some(0), "exited");
         tick(&mut f, &[], at(122));
@@ -574,23 +560,13 @@ mod tests {
         assert!(open_wakes(&mut f).is_empty());
     }
 
-    /// Takes the fixture's Bot off the Room's roster, or puts it back.
+    /// Takes the fixture's Bot off the Project's roster, or puts it back.
     fn set_roster(f: &mut Fixture, present: bool) {
-        let empty: [String; 0] = [];
-        let patch = crate::store::rooms::RoomUpdate {
-            remove_bots: if present {
-                &empty
-            } else {
-                std::slice::from_ref(&f.bot)
-            },
-            add_bots: if present {
-                std::slice::from_ref(&f.bot)
-            } else {
-                &empty
-            },
-            ..Default::default()
-        };
-        f.store.update_room(&f.room, &patch).unwrap();
+        let bot = std::slice::from_ref(&f.bot);
+        let (add, remove): (&[String], &[String]) = if present { (bot, &[]) } else { (&[], bot) };
+        f.store
+            .update_project(&f.project, None, add, remove)
+            .unwrap();
     }
 
     #[test]
@@ -599,26 +575,25 @@ mod tests {
         let wait = write_wake(&mut f, json!({"run": {"command": ["longjob"]}}));
         tick(&mut f, &[], at(1));
         let name = term_name(&f, wait.seq);
-        let room = f.room.clone();
         // A plain reply to the wake Record is a comment on it: it kills
         // nothing and closes nothing.
         let plain = write_record(
             &mut f,
-            json!({"text": "why this command?", "reply_to": {"room": room, "seq": wait.seq}}),
+            json!({"text": "why this command?", "reply_to": wait.seq}),
         );
         tick(&mut f, &[plain], at(2));
         assert!(!wake_calls(&f).contains(&format!("wake-kill:{name}")));
         assert_eq!(open_wakes(&mut f), [wait.seq]);
         let cancel = write_record(
             &mut f,
-            json!({"text": "cancel", "reply_to": {"room": room, "seq": wait.seq}, "cancel": true}),
+            json!({"text": "cancel", "reply_to": wait.seq, "cancel": true}),
         );
         tick(&mut f, &[cancel], at(3));
         assert!(wake_calls(&f).contains(&format!("wake-kill:{name}")));
         // The row carries the cleanup: the killed command settles from the
         // rows on the next pass, after the wake itself is gone from memory.
         tick(&mut f, &[], at(4));
-        let rows = f.store.list_wake_runs(Some(&f.room)).unwrap();
+        let rows = f.store.list_wake_runs(Some(&f.project)).unwrap();
         assert!(rows[0].finished_ms.is_some());
         assert!(open_wakes(&mut f).is_empty());
         // The cancel Record is the trace: no firing was written for it.
@@ -631,7 +606,7 @@ mod tests {
         let routine = write_wake(&mut f, json!({"every": 60, "run": {"command": ["check"]}}));
         tick(&mut f, &[], at(1));
         assert!(f.scheduler.has_open());
-        // The author is the only recipient, and it leaves the Room.
+        // The author is the only recipient, and it leaves the Project.
         set_roster(&mut f, false);
         tick(&mut f, &[], at(61));
         assert!(wake_calls(&f).is_empty(), "a dormant wake launches nothing");
@@ -648,7 +623,7 @@ mod tests {
             wake_calls(&f),
             [format!("wake-launch:{}", term_name(&f, routine.seq))]
         );
-        let rows = f.store.list_wake_runs(Some(&f.room)).unwrap();
+        let rows = f.store.list_wake_runs(Some(&f.project)).unwrap();
         assert_eq!(rows[0].occurrence, 2);
         assert!(f.scheduler.has_open());
     }
@@ -671,7 +646,7 @@ mod tests {
         assert_eq!(endings(&f), ["deadline"]);
         let firing: serde_json::Value = serde_json::from_str(
             f.store
-                .read(&f.room, 0, None)
+                .read_project(&f.project, 0, None)
                 .unwrap()
                 .iter()
                 .find(|r| r.seq > open_ended.seq)
@@ -771,12 +746,12 @@ mod tests {
             waits.push(write_wake(&mut f, json!({"run": {"command": ["job"]}})));
         }
         tick(&mut f, &[], at(1));
-        let rows = f.store.list_wake_runs(Some(&f.room)).unwrap();
-        assert_eq!(rows.len(), 4, "only four commands run per Room");
+        let rows = f.store.list_wake_runs(Some(&f.project)).unwrap();
+        assert_eq!(rows.len(), 4, "only four commands run per Project");
         assert_eq!(open_wakes(&mut f).len(), 5);
         f.runtime.finish_terminal(&rows[0].name, Some(0), "exited");
         tick(&mut f, &[], at(2));
-        assert_eq!(f.store.list_wake_runs(Some(&f.room)).unwrap().len(), 5);
+        assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 5);
         assert_eq!(firings(&f), [(waits[0].seq, 1)]);
     }
 
@@ -795,11 +770,11 @@ mod tests {
         };
         let launched_before = launches(&f);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(2)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(2)).unwrap();
         assert_eq!(launches(&f), launched_before, "no second launch");
         // The adopted command is still watched: its exit fires the wake.
         f.runtime.finish_terminal(&name, Some(3), "exited");
-        fresh.tick(&f.store, &f.runtime, &[], at(3)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(3)).unwrap();
         assert_eq!(firings(&f), [(adopted.seq, 1)]);
 
         // A finished terminal fires at once from its recorded exit.
@@ -810,7 +785,7 @@ mod tests {
         f.runtime.finish_terminal(&name, Some(0), "exited");
         f.runtime.write_output(&name, "done");
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(2)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(2)).unwrap();
         assert_eq!(firings(&f), [(finished.seq, 1)]);
         assert!(f.runtime.facts(&name).unwrap().is_none());
         assert!(open_wakes(&mut f).is_empty());
@@ -823,36 +798,17 @@ mod tests {
         tick(&mut f, &[], at(1));
         f.runtime.drop_terminal(&name);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(2)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(2)).unwrap();
         assert!(
             firings(&f).is_empty(),
             "within the launch grace nothing is declared lost"
         );
-        fresh.tick(&f.store, &f.runtime, &[], at(32)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(32)).unwrap();
         assert_eq!(firings(&f), [(lost.seq, 1)]);
         assert!(firing_text_of(&f, lost.seq).contains("lost"));
         // The reconcile fired it exactly once across the next ticks.
-        fresh.tick(&f.store, &f.runtime, &[], at(33)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(33)).unwrap();
         assert_eq!(firings(&f).len(), 1);
-    }
-
-    #[test]
-    fn delivered_and_canceled_records_close_earlier_waits() {
-        let mut f = fixture();
-        write_wake(&mut f, json!({"in": 60}));
-        let delivered = write_record(
-            &mut f,
-            json!({"text": "done", "room_progress": "delivered"}),
-        );
-        tick(&mut f, &[delivered], at(1));
-        assert!(open_wakes(&mut f).is_empty());
-        // A wait written after the close survives it.
-        let later = write_wake(&mut f, json!({"in": 3600}));
-        tick(&mut f, &[], at(2));
-        assert_eq!(open_wakes(&mut f), [later.seq]);
-        let canceled = write_record(&mut f, json!({"text": "no", "room_progress": "canceled"}));
-        tick(&mut f, &[canceled], at(3));
-        assert!(open_wakes(&mut f).is_empty());
     }
 
     #[test]
@@ -864,7 +820,7 @@ mod tests {
         // The pump hands the scheduler its own firing on the next tick.
         let firing = f
             .store
-            .read(&f.room, 0, None)
+            .read_project(&f.project, 0, None)
             .unwrap()
             .into_iter()
             .last()
@@ -891,7 +847,7 @@ mod tests {
         );
         assert_eq!(open_wakes(&mut f), [once.seq], "the wake stays open");
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[0].settled,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[0].settled,
             Some(Settled::Skipped)
         );
         // The next occurrence runs on cadence, and its matching exit closes.
@@ -901,7 +857,7 @@ mod tests {
         tick(&mut f, &[], at(122));
         assert_eq!(firings(&f), [(once.seq, 2)]);
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[1].settled,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[1].settled,
             Some(Settled::Fired)
         );
         assert!(open_wakes(&mut f).is_empty(), "the firing closed the check");
@@ -918,19 +874,19 @@ mod tests {
         tick(&mut f, &[], at(602)); // past timeout_secs: killed, and the row knows
         assert!(firings(&f).is_empty());
         assert!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[0].timed_out,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[0].timed_out,
             "the kill is persisted with the row"
         );
         // A restart before the skip was recorded: the row's fact, not a
         // fresh look at the exit, decides — the killed check stays skipped.
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(603)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(603)).unwrap();
         assert!(firings(&f).is_empty(), "never re-judged lost");
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[0].settled,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[0].settled,
             Some(Settled::Skipped)
         );
-        fresh.tick(&f.store, &f.runtime, &[], at(604)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(604)).unwrap();
         assert!(firings(&f).is_empty());
     }
 
@@ -945,7 +901,7 @@ mod tests {
         assert_eq!(endings(&f), ["failed"]);
         // The refusal is the decision recorded on the row, not a deleted
         // intent: the reason and the settle survive on it.
-        let rows = f.store.list_wake_runs(Some(&f.room)).unwrap();
+        let rows = f.store.list_wake_runs(Some(&f.project)).unwrap();
         assert_eq!(rows.len(), 1, "the decided row stays");
         assert_eq!(
             rows[0].refusal.as_deref(),
@@ -958,7 +914,7 @@ mod tests {
         f.runtime.allow_launches(&name);
         tick(&mut f, &[], at(2));
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(3)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(3)).unwrap();
         assert_eq!(
             wake_calls(&f)
                 .iter()
@@ -979,7 +935,7 @@ mod tests {
         let name = term_name(&f, wait.seq);
         f.store
             .insert_wake_run(&WakeRunRow {
-                room_id: f.room.clone(),
+                project_id: f.project.clone(),
                 wake_seq: wait.seq,
                 occurrence: 1,
                 name,
@@ -993,7 +949,7 @@ mod tests {
             })
             .unwrap();
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(1)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(1)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         assert_eq!(endings(&f), ["failed"]);
         assert!(firing_text_of(&f, wait.seq).contains("working directory does not exist"));
@@ -1013,11 +969,11 @@ mod tests {
         let name = term_name(&f, wait.seq);
         f.runtime.unconfirm_launch(&name);
         assert!(
-            f.scheduler.tick(&f.store, &f.runtime, &[], at(1)).is_err(),
+            f.scheduler.tick(&f.store, &f.runtime, at(1)).is_err(),
             "an unconfirmed launch fails the tick"
         );
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap().len(),
+            f.store.list_wake_runs(Some(&f.project)).unwrap().len(),
             1,
             "the intent row stays"
         );
@@ -1028,7 +984,7 @@ mod tests {
             name.clone(),
             MockTerm {
                 live: true,
-                labels: wake_labels(&f.room, wait.seq, 1),
+                labels: wake_labels(&f.project, wait.seq, 1),
                 ..MockTerm::default()
             },
         );
@@ -1042,10 +998,10 @@ mod tests {
         };
         let launched_before = launches(&f);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(2)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(2)).unwrap();
         assert_eq!(launches(&f), launched_before, "no second launch");
         f.runtime.finish_terminal(&name, Some(0), "exited");
-        fresh.tick(&f.store, &f.runtime, &[], at(3)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(3)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         assert!(f.runtime.facts(&name).unwrap().is_none());
     }
@@ -1056,14 +1012,14 @@ mod tests {
         let wait = write_wake(&mut f, json!({"run": {"command": ["job"]}}));
         let name = term_name(&f, wait.seq);
         f.runtime.unconfirm_launch(&name);
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(1)).is_err());
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(1)).is_err());
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(2)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(2)).unwrap();
         assert!(firings(&f).is_empty(), "within the launch grace it waits");
-        fresh.tick(&f.store, &f.runtime, &[], at(32)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(32)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         assert!(firing_text_of(&f, wait.seq).contains("lost: exit code unknown"));
-        fresh.tick(&f.store, &f.runtime, &[], at(33)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(33)).unwrap();
         assert_eq!(firings(&f).len(), 1, "exactly one lost firing");
         assert!(open_wakes(&mut f).is_empty());
     }
@@ -1075,11 +1031,11 @@ mod tests {
         let name = term_name(&f, wait.seq);
         f.runtime.unreachable_launch(&name);
         assert!(
-            f.scheduler.tick(&f.store, &f.runtime, &[], at(1)).is_err(),
+            f.scheduler.tick(&f.store, &f.runtime, at(1)).is_err(),
             "an unreachable hc fails the tick"
         );
         assert!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap().is_empty(),
+            f.store.list_wake_runs(Some(&f.project)).unwrap().is_empty(),
             "nothing started, so no row stays"
         );
         assert!(
@@ -1089,7 +1045,7 @@ mod tests {
         // hc comes back: the same occurrence is launched again, not a new one.
         f.runtime.reachable_launch(&name);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(2)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(2)).unwrap();
         assert_eq!(
             wake_calls(&f)
                 .iter()
@@ -1112,17 +1068,17 @@ mod tests {
         f.runtime.finish_terminal(&name, Some(0), "exited");
         f.runtime.write_output(&name, "done");
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(2)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(2)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[0].settled,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[0].settled,
             Some(Settled::Fired)
         );
         assert!(
             f.runtime.facts(&name).unwrap().is_none(),
             "the terminal goes only after the settle"
         );
-        fresh.tick(&f.store, &f.runtime, &[], at(3)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(3)).unwrap();
         assert_eq!(firings(&f).len(), 1);
 
         // A row whose firing is already in the Records is marked settled,
@@ -1132,7 +1088,7 @@ mod tests {
         let name = term_name(&f, routine.seq);
         f.store
             .insert_wake_run(&WakeRunRow {
-                room_id: f.room.clone(),
+                project_id: f.project.clone(),
                 wake_seq: routine.seq,
                 occurrence: 1,
                 name,
@@ -1146,8 +1102,8 @@ mod tests {
             })
             .unwrap();
         f.store
-            .append(
-                &f.room,
+            .append_project(
+                &f.project,
                 AppendRequest {
                     author: RUNTIME_AUTHOR,
                     content: &json!({
@@ -1156,16 +1112,16 @@ mod tests {
                         "wake_event": {"ending": "fired", "occurrence": 1}
                     })
                     .to_string(),
-                    idempotency_key: &format!("wake:{}:{}:1", f.room, routine.seq),
+                    idempotency_key: &format!("wake:{}:{}:1", f.project, routine.seq),
                     allow_runtime_author: true,
                 },
             )
             .unwrap();
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(599)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(599)).unwrap();
         assert_eq!(firings(&f).len(), 1, "no second firing");
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[0].settled,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[0].settled,
             Some(Settled::Fired)
         );
     }
@@ -1174,17 +1130,17 @@ mod tests {
     fn a_firing_already_present_never_replays_under_a_changed_roster() {
         let mut f = fixture();
         let bot = f.bot.clone();
-        let room = f.store.get_room(&f.room).unwrap().unwrap();
-        let peer = room
-            .roster
+        let project = f.store.get_project(&f.project).unwrap().unwrap();
+        let peer = project
+            .bots
             .iter()
             .find(|id| **id != f.bot)
             .unwrap()
             .to_owned();
         let routine = f
             .store
-            .append(
-                &f.room,
+            .append_project(
+                &f.project,
                 AppendRequest {
                     author: &bot,
                     content: &json!({
@@ -1203,18 +1159,12 @@ mod tests {
         // mentions under the same key, so how far the wake ran must come
         // from the trusted firings.
         f.store
-            .update_room(
-                &f.room,
-                &crate::store::rooms::RoomUpdate {
-                    remove_bots: std::slice::from_ref(&peer),
-                    ..Default::default()
-                },
-            )
+            .update_project(&f.project, None, &[], std::slice::from_ref(&peer))
             .unwrap();
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(700)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(700)).unwrap();
         assert_eq!(firings(&f).len(), 1, "the fired occurrence is not replayed");
-        fresh.tick(&f.store, &f.runtime, &[], at(1201)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(1201)).unwrap();
         assert_eq!(firings(&f).len(), 2, "the next occurrence still fires");
     }
 
@@ -1228,17 +1178,17 @@ mod tests {
         let name = term_name(&f, routine.seq);
         tick(&mut f, &[], at(61));
         tick(&mut f, &[], at(121)); // occurrence 2 due while occurrence 1 runs: skipped
-        assert_eq!(f.store.list_wake_runs(Some(&f.room)).unwrap().len(), 1);
+        assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 1);
         // The skip is persisted: a restart does not make occurrence 2 run.
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(122)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(122)).unwrap();
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap().len(),
+            f.store.list_wake_runs(Some(&f.project)).unwrap().len(),
             1,
             "the skipped occurrence never runs after a restart"
         );
         f.runtime.finish_terminal(&name, Some(0), "exited");
-        fresh.tick(&f.store, &f.runtime, &[], at(123)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(123)).unwrap();
         assert_eq!(firings(&f), [(routine.seq, 1)]);
     }
 
@@ -1249,10 +1199,9 @@ mod tests {
         tick(&mut f, &[], at(1));
         let name = term_name(&f, wait.seq);
         f.runtime.fail_kills(&name);
-        let room = f.room.clone();
         let cancel = write_record(
             &mut f,
-            json!({"text": "stop", "reply_to": {"room": room, "seq": wait.seq}, "cancel": true}),
+            json!({"text": "stop", "reply_to": wait.seq, "cancel": true}),
         );
         // The cancel drops the wake from memory at once; its row carries the
         // cleanup, and the first kill attempt fails.
@@ -1262,7 +1211,7 @@ mod tests {
             "a pending cleanup keeps the service alive"
         );
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[0].settled,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[0].settled,
             None,
             "nothing is declared skipped before the kill lands"
         );
@@ -1286,7 +1235,7 @@ mod tests {
         f.runtime.allow_kills(&name);
         tick(&mut f, &[], at(4));
         tick(&mut f, &[], at(5));
-        let rows = f.store.list_wake_runs(Some(&f.room)).unwrap();
+        let rows = f.store.list_wake_runs(Some(&f.project)).unwrap();
         assert_eq!(rows[0].settled, Some(Settled::Skipped));
         assert!(rows[0].finished_ms.is_some(), "the row is finished");
         assert!(
@@ -1306,12 +1255,11 @@ mod tests {
         let wait = write_wake(&mut f, json!({"run": {"command": ["job"]}}));
         let name = term_name(&f, wait.seq);
         f.runtime.unconfirm_launch(&name);
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(1)).is_err());
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(1)).is_err());
         // The owner cancels while the launch's answer is still unknown.
-        let room = f.room.clone();
         let cancel = write_record(
             &mut f,
-            json!({"text": "stop", "reply_to": {"room": room, "seq": wait.seq}, "cancel": true}),
+            json!({"text": "stop", "reply_to": wait.seq, "cancel": true}),
         );
         tick(&mut f, &[cancel], at(2));
         assert!(f.scheduler.has_open(), "the unknown answer is still owed");
@@ -1320,7 +1268,7 @@ mod tests {
         f.scheduler.reset();
         tick(&mut f, &[], at(40));
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[0].settled,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[0].settled,
             Some(Settled::Skipped)
         );
         assert!(
@@ -1334,15 +1282,15 @@ mod tests {
             name.clone(),
             MockTerm {
                 live: true,
-                labels: wake_labels(&f.room, wait.seq, 1),
+                labels: wake_labels(&f.project, wait.seq, 1),
                 ..MockTerm::default()
             },
         );
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(41)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(41)).unwrap();
         assert!(wake_calls(&f).contains(&format!("wake-kill:{name}")));
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(42)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(42)).unwrap();
         assert!(f.runtime.facts(&name).unwrap().is_none());
         assert!(firings(&f).is_empty(), "the cancel Record is the trace");
     }
@@ -1353,12 +1301,12 @@ mod tests {
         let wait = write_wake(&mut f, json!({"run": {"command": ["job"]}}));
         let name = term_name(&f, wait.seq);
         f.runtime.unconfirm_launch(&name);
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(1)).is_err());
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(1)).is_err());
         // Three rebuilds later the grace has long passed: the outcome is
         // reported lost, the row settles, and the idle decision may be taken.
         for now in [32, 33, 34] {
             let mut fresh = WakeScheduler::default();
-            fresh.tick(&f.store, &f.runtime, &[], at(now)).unwrap();
+            fresh.tick(&f.store, &f.runtime, at(now)).unwrap();
         }
         assert_eq!(endings(&f), ["fired"]);
         assert!(firing_text_of(&f, wait.seq).contains("lost"));
@@ -1369,12 +1317,12 @@ mod tests {
             name.clone(),
             MockTerm {
                 live: true,
-                labels: wake_labels(&f.room, wait.seq, 1),
+                labels: wake_labels(&f.project, wait.seq, 1),
                 ..MockTerm::default()
             },
         );
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(35)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(35)).unwrap();
         assert!(wake_calls(&f).contains(&format!("wake-kill:{name}")));
         assert_eq!(firings(&f).len(), 1, "nothing is recorded twice");
     }
@@ -1416,7 +1364,7 @@ mod tests {
         // so the terminal is nobody's to keep.
         f.store
             .insert_wake_run(&WakeRunRow {
-                room_id: f.room.clone(),
+                project_id: f.project.clone(),
                 wake_seq: wait.seq,
                 occurrence: 1,
                 name: name.clone(),
@@ -1436,12 +1384,12 @@ mod tests {
                 exit_code: Some(1),
                 reason: Some("exited".into()),
                 finished_ms: Some(2_000),
-                labels: wake_labels(&f.room, wait.seq, 1),
+                labels: wake_labels(&f.project, wait.seq, 1),
                 ..MockTerm::default()
             },
         );
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(1)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(1)).unwrap();
         assert!(wake_calls(&f).contains(&format!("wake-rm:{name}")));
         assert!(f.runtime.facts(&name).unwrap().is_none());
         assert!(firings(&f).is_empty(), "its outcome was already reported");
@@ -1455,8 +1403,8 @@ mod tests {
         // The request was written and the command started; only hc's reply
         // was lost. The tick fails, the intent row stays, nothing is judged.
         f.runtime.lose_launch_reply(&name);
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(1)).is_err());
-        assert_eq!(f.store.list_wake_runs(Some(&f.room)).unwrap().len(), 1);
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(1)).is_err());
+        assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 1);
         assert!(firings(&f).is_empty(), "never a failed firing");
         // The terminal hc did start carries the occurrence labels: adopted.
         let launches = |f: &Fixture| {
@@ -1466,10 +1414,10 @@ mod tests {
                 .count()
         };
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(2)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(2)).unwrap();
         assert_eq!(launches(&f), 1, "no second launch");
         f.runtime.finish_terminal(&name, Some(3), "exited");
-        fresh.tick(&f.store, &f.runtime, &[], at(3)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(3)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         assert_eq!(endings(&f), ["fired"]);
         assert!(f.runtime.facts(&name).unwrap().is_none());
@@ -1483,8 +1431,8 @@ mod tests {
         // herdr-core flushes its persistence after the terminal starts and
         // answers `unavailable` when that fails: the same unconfirmed shape.
         f.runtime.flush_fail_launch(&name);
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(1)).is_err());
-        assert_eq!(f.store.list_wake_runs(Some(&f.room)).unwrap().len(), 1);
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(1)).is_err());
+        assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 1);
         assert!(firings(&f).is_empty(), "never a failed firing");
         let launches = |f: &Fixture| {
             wake_calls(f)
@@ -1493,10 +1441,10 @@ mod tests {
                 .count()
         };
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(2)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(2)).unwrap();
         assert_eq!(launches(&f), 1, "no second launch");
         f.runtime.finish_terminal(&name, Some(0), "exited");
-        fresh.tick(&f.store, &f.runtime, &[], at(3)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(3)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         assert_eq!(endings(&f), ["fired"]);
     }
@@ -1513,15 +1461,15 @@ mod tests {
         // The kill takes effect in hc but its reply is lost: the tick fails
         // and memory resets — the timeout intent is already on the row.
         f.runtime.fail_kill_reply(&name);
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(2)).is_err());
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(2)).is_err());
         assert!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[0].timed_out,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[0].timed_out,
             "the kill intent was persisted before the kill"
         );
         // The restart settles from the terminal's exit facts and the flag:
         // the firing says the timeout, never lost.
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(3)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(3)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         let text = firing_text_of(&f, wait.seq);
         assert!(text.contains("killed (timeout)"), "{text}");
@@ -1542,7 +1490,7 @@ mod tests {
         f.runtime
             .finish_terminal_at(&name, Some(0), "exited", at(125).timestamp_millis() as u64);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(130)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(130)).unwrap();
         assert_eq!(endings(&f), ["deadline"]);
         assert!(firing_text_of(&f, wait.seq).contains("exited 0"));
         assert!(firing_text_of(&f, wait.seq).contains("past the deadline"));
@@ -1586,7 +1534,7 @@ mod tests {
         tick(&mut f, &[], at(122));
         tick(&mut f, &[], at(123));
         assert!(wake_calls(&f).contains(&format!("wake-kill:{name}")));
-        let rows = f.store.list_wake_runs(Some(&f.room)).unwrap();
+        let rows = f.store.list_wake_runs(Some(&f.project)).unwrap();
         assert_eq!(rows[0].settled, Some(Settled::Skipped));
         assert!(f.runtime.facts(&name).unwrap().is_none());
         assert!(!f.scheduler.has_open());
@@ -1608,15 +1556,12 @@ mod tests {
         // Round 2 launches under a name of its own — the name is per
         // occurrence — and that launch is unconfirmed while round 1's
         // leftover is still there: nothing of round 1 can settle round 2.
-        let round_two = wake_terminal_name(f.store.root(), &f.room, routine.seq, 2).unwrap();
+        let round_two = wake_terminal_name(f.store.root(), &f.project, routine.seq, 2).unwrap();
         assert_ne!(name, round_two);
         f.runtime.unconfirm_launch(&round_two);
-        assert!(f
-            .scheduler
-            .tick(&f.store, &f.runtime, &[], at(121))
-            .is_err());
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(121)).is_err());
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(122)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(122)).unwrap();
         assert_eq!(
             firings(&f).len(),
             1,
@@ -1624,7 +1569,7 @@ mod tests {
         );
         // Past the launch grace with no terminal of its own: lost, never
         // round 1's exit 0.
-        fresh.tick(&f.store, &f.runtime, &[], at(152)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(152)).unwrap();
         assert_eq!(firings(&f), [(routine.seq, 1), (routine.seq, 2)]);
         let round_two = firing_text_of_occurrence(&f, routine.seq, 2);
         assert!(round_two.contains("lost: exit code unknown"), "{round_two}");
@@ -1641,11 +1586,11 @@ mod tests {
         );
         let name = term_name(&f, routine.seq);
         f.runtime.unconfirm_launch(&name);
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(61)).is_err());
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(61)).is_err());
         // Down past the launch grace and past the check's timeout; no
         // terminal ever appears and no stop was ever requested.
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(153)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(153)).unwrap();
         assert_eq!(firings(&f), [(routine.seq, 1)]);
         let text = firing_text_of_occurrence(&f, routine.seq, 1);
         assert!(text.contains("lost: exit code unknown"), "{text}");
@@ -1653,7 +1598,7 @@ mod tests {
         // Never sent again: the occurrence keeps its one firing and its one
         // row. (The occurrence that fell due while the service was down is
         // launched on its own — that is a catch-up, not a resend.)
-        fresh.tick(&f.store, &f.runtime, &[], at(154)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(154)).unwrap();
         assert_eq!(
             firings(&f)
                 .iter()
@@ -1663,7 +1608,7 @@ mod tests {
         );
         assert_eq!(
             f.store
-                .list_wake_runs(Some(&f.room))
+                .list_wake_runs(Some(&f.project))
                 .unwrap()
                 .iter()
                 .filter(|row| row.occurrence == 1)
@@ -1684,7 +1629,7 @@ mod tests {
         // the crash keeps the `failed` firing from ever being appended.
         f.store
             .insert_wake_run(&WakeRunRow {
-                room_id: f.room.clone(),
+                project_id: f.project.clone(),
                 wake_seq: wait.seq,
                 occurrence: 1,
                 name: term_name(&f, wait.seq),
@@ -1700,7 +1645,7 @@ mod tests {
         // The restart is past `until`: the recorded decision is settled first
         // — failed, from the stored reason — and no deadline word follows.
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(121)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(121)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         assert_eq!(
             endings(&f),
@@ -1725,7 +1670,7 @@ mod tests {
         // unfinished with its recorded refusal.
         f.store
             .insert_wake_run(&WakeRunRow {
-                room_id: f.room.clone(),
+                project_id: f.project.clone(),
                 wake_seq: wait.seq,
                 occurrence: 1,
                 name: term_name(&f, wait.seq),
@@ -1740,8 +1685,8 @@ mod tests {
             .unwrap();
         let bot = f.bot.clone();
         f.store
-            .append(
-                &f.room,
+            .append_project(
+                &f.project,
                 AppendRequest {
                     author: RUNTIME_AUTHOR,
                     content: &json!({
@@ -1751,7 +1696,7 @@ mod tests {
                         "wake_event": {"ending": "failed", "occurrence": 1}
                     })
                     .to_string(),
-                    idempotency_key: &format!("wake:{}:{}:1", f.room, wait.seq),
+                    idempotency_key: &format!("wake:{}:{}:1", f.project, wait.seq),
                     allow_runtime_author: true,
                 },
             )
@@ -1760,7 +1705,7 @@ mod tests {
         // roster would carry different mentions under the committed key.
         set_roster(&mut f, false);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(1)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(1)).unwrap();
         assert_eq!(firings(&f).len(), 1, "the committed firing is not rebuilt");
         assert_eq!(endings(&f), ["failed"]);
         assert!(
@@ -1784,15 +1729,15 @@ mod tests {
         f.runtime.fail_kills(&name);
         // The stop intent is persisted; the kill is never sent (the tick
         // fails and memory resets), and the command then ends on its own.
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(2)).is_err());
-        assert!(f.store.list_wake_runs(Some(&f.room)).unwrap()[0].timed_out);
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(2)).is_err());
+        assert!(f.store.list_wake_runs(Some(&f.project)).unwrap()[0].timed_out);
         f.runtime.allow_kills(&name);
         // It ends after the due time: 1.5 s after its start, the timeout being 1 s.
-        let started_ms = f.store.list_wake_runs(Some(&f.room)).unwrap()[0].started_ms;
+        let started_ms = f.store.list_wake_runs(Some(&f.project)).unwrap()[0].started_ms;
         f.runtime
             .finish_terminal_at(&name, Some(0), "exited", started_ms + 1_500);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(3)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(3)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         let text = firing_text_of(&f, wait.seq);
         assert!(text.contains("exited 0"), "{text}");
@@ -1810,22 +1755,19 @@ mod tests {
         let name = term_name(&f, routine.seq);
         tick(&mut f, &[], at(601));
         f.runtime.fail_kills(&name);
-        assert!(f
-            .scheduler
-            .tick(&f.store, &f.runtime, &[], at(602))
-            .is_err());
-        assert!(f.store.list_wake_runs(Some(&f.room)).unwrap()[0].timed_out);
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(602)).is_err());
+        assert!(f.store.list_wake_runs(Some(&f.project)).unwrap()[0].timed_out);
         f.runtime.allow_kills(&name);
         // A success exit, but only after the stop was requested: the check
         // never completed, so the gate is not consulted.
-        let started_ms = f.store.list_wake_runs(Some(&f.room)).unwrap()[0].started_ms;
+        let started_ms = f.store.list_wake_runs(Some(&f.project)).unwrap()[0].started_ms;
         f.runtime
             .finish_terminal_at(&name, Some(0), "exited", started_ms + 1_500);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(603)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(603)).unwrap();
         assert!(firings(&f).is_empty(), "a stopped check fires nothing");
         assert_eq!(
-            f.store.list_wake_runs(Some(&f.room)).unwrap()[0].settled,
+            f.store.list_wake_runs(Some(&f.project)).unwrap()[0].settled,
             Some(Settled::Skipped)
         );
         assert_eq!(open_wakes(&mut f), [routine.seq]);
@@ -1841,13 +1783,13 @@ mod tests {
         let name = term_name(&f, wait.seq);
         tick(&mut f, &[], at(1));
         f.runtime.fail_kills(&name);
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(2)).is_err());
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(2)).is_err());
         f.runtime.allow_kills(&name);
         // The terminal is never seen again: no exit, no kill report — the
         // stop is stated and the ending stays unconfirmed, never a kill.
         f.runtime.drop_terminal(&name);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(40)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(40)).unwrap();
         assert_eq!(firings(&f), [(wait.seq, 1)]);
         let text = firing_text_of(&f, wait.seq);
         assert!(text.contains("how it ended is unconfirmed"), "{text}");
@@ -1859,13 +1801,13 @@ mod tests {
         let mut f = fixture();
         let elsewhere = f
             .store
-            .create_room("Elsewhere", None, &[f.bot.clone()], None, &[])
+            .create_project("Elsewhere", &[f.bot.clone()])
             .unwrap();
         let a = write_wake(&mut f, json!({"run": {"command": ["job"]}}));
         let bot = f.bot.clone();
         let b = f
             .store
-            .append(
+            .append_project(
                 &elsewhere.id,
                 AppendRequest {
                     author: &bot,
@@ -1879,20 +1821,18 @@ mod tests {
                 },
             )
             .unwrap();
-        tick(&mut f, &[], at(1)); // the start sync tracks both Rooms; both launch
+        tick(&mut f, &[], at(1)); // the start sync tracks both Projects; both launch
         let name_a = term_name(&f, a.seq);
         let name_b = wake_terminal_name(f.store.root(), &elsewhere.id, b.seq, 1).unwrap();
-        let room_a = f.store.get_room(&f.room).unwrap().unwrap();
-        let room_b = f.store.get_room(&elsewhere.id).unwrap().unwrap();
-        let cancel_b = f
+        let _cancel_b = f
             .store
-            .append(
+            .append_project(
                 &elsewhere.id,
                 AppendRequest {
                     author: &bot,
                     content: &json!({
                         "text": "stop", "cancel": true,
-                        "reply_to": {"room": elsewhere.id, "seq": b.seq}
+                        "reply_to": b.seq
                     })
                     .to_string(),
                     idempotency_key: "",
@@ -1900,38 +1840,25 @@ mod tests {
                 },
             )
             .unwrap();
-        let room_id = f.room.clone();
-        let cancel_a = write_record(
+        let _cancel_a = write_record(
             &mut f,
-            json!({"text": "stop", "reply_to": {"room": room_id, "seq": a.seq}, "cancel": true}),
+            json!({"text": "stop", "reply_to": a.seq, "cancel": true}),
         );
-        // One observation in one Room fails; the other Room's canceled
+        // One observation in one Project fails; the other Project's canceled
         // command is still stopped, and the failure is kept for the report.
         f.runtime.fail_facts(&name_b);
-        let pulse = vec![
-            RoomPulse {
-                room: room_a,
-                records: vec![cancel_a],
-            },
-            RoomPulse {
-                room: room_b,
-                records: vec![cancel_b],
-            },
-        ];
         assert!(
-            f.scheduler
-                .tick(&f.store, &f.runtime, &pulse, at(2))
-                .is_err(),
+            f.scheduler.tick(&f.store, &f.runtime, at(2)).is_err(),
             "the failed lookup is retained"
         );
         assert!(wake_calls(&f).contains(&format!("wake-kill:{name_a}")));
         assert!(
             !wake_calls(&f).contains(&format!("wake-kill:{name_b}")),
-            "the failing Room's rows are kept for a good tick"
+            "the failing Project's rows are kept for a good tick"
         );
         f.runtime.allow_facts(&name_b);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(3)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(3)).unwrap();
         assert!(wake_calls(&f).contains(&format!("wake-kill:{name_b}")));
     }
 
@@ -1946,8 +1873,8 @@ mod tests {
         tick(&mut f, &[], at(1));
         f.runtime.fail_facts(&name);
         // Past a sweep interval the observation still fails: the sweep has no
-        // projection for the Room and leaves its claimed terminal alone.
-        assert!(f.scheduler.tick(&f.store, &f.runtime, &[], at(15)).is_err());
+        // projection for the Project and leaves its claimed terminal alone.
+        assert!(f.scheduler.tick(&f.store, &f.runtime, at(15)).is_err());
         assert!(f.runtime.terms.borrow()[&name].live);
         assert!(
             !wake_calls(&f)
@@ -1957,11 +1884,11 @@ mod tests {
         );
         f.runtime.allow_facts(&name);
         let mut fresh = WakeScheduler::default();
-        fresh.tick(&f.store, &f.runtime, &[], at(16)).unwrap();
+        fresh.tick(&f.store, &f.runtime, at(16)).unwrap();
         assert!(
             f.runtime.terms.borrow()[&name].live,
             "still claimed, still running"
         );
-        assert_eq!(f.store.list_wake_runs(Some(&f.room)).unwrap().len(), 1);
+        assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 1);
     }
 }

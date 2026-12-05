@@ -3,8 +3,7 @@ use super::super::shutdown::{hc_runtime_for, stop};
 use crate::cli::service::{
     canonical_hc_socket, identity, write_state, Request, ServiceState, WorkspaceEntry,
 };
-use crate::collab::dispatch::Dispatcher;
-use crate::collab::panel_name;
+use crate::collab::inbox::InboxPump;
 use crate::collab::runtime::Runtime;
 use crate::collab::workspace_label;
 use crate::store::Store;
@@ -71,12 +70,11 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
             if runtime.caller.is_none() {
                 bail!("hc did not provide a parent terminal ID; refusing to launch an unmanaged Agent");
             }
-            let room = request.room.as_deref().context("room id missing")?;
+            let project = request.project.as_deref().context("project id missing")?;
             let bot = request.bot.as_deref().context("bot id missing")?;
-            let dispatcher = Dispatcher { store, runtime };
-            dispatcher.restart(room, bot, request.confirm)?;
-            let panel = panel_name(&root, room, bot)?;
-            let status = dispatcher.runtime.status(&panel)?;
+            let inbox = InboxPump::default();
+            let panel = inbox.restart(&store, &runtime, project, bot, request.confirm)?;
+            let status = runtime.status(&panel)?;
             Ok(json!({"panel": panel, "status": status.as_str()}))
         }
         "status" => Ok(json!({

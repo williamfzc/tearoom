@@ -9,11 +9,8 @@ timestamp: 2026-12-05
 # Wakes
 
 Wakes let a Bot park on a long-running command or the clock without holding its
-`(Project, Bot)` `hc` session open. The wake scheduler shipped on the Format-5
-CLI on 2026-12-04; its Format-6 alignment (Project-scoped wakes, optional
-explicit `task_id` link updating `tasks.status` atomically, and push-hook
-callbacks into `(Project, Bot)`) is tracked in
-[status.md](status.md#format-6-cutover).
+`(Project, Bot)` `hc` session open. The scheduler consumes Project Records, binds optional Task waits, and
+inserts firing notifications into the recipient's durable inbox.
 
 ## Why wakes exist
 
@@ -34,8 +31,8 @@ is waiting on it*.
 
 A **wake** is a Record in a Project's stream carrying a `wake` clause (and no
 `mentions`, so saving it wakes nobody). Each time it fires, the service appends
-one `tearoom`-authored `wake_event` Record and pushes a `[TEAROOM HOOK]
-wake_fired` notification into the target `(Project, Bot)` session.
+one `tearoom`-authored `wake_event` Record and enqueues it for the target
+`(Project, Bot)` session's [inbox](collaboration.md#mailbox-bot_inbox-and-doorbell-hooks).
 
 ```json
 {"text": "CI finished",

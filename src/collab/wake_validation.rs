@@ -10,7 +10,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use serde_json::{Map, Value};
 use std::path::{Component, Path};
 
-/// Parse and validate a `wake` clause against the Room's roster and the
+/// Parse and validate a `wake` clause against the Project's roster and the
 /// writing Bot, before anything is stored; `now` anchors the `until` check.
 /// `resolve` maps a Bot name or id to its Bot id (the Store at the CLI
 /// boundary, identity over stored ids).
@@ -24,7 +24,7 @@ pub fn validate_wake_clause(
     let clause = parse_wake_clause(wake, author, resolve)?;
     if let Some(id) = clause.to.iter().find(|id| !roster.contains(id)) {
         return Err(refuse(format!(
-            "recipient {id:?} is not on the Room roster"
+            "recipient {id:?} is not on the Project roster"
         )));
     }
     // A legal integer is not always a time: every arithmetic here is checked,
@@ -56,6 +56,16 @@ pub fn parse_wake_clause(
 ) -> Result<WakeClause, WakeRefusal> {
     let Value::Object(obj) = wake else {
         return Err(refuse("the clause must be a JSON object"));
+    };
+    let task = match obj.get("task") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| refuse("task must be a non-empty Task reference"))?
+                .to_owned(),
+        ),
     };
     let to = resolve_recipients(obj.get("to"), author, resolve)?;
     let run = parse_run(obj.get("run"))?;
@@ -93,6 +103,7 @@ pub fn parse_wake_clause(
         .map(|value| parse_time(value, "until"))
         .transpose()?;
     Ok(WakeClause {
+        task,
         to,
         trigger,
         run,
@@ -113,7 +124,8 @@ fn resolve_recipients(
     author: &str,
     resolve: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Vec<String>, WakeRefusal> {
-    let required = || refuse("to is required: a non-empty array of recipients on the Room roster");
+    let required =
+        || refuse("to is required: a non-empty array of recipients on the Project roster");
     let Some(Value::Array(items)) =
         to.filter(|to| !matches!(to, Value::Array(empty) if empty.is_empty()))
     else {
@@ -131,8 +143,9 @@ fn resolve_recipients(
                 return Err(refuse("@self is refused on an owner-written wake"))
             }
             "@self" => author.to_owned(),
-            other => resolve(other.strip_prefix('@').unwrap_or(other))
-                .ok_or_else(|| refuse(format!("recipient {other:?} is not on the Room roster")))?,
+            other => resolve(other.strip_prefix('@').unwrap_or(other)).ok_or_else(|| {
+                refuse(format!("recipient {other:?} is not on the Project roster"))
+            })?,
         };
         // Duplicates are refused the way `--to` refuses them, not deduplicated.
         if ids.contains(&id) {
@@ -233,7 +246,7 @@ fn parse_run(value: Option<&Value>) -> Result<Option<WakeRun>, WakeRefusal> {
             Some(cwd.clone())
         }
         Some(_) => return Err(refuse(
-            "run.cwd must be an absolute path or a relative path under the Room files directory",
+            "run.cwd must be an absolute path or a relative path under the Project files directory",
         )),
     };
     let timeout_secs = match parse_seconds(obj.get("timeout_secs"), "run.timeout_secs")? {
@@ -252,7 +265,7 @@ fn parse_run(value: Option<&Value>) -> Result<Option<WakeRun>, WakeRefusal> {
     }))
 }
 
-/// A relative `run.cwd` resolves against the Room files directory, so it
+/// A relative `run.cwd` resolves against the Project files directory, so it
 /// must not climb out of it; absolute paths are the writer's own ground.
 fn cwd_stays_in_files_dir(cwd: &str) -> bool {
     let mut depth = 0i32;
@@ -317,11 +330,11 @@ mod tests {
     fn every_refusal_reason_is_distinct_and_prefixed() {
         assert_eq!(
             refusal(json!({})),
-            "wake: to is required: a non-empty array of recipients on the Room roster"
+            "wake: to is required: a non-empty array of recipients on the Project roster"
         );
         assert_eq!(
             refusal(json!({"to": []})),
-            "wake: to is required: a non-empty array of recipients on the Room roster"
+            "wake: to is required: a non-empty array of recipients on the Project roster"
         );
         assert_eq!(
             refusal(json!({"to": ["@owner"]})),
@@ -339,11 +352,11 @@ mod tests {
         );
         assert_eq!(
             refusal(json!({"to": ["Ghost"]})),
-            "wake: recipient \"Ghost\" is not on the Room roster"
+            "wake: recipient \"Ghost\" is not on the Project roster"
         );
         assert_eq!(
             refusal(json!({"to": ["@nobody"]})),
-            "wake: recipient \"@nobody\" is not on the Room roster"
+            "wake: recipient \"@nobody\" is not on the Project roster"
         );
         assert_eq!(
             refusal(json!({"to": [BOT, "Builder"]})),
@@ -419,11 +432,11 @@ mod tests {
         );
         assert_eq!(
             refusal(json!({"to": [BOT], "run": {"command": ["x"], "cwd": "../out"}})),
-            "wake: run.cwd must be an absolute path or a relative path under the Room files directory"
+            "wake: run.cwd must be an absolute path or a relative path under the Project files directory"
         );
         assert_eq!(
             refusal(json!({"to": [BOT], "run": {"command": ["x"], "cwd": ""}})),
-            "wake: run.cwd must be an absolute path or a relative path under the Room files directory"
+            "wake: run.cwd must be an absolute path or a relative path under the Project files directory"
         );
         assert_eq!(
             refusal(json!({"to": [BOT], "run": {"command": ["x"], "timeout_secs": 0}})),
@@ -446,7 +459,7 @@ mod tests {
         let error = validate_wake_clause(&wake, BOT, &roster, Utc::now(), &resolve).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "wake: recipient \"peer-1a2b3c4d\" is not on the Room roster"
+            "wake: recipient \"peer-1a2b3c4d\" is not on the Project roster"
         );
         let wide = vec![BOT.to_owned(), "peer-1a2b3c4d".to_owned()];
         assert!(validate_wake_clause(&wake, BOT, &wide, Utc::now(), &resolve).is_ok());

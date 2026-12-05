@@ -20,13 +20,13 @@ pub(super) struct Due {
     pub(super) now_ms: u64,
 }
 
-/// What one wake's tick needs, built by `evaluate_room`.
+/// What one wake's tick needs, built by `evaluate_project`.
 pub(super) struct TickCtx<'a> {
-    pub(super) room_id: &'a str,
+    pub(super) project_id: &'a str,
     pub(super) seq: u64,
     pub(super) clause: &'a WakeClause,
     pub(super) recipients: Vec<String>,
-    /// How many commands of this Room are out; a due one over the cap waits.
+    /// How many commands of this Project are out; a due one over the cap waits.
     pub(super) busy: usize,
     pub(super) now: DateTime<Utc>,
     pub(super) now_ms: u64,
@@ -45,14 +45,14 @@ pub(super) enum Watched {
 /// name is only an index, the labels are the identity.
 pub(super) fn observed_by_labels(
     proc: &impl WakeProc,
-    room_id: &str,
+    project_id: &str,
     seq: u64,
     occurrence: u64,
 ) -> Result<Option<WakeTermFacts>> {
     Ok(proc
         .wake_terminals()?
         .into_iter()
-        .find(|term| term.matches_occurrence(room_id, seq, occurrence)))
+        .find(|term| term.matches_occurrence(project_id, seq, occurrence)))
 }
 
 impl WakeScheduler {
@@ -67,20 +67,20 @@ impl WakeScheduler {
         &mut self,
         store: &Store,
         proc: &impl WakeProc,
-        room_id: &str,
+        project_id: &str,
         seq: u64,
         run: Running,
         ctx: &TickCtx,
     ) -> Result<Watched> {
         // The row's name is the one its launch used, whatever naming wrote it.
-        let name = match store.unfinished_wake_run(room_id, seq)? {
+        let name = match store.unfinished_wake_run(project_id, seq)? {
             Some(row) if row.occurrence == run.occurrence => row.name,
-            _ => wake_terminal_name(store.root(), room_id, seq, run.occurrence)?,
+            _ => wake_terminal_name(store.root(), project_id, seq, run.occurrence)?,
         };
         let found = proc.facts(&name)?;
         let mine = found
             .as_ref()
-            .filter(|facts| facts.matches_occurrence(room_id, seq, run.occurrence));
+            .filter(|facts| facts.matches_occurrence(project_id, seq, run.occurrence));
         // The name resolves to another occurrence's terminal: the exact
         // labels decide whether this round was observed at all, and a
         // finished leftover of that occurrence is removed.
@@ -91,9 +91,9 @@ impl WakeScheduler {
         }
         let other = mine.is_none() && found.is_some();
         let facts = if other {
-            observed_by_labels(proc, room_id, seq, run.occurrence)?
+            observed_by_labels(proc, project_id, seq, run.occurrence)?
         } else {
-            found.filter(|facts| facts.matches_occurrence(room_id, seq, run.occurrence))
+            found.filter(|facts| facts.matches_occurrence(project_id, seq, run.occurrence))
         };
         let Some(facts) = facts else {
             let ended = Ended {
@@ -108,7 +108,7 @@ impl WakeScheduler {
             };
             return Ok(Watched::Settled(self.settle(
                 store,
-                room_id,
+                project_id,
                 seq,
                 ended,
                 &ctx.recipients,
@@ -131,7 +131,7 @@ impl WakeScheduler {
             timed_out: run.timed_out,
             output: proc.output(&facts).ok().flatten(),
         };
-        let settled = self.settle(store, room_id, seq, ended, &ctx.recipients)?;
+        let settled = self.settle(store, project_id, seq, ended, &ctx.recipients)?;
         let _ = proc.remove(&facts);
         Ok(Watched::Settled(settled))
     }
@@ -161,10 +161,10 @@ impl WakeScheduler {
             return Ok(());
         }
         if !run.timed_out {
-            store.mark_wake_run_timed_out(ctx.room_id, ctx.seq, run.occurrence)?;
+            store.mark_wake_run_timed_out(ctx.project_id, ctx.seq, run.occurrence)?;
             // The in-memory fact follows the persisted one.
             if let Some(running) = self
-                .tracked_mut(ctx.room_id, ctx.seq)
+                .tracked_mut(ctx.project_id, ctx.seq)
                 .and_then(|t| t.running.as_mut())
                 .filter(|running| running.occurrence == run.occurrence)
             {

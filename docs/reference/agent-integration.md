@@ -73,6 +73,11 @@ ship with Tearoom releases), authenticate each Agent CLI, and clear one-time
 folder-trust, update, or sign-in prompts. A terminal blocked on a startup
 dialog is not ready and surfaces as `Needs you` (`blocked`).
 
+Automated PTY input uses hc's atomic `idle` guard. An Agent that remains in
+`done` or never reports readiness requires manual input or an integration
+that reliably reports `idle` when the input box is ready. The bundled Pi
+extension reports `idle` on turn end for this reason.
+
 Smoke-test a new Bot in a 1-Bot Project: send a short message, verify `hc`
 reports readiness, accepts the doorbell hook, runs `project inbox`, responds
 via `project send`, acknowledges with `project inbox ack`, and accepts a second

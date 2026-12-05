@@ -10,7 +10,7 @@ timestamp: 2026-12-05
 # CLI reference
 
 The CLI is Tearoom's top-level automation interface and sole command contract.
-Implementation gaps against the currently shipped Format-5 binary are tracked
+Implementation and desktop cutover status are tracked
 in [status.md](../architecture/status.md#format-6-cutover); executable proof
 belongs in [evaluations.md](../evaluations.md).
 

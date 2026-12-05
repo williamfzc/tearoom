@@ -4,7 +4,7 @@
 //! responsibility to stop what the occurrence started, so a terminal whose
 //! row already settled is still killed here, at every start and at least
 //! every ten seconds. One `terminal.list` per sweep, workspace-scoped; a
-//! Room whose evaluation failed this tick is left for a tick that can see
+//! Project whose evaluation failed this tick is left for a tick that can see
 //! its projection. An orphan the sweep has observed live holds the service
 //! until a later successful list shows it no longer live — an OK reply to a
 //! kill does not confirm the process has exited.
@@ -44,15 +44,15 @@ impl WakeScheduler {
         let mut first = None;
         let mut observed_live = BTreeSet::new();
         for term in proc.wake_terminals()? {
-            let Some((room, wake_seq, occurrence)) = term.wake_claim() else {
+            let Some((project, wake_seq, occurrence)) = term.wake_claim() else {
                 continue;
             };
             // Without this tick's projection the sweep cannot know whether
-            // the wake closed: the room's terminals are left to a good tick.
-            if failed.contains(&room) {
+            // the wake closed: the project's terminals are left to a good tick.
+            if failed.contains(&project) {
                 continue;
             }
-            let claimed = match store.unfinished_wake_run_claiming(&room, wake_seq, occurrence) {
+            let claimed = match store.unfinished_wake_run_claiming(&project, wake_seq, occurrence) {
                 Ok(claimed) => claimed,
                 Err(error) => {
                     first.get_or_insert(error);

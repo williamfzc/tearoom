@@ -241,7 +241,7 @@ impl WakeProc for MockRuntime {
             .terms
             .borrow()
             .iter()
-            .filter(|(_, term)| term.labels.contains_key("tearoom.wake.room"))
+            .filter(|(_, term)| term.labels.contains_key("tearoom.wake.project"))
             .map(|(name, term)| self.facts_of(name, term))
             .collect())
     }

@@ -21,14 +21,14 @@ impl WakeScheduler {
     /// The cleanup pass over the durable rows, run on every tick: an
     /// unfinished row whose wake is no longer tracked is a **pending
     /// cleanup** — the wake left the projection, its `until` passed, or its
-    /// Room is gone — and the row carries the responsibility. The terminal
+    /// Project is gone — and the row carries the responsibility. The terminal
     /// is trusted only when its labels match the row; not found means the
     /// cleanup is complete only after the launch grace, since an
     /// unconfirmed launch's terminal may still appear; live means kill, with
     /// a kill that fails or loses its reply retried on the next tick;
     /// finished means the row settles from its facts, no firing, and the
     /// terminal goes. Every unfinished row — watched or pending — marks the
-    /// service as holding in-flight work; a Room whose evaluation failed
+    /// service as holding in-flight work; a Project whose evaluation failed
     /// this tick keeps its rows for a tick that can see its projection, and
     /// a failing lookup is kept for the error report while the pass goes on.
     pub(super) fn cleanup_closed(
@@ -40,7 +40,9 @@ impl WakeScheduler {
     ) -> Result<()> {
         let mut first = None;
         for row in store.unfinished_wake_runs()? {
-            if failed.contains(&row.room_id) || self.tracked(&row.room_id, row.wake_seq).is_some() {
+            if failed.contains(&row.project_id)
+                || self.tracked(&row.project_id, row.wake_seq).is_some()
+            {
                 continue; // an open wake's row is watched, not cleaned up
             }
             let found = match proc.facts(&row.name) {
@@ -92,7 +94,7 @@ impl WakeScheduler {
         facts: Option<&super::wake_runtime::WakeTermFacts>,
     ) -> Result<()> {
         store.finish_wake_run(
-            &row.room_id,
+            &row.project_id,
             row.wake_seq,
             row.occurrence,
             WakeEnd {
@@ -125,17 +127,17 @@ impl WakeScheduler {
     ) -> Result<()> {
         let terms = proc.wake_terminals()?;
         for row in store.list_wake_runs(None)? {
-            let Some(t) = self.tracked(&row.room_id, row.wake_seq) else {
+            let Some(t) = self.tracked(&row.project_id, row.wake_seq) else {
                 continue; // pending cleanup: left to the pass on every tick
             };
             let fired = self
-                .cached(&row.room_id)
+                .cached(&row.project_id)
                 .iter()
                 .any(|record| firing_occurrence(record, row.wake_seq) == Some(row.occurrence));
             if fired {
                 if row.settled.is_none() {
                     store.finish_wake_run(
-                        &row.room_id,
+                        &row.project_id,
                         row.wake_seq,
                         row.occurrence,
                         WakeEnd {
@@ -152,17 +154,29 @@ impl WakeScheduler {
                     )?;
                 }
                 let running = t.running;
-                self.advance(store, &row.room_id, row.wake_seq, row.occurrence, running)?;
+                self.advance(
+                    store,
+                    &row.project_id,
+                    row.wake_seq,
+                    row.occurrence,
+                    running,
+                )?;
                 continue;
             }
             if row.settled.is_some() {
                 let running = t.running;
-                self.advance(store, &row.room_id, row.wake_seq, row.occurrence, running)?;
+                self.advance(
+                    store,
+                    &row.project_id,
+                    row.wake_seq,
+                    row.occurrence,
+                    running,
+                )?;
                 continue; // history: the decision is already persisted
             }
             let term = terms.iter().find(|term| term.matches(&row));
             if term.is_some_and(|term| term.live) {
-                if let Some(t) = self.tracked_mut(&row.room_id, row.wake_seq) {
+                if let Some(t) = self.tracked_mut(&row.project_id, row.wake_seq) {
                     t.attempted = t.attempted.max(row.occurrence);
                     t.running = Some(Running {
                         occurrence: row.occurrence,
@@ -178,8 +192,8 @@ impl WakeScheduler {
             };
             let output = term.and_then(|term| proc.output(term).ok().flatten());
             let roster = store
-                .get_room(&row.room_id)?
-                .map(|room| room.roster)
+                .get_project(&row.project_id)?
+                .map(|project| project.bots)
                 .unwrap_or_default();
             let ended = Ended {
                 run: Running {
@@ -198,8 +212,8 @@ impl WakeScheduler {
                 output,
             };
             let recipients = t.wake.recipients(&roster);
-            if !self.settle(store, &row.room_id, row.wake_seq, ended, &recipients)? {
-                self.drop_wake(&row.room_id, row.wake_seq);
+            if !self.settle(store, &row.project_id, row.wake_seq, ended, &recipients)? {
+                self.drop_wake(&row.project_id, row.wake_seq);
             }
             if let Some(term) = term {
                 let _ = proc.remove(term);
@@ -216,11 +230,11 @@ impl WakeScheduler {
 pub(super) fn start_attempted(
     store: &Store,
     records: &[Record],
-    room_id: &str,
+    project_id: &str,
     wake_seq: u64,
 ) -> Result<u64> {
     let from_rows = store
-        .list_wake_runs(Some(room_id))?
+        .list_wake_runs(Some(project_id))?
         .iter()
         .filter(|row| row.wake_seq == wake_seq)
         .map(|row| row.occurrence)
@@ -232,7 +246,7 @@ pub(super) fn start_attempted(
         .max()
         .unwrap_or(0);
     Ok(store
-        .wake_attempted(room_id, wake_seq)?
+        .wake_attempted(project_id, wake_seq)?
         .max(from_rows)
         .max(from_firings))
 }

@@ -1,41 +1,11 @@
-//! Explicit Bot-mention parsing and Bot-name validation at the CLI boundary.
-use crate::core::is_reserved_name;
+//! Explicit `--to` mention parsing for `project send`: who a message
+//! addresses, checked before a Bot name is resolved against the workspace.
+use crate::core::{valid_bot_name, OWNER_AUTHOR};
 use std::collections::HashSet;
-use unicode_general_category::{get_general_category, GeneralCategory};
 
-fn letter_or_digit(ch: char) -> bool {
-    matches!(
-        get_general_category(ch),
-        GeneralCategory::UppercaseLetter
-            | GeneralCategory::LowercaseLetter
-            | GeneralCategory::TitlecaseLetter
-            | GeneralCategory::ModifierLetter
-            | GeneralCategory::OtherLetter
-            | GeneralCategory::DecimalNumber
-    )
-}
-
-fn name_char(ch: char) -> bool {
-    letter_or_digit(ch) || ch == '_' || ch == '-'
-}
-
-pub fn valid_bot_name(name: &str) -> bool {
-    if is_reserved_name(name) {
-        return false;
-    }
-    let mut chars = name.chars();
-    matches!(chars.next(), Some(ch) if letter_or_digit(ch)) && chars.all(name_char)
-}
-
-pub fn parse_explicit(value: &str) -> Result<Vec<String>, String> {
-    parse_mentions_inner(value, false)
-}
-
-pub fn parse_send_mentions(value: &str) -> Result<Vec<String>, String> {
-    parse_mentions_inner(value, true)
-}
-
-fn parse_mentions_inner(value: &str, allow_owner: bool) -> Result<Vec<String>, String> {
+/// Comma-separated names with an optional leading `@`. `@owner` is a valid
+/// recipient only where an ask makes sense; `@all` is never one.
+pub fn parse_send_mentions(value: &str, allow_owner: bool) -> Result<Vec<String>, String> {
     if value.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -47,7 +17,7 @@ fn parse_mentions_inner(value: &str, allow_owner: bool) -> Result<Vec<String>, S
         if token == "all" {
             return Err("@all is not supported; address an explicit Bot or @owner".into());
         }
-        let valid = (allow_owner && token == crate::core::OWNER_AUTHOR) || valid_bot_name(token);
+        let valid = (allow_owner && token == OWNER_AUTHOR) || valid_bot_name(token);
         if !valid {
             return Err(format!("invalid mention {item:?}"));
         }
@@ -64,29 +34,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bot_names_follow_unicode_rules_and_reject_reserved() {
-        assert!(valid_bot_name("审查١_2"));
-        assert!(valid_bot_name("builder-a1b2c3d4"));
-        assert!(!valid_bot_name("_bot"));
-        assert!(!valid_bot_name("bot\u{301}"));
-        assert!(!valid_bot_name("owner"));
-        assert!(!valid_bot_name("tearoom"));
-        assert!(!valid_bot_name("all"));
-    }
-
-    #[test]
     fn explicit_mentions_reject_all_and_duplicates() {
-        assert_eq!(parse_explicit(" @alice, bob ").unwrap(), ["alice", "bob"]);
-        assert!(parse_explicit("@all").unwrap_err().contains("@all"));
-        assert!(parse_explicit("@alice,alice")
+        assert_eq!(
+            parse_send_mentions(" @alice, bob ", true).unwrap(),
+            ["alice", "bob"]
+        );
+        assert!(parse_send_mentions("@all", true)
+            .unwrap_err()
+            .contains("@all"));
+        assert!(parse_send_mentions("@alice,alice", true)
             .unwrap_err()
             .contains("more than once"));
-        assert!(parse_explicit("alice,")
+        assert!(parse_send_mentions("alice,", true)
             .unwrap_err()
             .contains("invalid mention"));
-        assert!(parse_explicit("@owner").is_err());
+        assert!(parse_send_mentions("@owner", false).is_err());
         assert_eq!(
-            parse_send_mentions("@owner, @alice").unwrap(),
+            parse_send_mentions("@owner, @alice", true).unwrap(),
             ["owner", "alice"]
         );
     }

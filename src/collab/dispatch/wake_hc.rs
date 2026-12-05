@@ -100,9 +100,9 @@ impl WakeProc for HcRuntime {
         )?;
         let mut terms = Vec::new();
         // One list per sweep; the list carries each terminal's labels. One
-        // that left its wake room label out is fetched before it counts.
+        // that left its wake project label out is fetched before it counts.
         for term in listed["terminals"].as_array().cloned().unwrap_or_default() {
-            let labeled = term["labels"].get("tearoom.wake.room").is_some();
+            let labeled = term["labels"].get("tearoom.wake.project").is_some();
             let partial = !labeled && term["labels"].get("tearoom.wake.seq").is_some();
             let term = if partial {
                 self.client
@@ -115,7 +115,7 @@ impl WakeProc for HcRuntime {
             } else {
                 term
             };
-            if term["labels"].get("tearoom.wake.room").is_some() {
+            if term["labels"].get("tearoom.wake.project").is_some() {
                 terms.push(term_facts(&term));
             }
         }

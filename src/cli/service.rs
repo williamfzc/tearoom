@@ -45,7 +45,8 @@ pub(super) struct Request {
     #[serde(default)]
     pub hc_socket: Option<PathBuf>,
     #[serde(default)]
-    pub room: Option<String>,
+    #[serde(alias = "room")]
+    pub project: Option<String>,
     #[serde(default)]
     pub bot: Option<String>,
     #[serde(default)]
@@ -232,7 +233,7 @@ pub(super) fn activate(_root: &Path) -> Result<()> {
     bail!("local collaboration service requires Unix")
 }
 #[cfg(not(unix))]
-pub(super) fn restart(_root: &Path, _room: &str, _bot: &str, _confirm: bool) -> Result<()> {
+pub(super) fn restart(_root: &Path, _project: &str, _bot: &str, _confirm: bool) -> Result<()> {
     bail!("local collaboration service requires Unix")
 }
 #[cfg(not(unix))]

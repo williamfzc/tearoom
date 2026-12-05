@@ -5,8 +5,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
-use tearoom::collab::runtime::{HcRuntime, PanelStatus, Runtime};
-use tearoom::core::Bot;
 use tearoom::hc::{HcClient, HcError};
 
 struct HcSession {
@@ -42,8 +40,6 @@ fn direct_rpc_and_delivery_use_an_isolated_core() {
         String::from_utf8_lossy(&start.stderr)
     );
 
-    let bot_id = "worker-12345678";
-    fs::create_dir_all(temp.path().join("bots").join(bot_id)).unwrap();
     let script = temp.path().join("agent.sh");
     fs::write(
         &script,
@@ -65,54 +61,86 @@ fn direct_rpc_and_delivery_use_an_isolated_core() {
         Err(HcError::Remote(_))
     ));
 
-    let runtime = HcRuntime {
-        client,
-        timeout,
-        workspace_label: Some("isolated-rpc-test".into()),
-        caller: None,
-    };
-    let bot = Bot {
-        id: bot_id.into(),
-        name: "worker".into(),
-        command: vec!["sh".into(), script.to_string_lossy().into_owned()],
-        created: String::new(),
-    };
-    runtime
-        .launch("direct-probe", "project", &bot, temp.path())
+    let term = client
+        .call(
+            "terminal.run",
+            serde_json::json!({
+                "name":"direct-probe","argv":["/bin/sh", script.to_str().unwrap()]
+            }),
+            timeout,
+        )
         .unwrap();
+    let address = term["address"].as_str().unwrap_or("direct-probe");
+    let status = || {
+        client
+            .call(
+                "terminal.get",
+                serde_json::json!({"terminal":address}),
+                timeout,
+            )
+            .unwrap()["status"]["state"]
+            .clone()
+    };
     let deadline = Instant::now() + timeout;
-    while runtime.status("direct-probe").unwrap() != PanelStatus::Idle {
+    while status() != "idle" {
         assert!(Instant::now() < deadline, "hc idle was not observed");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let result = runtime
-        .submit("direct-probe", "first task", PanelStatus::Idle)
+    let (snapshot, mut events) = client
+        .subscribe_events(serde_json::json!({}), timeout)
         .unwrap();
-    assert!(result.accepted);
-    assert_eq!(result.started, Some(true));
-    assert!(matches!(
-        runtime.status("direct-probe").unwrap(),
-        PanelStatus::Idle | PanelStatus::Working | PanelStatus::Done
-    ));
-    runtime.stop("direct-probe").unwrap();
-
-    let blocked = Bot {
-        command: vec![
-            "sh".into(),
-            "-c".into(),
-            "printf 'Choose a release target.\\n\\033]7501;state=blocked:kind=question\\007'; sleep 30".into(),
-        ],
-        ..bot
-    };
-    runtime
-        .launch("blocked-probe", "project", &blocked, temp.path())
+    assert!(snapshot["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|terminal| {
+            terminal["address"] == address && terminal["status"]["state"] == "idle"
+        }));
+    let result = client
+        .call(
+            "terminal.send",
+            serde_json::json!({
+                "terminal":address,"text":"first task","if":"idle"
+            }),
+            timeout,
+        )
         .unwrap();
+    assert_eq!(result["started"], true);
+    let err = client
+        .call(
+            "terminal.send",
+            serde_json::json!({
+                "terminal":address,"text":"must not be sent","if":"idle"
+            }),
+            timeout,
+        )
+        .unwrap_err();
+    assert!(err.is_retryable_submit_rejection(), "{err}");
+    let mut words = Vec::new();
     let deadline = Instant::now() + timeout;
-    while runtime.status("blocked-probe").unwrap() != PanelStatus::Blocked {
-        assert!(Instant::now() < deadline, "hc blockage was not observed");
-        std::thread::sleep(Duration::from_millis(50));
+    while words.len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "missing hc status events: {words:?}"
+        );
+        for event in events.drain().unwrap() {
+            let params = &event["params"];
+            if params["terminal"] == address && params["type"] == "status" {
+                if let Some(state) = params["data"]["status"]["state"].as_str() {
+                    words.push(state.to_owned());
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
-    runtime.stop("blocked-probe").unwrap();
+    assert_eq!(words, ["working", "done"]);
+    client
+        .call(
+            "terminal.kill",
+            serde_json::json!({"terminal":address}),
+            timeout,
+        )
+        .unwrap();
 }
 
 #[test]
@@ -136,19 +164,19 @@ fn submit_retries_unavailable_nothing_typed_and_errors_on_unknown_rejection() {
         }
     });
 
-    let runtime = HcRuntime {
-        client: HcClient::new(&sock),
-        timeout: Duration::from_secs(2),
-        workspace_label: None,
-        caller: None,
+    let client = HcClient::new(&sock);
+    let send = || {
+        client
+            .call(
+                "terminal.send",
+                serde_json::json!({
+                    "terminal":"tr-panel","text":"hello","if":"idle"
+                }),
+                Duration::from_secs(2),
+            )
+            .unwrap_err()
     };
-    let pending = runtime
-        .submit("tr-panel", "hello", PanelStatus::Idle)
-        .unwrap();
-    assert!(pending.pending);
-    assert!(!pending.accepted);
-    assert!(runtime
-        .submit("tr-panel", "hello", PanelStatus::Idle)
-        .is_err());
+    assert!(send().is_retryable_submit_rejection());
+    assert!(!send().is_retryable_submit_rejection());
     server.join().unwrap();
 }

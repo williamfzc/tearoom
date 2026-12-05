@@ -1,0 +1,158 @@
+//! Exercise one-shot Worker behavior through the binary and embedded hc.
+
+use super::*;
+
+fn spawn(sb: &ServiceSandbox, task: &str, project: &str, bot: &str, mode: &str) -> Value {
+    let out = sb
+        .command()
+        .env("TEAROOM_ACTOR", bot)
+        .env("TEAROOM_PROJECT", project)
+        .args([
+            "worker",
+            "spawn",
+            "--task",
+            task,
+            "--command",
+            "/usr/bin/python3",
+            "--arg",
+            AGENT,
+            "--arg",
+            mode,
+            "--arg",
+            BIN,
+            "--prompt",
+            "run the bounded task",
+            "--idempotency-key",
+            mode,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    json(&out)
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn worker_does_not_settle_when_blocked_turn_returns_to_idle() {
+    let sb = ServiceSandbox::new();
+    let (project, bot) = sb.project("ack");
+    let task = sb.task(&project, "Worker blocked before finishing");
+    let worker = spawn(&sb, &task, &project, &bot, "worker-block");
+    let files = sb.home.join("tasks").join(&task).join("files");
+
+    sb.wait_for("worker returned to idle after being blocked", || {
+        files.join("started").exists()
+            && sb.terminals().iter().any(|terminal| {
+                terminal["name"] == worker["panel"]
+                    && tearoom::collab::terminal_report(terminal).state == Some("idle")
+            })
+    });
+    assert_eq!(sb.workers(&task)[0]["state"], "running");
+    assert!(sb.inbox(&project, &bot, true).is_empty());
+
+    fs::write(files.join("unblock"), "").unwrap();
+    sb.wait_for("worker result and callback", || {
+        sb.workers(&task)[0]["state"] == "done" && !sb.inbox(&project, &bot, true).is_empty()
+    });
+    let settled = &sb.workers(&task)[0];
+    assert!(settled["result_seq"].is_u64(), "{settled}");
+    assert_eq!(
+        sb.inbox(&project, &bot, true)[0]["source_key"],
+        format!("worker:{}", id(&worker))
+    );
+    sb.wait_for("worker terminal reclaimed", || {
+        !sb.terminals()
+            .iter()
+            .any(|t| t["state"] == "live" && t["name"] == worker["panel"])
+    });
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn inbox_recovers_when_bot_is_killed_after_read_before_ack() {
+    let sb = ServiceSandbox::new();
+    let (project, bot) = sb.project("crash-read");
+    sb.success(&[
+        "project",
+        "send",
+        "--project",
+        &project,
+        "--text",
+        "Continue the work",
+    ]);
+    let files = sb.home.join("projects").join(&project).join("files");
+
+    sb.wait_for("the same inbox item is eventually acknowledged", || {
+        files.join("read-before-crash").exists() && sb.inbox(&project, &bot, false).is_empty()
+    });
+    let all = sb.inbox(&project, &bot, true);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(
+        all[0]["inbox_seq"].to_string(),
+        fs::read_to_string(files.join("read-before-crash")).unwrap()
+    );
+    assert!(!all[0]["acked_at"].is_null(), "{all:?}");
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn worker_without_report_keeps_only_diagnostics() {
+    let sb = ServiceSandbox::new();
+    let (project, bot) = sb.project("ack");
+    let task = sb.task(&project, "Unreported work");
+    spawn(&sb, &task, &project, &bot, "worker-empty");
+    sb.wait_for("worker settles empty", || {
+        sb.workers(&task)[0]["state"] == "empty"
+    });
+    let worker = json(&sb.success(&["worker", "show", "--worker", &id(&sb.workers(&task)[0])]));
+    assert!(worker["result_seq"].is_null(), "{worker}");
+    assert!(
+        worker["diagnostic_tail"]
+            .to_string()
+            .contains("diagnostic from unreported worker"),
+        "{worker}"
+    );
+    let items = sb.inbox(&project, &bot, true);
+    assert_eq!(items.len(), 1, "{items:?}");
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn one_ready_bot_turn_drains_two_waiting_messages() {
+    let sb = ServiceSandbox::new();
+    let (project, bot) = sb.project("hold-ready");
+    let files = sb.home.join("projects").join(&project).join("files");
+    for message in ["First", "Second"] {
+        sb.success(&["project", "send", "--project", &project, "--text", message]);
+    }
+    assert_eq!(sb.inbox(&project, &bot, false).len(), 2);
+    fs::write(files.join("ready"), "").unwrap();
+    sb.wait_for("aggregated inbox acknowledgment", || {
+        sb.inbox(&project, &bot, false).is_empty()
+    });
+    let log = fs::read_to_string(files.join("batches")).unwrap();
+    assert_eq!(log.lines().collect::<Vec<_>>(), ["[1, 2]"]);
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn worker_exit_keeps_nonzero_evidence() {
+    let sb = ServiceSandbox::new();
+    let (project, bot) = sb.project("ack");
+    let task = sb.task(&project, "Worker process exits with an error");
+    let worker = spawn(&sb, &task, &project, &bot, "worker-fail");
+    sb.wait_for("worker exit evidence", || {
+        sb.workers(&task)[0]["exit_code"] == 17
+    });
+    let records = jsonl(&sb.success(&["task", "read", "--task", &task]));
+    let event = records
+        .iter()
+        .find(|r| r["content"]["type"] == "worker_done")
+        .unwrap();
+    assert_eq!(event["content"]["exit_code"], 17, "{event}");
+    assert_eq!(event["content"]["worker_id"], worker["id"], "{event}");
+}
