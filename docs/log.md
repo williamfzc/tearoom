@@ -50,7 +50,7 @@ owner needs in order to act. What changed:
   the owner is asked.
 - **`room restart` says what happened**, and `service resolve --outcome
   retry` actually retries: it starts the service the way `send` does.
-- **What waits is visible**: `room show --json` carries `undelivered` and a
+- **What waits is visible**: `room show` carries `undelivered` and a
   `joinRecipe`, built in the library and shared by the desktop and the CLI.
 - Small truths: removing a Bot that is not on the roster fails; `room create`
   prints the task's progress and makes sure the parent's files directory

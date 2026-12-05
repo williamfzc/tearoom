@@ -56,7 +56,8 @@ pub(super) fn socket_path(
             .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
     {
         return Err(HcError::Configuration(format!(
-            "invalid HC_SESSION {session:?}"
+            "invalid HC_SESSION {session:?}: a session is a name and cannot contain \
+             '/', '\\', ':', '*', '?', '\"', '<', '>', '|' or control characters"
         )));
     }
     Ok(explicit.or(configured).unwrap_or_else(|| {

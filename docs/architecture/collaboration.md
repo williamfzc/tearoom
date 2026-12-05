@@ -120,7 +120,7 @@ desktop's *Latest handoff* is the latest Record addressed to a Bot
 ([app.md](../reference/app.md)); neither is a plan.
 
 A stable marker is refused for now. An optional `"plan": true` on the
-Record, projected by `room show --json` as `latestPlanSeq` — `null` when no
+Record, projected by `room show` as `latestPlanSeq` — `null` when no
 marked plan exists — is added when a real recovery needed a human to point
 at the right plan, or when the desktop task header or a wake envelope
 begins to show the current plan itself.
