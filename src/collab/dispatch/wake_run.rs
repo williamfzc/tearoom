@@ -1,0 +1,176 @@
+//! The watched side of a wake command's lifecycle
+//! (docs/architecture/wakes.md): the command is watched until it ends or is
+//! killed — every action going to the terminal observed, by its address —
+//! and a stop past `timeout_secs` is persisted before the kill. What an
+//! observed end deserves lives in `wake_settle.rs`; the launch in
+//! `wake_launch.rs`; the row-driven cleanup in `wake_reconcile.rs`.
+
+use super::super::wakes::{WakeClause, WakeTrigger};
+use super::wake_runtime::{wake_terminal_name, WakeProc, WakeTermFacts};
+use super::wake_sync::{Ended, Running, WakeScheduler};
+use crate::store::Store;
+use anyhow::Result;
+use chrono::{DateTime, FixedOffset, Utc};
+
+/// One due occurrence the scheduler chose to run or fire.
+pub(super) struct Due {
+    pub(super) occurrence: u64,
+    pub(super) scheduled_for: DateTime<FixedOffset>,
+    pub(super) recipients: Vec<String>,
+    pub(super) now_ms: u64,
+}
+
+/// What one wake's tick needs, built by `evaluate_room`.
+pub(super) struct TickCtx<'a> {
+    pub(super) room_id: &'a str,
+    pub(super) seq: u64,
+    pub(super) clause: &'a WakeClause,
+    pub(super) recipients: Vec<String>,
+    /// How many commands of this Room are out; a due one over the cap waits.
+    pub(super) busy: usize,
+    pub(super) now: DateTime<Utc>,
+    pub(super) now_ms: u64,
+}
+
+/// The outcome of watching one running command.
+pub(super) enum Watched {
+    /// Still running; the policy handles its due occurrences.
+    Live,
+    /// Settled: the bool says whether the wake stays open.
+    Settled(bool),
+}
+
+/// The terminal that exactly matches this occurrence, by its labels, from
+/// one list — the second look when a name resolves to someone else: the
+/// name is only an index, the labels are the identity.
+pub(super) fn observed_by_labels(
+    proc: &impl WakeProc,
+    room_id: &str,
+    seq: u64,
+    occurrence: u64,
+) -> Result<Option<WakeTermFacts>> {
+    Ok(proc
+        .wake_terminals()?
+        .into_iter()
+        .find(|term| term.matches_occurrence(room_id, seq, occurrence)))
+}
+
+impl WakeScheduler {
+    /// Watches the running command: a finished exit settles the occurrence,
+    /// a missing one as lost, a live one past `timeout_secs` dies. A
+    /// terminal counts only when its labels match the run — the name is
+    /// per occurrence now, but a row written under the earlier per-wake
+    /// naming can resolve to another occurrence's terminal, in which case
+    /// the exact labels are consulted before this round is declared
+    /// unobserved, and a finished leftover of another occurrence is removed.
+    pub(super) fn watch(
+        &mut self,
+        store: &Store,
+        proc: &impl WakeProc,
+        room_id: &str,
+        seq: u64,
+        run: Running,
+        ctx: &TickCtx,
+    ) -> Result<Watched> {
+        // The row's name is the one its launch used, whatever naming wrote it.
+        let name = match store.unfinished_wake_run(room_id, seq)? {
+            Some(row) if row.occurrence == run.occurrence => row.name,
+            _ => wake_terminal_name(store.root(), room_id, seq, run.occurrence)?,
+        };
+        let found = proc.facts(&name)?;
+        let mine = found
+            .as_ref()
+            .filter(|facts| facts.matches_occurrence(room_id, seq, run.occurrence));
+        // The name resolves to another occurrence's terminal: the exact
+        // labels decide whether this round was observed at all, and a
+        // finished leftover of that occurrence is removed.
+        if mine.is_none() && found.is_some() {
+            if let Some(stale) = found.as_ref().filter(|facts| !facts.live) {
+                let _ = proc.remove(stale);
+            }
+        }
+        let other = mine.is_none() && found.is_some();
+        let facts = if other {
+            observed_by_labels(proc, room_id, seq, run.occurrence)?
+        } else {
+            found.filter(|facts| facts.matches_occurrence(room_id, seq, run.occurrence))
+        };
+        let Some(facts) = facts else {
+            let ended = Ended {
+                run,
+                exit_code: None,
+                signal: None,
+                reason: None,
+                finish_observed: false,
+                finished_ms: ctx.now_ms,
+                timed_out: run.timed_out,
+                output: None,
+            };
+            return Ok(Watched::Settled(self.settle(
+                store,
+                room_id,
+                seq,
+                ended,
+                &ctx.recipients,
+            )?));
+        };
+        if facts.live {
+            self.timeout_if_due(store, proc, run, ctx, &facts)?;
+            return Ok(Watched::Live);
+        }
+        // Finished: read the exit and settle what it deserves. The terminal
+        // goes only once the occurrence is settled, so a firing that failed
+        // to be appended is retried next tick with its exit still readable.
+        let ended = Ended {
+            run,
+            exit_code: facts.exit_code,
+            signal: facts.signal.map(i64::from),
+            reason: facts.reason.clone(),
+            finish_observed: facts.finished_ms.is_some(),
+            finished_ms: facts.finished_ms.unwrap_or(ctx.now_ms),
+            timed_out: run.timed_out,
+            output: proc.output(&facts).ok().flatten(),
+        };
+        let settled = self.settle(store, room_id, seq, ended, &ctx.recipients)?;
+        let _ = proc.remove(&facts);
+        Ok(Watched::Settled(settled))
+    }
+
+    /// Kills a command past its `timeout_secs`. The kill intent is persisted
+    /// before the kill, so a crash or a failed write in between can never
+    /// turn the killed run into a lost one; what the observed termination
+    /// then says is settled per the timeout rule in `wake_settle.rs`, and a
+    /// kill that fails or loses its reply is retried on the next tick.
+    fn timeout_if_due(
+        &mut self,
+        store: &Store,
+        proc: &impl WakeProc,
+        run: Running,
+        ctx: &TickCtx,
+        facts: &WakeTermFacts,
+    ) -> Result<()> {
+        let scheduled_check = matches!(ctx.clause.trigger, WakeTrigger::Every { .. });
+        let limit = ctx
+            .clause
+            .run
+            .as_ref()
+            .and_then(|run| run.effective_timeout_secs(scheduled_check));
+        if !limit.is_some_and(|secs| {
+            ctx.now_ms >= run.started_ms.saturating_add(secs.saturating_mul(1000))
+        }) {
+            return Ok(());
+        }
+        if !run.timed_out {
+            store.mark_wake_run_timed_out(ctx.room_id, ctx.seq, run.occurrence)?;
+            // The in-memory fact follows the persisted one.
+            if let Some(running) = self
+                .tracked_mut(ctx.room_id, ctx.seq)
+                .and_then(|t| t.running.as_mut())
+                .filter(|running| running.occurrence == run.occurrence)
+            {
+                running.timed_out = true;
+            }
+        }
+        proc.kill(facts)
+    }
+}

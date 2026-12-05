@@ -3,7 +3,7 @@ type: product
 title: Product definition
 description: Authoritative definition of Tearoom's Bots, Rooms (project, task, and direct Rooms), Records, state-event propagation, and completion standard.
 tags: [product, scope, authority]
-timestamp: 2026-12-04
+timestamp: 2026-12-05
 ---
 
 # Product definition
@@ -261,10 +261,13 @@ Full delivery mechanics live in
   Rooms stay isolated per project and any panel whose context grows heavy can
   be cleanly restarted via `room restart` (or the desktop drawer's **Fresh
   restart**) without losing state. The next wake after a release or a restart
-  is a fresh conversation reading the Room. Only a previously used panel that
+  is a fresh process reading the Room. What such a panel needs in order
+  to continue a plan is the plan Record
+  ([collaboration.md](architecture/collaboration.md#the-plan-record)). Only a
+  previously used panel that
   disappears unexpectedly becomes `unknown` and requires explicit
   reconciliation or `room restart`, never silent replacement.
-- **Wakes — waiting without holding a panel (design, not shipped):** a task
+- **Wakes — waiting without holding a panel (shipped on the CLI):** a task
   Room blocked on something that is not a message — a long-running command, a
   time, or an event outside Tearoom — parks on a **wake**: a Record that says
   when to act, which command to run first if any, and which Bots to wake with
@@ -273,8 +276,9 @@ Full delivery mechanics live in
   Record that resumes the Room. Anything outside a Room enters as a command's
   exit or as an addressed `tearoom send --to @bot --idempotency-key <key>`;
   Tearoom polls no outside system and ships no cron language
-  ([wakes.md](architecture/wakes.md)). Until wakes ship, only the `send` path
-  exists ([status.md](architecture/status.md#bot-model-cutover)).
+  ([wakes.md](architecture/wakes.md)). The desktop shows no wake card yet;
+  wakes are written and canceled from the CLI
+  ([status.md](architecture/status.md#bot-model-cutover)).
 - **Idle panel release (close or inactivity):** once a task Room records
   `Delivered` or `Canceled`, the service stops that Room's idle `hc` panels.
   The same happens to any Room, management or task, whose panels have all been

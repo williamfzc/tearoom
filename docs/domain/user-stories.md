@@ -1,15 +1,15 @@
 ---
 type: domain
 title: Collaboration journeys
-description: The nine user-facing journeys (S1–S9) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, hc delivery, large-batch orchestration, and waiting without a panel.
+description: The ten user-facing journeys (S1–S10) and acceptance criteria for Bots, ephemeral workhorses, project management Rooms, task Rooms, hc delivery, large-batch orchestration, waiting without a panel, and taking a plan over.
 tags: [user-stories, collaboration, acceptance]
-timestamp: 2026-12-04
+timestamp: 2026-12-05
 ---
 
 # Collaboration journeys
 
-These nine journeys define how the owner and Bots use Tearoom end to end; S9
-is specified ahead of its implementation.
+These ten journeys define how the owner and Bots use Tearoom end to end; S10
+is specified ahead of the walk that would close it.
 [product.md](../product.md) owns product scope and invariants; this document
 owns story triggers and observable acceptance criteria;
 [evaluations.md](../evaluations.md) owns proof status and hand-run evidence.
@@ -264,8 +264,8 @@ runtime resources bounded without adding entities beyond Bot, Room, and Record.
   --status --tag --query`), normalize titles and tags (`room update`), and
   nudge or resume stalled items (`send --to @bot --idempotency-key <key>`)
   idempotently through the CLI; a recurring wake
-  ([wakes.md](../architecture/wakes.md), design) will do the same from inside
-  the Room — all without cron syntax or a fourth Tearoom entity.
+  ([wakes.md](../architecture/wakes.md), shipped on the CLI) does the same
+  from inside the Room — all without cron syntax or a fourth Tearoom entity.
 
 ## S9: Wait without holding a panel, then resume
 
@@ -274,7 +274,8 @@ binary that runs for hours, a time tomorrow morning, or an event outside
 Tearoom — **it can** hand the wait to the Room, let its panel go idle, and be
 woken with the result, so a plan spans hours or days without a live process
 per Agent and without the owner relaying by hand. Specified in
-[wakes.md](../architecture/wakes.md); not implemented.
+[wakes.md](../architecture/wakes.md) and shipped on the CLI on 2026-12-04;
+the real-Agent walk that would close this story has not run yet.
 
 **Accept when:**
 
@@ -306,3 +307,46 @@ per Agent and without the owner relaying by hand. Specified in
 - **Nothing is left behind:** a service restart reconciles every open wake
   with the process layer, `service stop` ends running commands, and no
   terminal outlives its wake.
+
+## S10: A new panel takes the plan over
+
+**When** a coordinator's panel is replaced mid-plan — it went idle, the
+service restarted, the Bot was replaced — **it can** pick the plan up from
+the Room alone: find the current plan, read what was decided after it, and
+go on under the owner's latest constraint, so a plan spans days and many
+panels without the owner restating anything. The convention is specified in
+[collaboration.md](../architecture/collaboration.md) (the plan Record) and
+taught in the Bot briefing; the walk that would close this story has not
+run yet.
+
+**Accept when:**
+
+- **The plan has one current version:** the coordinator writes a plan
+  Record — first line `## Plan` — whenever a decision changes the next
+  step, or it hands the task to the next turn or another Bot. The current
+  plan is the one with the greatest seq in the Task Room, and saving it
+  wakes nobody.
+- **A new panel finds the current Plan from the Room alone:** told only
+  the Room, a fresh Agent reads the tail and, when the tail holds no
+  plan, widens it and finally reads from the Room's start; it finds the
+  current plan, reads what came after it including the owner's
+  decisions, checks the results the plan references, and states the next
+  step and what it is still waiting on — without asking the owner to
+  restate anything.
+- **The owner's latest constraint wins:** a constraint published after the
+  last plan is found by reading the Records after it and is applied. Where
+  it touches dispatched work, the next plan says whether that work stays
+  usable, needs review, or is canceled and sent again.
+- **An answered ask stays answered:** an ask the owner already answered by
+  reference is read and applied — the coordinator finds the owner's reply
+  to the right ask and does not ask again.
+- **A batch is waited on as a batch:** when the next step needs several
+  dispatched jobs, the plan names every dispatch of the batch and the
+  condition to continue. The first result back does not trigger an early
+  integration; the one that completes the batch finds the condition met
+  and integrates once.
+- **Nothing is repeated:** no job is dispatched twice, the owner answers
+  no question twice, and the integration happens once, with a delivery the
+  owner can check by reference.
+- **A stop is nameable:** when the work stops, the coordinator says what it
+  is waiting for or what it could not find, by reference.

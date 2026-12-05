@@ -9,6 +9,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const MAX_ROOM_DEPTH: usize = 32;
 pub const OWNER_AUTHOR: &str = "owner";
 pub const RUNTIME_AUTHOR: &str = "tearoom";
+/// The Record types the runtime alone writes, beside the author it alone may
+/// use: the one-hop child state event and the wake firing. `send` refuses
+/// them from anyone else, so no hand-written Record can pose as a system
+/// event.
+pub const CHILD_PROGRESS_TYPE: &str = "child_progress";
+pub const WAKE_EVENT_TYPE: &str = "wake_event";
+pub const RUNTIME_EVENT_TYPES: &[&str] = &[CHILD_PROGRESS_TYPE, WAKE_EVENT_TYPE];
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 

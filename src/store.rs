@@ -4,6 +4,8 @@ pub mod bots;
 pub mod dispatch_db;
 pub mod records;
 pub mod rooms;
+pub mod wake_db;
+pub mod wake_rows;
 
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
@@ -85,6 +87,7 @@ CREATE TABLE deliveries (
     state             TEXT    NOT NULL CHECK (state IN ('pending','submitting','submitted','completed','skipped','unknown')),
     error             TEXT    NOT NULL DEFAULT '',
     source_child_room TEXT    NULL,
+    attempts          INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (room_id, seq, bot_id),
     FOREIGN KEY (room_id, seq) REFERENCES records(room_id, seq) ON DELETE CASCADE
 );
@@ -210,6 +213,30 @@ fn open_conn(path: &Path, create: bool) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Adds the delivery launch counter to workspaces opened by earlier builds.
+fn migrate_deliveries_attempts(conn: &Connection) -> Result<()> {
+    let has_deliveries: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'deliveries'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_deliveries == 0 {
+        return Ok(());
+    }
+    let has_attempts: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name = 'attempts'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_attempts == 0 {
+        conn.execute(
+            "ALTER TABLE deliveries ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 fn check_version(conn: &Connection) -> Result<()> {
     let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if matches!(version, 2 | 3) {
@@ -234,6 +261,7 @@ fn check_version(conn: &Connection) -> Result<()> {
     if has_kind != 1 {
         bail!("incompatible store format 5 (missing rooms.kind): recreate workspace");
     }
+    migrate_deliveries_attempts(conn)?;
     Ok(())
 }
 
@@ -311,5 +339,47 @@ mod tests {
         assert!(store.root().join("bots").is_dir());
         assert!(store.root().join("rooms").is_dir());
         assert!(Store::open(dir.path()).is_ok());
+    }
+
+    #[test]
+    fn opening_a_workspace_adds_the_missing_deliveries_attempts_column() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(dir.path().join("tearoom.sqlite")).unwrap();
+            conn.pragma_update(None, "user_version", 5u32).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+                 CREATE TABLE room_tags (room_id TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (room_id, tag));
+                 CREATE TABLE rooms (
+                     id          TEXT PRIMARY KEY,
+                     number      INTEGER NOT NULL UNIQUE,
+                     title       TEXT NOT NULL,
+                     kind        TEXT NOT NULL DEFAULT 'project',
+                     parent      TEXT NULL,
+                     coordinator TEXT NULL,
+                     created     TEXT NOT NULL
+                 );
+                 CREATE TABLE deliveries (
+                     room_id TEXT NOT NULL,
+                     seq     INTEGER NOT NULL,
+                     bot_id  TEXT NOT NULL,
+                     panel   TEXT NOT NULL,
+                     state   TEXT NOT NULL,
+                     error   TEXT NOT NULL DEFAULT '',
+                     PRIMARY KEY (room_id, seq, bot_id)
+                 );",
+            )
+            .unwrap();
+        }
+        let store = Store::open(dir.path()).unwrap();
+        let conn = store.conn().unwrap();
+        let has_attempts: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name = 'attempts'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_attempts, 1);
     }
 }

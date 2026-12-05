@@ -8,6 +8,124 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-05 — The plan Record: a fresh panel can take the plan over
+
+Codex compared the design with Orca, Pi Durable, Temporal and Restate, the
+DeepSeek Superagent prototype, LangGraph, and Beads. The direction holds —
+Bot, Room, Record, wakes, dispatches — and the gap it named is that a fresh
+panel can re-read a Room without being able to take a plan over. What
+changed:
+
+- **The plan Record** ([collaboration.md](architecture/collaboration.md)): a
+  convention over ordinary Records, with no entity, marker, or projection.
+  Its first line is `## Plan`; it is written unaddressed, so saving it wakes
+  nobody; the one with the greatest seq in the Task Room is current. It holds
+  the stage goal and acceptance, the decisions still in force with the
+  owner's latest constraint, the open items by reference — a whole dispatched
+  batch when the next step depends on it — and the next step with its
+  condition to continue.
+- **The name.** "Handoff" already meant a prompt delivered into a panel and,
+  on the desktop, the latest Record addressed to a Bot, so the Record is
+  called a plan. A stable marker (`"plan": true`, projected as
+  `latestPlanSeq`) is refused until a real recovery needs it.
+- **The dispatch briefing lost its absolutes**; the cuts are in
+  [dispatches.md](architecture/dispatches.md), "What Bots are told".
+- **Nothing else was added**: no default expiry, no cron, no event bus, no
+  chained wakes — each with the evidence that would reopen it.
+
+S10 and E11 are proposed on the implementer's judgment: they follow the
+owner's remark that these journeys could be stories, and the owner has not
+confirmed them. No walk of S10 has run.
+
+## 2026-12-05 — Make the CLI stories smooth where a panel dies or stalls
+
+A real-Agent walk of stories S1–S7 found the delivery layer not yet smooth
+where a panel dies or stalls at startup, and a CLI surface that hid what an
+owner needs in order to act. What changed:
+
+- **A delivery that was never submitted starts a fresh panel** instead of
+  turning `unknown`. A Bot whose command dies at once is named after three
+  launches (`attempts` on the delivery row), and nothing is reported sent. A
+  panel that stalls at its prompt for thirty seconds counts as `blocked`, so
+  the owner is asked.
+- **`room restart` says what happened**, and `service resolve --outcome
+  retry` actually retries: it starts the service the way `send` does.
+- **What waits is visible**: `room show --json` carries `undelivered` and a
+  `joinRecipe`, built in the library and shared by the desktop and the CLI.
+- Small truths: removing a Bot that is not on the roster fails; `room create`
+  prints the task's progress and makes sure the parent's files directory
+  exists; history search finds by outcome; a direct Room's title follows a
+  renamed Bot unless the owner customized it.
+
+Each claim was re-walked with the real binary in isolated sandboxes; the
+evidence is in the hand-run table of [evaluations.md](evaluations.md). None
+of it was walked with a real Agent.
+
+## 2026-12-04 — Specify dispatches: disposable workers that call back
+
+The dispatch design ([dispatches.md](architecture/dispatches.md)) went six
+rounds with Codex to APPROVE, modeled on Orca's workers. A Bot that reads a
+task starts a one-shot worker bound to it and withdraws; the worker's result
+is explicit and tagged with the dispatch it answers, and a callback event
+wakes the dispatcher. What it settled: a result, a cancel, and a terminal
+event are three different shapes; a worker settles only on evidence
+attributable to its own turn, which herdr-core already tracks; a blocked
+worker is not a finished one; an unclear launch is never repeated. Specified,
+not implemented.
+
+## 2026-12-04 — Ship wakes on the CLI
+
+Wakes ([wakes.md](architecture/wakes.md)) are implemented end to end on the
+CLI. Implementing them against Codex's review changed the accepted design in
+four places before any of it was kept:
+
+- **Closures are Records, and only the runtime fires.** A firing counts only
+  from author `tearoom`, and `send` refuses the runtime's event types from
+  anyone else. A wake ends by an explicit cancel — `"cancel": true` beside
+  `reply_to` — never by a plain reply: ending something that owns a process
+  is an act, not an accident of conversation. Asks keep their by-reference
+  answer; they destroy nothing.
+- **No closure is re-decided against a later roster.** A wake whose
+  recipients have all left is dormant — it launches nothing, fires only its
+  own end, keeps no service alive — and comes back if a recipient does. A
+  wake outlives its author. This replaced both "removing the author ends it"
+  and "no recipient left closes it", either of which a remove-and-re-add
+  would have revived.
+- **The write path refuses what it cannot honor**: a payload that mixes
+  purposes, a plan that cannot be placed on the calendar — found while
+  implementing, because the interval constructor itself panicked — and a
+  seventeenth open wake. The cap is a soft one, stated as such.
+- **Occurrence arithmetic has one home**, on the clause, checked at every
+  step; a second, unused copy in the Records module was deleted.
+
+Four more review rounds then shaped the scheduler, each answering a failure
+that survives a restart:
+
+- **Each occurrence's launch and settlement are durable.** `wake_runs` holds
+  the intent before the process starts and its end after, under the
+  occurrence's identity.
+- **Across an hc call, only a request provably not executed may be resent.**
+  A launch is `Refused` (provably nothing started: the refusal is recorded on
+  the row, reported once as `failed`, never launched again), `Unreachable`
+  (the request never reached hc: the one case a later tick may retry), or
+  `Unconfirmed` (everything else: the row stays and the occurrence is never
+  resent).
+- **Reporting an outcome never ends the cleanup.** hc's launch handler
+  outlives the client, so no client-side grace bounds when a terminal can
+  appear. The service sweeps its wake terminals at every start and at least
+  every ten seconds and stops any that no unfinished run row claims, by hc's
+  address for that exact terminal; each occurrence has a name of its own.
+- **One ending rule serves tick and restart.** A recorded refusal settles
+  before any deadline rule; at `until` a command that ended after the
+  deadline is `deadline`; an occurrence whose command was still running when
+  its timeout elapsed is a timeout however the command later ended, and only
+  hc's own `killed` says the stop landed.
+
+The fifth round's changes have not been through Codex's review again: the
+owner asked to converge and try the result. 132 unit, 12 CLI, and
+4 process-level checks pass with scripted stand-ins; the real-Agent walk
+that would close S9 has not run.
+
 ## 2026-12-04 — Specify wakes: the automation substrate, modeled on Orca
 
 The owner reopened the 2026-12-01 "no timer scheduler" decision: real daily

@@ -72,4 +72,6 @@ For build checks, run `make check`. Read [product.md](docs/product.md) for
 scope, [concepts.md](docs/domain/concepts.md) for entity rules,
 [status.md](docs/architecture/status.md#bot-model-cutover) for the cutover gap,
 [cli.md](docs/reference/cli.md) for the command contract, and
-[evaluations.md](docs/evaluations.md) for proof status.
+[evaluations.md](docs/evaluations.md) for proof status. See the
+[open-source references](docs/architecture/index.md#open-source-references) for
+the projects that inform Tearoom's design.

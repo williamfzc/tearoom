@@ -206,7 +206,7 @@ fn task_card_json(
     needs_you: Vec<NeedsYou>,
     updated_at: &str,
 ) -> Value {
-    let prog = project_progress(true, records);
+    let prog = project_progress(true, records, &r.roster);
     let prog = prog.as_ref();
     let stage = prog.map(|p| p.stage).unwrap_or(ProgressStage::Todo);
     let parent_title = r.parent.as_deref().and_then(|pid| titles.get(pid)).cloned();

@@ -43,7 +43,7 @@ pub(super) fn handle_progress(store: &Store, room: &Room, record: &Record) -> Re
 
     if let Some(parent) = store.get_room(parent_id)? {
         let mut payload = json!({
-            "type": "child_progress",
+            "type": crate::core::CHILD_PROGRESS_TYPE,
             "child_room": room.id,
             "child_number": room.number,
             "child_title": room.title,
@@ -87,7 +87,7 @@ pub(super) fn release_delivered_idle_panels<R: Runtime>(store: &Store, runtime: 
         }
         let records = store.read(room_id, 0, None)?;
         if !matches!(
-            project_progress(true, &records).map(|p| p.stage),
+            project_progress(true, &records, &room.roster).map(|p| p.stage),
             Some(ProgressStage::Delivered | ProgressStage::Canceled)
         ) {
             continue;

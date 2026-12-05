@@ -1,16 +1,17 @@
 //! Room editing, filtered listing, and inspection: `room update|list|show`.
+use super::room_observe::{in_flight, observe_panels};
 use super::{open_store, parse, print_json};
+use crate::collab::dispatch::open_wake_entry;
+use crate::collab::join_recipe;
 use crate::collab::progress::{needs_you_reasons, project_owner_ask, project_progress};
-use crate::collab::{panel_name, terminal_report};
+use crate::collab::wake_records::project_open_wakes;
 use crate::core::Room;
-use crate::hc::{HcClient, HcError};
 use crate::mentions::parse_explicit;
 use crate::store::dispatch_db::DeliveryState;
 use crate::store::rooms::{RoomFilter, RoomUpdate};
 use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
-use std::time::Duration;
 
 pub(super) fn update_room_command(args: &[String]) -> Result<()> {
     let args = parse(
@@ -52,6 +53,14 @@ pub(super) fn update_room_command(args: &[String]) -> Result<()> {
         );
     }
     let store = open_store()?;
+    let before = store.resolve_room(room)?;
+    // Removing a Bot the Room does not carry is a mistake, not a no-op.
+    for token in &remove_bots {
+        let bot = store.resolve_bot(token)?;
+        if !before.roster.contains(&bot.id) {
+            bail!("bot {token:?} is not on the Room roster");
+        }
+    }
     let updated = store.update_room(
         room,
         &RoomUpdate {
@@ -63,7 +72,22 @@ pub(super) fn update_room_command(args: &[String]) -> Result<()> {
             remove_tags: &remove_tags,
         },
     )?;
+    // A wake that regained a recipient is in-flight work again: the same
+    // activation a wake write uses brings the service back to schedule it.
+    if wake_regained_recipient(&store, &before, &updated)? {
+        super::service::activate(store.root())?;
+    }
     print_json(&updated)
+}
+
+/// Whether the roster change gave some open, unexpired wake its first
+/// recipient back: dormancy had parked it, and it can fire again now.
+fn wake_regained_recipient(store: &Store, before: &Room, after: &Room) -> Result<bool> {
+    let now = chrono::Utc::now();
+    Ok(project_open_wakes(&store.read(&after.id, 0, None)?)
+        .into_iter()
+        .filter(|wake| !wake.expired(now))
+        .any(|wake| wake.is_dormant(&before.roster) && !wake.is_dormant(&after.roster)))
 }
 
 pub(super) fn list_rooms_command(args: &[String]) -> Result<()> {
@@ -169,25 +193,37 @@ fn matches_query(room: &Room, val: &serde_json::Value, q: &str) -> bool {
         || val["waiting_on"]
             .as_str()
             .is_some_and(|w| w.to_ascii_lowercase().contains(q))
+        || val["outcome"]
+            .as_str()
+            .is_some_and(|o| o.to_ascii_lowercase().contains(q))
 }
 
 fn room_summary_json(store: &Store, room: &Room, observe: bool) -> Result<serde_json::Value> {
     let records = store.read(&room.id, 0, None)?;
-    let unknown_delivery = store
-        .list_deliveries(Some(&room.id))?
-        .into_iter()
-        .any(|d| d.state == DeliveryState::Unknown);
-    room_summary_from(store, room, &records, unknown_delivery, observe)
+    let deliveries = store.list_deliveries(Some(&room.id))?;
+    let unknown_delivery = deliveries.iter().any(|d| d.state == DeliveryState::Unknown);
+    let mut val = room_summary_from(store, room, &records, unknown_delivery, observe)?;
+    // Messages the Room is still waiting to have delivered, visible where
+    // the conversation is read instead of only in the delivery ledger.
+    val["undelivered"] = json!(deliveries.iter().filter(|d| in_flight(d.state)).count());
+    val["joinRecipe"] = json!(join_recipe(store.root(), room.number, &room.id));
+    let runs = store.list_wake_runs(Some(&room.id))?;
+    val["openWakes"] = json!(project_open_wakes(&records)
+        .iter()
+        .filter(|wake| !wake.expired(chrono::Utc::now()))
+        .map(|wake| open_wake_entry(&records, &runs, &room.roster, wake))
+        .collect::<Vec<_>>());
+    Ok(val)
 }
 
-fn room_summary_from(
+pub(super) fn room_summary_from(
     store: &Store,
     room: &Room,
     records: &[crate::core::Record],
     unknown_delivery: bool,
     observe: bool,
 ) -> Result<serde_json::Value> {
-    let progress = project_progress(room.parent.is_some(), records);
+    let progress = project_progress(room.parent.is_some(), records, &room.roster);
     let owner_ask = project_owner_ask(records);
     let panels = if observe {
         observe_panels(store, room)?
@@ -231,45 +267,64 @@ fn room_summary_from(
     Ok(val)
 }
 
-fn observe_panels(store: &Store, room: &Room) -> Result<Vec<serde_json::Value>> {
-    let client = HcClient::from_env().ok();
-    let mut panels = Vec::with_capacity(room.roster.len());
-    for bot_id in &room.roster {
-        let name = store
-            .get_bot(bot_id)?
-            .map(|b| b.name)
-            .unwrap_or_else(|| bot_id.clone());
-        let panel = panel_name(store.root(), &room.id, bot_id)?;
-        panels.push(json!({
-            "id": bot_id,
-            "name": name,
-            "panel": panel,
-            "status": observe_panel(client.as_ref(), &panel),
-        }));
-    }
-    Ok(panels)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn observe_panel(client: Option<&HcClient>, panel: &str) -> serde_json::Value {
-    let Some(client) = client else {
-        return json!("unknown");
-    };
-    match client.call_existing(
-        "terminal.get",
-        json!({"terminal": panel}),
-        Duration::from_secs(3),
-    ) {
-        Ok(term) if term["state"] == "live" => {
-            let report = terminal_report(&term);
-            json!(report.state.unwrap_or(if report.reported {
-                "unknown"
-            } else {
-                "unreported"
-            }))
+    fn summary_with_deliveries() -> (Store, Room) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Builder", &["pi".to_owned()]).unwrap();
+        let room = store
+            .create_room("Ops", None, std::slice::from_ref(&bot.id), None, &[])
+            .unwrap();
+        for _ in 0..3 {
+            store
+                .append(
+                    &room.id,
+                    crate::core::AppendRequest {
+                        author: &bot.id,
+                        content: "\"working\"",
+                        idempotency_key: "",
+                        allow_runtime_author: false,
+                    },
+                )
+                .unwrap();
         }
-        Ok(_) => json!("not running"),
-        Err(e) if e.is_not_found() => json!("not running"),
-        Err(HcError::Connect(_)) => json!("not running"),
-        Err(_) => json!("unknown"),
+        let row = |seq: u64, state: DeliveryState| crate::store::dispatch_db::DeliveryRow {
+            room_id: room.id.clone(),
+            seq,
+            bot_id: bot.id.clone(),
+            panel: format!("tr-{seq}"),
+            state,
+            error: String::new(),
+            source_child_room: None,
+            attempts: 0,
+        };
+        store
+            .insert_delivery(&row(1, DeliveryState::Pending))
+            .unwrap();
+        store
+            .insert_delivery(&row(2, DeliveryState::Submitted))
+            .unwrap();
+        store
+            .insert_delivery(&row(3, DeliveryState::Completed))
+            .unwrap();
+        (store, room)
+    }
+
+    #[test]
+    fn room_show_counts_undelivered_and_carries_the_join_recipe() {
+        let (store, room) = summary_with_deliveries();
+        let val = room_summary_json(&store, &room, false).unwrap();
+        // Pending and submitted wait; the completed one does not.
+        assert_eq!(val["undelivered"], 2);
+        assert_eq!(val["needs_you"], json!([]));
+        let recipe = val["joinRecipe"].as_str().unwrap();
+        assert!(
+            recipe.contains(&format!("tearoom send --room '#{}'", room.number)),
+            "{recipe}"
+        );
+        assert!(recipe.ends_with("say what you want from the Bot in the send line above"));
     }
 }

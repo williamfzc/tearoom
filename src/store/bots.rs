@@ -53,7 +53,18 @@ impl Store {
                 bail!("invalid bot name {name:?}");
             }
             ensure_name_available(&tx, name, Some(&bot.id))?;
+            let previous = bot.name.clone();
             bot.name = name.to_owned();
+            // The direct Room is named after its Bot until the owner titles
+            // it; a customized title is left alone.
+            if let Some(direct) = super::rooms::direct_room_tx(&tx, &bot.id)? {
+                if direct.title == previous {
+                    tx.execute(
+                        "UPDATE rooms SET title = ?1 WHERE id = ?2",
+                        params![name, direct.id],
+                    )?;
+                }
+            }
         }
         if let Some(command) = new_command {
             validate_command(command)?;
@@ -277,6 +288,38 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("roster"));
+    }
+
+    #[test]
+    fn a_direct_room_title_follows_its_bot_until_the_owner_titles_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Solo", &["pi".into()]).unwrap();
+        let (direct, _) = store.ensure_direct_room(&bot.id).unwrap();
+
+        store.update_bot(&bot.id, Some("Renamed"), None).unwrap();
+        assert_eq!(
+            store.get_room(&direct.id).unwrap().unwrap().title,
+            "Renamed",
+            "the direct Room keeps following its Bot"
+        );
+
+        let customized = store
+            .update_room(
+                &direct.id,
+                &crate::store::rooms::RoomUpdate {
+                    title: Some("Mine"),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(customized.title, "Mine");
+        store.update_bot(&bot.id, Some("Again"), None).unwrap();
+        assert_eq!(
+            store.get_room(&direct.id).unwrap().unwrap().title,
+            "Mine",
+            "an owner-titled direct Room is left alone"
+        );
     }
 
     #[test]

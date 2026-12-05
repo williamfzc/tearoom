@@ -1,11 +1,15 @@
-//! `tearoom send` and `tearoom read` commands at the CLI boundary.
+//! `tearoom send` and `tearoom read` commands at the CLI boundary: the one
+//! write path every interface reaches the Store through, so a wake, a cancel,
+//! and a reserved event type are refused here for CLI and desktop alike.
 use super::{open_store, parse, print_json};
-use crate::collab::{message_content, Message, RecordRef};
-use crate::core::{escape_json, AppendRequest, OWNER_AUTHOR, RUNTIME_AUTHOR};
+use crate::collab::wake_payload::check_payload;
+use crate::collab::wake_records::project_open_wakes;
+use crate::collab::{message_content, wake_validation, Message, RecordRef};
+use crate::core::{escape_json, AppendRequest, Room, OWNER_AUTHOR, RUNTIME_AUTHOR};
 use crate::mentions::parse_send_mentions;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
-use serde_json::json;
+use serde_json::{json, Map, Value};
 
 pub(super) fn send_command(args: &[String]) -> Result<()> {
     let args = parse(
@@ -20,9 +24,9 @@ pub(super) fn send_command(args: &[String]) -> Result<()> {
             "progress",
             "idempotency-key",
         ],
-        &[],
+        &["cancel"],
     )?;
-    if args.help("Usage: tearoom send --room <room> (--text <text> | --json <json>) [--as <author>] [--to @<bot|owner>,...] [--reply-to <room>#<seq>] [--progress <waiting|delivered|canceled|reopened>] [--idempotency-key <key>]") {
+    if args.help("Usage: tearoom send --room <room> (--text <text> | --json <json>) [--as <author>] [--to @<bot|owner>,...] [--reply-to <room>#<seq> [--cancel]] [--progress <waiting|delivered|canceled|reopened>] [--idempotency-key <key>]") {
         return Ok(());
     }
     args.no_positional()?;
@@ -45,22 +49,65 @@ pub(super) fn send_command(args: &[String]) -> Result<()> {
         if args.values.contains_key("to")
             || args.values.contains_key("reply-to")
             || args.values.contains_key("progress")
+            || args.switches.contains("cancel")
         {
-            bail!("--json cannot be combined with --to, --reply-to, or --progress");
+            bail!("--json cannot be combined with --to, --reply-to, --progress, or --cancel");
         }
         let raw = args.get("json");
-        if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) {
-            if let Some(serde_json::Value::Array(m)) = map.get("mentions") {
-                wakes_bots = m.iter().any(|v| {
-                    v.as_str()
-                        .is_some_and(|s| !s.is_empty() && s != OWNER_AUTHOR)
-                });
+        match serde_json::from_str::<serde_json::Value>(raw) {
+            // A wake or a cancel is checked against the Room's open wakes and
+            // the caller's author before anything is stored, and a wake's
+            // `wake.to` is rewritten to resolved Bot ids (Bots can be
+            // renamed; ids cannot).
+            Ok(Value::Object(mut map))
+                if map.contains_key("wake") || map.contains_key("cancel") =>
+            {
+                check_standing(&store, &room, &author, &map)?;
+                if map.contains_key("wake") {
+                    // The text is what the Room shows while the wake is open
+                    // and what a firing says; a blank one says nothing to wait
+                    // for.
+                    let said = map
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .is_some_and(|text| !text.is_empty());
+                    if !said {
+                        bail!("wake: text must say what the wait is for");
+                    }
+                    let clause = wake_validation::validate_wake_clause(
+                        &map["wake"],
+                        &author,
+                        &room.roster,
+                        chrono::Utc::now(),
+                        &|token: &str| store.resolve_bot(token).ok().map(|bot| bot.id),
+                    )
+                    .map_err(|refusal| anyhow!(refusal.to_string()))?;
+                    map["wake"]["to"] = json!(clause.to);
+                    // A wake is in-flight work the service owns; a cancel
+                    // wakes nobody, and the next tick ends what it named.
+                    wakes_bots = true;
+                }
+                serde_json::to_string(&map)?
             }
+            Ok(Value::Object(map)) => {
+                // No standing Record in it, so the open wakes do not matter;
+                // a reserved event type still does.
+                check_payload(&map, &room.id, &[], &[]).map_err(|refusal| anyhow!(refusal.0))?;
+                if let Some(Value::Array(m)) = map.get("mentions") {
+                    wakes_bots = m.iter().any(|v| {
+                        v.as_str()
+                            .is_some_and(|s| !s.is_empty() && s != OWNER_AUTHOR)
+                    });
+                }
+                raw.to_owned()
+            }
+            _ => raw.to_owned(),
         }
-        raw.to_owned()
     } else {
         let text = args.get("text");
-        if let Some(progress) = args.values.get("progress") {
+        let cancel = args.switches.contains("cancel");
+        if let Some(progress) = args.values.get("progress").filter(|_| !cancel) {
             if room.parent.is_none() {
                 bail!("--progress is only valid on child task Rooms");
             }
@@ -80,6 +127,26 @@ pub(super) fn send_command(args: &[String]) -> Result<()> {
                 "text": text,
                 "room_progress": progress,
             }))?)
+        } else if cancel {
+            // Ending a standing Record is an explicit act: `--cancel` says
+            // it, and `--reply-to` names the wake. A plain reply ends nothing.
+            let Some(raw) = args.values.get("reply-to") else {
+                bail!("--cancel needs --reply-to naming the wake it ends");
+            };
+            if args.values.contains_key("to") {
+                bail!("--cancel cannot be combined with --to: a cancel wakes nobody");
+            }
+            if args.values.contains_key("progress") {
+                bail!("--cancel cannot be combined with --progress");
+            }
+            let target = parse_reply_ref(&store, raw)?;
+            let map = Map::from_iter([
+                ("text".to_owned(), json!(text)),
+                ("reply_to".to_owned(), json!(target)),
+                ("cancel".to_owned(), Value::Bool(true)),
+            ]);
+            check_standing(&store, &room, &author, &map)?;
+            escape_json(serde_json::to_string(&Value::Object(map))?)
         } else {
             let mentions = match args.values.get("to") {
                 Some(raw) => {
@@ -133,6 +200,35 @@ pub(super) fn send_command(args: &[String]) -> Result<()> {
         super::service::activate(store.root())?;
     }
     print_json(&record)
+}
+
+/// What a wake or a cancel needs beyond its shape (docs/architecture/wakes.md):
+/// the Room's open wakes — only unexpired ones fill the cap, while any open
+/// wake, an expired one included, is a valid cancel target, since the scheduler
+/// alone closes them — and, to cancel, the right to end one: the owner's or a
+/// roster Bot's. The projection trusts the Record from then on.
+fn check_standing(
+    store: &Store,
+    room: &Room,
+    author: &str,
+    map: &Map<String, Value>,
+) -> Result<()> {
+    let now = chrono::Utc::now();
+    let open = project_open_wakes(&store.read(&room.id, 0, None)?);
+    let unexpired: Vec<u64> = open
+        .iter()
+        .filter(|w| !w.expired(now))
+        .map(|w| w.seq)
+        .collect();
+    let open: Vec<u64> = open.iter().map(|w| w.seq).collect();
+    check_payload(map, &room.id, &unexpired, &open).map_err(|refusal| anyhow!(refusal.0))?;
+    if map.contains_key("cancel")
+        && author != OWNER_AUTHOR
+        && !room.roster.iter().any(|id| id == author)
+    {
+        bail!("only the owner or a Bot on the Room roster may cancel a wake");
+    }
+    Ok(())
 }
 
 pub(super) fn read_command(args: &[String]) -> Result<()> {

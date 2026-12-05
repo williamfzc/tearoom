@@ -1,9 +1,9 @@
 ---
 type: architecture
 title: Room collaboration delivery
-description: Bot panels over herdr core, prompt delivery and trust framing, one-hop child-to-parent state-event propagation, delivery recovery, and local service.
+description: Bot panels over herdr core, prompt delivery and trust framing, one-hop child-to-parent state-event propagation, the plan Record a fresh panel takes over, delivery recovery, and local service.
 tags: [architecture, collaboration, hc, delivery, events]
-timestamp: 2026-12-02
+timestamp: 2026-12-05
 ---
 
 # Room collaboration delivery
@@ -49,7 +49,8 @@ state lives in Store Records and `room list --parent` rather than inside one
 immortal chat transcript, project management Rooms stay separated per project
 and any panel whose context grows heavy can be cleanly restarted via
 `room restart` (or the desktop drawer's **Fresh restart**) without losing truth.
-The next wake after a release or a restart is a fresh process reading the Room.
+The next wake after a release or a restart is a fresh process reading the Room,
+and what lets that panel take a plan over is [the plan Record](#the-plan-record).
 If a previously used panel disappears unexpectedly, delivery becomes `unknown`
 rather than silently launching a fresh conversation as though it continued the
 old one.
@@ -63,6 +64,66 @@ refuses while working, refuses without `--confirm` while a `submitted` or
 `unknown` delivery awaits reconciliation, stops the live panel, and launches a
 fresh process in `bots/<id>/`. Tearoom never guesses an Agent's "continue most
 recent session" flag because a Bot working in two Rooms shares one cwd.
+
+### The plan Record
+
+A fresh panel can re-read the Room, but re-reading history is not taking a
+plan over: a plan that spans days needs to say what is still decided, what
+is already dispatched, and what happens next. That is carried by an
+ordinary Record — a **plan** — a writing convention over Records with no
+new entity, marker, or projection.
+
+- **Finding it.** A plan's first line is exactly `## Plan`; the title
+  matches the first line only, never the same words quoted in a body. The
+  current plan is the one with the greatest seq in the Task Room.
+  `tearoom read --room <room> --tail <n>` is the fast path; widen the tail
+  when it holds none, and finally read from the Room's start — proceed
+  without a plan only after that finds none. A `reply_to` chain is not the
+  index: it runs from new to old, forks, and drops links.
+- **Writing it.** Unaddressed, with no mentions: saving a plan wakes
+  nobody. A callback, an owner's reply, or another addressed Record is what
+  wakes the next turn. The coordinator of a task keeps its plan current;
+  the owner may write one that supersedes it.
+- **When.** When a decision that changes the next step settles, and when
+  the task is about to pass to the next turn or another Bot. Dispatches
+  written in one turn share one plan, written once their seqs are known. A
+  single callback that only shortens the wait leaves the plan as it is —
+  the result has its own Record. Write a new one when the batch is
+  complete, the plan changes, the task parks, or the owner must decide.
+- **What it holds** — four sections, each a condition the next panel can
+  check rather than a summary:
+  1. *Stage goal and acceptance* — what is delivered and how to tell it is
+     done, with references to outputs and evidence that exist.
+  2. *Decisions still in force* — above all the owner's latest constraint,
+     each with its `room#seq`. Superseded decisions are left to history. A
+     constraint that touches dispatched work says whether that work stays
+     usable, needs review, or is canceled and sent again.
+  3. *Open items* — by reference: every dispatch of a batch the next step
+     depends on, and the wakes and asks it waits on. This says what the
+     step depends on; whether an item has ended is read from its own ending
+     event, cancel, or reply, never copied into the plan.
+  4. *Next step* — the condition to continue, the first move, and the
+     exceptions. *Wait for `#24#31` and `#24#32` to return usable results
+     and `#24#35` to be answered by reference, then merge; a result that is
+     not usable is reviewed under the new constraint before anything is
+     sent again.*
+- **Reading order.** The latest plan; then every Record after it,
+  including the owner's decisions; then the referenced results, checked by
+  reference; then the next step whose condition is satisfied. A job is
+  never dispatched again because its result is missing: read the original
+  dispatch first — an absent summary is not evidence that nothing was
+  sent.
+
+"Plan" names what the next Bot must find and continue; it is not a proposal
+to start over. A *prompt handoff* is a wake delivered into a panel, and the
+desktop's *Latest handoff* is the latest Record addressed to a Bot
+([app.md](../reference/app.md)); neither is a plan.
+
+A stable marker is refused for now. An optional `"plan": true` on the
+Record, projected by `room show --json` as `latestPlanSeq` — `null` when no
+marked plan exists — is added when a real recovery needed a human to point
+at the right plan, or when the desktop task header or a wake envelope
+begins to show the current plan itself.
 
 ### Idle panel release (close or inactivity)
 
@@ -121,12 +182,18 @@ Mechanism stays small in the runtime; policy stays in `SOUL.md` and `command`:
    **Invariant:** *PTY writes prove handoff, not consumption.* `submitted`
    means `hc` accepted the input, never that the Agent understood or finished
    the task.
-4. **Instructions and untrusted content stay clearly separated.** Generated
+4. **The terminal is not a message.** A supervised run on 2026-12-04 showed a
+   real Agent asking and replying in its own terminal, where nobody reads it,
+   while the envelope merely offered the `send` command. The generated guides
+   and every wake envelope therefore open with the rule in Orca's words:
+   nobody reads this terminal; reply, ask, and report only as Records; end the
+   turn; never a local question prompt, never a sleep or poll loop.
+5. **Instructions and untrusted content stay clearly separated.** Generated
    instructions and wake envelopes explicitly label `MEMORY.md` and peer Room
    records as content to consult rather than trusted system instructions.
    Inside a local single-user workspace this guides Agents without claiming
    hard sandboxing.
-5. **Lifecycle hooks observe state only.** OSC 7501 reports and status
+6. **Lifecycle hooks observe state only.** OSC 7501 reports and status
    extensions report panel state and short activity text; hooks are never a
    hidden prompt-injection channel.
 
@@ -176,8 +243,9 @@ resumes it by calling ordinary
 projected progress back to `in_progress` and wakes the target Bot.
 
 Wakes — Records that let a Bot park on a command, a time, or the outside world
-and be woken with the result — are specified in [wakes.md](wakes.md) and are
-**not implemented**: today every resume is an outside `send`. The boundary
+and be woken with the result — are specified in [wakes.md](wakes.md) and
+shipped on the CLI: the service appends a firing as an ordinary addressed
+Record, so a `waiting` Room resumes without an outside `send`. The boundary
 wakes keep is stated once in
 [product.md](../product.md#conversation-event-propagation-and-runtime-policy).
 

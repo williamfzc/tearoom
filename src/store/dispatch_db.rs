@@ -58,6 +58,8 @@ pub struct DeliveryRow {
     pub error: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_child_room: Option<String>,
+    /// Launches of this panel that died before the first prompt.
+    pub attempts: u32,
 }
 
 impl Store {
@@ -143,6 +145,15 @@ impl Store {
         conn.execute(
             "UPDATE deliveries SET state = ?1, error = ?2 WHERE room_id = ?3 AND seq = ?4 AND bot_id = ?5",
             params![state.as_str(), error, room_id, seq as i64, bot_id],
+        )?;
+        Ok(())
+    }
+
+    /// Counts one more dead-at-once launch of this delivery's panel.
+    pub fn set_delivery_attempts(&self, row: &DeliveryRow, attempts: u32) -> Result<()> {
+        self.conn()?.execute(
+            "UPDATE deliveries SET attempts = ?1 WHERE room_id = ?2 AND seq = ?3 AND bot_id = ?4",
+            params![attempts as i64, row.room_id, row.seq as i64, row.bot_id],
         )?;
         Ok(())
     }
@@ -260,7 +271,7 @@ fn list_deliveries_tx(
     room_filter: Option<&str>,
 ) -> Result<Vec<DeliveryRow>> {
     let mut stmt = conn.prepare(
-        "SELECT room_id, seq, bot_id, panel, state, error, source_child_room FROM deliveries \
+        "SELECT room_id, seq, bot_id, panel, state, error, source_child_room, attempts FROM deliveries \
          WHERE (?1 IS NULL OR room_id = ?1) ORDER BY room_id ASC, seq ASC, bot_id ASC",
     )?;
     let rows = stmt.query_map(params![room_filter], |r| {
@@ -276,6 +287,7 @@ fn list_deliveries_tx(
             state,
             error: r.get(5)?,
             source_child_room: r.get(6)?,
+            attempts: r.get::<_, i64>(7)? as u32,
         })
     })?;
     rows.collect::<std::result::Result<Vec<_>, _>>()

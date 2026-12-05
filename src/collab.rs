@@ -1,8 +1,13 @@
-//! Room collaboration runtime: Bot homes, progress projection, hc panels, and dispatch.
+//! Room collaboration runtime: Bot homes, progress projection, hc panels,
+//! dispatch, and the recipe an outside process follows to reach a Room.
 pub mod bot_home;
 pub mod dispatch;
 pub mod progress;
 pub mod runtime;
+pub mod wake_payload;
+pub mod wake_records;
+pub mod wake_validation;
+pub mod wakes;
 
 use crate::core::escape_json;
 use anyhow::{Context, Result};
@@ -61,6 +66,21 @@ pub fn terminal_report(terminal: &serde_json::Value) -> TerminalReport<'_> {
     }
 }
 
+/// The stable label naming this workspace's terminals, so terminal cleanup
+/// never crosses workspaces that share one hc session.
+pub fn workspace_label(workspace: &Path) -> Result<String> {
+    let canonical = fs::canonicalize(workspace).context("resolve workspace root")?;
+    let mut hash = Sha256::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        hash.update(canonical.as_os_str().as_bytes());
+    }
+    #[cfg(not(unix))]
+    hash.update(canonical.to_string_lossy().as_bytes());
+    Ok(hex::encode(&hash.finalize()[..12]))
+}
+
 pub fn panel_name(workspace: &Path, room_id: &str, bot_id: &str) -> Result<String> {
     let canonical = fs::canonicalize(workspace).context("resolve workspace root")?;
     let mut hash = Sha256::new();
@@ -76,4 +96,35 @@ pub fn panel_name(workspace: &Path, room_id: &str, bot_id: &str) -> Result<Strin
     hash.update([0]);
     hash.update(bot_id.as_bytes());
     Ok(format!("tr-{}", hex::encode(&hash.finalize()[..12])))
+}
+
+/// The CLI recipe an outside process runs to reach one Room: exports for the
+/// non-default workspace (the given root, when `TEAROOM_HOME` marks one
+/// active) and for the service directory and hc session when they are set in
+/// this environment, then the read and send commands. The desktop's Copy room
+/// link and `room show`'s `joinRecipe` share this one source.
+pub fn join_recipe(root: &Path, number: u64, room_id: &str) -> String {
+    let mut recipe = String::new();
+    let quote = |v: &std::ffi::OsStr| v.to_string_lossy().replace('\'', "'\\''");
+    if std::env::var_os("TEAROOM_HOME").is_some_and(|v| !v.is_empty()) {
+        recipe.push_str(&format!(
+            "export TEAROOM_HOME='{}'\n",
+            quote(root.as_os_str())
+        ));
+    }
+    for name in ["TEAROOM_SERVICE_DIR", "HC_SOCKET", "HC_SESSION"] {
+        if let Some(v) = std::env::var_os(name).filter(|v| !v.is_empty()) {
+            recipe.push_str(&format!("export {name}='{}'\n", quote(&v)));
+        }
+    }
+    let room = format!("'#{number}'");
+    recipe.push_str(&format!(
+        "# Room #{number} ({room_id})\n\
+         tearoom room show --room {room}\n\
+         tearoom read --room {room}\n\
+         tearoom bot list\n\
+         tearoom send --room {room} --to @<bot> --text \"...\"\n\
+         # say what you want from the Bot in the send line above"
+    ));
+    recipe
 }

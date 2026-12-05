@@ -86,7 +86,16 @@ fn create_room(args: &[String]) -> Result<()> {
             )?;
         }
     }
-    print_json(&room)
+    // The wake envelope advertises the parent's files directory as
+    // TEAROOM_PARENT_FILES; create it so an Agent's first `ls` cannot fail.
+    if let Some(parent) = &room.parent {
+        store.ensure_room_files_dir(parent)?;
+    }
+    // The same projection `room list` gives: a fresh task Room reads as todo.
+    let records = store.read(&room.id, 0, None)?;
+    print_json(&room_info::room_summary_from(
+        &store, &room, &records, false, false,
+    )?)
 }
 
 fn restart_room(args: &[String]) -> Result<()> {

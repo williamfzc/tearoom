@@ -1,4 +1,4 @@
-//! Direct Store read projection for `room_detail` and the Copy room link recipe.
+//! Direct Store read projection for `room_detail` and the Copy room link action.
 use crate::agent_discovery::cli_badge_label;
 use crate::blocked_panels::blocked_panels_nonblocking;
 use anyhow::Result;
@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tearoom::collab::bot_home::extract_purpose;
+use tearoom::collab::join_recipe;
 use tearoom::collab::panel_name;
 use tearoom::collab::progress::{needs_you_reasons, project_asks, project_progress};
 use tearoom::store::dispatch_db::DeliveryState;
@@ -42,7 +43,7 @@ pub(super) fn room_detail_impl(room_ref: &str) -> Result<Value> {
     let store = cached_store(&Store::workspace_root()?)?;
     let room = store.resolve_room(room_ref)?;
     let records = store.read(&room.id, 0, None)?;
-    let progress = project_progress(room.parent.is_some(), &records);
+    let progress = project_progress(room.parent.is_some(), &records, &room.roster);
     let (open_asks, answered_asks) = project_asks(&records);
     let workspace_tags = store.list_workspace_tags()?;
     let parent_title = match &room.parent {
@@ -110,25 +111,7 @@ pub(super) fn room_detail_impl(room_ref: &str) -> Result<Value> {
         "needsYou": needs_you_reasons(&records, blocked_panel, !unresolved.is_empty()),
         "filesDir": files_dir.display().to_string(),
         "files": files,
-        "copyLink": copy_link_recipe(store.root(), room.number, &room.id),
+        "copyLink": join_recipe(store.root(), room.number, &room.id),
         "unresolvedDeliveries": unresolved,
     }))
-}
-
-fn copy_link_recipe(root: &std::path::Path, number: u64, room_id: &str) -> String {
-    let prefix = if std::env::var_os("TEAROOM_HOME").is_some_and(|v| !v.is_empty()) {
-        format!(
-            "export TEAROOM_HOME='{}'\n",
-            root.display().to_string().replace('\'', "'\\''")
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        "{prefix}# Room #{number} ({room_id})\n\
-tearoom room show --room '#{number}'\n\
-tearoom read --room '#{number}'\n\
-tearoom bot list\n\
-tearoom send --room '#{number}' --to @<bot> --text \"...\""
-    )
 }

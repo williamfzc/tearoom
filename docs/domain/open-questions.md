@@ -47,7 +47,7 @@ Settled on 2026-12-04: the owner reopened the 2026-12-01 refusal of an internal
 scheduler, because real daily work waits on commands, times, and outside
 events. Wakes — Records that schedule a command, a time, or an outside event
 and wake a Bot with the result — are specified in
-[wakes.md](../architecture/wakes.md) (design, not implemented). That page owns
+[wakes.md](../architecture/wakes.md) (shipped on the CLI the same day). That page owns
 the refusals that survived and their reopening conditions: no cron language, no
 event bus or network listener, no ledger beside the Records, no chaining. The
 decision is recorded in [../log.md](../log.md).

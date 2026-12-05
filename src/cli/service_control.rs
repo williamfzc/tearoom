@@ -30,11 +30,8 @@ pub(in crate::cli) fn restart(root: &Path, room: &str, bot: &str, confirm: bool)
         "bot": bot,
         "confirm": confirm,
     }))?;
-    println!(
-        "restarted {} ({})",
-        result["panel"].as_str().unwrap_or("panel"),
-        result["status"].as_str().unwrap_or("unknown")
-    );
+    println!("restarted {}", result["panel"].as_str().unwrap_or("panel"));
+    println!("the next message starts a fresh conversation");
     Ok(())
 }
 
@@ -232,11 +229,20 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
             let store = open_store()?;
             let room = store.resolve_room(room_ref)?;
             let bot = store.resolve_bot(bot_ref)?;
+            let root = store.root().to_path_buf();
             let dispatcher = Dispatcher {
                 runtime: hc_runtime(&store)?,
                 store,
             };
             dispatcher.resolve(&room.id, seq, &bot.id, outcome, confirm)?;
+            if outcome == "retry" {
+                // A retry only happens when the service delivers it again, so
+                // activate it the way send does; queued is queued even if the
+                // activation fails.
+                if let Err(error) = activate(&root) {
+                    bail!("retry queued; it starts when the service next runs: {error:#}");
+                }
+            }
             println!("resolved {}#{seq} @{} as {outcome}", room.id, bot.id);
             Ok(())
         }

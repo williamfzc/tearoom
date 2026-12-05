@@ -1,4 +1,5 @@
 //! Projects a Room's progress stage, open asks, and Needs-you reasons from its Records.
+use crate::collab::wake_records::{project_open_wakes, WakeLife, WAKE_EVENT_TYPE};
 use crate::core::{Record, OWNER_AUTHOR, RUNTIME_AUTHOR};
 use crate::mentions::valid_bot_name;
 use serde::Serialize;
@@ -38,7 +39,15 @@ pub struct RoomProgress {
     pub outcome_text: Option<String>,
 }
 
-pub fn project_progress(is_child_room: bool, records: &[Record]) -> Option<RoomProgress> {
+/// The Room's projected stage and its open outcome. Besides the explicit
+/// `room_progress` Records, a `wake_event` firing reads like the addressed
+/// message it is, and a task holding an open *wait* while recorded
+/// `in_progress` projects as `waiting` (docs/architecture/wakes.md).
+pub fn project_progress(
+    is_child_room: bool,
+    records: &[Record],
+    roster: &[String],
+) -> Option<RoomProgress> {
     if !is_child_room {
         return None;
     }
@@ -49,7 +58,7 @@ pub fn project_progress(is_child_room: bool, records: &[Record]) -> Option<RoomP
         outcome_text: None,
     };
     for record in records {
-        if record.author == RUNTIME_AUTHOR {
+        if record.author == RUNTIME_AUTHOR && !is_wake_event_firing(record) {
             continue;
         }
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(record.content.get()) else {
@@ -109,7 +118,26 @@ pub fn project_progress(is_child_room: bool, records: &[Record]) -> Option<RoomP
             _ => {}
         }
     }
+    if progress.stage == ProgressStage::InProgress {
+        // A dormant wake waits on nobody, so it implies no waiting.
+        if let Some(wait) = project_open_wakes(records)
+            .into_iter()
+            .find(|wake| wake.clause.life() == WakeLife::Wait && !wake.is_dormant(roster))
+        {
+            progress.stage = ProgressStage::Waiting;
+            let note = wait.text.trim().to_owned();
+            progress.waiting_on = (!note.is_empty()).then_some(note);
+        }
+    }
     Some(progress)
+}
+
+/// A `wake_event` firing is the one `tearoom`-authored Record the stage
+/// reads: resuming a `waiting` Room is the purpose of a firing.
+fn is_wake_event_firing(record: &Record) -> bool {
+    serde_json::from_str::<Value>(record.content.get())
+        .map(|value| value.get("type").and_then(Value::as_str) == Some(WAKE_EVENT_TYPE))
+        .unwrap_or(false)
 }
 
 /// One `--to @owner` ask that still waits for the owner, oldest first.
@@ -281,7 +309,7 @@ mod tests {
 
     #[test]
     fn projects_todo_waiting_delivered_and_reopened() {
-        assert!(project_progress(false, &[]).is_none());
+        assert!(project_progress(false, &[], &[]).is_none());
         let records = vec![
             rec(1, "owner", r#"{"text":"assign","mentions":["b-1"]}"#),
             rec(
@@ -302,21 +330,21 @@ mod tests {
             ),
         ];
         assert_eq!(
-            project_progress(true, &records[..1]).unwrap().stage,
+            project_progress(true, &records[..1], &[]).unwrap().stage,
             ProgressStage::InProgress
         );
-        let waiting = project_progress(true, &records[..2]).unwrap();
+        let waiting = project_progress(true, &records[..2], &[]).unwrap();
         assert_eq!(waiting.stage, ProgressStage::Waiting);
         assert_eq!(waiting.waiting_on.as_deref(), Some("Waiting for CI"));
         assert_eq!(
-            project_progress(true, &records[..3]).unwrap().stage,
+            project_progress(true, &records[..3], &[]).unwrap().stage,
             ProgressStage::InProgress
         );
-        let delivered = project_progress(true, &records[..4]).unwrap();
+        let delivered = project_progress(true, &records[..4], &[]).unwrap();
         assert_eq!(delivered.stage, ProgressStage::Delivered);
         assert_eq!(delivered.delivery_seq, Some(4));
         assert_eq!(
-            project_progress(true, &records).unwrap().stage,
+            project_progress(true, &records, &[]).unwrap().stage,
             ProgressStage::InProgress
         );
 
@@ -329,12 +357,12 @@ mod tests {
             ),
         ];
         assert_eq!(
-            project_progress(true, &canceled[..1]).unwrap().stage,
+            project_progress(true, &canceled[..1], &[]).unwrap().stage,
             ProgressStage::Todo
         );
         assert_eq!(project_owner_ask(&canceled[..1]), Some(1));
         assert_eq!(
-            project_progress(true, &canceled).unwrap().stage,
+            project_progress(true, &canceled, &[]).unwrap().stage,
             ProgressStage::Canceled
         );
         assert_eq!(project_owner_ask(&canceled), None);
@@ -468,5 +496,117 @@ mod tests {
             needs_you_reasons(&answered, false, true),
             [NeedsYou::Unknown]
         );
+    }
+
+    #[test]
+    fn a_wake_event_firing_is_the_one_runtime_record_the_stage_reads() {
+        let firing = rec(
+            1,
+            RUNTIME_AUTHOR,
+            r#"{"type":"wake_event","source_seq":3,"mentions":["b-1"],"text":"CI finished"}"#,
+        );
+        assert_eq!(
+            project_progress(true, std::slice::from_ref(&firing), &[])
+                .unwrap()
+                .stage,
+            ProgressStage::InProgress
+        );
+        let child_progress = rec(
+            2,
+            RUNTIME_AUTHOR,
+            r#"{"type":"child_progress","text":"child delivered"}"#,
+        );
+        assert_eq!(
+            project_progress(true, &[child_progress], &[])
+                .unwrap()
+                .stage,
+            ProgressStage::Todo
+        );
+        // The firing resumes an explicitly waiting Room like any message.
+        let resumed = vec![
+            rec(1, "owner", r#"{"text":"assign","mentions":["b-1"]}"#),
+            rec(
+                2,
+                "b-1",
+                r#"{"text":"Waiting for CI","room_progress":"waiting"}"#,
+            ),
+            firing,
+        ];
+        let progress = project_progress(true, &resumed, &[]).unwrap();
+        assert_eq!(progress.stage, ProgressStage::InProgress);
+        assert!(progress.waiting_on.is_none());
+    }
+
+    #[test]
+    fn an_open_wait_implies_waiting_but_explicit_and_closed_stages_win() {
+        let roster = ["b-1".to_owned()];
+        let assign = rec(1, "owner", r#"{"text":"assign","mentions":["b-1"]}"#);
+        let wait = rec(
+            2,
+            "b-1",
+            r#"{"text":"Parked on CI","wake":{"to":["b-1"],"in":3600}}"#,
+        );
+        let routine = rec(
+            2,
+            "b-1",
+            r#"{"text":"Checking CI","wake":{"to":["b-1"],"every":600}}"#,
+        );
+        // A task holding an open wait while recorded in_progress is waiting.
+        let with_wait = [assign.clone(), wait.clone()];
+        let progress = project_progress(true, &with_wait, &roster).unwrap();
+        assert_eq!(progress.stage, ProgressStage::Waiting);
+        assert_eq!(progress.waiting_on.as_deref(), Some("Parked on CI"));
+        // A routine never implies waiting.
+        let with_routine = [assign.clone(), routine];
+        assert_eq!(
+            project_progress(true, &with_routine, &roster)
+                .unwrap()
+                .stage,
+            ProgressStage::InProgress
+        );
+        // Explicit waiting keeps its own note.
+        let explicit = [
+            assign.clone(),
+            rec(
+                2,
+                "b-1",
+                r#"{"text":"Waiting on review","room_progress":"waiting"}"#,
+            ),
+            wait.clone(),
+        ];
+        let progress = project_progress(true, &explicit, &roster).unwrap();
+        assert_eq!(progress.stage, ProgressStage::Waiting);
+        assert_eq!(progress.waiting_on.as_deref(), Some("Waiting on review"));
+        // Delivered wins over an open wait.
+        let delivered = [
+            assign,
+            wait,
+            rec(3, "b-1", r#"{"text":"done","room_progress":"delivered"}"#),
+        ];
+        assert_eq!(
+            project_progress(true, &delivered, &roster).unwrap().stage,
+            ProgressStage::Delivered
+        );
+    }
+
+    #[test]
+    fn a_firing_closes_its_wait_and_unblocks_the_stage() {
+        let roster = ["b-1".to_owned()];
+        let records = [
+            rec(1, "owner", r#"{"text":"assign","mentions":["b-1"]}"#),
+            rec(
+                2,
+                "b-1",
+                r#"{"text":"Parked on CI","wake":{"to":["b-1"],"in":3600}}"#,
+            ),
+            rec(
+                3,
+                RUNTIME_AUTHOR,
+                r#"{"type":"wake_event","source_seq":2,"mentions":["b-1"],"text":"Parked on CI"}"#,
+            ),
+        ];
+        let progress = project_progress(true, &records, &roster).unwrap();
+        assert_eq!(progress.stage, ProgressStage::InProgress);
+        assert!(progress.waiting_on.is_none());
     }
 }

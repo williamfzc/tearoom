@@ -87,7 +87,13 @@ impl ServiceSandbox {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        panic!("timed out waiting for {description}");
+        // The service's own view, so a timeout says where it stalled.
+        let status = self.output(&["service", "status"]);
+        panic!(
+            "timed out waiting for {description}; service status: {}\nstdout: {}",
+            String::from_utf8_lossy(&status.stderr),
+            String::from_utf8_lossy(&status.stdout),
+        );
     }
 }
 
@@ -299,4 +305,276 @@ fn releases_idle_panels_and_exits_when_the_workspace_is_idle() {
         replies(&sb, &room_id, reply) == 2
     });
     assert!(service_running(&sb));
+}
+
+/// Names of the Room's wake-labelled terminals, listed by the label itself;
+/// finished ones included when `all` is set.
+fn wake_terminals(sb: &ServiceSandbox, all: bool, room: &str) -> Vec<String> {
+    let label = format!("tearoom.wake.room={room}");
+    let mut args = vec!["hc", "ls", "--label", label.as_str()];
+    if all {
+        args.push("--all");
+    }
+    args.push("--json");
+    let listed = sb.success(&args);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    listed["terminals"]
+        .as_array()
+        .map(|terminals| {
+            terminals
+                .iter()
+                .filter_map(|t| t["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a Bot panel (never a wake command) is still live.
+fn bot_panels_live(sb: &ServiceSandbox) -> bool {
+    live_terminals(sb)
+        .iter()
+        .any(|name| name.starts_with("tr-") && !name.starts_with("tr-wake-"))
+}
+
+/// The wake journey (docs/architecture/wakes.md): the Bot parks on a command
+/// wait, its panel is released while the command runs (the wake terminal
+/// carries no `tearoom.room` label), the service does not idle-exit while
+/// the wake is open, the firing wakes the Bot with the exit code, the Bot
+/// records `delivered`, and only then does the service exit on idle, leaving
+/// no wake terminal and no process behind.
+#[test]
+#[ignore = "starts an isolated user service and hc server"]
+fn a_wake_holds_the_service_fires_once_and_leaves_nothing_behind() {
+    let mut sb = ServiceSandbox::new();
+    sb.idle_secs = Some("2".into());
+    let script = sb._temp.path().join("wake-agent.sh");
+    let sent = sb._temp.path().join("wake-sent");
+    let exe = env!("CARGO_BIN_EXE_tearoom");
+
+    let bot: serde_json::Value = serde_json::from_slice(
+        &sb.success(&[
+            "bot",
+            "create",
+            "--name",
+            "Waker",
+            "--command",
+            "sh",
+            "--arg",
+            "placeholder",
+        ])
+        .stdout,
+    )
+    .unwrap();
+    let bot_id = bot["id"].as_str().unwrap().to_owned();
+    let parent: serde_json::Value = serde_json::from_slice(
+        &sb.success(&["room", "create", "--title", "Lobby", "--bot", &bot_id])
+            .stdout,
+    )
+    .unwrap();
+    let parent_id = parent["id"].as_str().unwrap().to_owned();
+    // A child task Room: the Bot records `delivered` there when woken, and
+    // only the idle limit (never a Delivered close) gives panels back before
+    // the wake fires.
+    let room: serde_json::Value = serde_json::from_slice(
+        &sb.success(&[
+            "room", "create", "--title", "Parked", "--parent", &parent_id, "--bot", &bot_id,
+        ])
+        .stdout,
+    )
+    .unwrap();
+    let room_id = room["id"].as_str().unwrap().to_owned();
+
+    // The scripted Bot writes the wake on its first prompt and records
+    // `delivered` when the firing wakes it.
+    fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+printf '\033]7501;state=idle\007'
+while IFS= read -r line; do
+    case "$line" in
+        'Reply in Room: '*) ;;
+        *) continue ;;
+    esac
+    if [ ! -f '{sent}' ]; then
+        touch '{sent}'
+        {exe} send --room '{room}' --json '{{"text":"build then report","wake":{{"to":["@self"],"run":{{"command":["sh","-c","sleep 14; exit 3"]}}}}}}' < /dev/null
+    else
+        {exe} send --room '{room}' --progress delivered --text 'woken and delivered' < /dev/null
+    fi
+    printf '\033]7501;state=idle\007'
+done
+"#,
+            sent = sent.display(),
+            exe = exe,
+            room = room_id,
+        ),
+    )
+    .unwrap();
+    sb.success(&[
+        "bot",
+        "update",
+        "--bot",
+        "Waker",
+        "--command",
+        "sh",
+        "--arg",
+        script.to_str().unwrap(),
+    ]);
+
+    sb.success(&[
+        "send", "--room", &room_id, "--to", "@Waker", "--text", "Start",
+    ]);
+    sb.wait_for("the wake record", || {
+        let read = sb.success(&["read", "--room", &room_id]);
+        String::from_utf8_lossy(&read.stdout).contains("\"wake\"")
+    });
+
+    // The scheduler launches the command in a wake-labelled terminal.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline && wake_terminals(&sb, false, &room_id).is_empty() {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    if wake_terminals(&sb, false, &room_id).is_empty() {
+        let read = sb.success(&["read", "--room", &room_id]);
+        let listed = sb.success(&["hc", "ls", "--all", "--json"]);
+        panic!(
+            "no wake terminal; room records:\n{}\nterminals:\n{}",
+            String::from_utf8_lossy(&read.stdout),
+            String::from_utf8_lossy(&listed.stdout),
+        );
+    }
+
+    // The panel is released on idle while the command keeps running: wake
+    // terminals carry no `tearoom.room` label.
+    sb.wait_for("the released panel", || !bot_panels_live(&sb));
+    assert!(!wake_terminals(&sb, false, &room_id).is_empty());
+    // The idle limit has passed with the wake open: the service must hold.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        service_running(&sb),
+        "the service exited while a wake was open"
+    );
+    assert!(!bot_panels_live(&sb));
+
+    // The command ends; the firing wakes the Bot with the exit code.
+    sb.wait_for("the firing with exit code 3", || {
+        let read = sb.success(&["read", "--room", &room_id]);
+        String::from_utf8_lossy(&read.stdout).contains("exited 3")
+    });
+    // The first delivery may sit `unknown` when hc did not confirm the turn
+    // it started; the Bot visibly acted on it (it wrote the wake), so the
+    // operator resolves it, unblocking the firing's delivery behind it.
+    let _ = sb.output(&[
+        "service",
+        "resolve",
+        "--room",
+        &room_id,
+        "--seq",
+        "1",
+        "--bot",
+        &bot_id,
+        "--outcome",
+        "delivered",
+    ]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline && replies(&sb, &room_id, "woken and delivered") == 0 {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    if replies(&sb, &room_id, "woken and delivered") == 0 {
+        let read = sb.success(&["read", "--room", &room_id]);
+        let deliveries = sb.output(&["service", "deliveries", "--room", &room_id]);
+        let listed = sb.success(&["hc", "ls", "--all", "--json"]);
+        panic!(
+            "no delivered record; deliveries:\n{}{}\nroom tail:\n{}\nterminals:\n{}",
+            String::from_utf8_lossy(&deliveries.stdout),
+            String::from_utf8_lossy(&deliveries.stderr),
+            String::from_utf8_lossy(&read.stdout),
+            String::from_utf8_lossy(&listed.stdout),
+        );
+    }
+
+    // Nothing is open any more: the workspace goes idle and the service exits.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline && service_running(&sb) {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(
+        !service_running(&sb),
+        "the service did not exit once the wake closed"
+    );
+    assert!(
+        wake_terminals(&sb, true, &room_id).is_empty(),
+        "wake terminals outlived the service: {:?}",
+        wake_terminals(&sb, true, &room_id)
+    );
+    for needle in [script.to_str().unwrap(), "sleep 14"] {
+        let agent = Command::new("pgrep").args(["-f", needle]).output().unwrap();
+        assert!(
+            !agent.status.success(),
+            "a wake process outlived the service: {needle}"
+        );
+    }
+
+    // The closing reply of the wake journey is a recorded `delivered`, so a
+    // fresh start of the workspace shows the task's end, not a parked wait.
+    let show = sb.success(&["room", "show", "--room", &room_id]);
+    let show: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(show["openWakes"], serde_json::json!([]));
+}
+
+/// A Bot whose executable does not exist makes every fresh panel exit at
+/// once. The delivery must end `unknown`, naming the exit, after a bounded
+/// number of launches — never looping, and leaving no process behind.
+#[test]
+#[ignore = "starts an isolated user service and hc server"]
+fn a_missing_bot_command_ends_unknown_and_leaves_nothing_behind() {
+    let sb = ServiceSandbox::new();
+    let missing = sb._temp.path().join("missing-agent");
+    let bot: serde_json::Value = serde_json::from_slice(
+        &sb.success(&[
+            "bot",
+            "create",
+            "--name",
+            "Ghost",
+            "--command",
+            missing.to_str().unwrap(),
+        ])
+        .stdout,
+    )
+    .unwrap();
+    let bot_id = bot["id"].as_str().unwrap().to_owned();
+    let room: serde_json::Value = serde_json::from_slice(
+        &sb.success(&["room", "create", "--title", "Ghosted", "--bot", &bot_id])
+            .stdout,
+    )
+    .unwrap();
+    let room_id = room["id"].as_str().unwrap().to_owned();
+
+    sb.success(&[
+        "send", "--room", &room_id, "--to", "@Ghost", "--text", "Start",
+    ]);
+    sb.wait_for(
+        "the delivery to end unknown naming the missing command",
+        || {
+            let out = sb.output(&["service", "deliveries", "--room", &room_id]);
+            let text = String::from_utf8_lossy(&out.stdout);
+            text.contains("\"unknown\"")
+                && text.contains("exited at once")
+                && text.contains(missing.to_str().unwrap())
+        },
+    );
+    assert!(
+        !bot_panels_live(&sb),
+        "a panel of the dead command stayed live: {:?}",
+        live_terminals(&sb)
+    );
+    let agent = Command::new("pgrep")
+        .args(["-f", missing.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        !agent.status.success(),
+        "a process for the missing command outlived its launches"
+    );
 }

@@ -5,7 +5,8 @@ use crate::cli::service::{
 };
 use crate::collab::dispatch::Dispatcher;
 use crate::collab::panel_name;
-use crate::collab::runtime::{workspace_label, Runtime};
+use crate::collab::runtime::Runtime;
+use crate::collab::workspace_label;
 use crate::store::Store;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};

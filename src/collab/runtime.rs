@@ -8,20 +8,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
-pub fn workspace_label(workspace: &Path) -> Result<String> {
-    use sha2::{Digest, Sha256};
-    let canonical = std::fs::canonicalize(workspace).context("resolve workspace root")?;
-    let mut hash = Sha256::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        hash.update(canonical.as_os_str().as_bytes());
-    }
-    #[cfg(not(unix))]
-    hash.update(canonical.to_string_lossy().as_bytes());
-    Ok(hex::encode(&hash.finalize()[..12]))
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelStatus {
     Missing,
@@ -74,6 +60,11 @@ pub trait Runtime {
     fn stop(&self, panel: &str) -> Result<()>;
     fn stop_room(&self, room_id: &str) -> Result<Vec<String>>;
     fn submit(&self, panel: &str, task: &str, status: PanelStatus) -> Result<SubmitResult>;
+
+    /// Why a finished panel ended (`"<exit>: <last line>"`); `None` if live or absent.
+    fn exited(&self, _panel: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 pub struct HcRuntime {
@@ -264,6 +255,35 @@ impl Runtime for HcRuntime {
             started,
             pending: false,
         })
+    }
+
+    fn exited(&self, panel: &str) -> Result<Option<String>> {
+        let got =
+            self.client
+                .call_existing("terminal.get", json!({"terminal": panel}), self.timeout);
+        let term = match got {
+            Ok(term) if term["state"].as_str() == Some("live") => return Ok(None),
+            Ok(term) => term,
+            // A terminal that cannot be found or read reports no exit.
+            Err(_) => return Ok(None),
+        };
+        let code = match term["exit_code"].as_i64() {
+            Some(code) => code.to_string(),
+            None => format!("signal {}", term["signal"].as_i64().unwrap_or(0)),
+        };
+        let page = json!({"terminal": panel, "lines": 20});
+        let text = self
+            .client
+            .call_existing("terminal.read", page, self.timeout)
+            .ok()
+            .and_then(|read| read["text"].as_str().map(str::to_owned));
+        let last = text.as_deref().and_then(|out| {
+            out.lines()
+                .rev()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+        });
+        Ok(Some(format!("{code}: {}", last.unwrap_or(""))))
     }
 }
 

@@ -1,7 +1,8 @@
-//! Background service loop: serves the Unix socket, pumps the single workspace,
-//! and exits once the workspace has been idle for the configured limit.
+//! Background service loop: serves the Unix socket, pumps the single workspace
+//! (dispatch and wake scheduler), and exits once the workspace has been idle
+//! for the configured limit with no wake open.
 use super::{identity, read_state, write_state, Request, ServiceState};
-use crate::collab::dispatch::{idle_limit, Dispatcher, IdleClock};
+use crate::collab::dispatch::{idle_limit, Dispatcher, IdleClock, WakeScheduler};
 use crate::store::Store;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -53,6 +54,7 @@ pub(super) fn serve() -> Result<()> {
     write_state(&state)?;
 
     let mut idle = IdleClock::new(idle_limit());
+    let mut wakes = WakeScheduler::default();
     loop {
         if let Ok((mut stream, _)) = listener.accept() {
             let result = (|| -> Result<Value> {
@@ -78,7 +80,7 @@ pub(super) fn serve() -> Result<()> {
             }
         }
         if !state.stopping {
-            if let Some(errors) = pump_workspace(&mut state, &mut idle) {
+            if let Some(errors) = pump_workspace(&mut state, &mut idle, &mut wakes) {
                 let _ = fs::remove_file(socket);
                 return report_cleanup(errors);
             }
@@ -88,8 +90,12 @@ pub(super) fn serve() -> Result<()> {
 }
 
 /// Pumps the workspace; `Some(cleanup errors)` means it has been idle for the
-/// whole limit and the service should exit now.
-fn pump_workspace(state: &mut ServiceState, idle: &mut IdleClock) -> Option<Vec<String>> {
+/// whole limit with no wake open, and the service should exit now.
+fn pump_workspace(
+    state: &mut ServiceState,
+    idle: &mut IdleClock,
+    wakes: &mut WakeScheduler,
+) -> Option<Vec<String>> {
     let Some(ws) = &mut state.workspace else {
         return None;
     };
@@ -116,16 +122,26 @@ fn pump_workspace(state: &mut ServiceState, idle: &mut IdleClock) -> Option<Vec<
         if std::env::var_os("HC_TERMINAL_ID").is_none() {
             bail!("hc did not provide a parent terminal ID; refusing to launch unmanaged Agents");
         }
+        let runtime = hc_runtime_for(ws)?;
         let dispatcher = Dispatcher {
             store: store.clone(),
-            runtime: hc_runtime_for(ws)?,
+            runtime,
         };
-        dispatcher.pump()?;
+        let pulse = match dispatcher.pump() {
+            Ok(pulse) => pulse,
+            Err(error) => {
+                // The pump advances its cursor before it can fail, so what it
+                // read past must be re-read from the Store on the next
+                // successful tick — a wake or cancel in there must not be
+                // skipped.
+                wakes.reset();
+                return Err(error);
+            }
+        };
+        // The scheduler runs on the same tick, after the dispatcher's pump.
+        wakes.tick(&store, &dispatcher.runtime, &pulse, chrono::Utc::now())?;
         dispatcher.release_idle(idle)?;
-        if matches!(
-            idle.workspace_idle_for(&store)?,
-            Some(idle_for) if idle_for >= idle.limit()
-        ) {
+        if idle_exit_pending(idle, &store, wakes.has_open())? {
             idle_exit = true;
         }
         Ok(())
@@ -147,4 +163,57 @@ fn pump_workspace(state: &mut ServiceState, idle: &mut IdleClock) -> Option<Vec<
     state.workspace = None;
     let _ = write_state(state);
     Some(Vec::new())
+}
+
+/// Whether the workspace has been idle past its limit; wake work holds the
+/// service back: any unfinished `wake_runs` row — a running command, or a
+/// launch inside its grace — is in-flight work, as is an open wake.
+fn idle_exit_pending(idle: &mut IdleClock, store: &Store, wake_work: bool) -> Result<bool> {
+    Ok(!wake_work
+        && matches!(
+            idle.workspace_idle_for(store)?,
+            Some(idle_for) if idle_for >= idle.limit()
+        ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collab::runtime::{PanelStatus, Runtime, SubmitResult};
+    use crate::core::Bot;
+    use std::path::Path;
+
+    /// A runtime with no panels at all, so the workspace starts out empty.
+    struct NothingLive;
+
+    impl Runtime for NothingLive {
+        fn status(&self, _: &str) -> anyhow::Result<PanelStatus> {
+            Ok(PanelStatus::Missing)
+        }
+        fn launch(&self, _: &str, _: &str, _: &Bot, _: &Path) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn stop(&self, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn stop_room(&self, _: &str) -> anyhow::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn submit(&self, _: &str, _: &str, _: PanelStatus) -> anyhow::Result<SubmitResult> {
+            Ok(SubmitResult::default())
+        }
+    }
+
+    #[test]
+    fn idle_exit_is_blocked_while_a_wake_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let mut idle = IdleClock::immediate(Duration::ZERO);
+        idle.sweep(&store, &NothingLive).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        // Idle past the limit with no wake: the service may exit.
+        assert!(idle_exit_pending(&mut idle, &store, false).unwrap());
+        // An open wake holds the service back even then.
+        assert!(!idle_exit_pending(&mut idle, &store, true).unwrap());
+    }
 }

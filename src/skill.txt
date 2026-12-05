@@ -34,13 +34,49 @@ Tearoom is a single-workspace collaboration system built on three entities:
 - Update title, roster, coordinator, or tags: `tearoom room update --room <room> [--title "..."] [--add-bot <bot,...>] [--remove-bot <bot,...>] [--coordinator <bot>] [--add-tag <tag>...] [--remove-tag <tag>...]`
 
 3. Reading, sending, and task progress
+- **Nobody reads your terminal.** Text you print is invisible to the owner
+  and to other Bots; a turn that prints without sending a Record never
+  happened for them. End every turn with a Record: a reply, an ask, or a
+  progress update.
+- Never use a local question prompt (the owner cannot see or answer it):
+  ask with a Record — one decision per ask, never two merged into one — and
+  end your turn; Tearoom wakes you with the answer. To wait, leave a wake
+  instead of sleeping or polling in your panel.
+- To wait — for a long command, a time, or an outside event — leave a wake
+  and end the turn. The reported exit is the program Tearoom started, never
+  a detached child's:
+  - Hand a command over: `tearoom send --room <room> --json '{"text":"<what to say>","wake":{"to":["@self"],"run":{"command":["<cmd>"]}}}'`
+  - Come back at a time: `tearoom send --room <room> --json '{"text":"<what to say>","wake":{"to":["@self"],"at":"<RFC 3339 with offset>"}}'`
+  - Check until something happens: `tearoom send --room <room> --json '{"text":"<what to say>","wake":{"to":["@self"],"every":600,"run":{"command":["<check>"]},"once":true}}'`
+  - To stop a wake, cancel it explicitly: `tearoom send --room <room> --reply-to <room>#<seq> --cancel --text "<why>"` — a plain reply never ends it
 - Read Room history: `tearoom read --room <room> [--after e<seq>] [--tail <n>]`
+- Carry a multi-step plan in a plan Record so a fresh panel of yours can
+  take it over: write it unaddressed — saving it wakes nobody — with the
+  first line exactly `## Plan`:
+  `tearoom send --room <room> --text "## Plan
+  <the plan>"`. Hold four parts: the stage goal and how to tell it is done;
+  decisions still in force, with the owner's latest constraint and its
+  `room#seq`; open items by reference (each dispatched job, wake, and ask
+  you wait on); and the next step with its continue condition. Write one
+  when a decision changes the next step or you are about to end the turn
+  with work outstanding. A callback that only shortens the wait leaves
+  the Plan alone.
+- Taking a task over — in a fresh panel, or on a callback: read the latest
+  Plan for this task (`tearoom read --room <room> --tail <n>`; the Plan
+  with the greatest seq is current). If the tail contains no Plan, widen
+  it, then read from the Room's start. Proceed without a Plan only after
+  that finds none. Then read the Records after it, and verify each
+  referenced result, cancellation, or answer before taking the next step.
+  Continue from the current plan and account for any newer decisions; a
+  Plan is not a proposal to start over. Never dispatch again a job whose
+  result is merely missing: read its dispatch first.
 - Share a comment without waking anyone: `tearoom send --room <room> --text "..." [--reply-to <room>#<seq>]`
 - Wake a Bot or ask the owner: `tearoom send --room <room> --to @<bot|owner> --text "..."`
   (`--to @owner` surfaces `Needs you` to the owner without waking Bots; `@name` in body text stays plain text.)
 - Ask the owner with numbered choices:
   `tearoom send --room <room> --json '{"text":"<question>","mentions":["owner"],"ask":{"options":["<choice 1>","<choice 2>"]}}'`
-  The answer arrives as an owner Record whose `reply_to` names the ask.
+  The answer arrives as an owner Record whose `reply_to` names the ask. One
+  decision per ask; ask separate questions as separate Records.
 - Record child task progress (unaddressed, non-blank `--text` required):
   - External blocker: `tearoom send --room <room> --progress waiting --text "Waiting on ..."`
   - Complete with Gate-ready summary (what changed, evidence paths in `$TEAROOM_ROOM_FILES`, decisions/debt): `tearoom send --room <room> --progress delivered --text "..."`
@@ -54,5 +90,5 @@ Tearoom is a single-workspace collaboration system built on three entities:
 - Start or inspect the local service: `tearoom service start | status | stop`
 - Inspect queued/uncertain wakes: `tearoom service deliveries [--room <room>]`
 - Reconcile an `unknown` delivery after inspecting `tearoom read` and
-  `tearoom hc read <panel>`: `tearoom service resolve --room <room> --seq <seq> --bot <bot> --outcome <delivered|skip|retry --confirm>`
+  `tearoom hc read <panel>`: `tearoom service resolve --room <room> --seq <seq> --bot <bot> --outcome <delivered|skip|retry> [--confirm]`
 - Replace a heavy or stalled panel cleanly: `tearoom room restart --room <room> --bot <bot> [--confirm]`

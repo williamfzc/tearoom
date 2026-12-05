@@ -4,10 +4,33 @@ mod idle;
 #[cfg(test)]
 #[path = "dispatch/mock_runtime.rs"]
 mod mock_runtime;
+#[cfg(test)]
+#[path = "dispatch/mock_wake.rs"]
+mod mock_wake;
 #[path = "dispatch/propagate.rs"]
 mod propagate;
 #[path = "dispatch/routing.rs"]
 mod routing;
+#[path = "dispatch/wake_hc.rs"]
+mod wake_hc;
+#[path = "dispatch/wake_launch.rs"]
+mod wake_launch;
+#[path = "dispatch/wake_reconcile.rs"]
+mod wake_reconcile;
+#[path = "dispatch/wake_run.rs"]
+mod wake_run;
+#[path = "dispatch/wake_runtime.rs"]
+mod wake_runtime;
+#[path = "dispatch/wake_settle.rs"]
+mod wake_settle;
+#[path = "dispatch/wake_sweep.rs"]
+mod wake_sweep;
+#[path = "dispatch/wake_sync.rs"]
+mod wake_sync;
+#[path = "dispatch/wake_view.rs"]
+mod wake_view;
+#[path = "dispatch/wakes.rs"]
+mod wakes;
 
 use super::bot_home::ensure_bot_home;
 use super::panel_name;
@@ -16,11 +39,19 @@ use crate::store::dispatch_db::{DeliveryRow, DeliveryState};
 use crate::store::Store;
 use anyhow::{bail, Context, Result};
 pub use idle::{idle_limit, IdleClock};
+pub use routing::RoomPulse;
+pub use wake_runtime::WakeRunRow;
+pub use wake_sync::WakeScheduler;
+pub use wake_view::open_wake_entry;
 
 pub struct Dispatcher<R> {
     pub store: Store,
     pub runtime: R,
 }
+
+/// How many times one delivery's fresh panel may die before its first prompt;
+/// past this the delivery is handed to the owner as `unknown`.
+const DEAD_LAUNCHES: u32 = 3;
 
 impl<R: Runtime> Dispatcher<R> {
     pub fn deliveries(&self, room_filter: Option<&str>) -> Result<Vec<DeliveryRow>> {
@@ -31,10 +62,12 @@ impl<R: Runtime> Dispatcher<R> {
         self.store.list_deliveries(filter.as_deref())
     }
 
-    pub fn pump(&self) -> Result<()> {
+    /// Advances dispatch and returns each Room's new Records for the wake
+    /// scheduler's tick.
+    pub fn pump(&self) -> Result<Vec<RoomPulse>> {
         self.store.recover_submitting()?;
         self.reconcile_submitted()?;
-        routing::scan(&self.store)?;
+        let pulses = routing::scan(&self.store)?;
         propagate::release_delivered_idle_panels(&self.store, &self.runtime)?;
         for row in self.store.list_deliveries(None)? {
             if row.state != DeliveryState::Pending
@@ -46,7 +79,7 @@ impl<R: Runtime> Dispatcher<R> {
             }
             self.deliver(&row)?;
         }
-        Ok(())
+        Ok(pulses)
     }
 
     /// Gives back the panels of every Room idle for the configured limit.
@@ -184,15 +217,10 @@ impl<R: Runtime> Dispatcher<R> {
         };
         let mut status = self.runtime.status(&row.panel)?;
         if status == PanelStatus::Missing {
-            if self.store.is_active_panel(&row.room_id, &row.bot_id)? {
-                return self.store.update_delivery_state(
-                    &row.room_id,
-                    row.seq,
-                    &row.bot_id,
-                    DeliveryState::Unknown,
-                    "previously active panel disappeared; inspect and run room restart or service resolve",
-                );
-            }
+            // This pending row's prompt was never typed, and nothing earlier
+            // is in flight (a submitted or unknown row would block the queue),
+            // so a fresh panel cannot duplicate a turn. A panel that vanished
+            // after its turn was typed is `unknown` via reconcile_submitted.
             ensure_bot_home(self.store.root(), &bot, None)?;
             self.store.ensure_room_files_dir(&row.room_id)?;
             self.runtime
@@ -201,6 +229,9 @@ impl<R: Runtime> Dispatcher<R> {
             status = self.runtime.status(&row.panel)?;
         }
         if !matches!(status, PanelStatus::Idle | PanelStatus::Done) {
+            if let Some(why) = self.runtime.exited(&row.panel)? {
+                self.count_dead_launch(row, &why)?;
+            }
             return Ok(());
         }
         if let Some(child_id) = row.source_child_room.as_deref() {
@@ -261,6 +292,24 @@ impl<R: Runtime> Dispatcher<R> {
         }
     }
 
+    /// Counts a fresh panel that died before its first prompt. At the limit
+    /// the delivery goes `unknown`, saying what happened and that nothing was
+    /// sent, so a broken Bot command cannot relaunch forever.
+    fn count_dead_launch(&self, row: &DeliveryRow, why: &str) -> Result<()> {
+        let attempts = row.attempts + 1;
+        self.store.set_delivery_attempts(row, attempts)?;
+        if attempts >= DEAD_LAUNCHES {
+            self.store.update_delivery_state(
+                &row.room_id,
+                row.seq,
+                &row.bot_id,
+                DeliveryState::Unknown,
+                &format!("the Bot's command exited at once ({why}); the message was not sent"),
+            )?;
+        }
+        Ok(())
+    }
+
     fn build_wake(&self, row: &DeliveryRow) -> Result<String> {
         let room = self
             .store
@@ -274,5 +323,280 @@ impl<R: Runtime> Dispatcher<R> {
             .find(|r| r.seq == row.seq)
             .with_context(|| format!("missing record {}#{}", row.room_id, row.seq))?;
         Ok(routing::format_wake(self.store.root(), &room, &record))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mock_runtime::MockRuntime;
+    use super::*;
+    use crate::collab::runtime::SubmitResult;
+    use crate::core::{AppendRequest, Bot};
+    use std::path::Path;
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        store: Store,
+        room: String,
+        bot: String,
+        panel: String,
+    }
+
+    /// A management Room: no lifecycle close, so delivery edges are the only
+    /// thing a pump can move.
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
+        let room = store
+            .create_room("Lobby", None, std::slice::from_ref(&bot.id), None, &[])
+            .unwrap();
+        let panel = panel_name(store.root(), &room.id, &bot.id).unwrap();
+        Fixture {
+            _dir: dir,
+            store,
+            room: room.id,
+            bot: bot.id,
+            panel,
+        }
+    }
+
+    fn address(f: &Fixture, text: &str) {
+        f.store
+            .append(
+                &f.room,
+                AppendRequest {
+                    author: "owner",
+                    content: &format!(r#"{{"text":"{text}","mentions":["{}"]}}"#, f.bot),
+                    idempotency_key: "",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+    }
+
+    /// A `MockRuntime` with one controllable delivery edge: fresh panels may
+    /// die at once with a named exit, and turns may never start.
+    struct EdgeRuntime {
+        inner: MockRuntime,
+        dies_at_launch: bool,
+        exit_note: &'static str,
+        hold_submits: bool,
+    }
+
+    impl EdgeRuntime {
+        fn dying() -> Self {
+            Self {
+                inner: MockRuntime::new(),
+                dies_at_launch: true,
+                exit_note: "127: zsh: command not found: /nonexistent/x",
+                hold_submits: false,
+            }
+        }
+
+        fn holding() -> Self {
+            Self {
+                inner: MockRuntime::new(),
+                dies_at_launch: false,
+                exit_note: "",
+                hold_submits: true,
+            }
+        }
+    }
+
+    impl Runtime for EdgeRuntime {
+        fn status(&self, panel: &str) -> Result<PanelStatus> {
+            self.inner.status(panel)
+        }
+        fn launch(&self, panel: &str, room_id: &str, bot: &Bot, root: &Path) -> Result<()> {
+            self.inner.launch(panel, room_id, bot, root)?;
+            if self.dies_at_launch {
+                self.inner.statuses.borrow_mut().remove(panel);
+            }
+            Ok(())
+        }
+        fn stop(&self, panel: &str) -> Result<()> {
+            self.inner.stop(panel)
+        }
+        fn stop_room(&self, room_id: &str) -> Result<Vec<String>> {
+            self.inner.stop_room(room_id)
+        }
+        fn submit(&self, panel: &str, task: &str, status: PanelStatus) -> Result<SubmitResult> {
+            if self.hold_submits {
+                return Ok(SubmitResult {
+                    pending: true,
+                    ..Default::default()
+                });
+            }
+            self.inner.submit(panel, task, status)
+        }
+        fn exited(&self, _: &str) -> Result<Option<String>> {
+            Ok(self.dies_at_launch.then_some(self.exit_note.to_owned()))
+        }
+    }
+
+    fn deliveries(f: &Fixture) -> Vec<DeliveryRow> {
+        Dispatcher {
+            store: f.store.clone(),
+            runtime: MockRuntime::new(),
+        }
+        .deliveries(Some(&f.room))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_pending_row_with_a_missing_panel_launches_fresh_and_stays_pending() {
+        let f = fixture();
+        // The old panel is gone, but its active row survives it.
+        f.store.mark_active_panel(&f.room, &f.bot).unwrap();
+        address(&f, "follow up");
+        let dispatcher = Dispatcher {
+            store: f.store.clone(),
+            runtime: EdgeRuntime::holding(),
+        };
+        dispatcher.pump().unwrap();
+        assert!(dispatcher
+            .runtime
+            .inner
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c.starts_with(&format!("launch:{}:{}", f.room, f.bot))));
+        let rows = deliveries(&f);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].state, DeliveryState::Pending);
+        assert_eq!(rows[0].attempts, 0);
+    }
+
+    #[test]
+    fn three_dead_launches_leave_unknown_with_the_exit_named() {
+        let f = fixture();
+        address(&f, "build it");
+        let dispatcher = Dispatcher {
+            store: f.store.clone(),
+            runtime: EdgeRuntime::dying(),
+        };
+        dispatcher.pump().unwrap();
+        dispatcher.pump().unwrap();
+        dispatcher.pump().unwrap();
+        let launches = dispatcher
+            .runtime
+            .inner
+            .calls
+            .borrow()
+            .iter()
+            .filter(|c| c.starts_with("launch:"))
+            .count();
+        assert_eq!(launches, 3);
+        let rows = deliveries(&f);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].state, DeliveryState::Unknown);
+        assert_eq!(rows[0].attempts, 3);
+        assert!(
+            rows[0]
+                .error
+                .contains("127: zsh: command not found: /nonexistent/x"),
+            "error: {}",
+            rows[0].error
+        );
+        assert!(rows[0].error.contains("the message was not sent"));
+    }
+
+    #[test]
+    fn a_submitted_row_whose_panel_vanished_still_goes_unknown() {
+        let f = fixture();
+        address(&f, "build it");
+        let dispatcher = Dispatcher {
+            store: f.store.clone(),
+            runtime: MockRuntime::new(),
+        };
+        dispatcher.pump().unwrap();
+        assert_eq!(deliveries(&f)[0].state, DeliveryState::Submitted);
+        dispatcher.runtime.statuses.borrow_mut().remove(&f.panel);
+        dispatcher.pump().unwrap();
+        let rows = deliveries(&f);
+        assert_eq!(rows[0].state, DeliveryState::Unknown);
+        assert!(
+            rows[0]
+                .error
+                .contains("bot panel disappeared during delivery"),
+            "error: {}",
+            rows[0].error
+        );
+    }
+
+    #[test]
+    fn a_message_recorded_after_delivered_keeps_the_warm_panel() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
+        let parent = store
+            .create_room(
+                "Proj",
+                None,
+                std::slice::from_ref(&bot.id),
+                Some(&bot.id),
+                &[],
+            )
+            .unwrap();
+        let child = store
+            .create_room(
+                "Task",
+                Some(&parent.id),
+                std::slice::from_ref(&bot.id),
+                None,
+                &[],
+            )
+            .unwrap();
+        let panel = panel_name(store.root(), &child.id, &bot.id).unwrap();
+        let dispatcher = Dispatcher {
+            store: store.clone(),
+            runtime: MockRuntime::new(),
+        };
+        store
+            .append(
+                &child.id,
+                AppendRequest {
+                    author: "owner",
+                    content: &format!(r#"{{"text":"do it","mentions":["{}"]}}"#, bot.id),
+                    idempotency_key: "",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+        dispatcher.pump().unwrap();
+        // The Bot ends its turn by recording `delivered`; the owner answers
+        // seconds later, and the next pump sees both new records together.
+        dispatcher
+            .runtime
+            .statuses
+            .borrow_mut()
+            .insert(panel, PanelStatus::Done);
+        for content in [
+            r#"{"text":"done","room_progress":"delivered"}"#.to_owned(),
+            format!(r#"{{"text":"one more thing","mentions":["{}"]}}"#, bot.id),
+        ] {
+            store
+                .append(
+                    &child.id,
+                    AppendRequest {
+                        author: "owner",
+                        content: &content,
+                        idempotency_key: "",
+                        allow_runtime_author: false,
+                    },
+                )
+                .unwrap();
+        }
+        dispatcher.pump().unwrap();
+        assert!(dispatcher
+            .runtime
+            .calls
+            .borrow()
+            .iter()
+            .all(|c| !c.starts_with("stop_room:") && !c.starts_with("stop:")));
+        let rows = dispatcher.deliveries(Some(&child.id)).unwrap();
+        assert_eq!(rows[0].state, DeliveryState::Completed);
+        assert_eq!(rows[1].state, DeliveryState::Submitted);
     }
 }

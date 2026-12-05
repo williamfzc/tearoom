@@ -227,6 +227,7 @@ mod tests {
                 state,
                 error: String::new(),
                 source_child_room: None,
+                attempts: 0,
             })
             .unwrap();
     }

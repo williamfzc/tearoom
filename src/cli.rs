@@ -2,11 +2,13 @@
 mod bots;
 mod room_delete;
 mod room_info;
+mod room_observe;
 mod rooms;
 mod send_read;
 mod service;
 
-use crate::collab::runtime::{workspace_label, HcRuntime};
+use crate::collab::runtime::HcRuntime;
+use crate::collab::workspace_label;
 use crate::hc::HcClient;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
