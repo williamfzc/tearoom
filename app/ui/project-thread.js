@@ -1,10 +1,12 @@
 // Project Thread: the owner's conversation with the Project's Bots, its asks,
-// Wakes, Task references, and the docked composer.
+// Plans, Wakes, Task references, and the docked chat composer.
 import { initMentionInput } from "./mention.js";
 import { idempotency, transport } from "./transport.js";
 import { element, icon, initials, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
 
 const drafts = new Map();
+const reasonOf = (item) => (typeof item === "string" ? item : item?.reason);
+const isPlanBody = (body) => typeof body === "string" && /^##\s+Plan(?:\s|$)/i.test(body.trim());
 
 function button(text, className, action) {
   const node = element("button", className, text);
@@ -13,14 +15,22 @@ function button(text, className, action) {
   return node;
 }
 
-export function renderProjectThread(project, records, { bots, onTask, onTerminal, onWakeTerminal, onRefresh, onError }) {
+function setDisabled(target, disabled) {
+  if (!target) return;
+  if (target.tagName === "BUTTON") target.disabled = disabled;
+  else for (const btn of target.querySelectorAll?.("button") || []) btn.disabled = disabled;
+}
+
+export function renderProjectThread(project, records, { bots, tasks = [], onTask, onTerminal, onWakeTerminal, onRefresh, onError }) {
   const host = element("section", "thread-view");
   const members = project.bots.map((id) => bots.find((bot) => bot.id === id) || { id, name: id });
   const nameOf = (id) => members.find((bot) => bot.id === id)?.name || id;
+  const projectTasks = tasks?.length ? tasks : (project.tasks || []);
+
   // Mutations report refusals to the persistent workspace notice so a poll
   // re-render cannot detach the message mid-flight.
   const act = async (control, operation, after) => {
-    control.disabled = true;
+    setDisabled(control, true);
     onError?.(null);
     try {
       await operation();
@@ -29,9 +39,10 @@ export function renderProjectThread(project, records, { bots, onTask, onTerminal
     } catch (error) {
       onError?.(error);
     } finally {
-      control.disabled = false;
+      setDisabled(control, false);
     }
   };
+
   for (const session of project.botSessions || []) {
     if (!session.attention) continue;
     const bot = session.bot;
@@ -51,29 +62,40 @@ export function renderProjectThread(project, records, { bots, onTask, onTerminal
   const wakes = new Map((project.openWakes || []).map((wake) => [wake.seq, wake]));
   const replies = new Map(records.flatMap((record) => record.author === "owner" && record.content?.reply_to
     ? [[record.content.reply_to, record.seq]] : []));
+
   const scroll = element("div", "thread-records");
+  scroll.dataset.threadScroll = "1";
   if (!records.length) scroll.append(emptyThread(members));
   for (const record of records) {
-    const card = element("article", "record-card");
-    card.dataset.seq = record.seq;
     const content = record.content;
     const body = typeof content === "string" ? content : content?.text;
+    const plan = isPlanBody(body);
+    const card = element("article", `record-card${plan ? " plan-card" : ""}`);
+    card.dataset.seq = record.seq;
     const owner = record.author === "owner";
     const author = owner ? "You" : nameOf(record.author);
     const head = element("div", "record-head");
     const avatar = element("span", `record-avatar ${owner ? "owner" : "bot"}`);
     if (owner) avatar.append(icon("person", 14));
     else avatar.append(document.createTextNode(initials(author)));
-    head.append(avatar, element("span", "record-author", author), element("span", "record-meta", `e${record.seq}`));
+    head.append(avatar, element("span", "record-author", author));
+    if (plan) head.append(element("span", "plan-badge", "Plan"));
+    head.append(element("span", "record-meta", `e${record.seq}`));
     card.append(head);
-    if (content?.mentions?.length) card.append(element("div", "record-route", content.mentions.map((id) => `@${nameOf(id)}`).join(" ")));
+
+    const mentions = content?.mentions || [];
+    const redundantDirect = members.length === 1 && mentions.length === 1 && mentions[0] === members[0].id;
+    if (mentions.length && !redundantDirect) {
+      card.append(element("div", "record-route", mentions.map((id) => `@${nameOf(id)}`).join(" ")));
+    }
     if (body) {
       const recordBody = element("div", "record-text");
       renderRichText(recordBody, body);
       card.append(recordBody);
     }
-    const references = taskReferences(project, body, onTask);
+    const references = taskReferences(projectTasks, body, onTask);
     if (references) card.append(references);
+
     const ask = asks.get(record.seq);
     if (ask) {
       const box = element("div", "ask-card");
@@ -96,9 +118,10 @@ export function renderProjectThread(project, records, { bots, onTask, onTerminal
         box.append(button("Reply", "secondary", () => composer.replyTo(ask)));
       }
       card.append(box);
-    } else if (content?.mentions?.includes("owner") && record.author !== "owner") {
+    } else if (mentions.includes("owner") && !owner) {
       card.append(element("p", "record-meta", replies.has(record.seq) ? `Answered in e${replies.get(record.seq)}` : "Answered"));
     }
+
     const wake = wakes.get(record.seq);
     if (wake) card.append(wakeCard(project.id, wake, act, onWakeTerminal));
     else if (content?.wake) card.append(element("p", "record-meta", "Wake ended"));
@@ -124,23 +147,33 @@ function emptyThread(members) {
   return box;
 }
 
-// A Bot-created Task is reachable from the message that names it: any `#number`
-// in the Record body that resolves to a Task becomes an inline Task card.
-function taskReferences(project, body, onTask) {
-  const numbers = new Set([...String(body || "").matchAll(/#(\d+)/g)].map((match) => Number(match[1])));
-  const tasks = (project.tasks || []).filter((task) => numbers.has(task.number));
-  if (!tasks.length) return null;
+// Match `#number` Task mentions while skipping common noise prefixes like `PR #1`.
+function taskReferences(tasks, body, onTask) {
+  const text = String(body || "");
+  const numbers = new Set();
+  for (const match of text.matchAll(/(?:^|[\s([{"'，。；：、])#(\d+)\b/g)) {
+    const before = text.slice(Math.max(0, match.index - 12), match.index + 1).trimEnd();
+    if (/(?:^|\b)(?:PR|pr|commit|step|line)$/i.test(before)) continue;
+    numbers.add(Number(match[1]));
+  }
+  const matched = tasks.filter((task) => numbers.has(task.number));
+  if (!matched.length) return null;
   const row = element("div", "record-tasks");
-  for (const task of tasks) {
-    const card = button("", "task-card", () => onTask?.(task.id));
+  for (const task of matched) {
+    const reasons = (task.needsYou || []).map(reasonOf).filter(Boolean);
+    const card = button("", `task-card${reasons.length ? " needs-you" : ""}`, () => onTask?.(task.id));
     card.dataset.taskId = task.id;
-    const reasons = task.needsYou || [];
     const state = task.status || "todo";
-    const subtitle = reasons.length ? needsYouLabel(typeof reasons[0] === "string" ? reasons[0] : reasons[0].reason) : (taskStatusLabels[state] || state);
-    const body = element("span", "task-card-body");
-    body.append(element("strong", "task-card-title", `#${task.number} ${task.title}`), element("span", "task-card-sub", subtitle));
-    card.append(element("span", "task-card-icon"), body, icon("chevron", 14));
-    card.firstElementChild.append(icon("file", 16));
+    const active = task.workers?.active || 0;
+    const note = task.statusNote || task.status_note;
+    let subtitle = reasons.length ? needsYouLabel(reasons[0]) : (taskStatusLabels[state] || state);
+    if (!reasons.length && active > 0) subtitle += ` · ${active} Worker${active > 1 ? "s" : ""} running`;
+    else if (!reasons.length && note) subtitle += ` · ${note}`;
+    const cardBody = element("span", "task-card-body");
+    cardBody.append(element("span", "task-card-num", `#${task.number}`), element("strong", "task-card-title", task.title), element("span", "task-card-sub", subtitle));
+    const lead = element("span", "task-card-icon");
+    lead.append(element("span", `status-dot ${reasons.length ? "needs-you" : state.replace("_", "-")}`));
+    card.append(lead, cardBody, icon("chevron", 14));
     row.append(card);
   }
   return row;
@@ -190,10 +223,7 @@ function projectComposer(project, members, act) {
   const send = element("button", "primary", "Send");
   send.type = "submit";
   send.disabled = !input.value.trim();
-  const putDraft = () => {
-    draft.text = input.value;
-    send.disabled = !draft.text.trim();
-  };
+  const putDraft = () => { draft.text = input.value; send.disabled = !draft.text.trim(); };
   const row = element("div", "composer-row");
   const recipient = element("div", "project-recipient");
   const showRecipient = () => {
@@ -213,18 +243,12 @@ function projectComposer(project, members, act) {
   const suggestions = initMentionInput({
     input, list,
     candidates: () => members.map((bot) => ({ name: bot.name })),
-    onChoose(name) {
-      draft.to = members.find((bot) => bot.name === name)?.id;
-      putDraft();
-      showRecipient();
-    },
+    onChoose(name) { draft.to = members.find((bot) => bot.name === name)?.id; putDraft(); showRecipient(); },
   });
   input.addEventListener("keydown", (event) => {
-    if (suggestions.keydown(event)) {
-      event.stopPropagation();
-      return;
-    }
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    if (suggestions.keydown(event)) { event.stopPropagation(); return; }
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       form.requestSubmit();
     }
@@ -233,7 +257,9 @@ function projectComposer(project, members, act) {
   showRecipient();
   const entry = element("div", "composer-entry");
   entry.append(input, list);
-  row.append(recipient, send);
+  const actions = element("div", "composer-actions");
+  actions.append(element("span", "composer-hint", "Enter to send · Shift+Enter newline"), send);
+  row.append(recipient, actions);
   form.append(entry, row);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -241,10 +267,7 @@ function projectComposer(project, members, act) {
     if (!text || send.disabled) return;
     const recipientId = selected();
     const signature = JSON.stringify([text, recipientId, draft.reply]);
-    if (draft.signature !== signature || !draft.key) {
-      draft.signature = signature;
-      draft.key = idempotency("project-send");
-    }
+    if (draft.signature !== signature || !draft.key) { draft.signature = signature; draft.key = idempotency("project-send"); }
     const key = draft.key;
     act(send, () => transport.projectSend({
       project: id, text, to: recipientId ? [recipientId] : undefined,
@@ -257,11 +280,6 @@ function projectComposer(project, members, act) {
   });
   return {
     form,
-    replyTo(ask) {
-      draft.to = ask.author;
-      draft.reply = ask.seq;
-      showRecipient();
-      input.focus();
-    },
+    replyTo(ask) { draft.to = ask.author; draft.reply = ask.seq; showRecipient(); input.focus(); },
   };
 }

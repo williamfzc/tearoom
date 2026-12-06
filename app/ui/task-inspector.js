@@ -1,11 +1,13 @@
-// Task canvas and Side Peek: what the Task needs, what it produced, the
-// one-shot Workers behind it, and its audit Records.
+// Task Side Peek and full-screen canvas: prev/next stepping, Status + Chat back-link card,
+// Outcome hero, Workers | Activity tabs, and docked bottom note composer.
 import { renderPreviewTrigger } from "./media-preview.js";
 import { idempotency, transport } from "./transport.js";
-import { copyText, element, fold, icon, needsYouLabel, parseCommandArgv, taskStatusLabels } from "./ui.js";
-import { renderActivity } from "./task-activity.js";
+import { agentDisplayName, copyText, element, icon, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
+import { renderWorkersPanel } from "./task-workers.js";
+import { renderActivityPanel, renderNoteComposer } from "./task-activity.js";
 
-const activeStates = new Set(["pending", "launching", "running"]);
+const editOpen = new Set();
+const activeTab = new Map();
 
 function button(text, className, action) {
   const node = element("button", className, text);
@@ -23,50 +25,137 @@ function field(tag, name, label, value = "") {
   return node;
 }
 
+function findSourceRecord(taskNumber, projectRecords = []) {
+  const re = new RegExp(`(?:^|[\\s([{"'，。；：、])#${taskNumber}\\b`);
+  return projectRecords.find((rec) => {
+    const text = typeof rec.content === "string" ? rec.content : rec.content?.text;
+    return text && re.test(text);
+  }) || null;
+}
+
 export function renderTaskInspector(task, options) {
-  const { peek, records, workers, onExpand, onClose, onProject, onRefresh, onError } = options;
+  const { peek, records = [], workers = [], project = null, projectRecords = [], siblingTasks = [], onExpand, onClose, onNavigateTask, onJumpToChat, onProject, onTerminal, onDelete, onRefresh, onError } = options;
   const host = element("div", peek ? "peek-panel" : "f6-canvas task-full");
   if (!task?.id) return host;
-  const project = task.project_id || task.projectId;
-  const header = element("header", "f6-head task-head");
-  const title = element("div", "f6-title");
-  title.append(element("span", "f6-number", `#${task.number || ""}`), element("h1", "room-title", task.title));
-  const actions = element("div", "head-actions");
+  const projectId = task.project_id || task.projectId;
+  const mutate = async (operation) => {
+    onError?.(null);
+    try { await operation(); await onRefresh(); return true; }
+    catch (error) { onError?.(error); return false; }
+  };
+
+  const scroll = element("div", "peek-scroll");
+  const bar = element("header", "peek-bar");
+  const left = element("div", "peek-bar-left");
+  if (!peek && projectId) left.append(button("← Tasks", "crumb", () => onProject(projectId)));
+  left.append(element("span", "f6-number", `#${task.number || ""}`));
+
+  const idx = siblingTasks.findIndex((t) => t.id === task.id);
+  if (idx >= 0 && siblingTasks.length > 1 && onNavigateTask) {
+    const nav = element("div", "peek-nav");
+    const prev = button("‹", "icon-button", () => onNavigateTask(siblingTasks[idx - 1].id));
+    prev.disabled = idx === 0;
+    prev.setAttribute("aria-label", "Previous task");
+    const next = button("›", "icon-button", () => onNavigateTask(siblingTasks[idx + 1].id));
+    next.disabled = idx === siblingTasks.length - 1;
+    next.setAttribute("aria-label", "Next task");
+    nav.append(prev, element("span", "peek-pos", `${idx + 1} of ${siblingTasks.length}`), next);
+    left.append(nav);
+  }
+
+  const right = element("div", "head-actions");
   if (peek) {
     const expand = button("⤢", "icon-button", () => onExpand(task.id));
     expand.setAttribute("aria-label", "Expand Task");
+    right.append(expand);
+  }
+  right.append(taskMenu(task, mutate, onDelete, onError));
+  if (peek) {
     const close = button("×", "icon-button", onClose);
     close.setAttribute("aria-label", "Close Task");
-    actions.append(expand, close);
+    right.append(close);
   }
-  header.append(title, actions);
-  host.append(header);
+  bar.append(left, right);
+  scroll.append(bar);
 
-  const meta = element("div", "task-meta");
+  // Hero: Title & Description (+ on-demand Edit form)
+  const hero = element("div", "peek-hero");
+  hero.append(element("h1", "peek-title", task.title));
+  if (task.description) {
+    const desc = element("div", "task-description");
+    renderRichText(desc, task.description);
+    hero.append(desc);
+  }
+  if (task.tags?.length) hero.append(element("div", "tag-line", task.tags.map((tag) => `#${tag}`).join(" ")));
+  if (editOpen.has(task.id)) hero.append(editForm(task, mutate));
+  scroll.append(hero);
+
+  // Live Needs-you action strip (only when blocked/attention/ask)
+  renderNeedsStrip(scroll, task, onTerminal);
+
+  // 2-Row Property Card: Status + Chat source back-link
+  scroll.append(propertyCard(task, project, projectRecords, mutate, onJumpToChat));
+
+  // Focal Outcome Card: status_note + latest Worker report + Deliverables
+  scroll.append(renderOutcome(task, workers, records));
+
+  // Bottom 2-tab switch: Workers | Activity
+  const currentTab = activeTab.get(task.id) || "workers";
+  const tabs = element("div", "peek-tabs");
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", "Task detail sections");
+  const tabBody = element("div", "peek-tab-body");
+  const drawTab = (name) => {
+    activeTab.set(task.id, name);
+    for (const btn of tabs.children) btn.setAttribute("aria-selected", String(btn.dataset.tab === name));
+    tabBody.replaceChildren(name === "activity"
+      ? renderActivityPanel(task, records)
+      : renderWorkersPanel(task, workers, onTerminal, mutate, onError));
+  };
+  for (const [name, label, count] of [["workers", "Workers", workers.length], ["activity", "Activity", records.length]]) {
+    const tab = button("", "peek-tab", () => drawTab(name));
+    tab.dataset.tab = name;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(currentTab === name));
+    tab.append(document.createTextNode(label));
+    if (count > 0) tab.append(element("span", "view-tab-count", String(count)));
+    tabs.append(tab);
+  }
+  scroll.append(tabs, tabBody);
+  drawTab(currentTab);
+
+  const dock = element("div", "peek-dock");
+  dock.append(renderNoteComposer(task, mutate));
+  host.append(scroll, dock);
+  return host;
+}
+
+function propertyCard(task, project, projectRecords, mutate, onJumpToChat) {
+  const card = element("div", "prop-card");
+  const statusRow = element("div", "prop-row");
+  statusRow.append(element("span", "prop-label", "Status"), statusControl(task, mutate));
+  card.append(statusRow);
+
+  if (project) {
+    const source = findSourceRecord(task.number, projectRecords);
+    const chatBtn = button("", "prop-row prop-link", () => onJumpToChat?.(project.id, source?.seq));
+    chatBtn.dataset.jumpChat = project.id;
+    const val = element("span", "prop-value");
+    val.append(element("span", "", source ? `Main chat · e${source.seq}` : `Main chat`), icon("chevron", 13));
+    chatBtn.append(element("span", "prop-label", "Chat"), val);
+    card.append(chatBtn);
+  }
+  return card;
+}
+
+function statusControl(task, mutate) {
   const status = field("select", "status", "Status");
+  status.className = "status-select";
   for (const [value, label] of Object.entries(taskStatusLabels)) {
     if (value === "reopened" && !["delivered", "canceled"].includes(task.status)) continue;
     status.append(new Option(label, value));
   }
   status.value = task.status;
-  meta.append(status);
-  if (project) meta.append(button("Project", "crumb", () => onProject(project)));
-  meta.append(taskMenu(task, onError));
-  host.append(meta);
-
-  // Mutations report refusals to the persistent workspace notice so a poll
-  // re-render cannot detach the message mid-flight.
-  const mutate = async (operation) => {
-    onError?.(null);
-    try {
-      await operation();
-      await onRefresh();
-      return true;
-    } catch (error) {
-      onError?.(error);
-      return false;
-    }
-  };
   const statusKeys = new Map();
   status.addEventListener("change", async () => {
     const set = status.value;
@@ -77,62 +166,104 @@ export function renderTaskInspector(task, options) {
     }))) status.value = task.status;
     status.disabled = false;
   });
-
-  const needsLines = [...new Set((task.needsYou || []).flatMap((item) => {
-    if (typeof item === "string") return item === "blocked" ? [] : [needsYouLabel(item)];
-    if (item.reason === "attention" && item.worker) {
-      return [`${needsYouLabel("attention")} · Worker ${item.worker}${item.state ? ` (${item.state})` : ""}`];
-    }
-    return item.reason === "blocked" ? [] : [needsYouLabel(item.reason)];
-  }))];
-  if (needsLines.length) {
-    const banner = element("div", "attention-banner needs-card");
-    const head = element("div", "ask-head");
-    head.append(icon("alert", 15), element("strong", "", needsLines.shift()));
-    banner.append(head);
-    for (const line of needsLines) banner.append(element("p", "", line));
-    host.append(banner);
-  }
-  host.append(renderDetails(task, mutate));
-  host.append(renderFiles(task));
-  host.append(renderWorkers(task, workers, options.onTerminal, mutate, onError));
-  host.append(renderActivity(task, records, mutate));
-  return host;
+  return status;
 }
 
-function taskMenu(task, onError) {
+function renderNeedsStrip(host, task, onTerminal) {
+  const seen = new Set();
+  const entries = [];
+  for (const item of task.needsYou || []) {
+    const reason = typeof item === "string" ? item : item?.reason;
+    const worker = typeof item === "object" ? item?.worker : null;
+    const state = typeof item === "object" ? item?.state : null;
+    if (!reason) continue;
+    const label = reason === "attention" && worker
+      ? `${needsYouLabel("attention")} · ${worker}${state ? ` (${state})` : ""}`
+      : reason === "blocked" && worker ? `${needsYouLabel("blocked")} · ${worker}` : needsYouLabel(reason);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    entries.push({ label, reason, worker });
+  }
+  if (!entries.length) return;
+  const strip = element("div", "needs-strip");
+  const info = element("div", "needs-strip-info");
+  info.append(icon("alert", 15), element("span", "needs-strip-text", entries.map((e) => e.label).join(" · ")));
+  strip.append(info);
+  const blocked = entries.find((entry) => entry.reason === "blocked" && entry.worker);
+  if (blocked) strip.append(button("Open terminal", "secondary", () => onTerminal(blocked.worker, blocked.worker)));
+  host.append(strip);
+}
+
+function renderOutcome(task, workers, records) {
+  const box = element("section", "outcome-section");
+  box.append(element("h2", "section-title", "Outcome"));
+  const statusNote = task.statusNote || task.status_note;
+  if (statusNote) box.append(element("p", "task-status-note", statusNote));
+  const recordsBySeq = new Map((records || []).map((rec) => [rec.seq, rec]));
+  const latestWithReport = [...(workers || [])].reverse().find((w) => {
+    const seq = w.result_seq ?? w.resultSeq;
+    return seq != null && recordsBySeq.has(seq);
+  });
+  if (latestWithReport) {
+    const rec = recordsBySeq.get(latestWithReport.result_seq ?? latestWithReport.resultSeq);
+    const text = typeof rec.content === "string" ? rec.content : (rec.content?.text || rec.content?.note || "");
+    if (text) {
+      const card = element("div", "outcome-report");
+      const agent = agentDisplayName(latestWithReport.command);
+      const meta = element("div", "outcome-meta");
+      meta.append(element("span", "worker-agent", agent || latestWithReport.id), element("span", "muted", `${latestWithReport.id} · ${latestWithReport.state}`));
+      const body = element("div", "outcome-body");
+      renderRichText(body, text);
+      card.append(meta, body);
+      box.append(card);
+    }
+  }
+  const files = task.files || [];
+  for (const file of files) box.append(renderPreviewTrigger(task.id, file));
+  if (!statusNote && !latestWithReport && !files.length) box.append(element("p", "muted outcome-empty", "No outcome yet."));
+  return box;
+}
+
+function taskMenu(task, mutate, onDelete, onError) {
   const menu = element("details", "menu");
-  const summary = element("summary", "icon-button", "⋯");
+  const summary = element("summary", "icon-button");
   summary.setAttribute("aria-label", "Task menu");
   summary.title = "Task menu";
+  summary.append(icon("more", 16));
   const panel = element("div", "menu-panel");
   const close = () => { menu.open = false; };
-  const item = (label, action) => { const node = button(label, "menu-item", action); panel.append(node); return node; };
+  const item = (label, action, cls = "menu-item") => { const node = button(label, cls, action); panel.append(node); return node; };
+  item("Edit details", () => {
+    close();
+    if (editOpen.has(task.id)) editOpen.delete(task.id);
+    else editOpen.add(task.id);
+    const hero = menu.closest(".peek-panel, .task-full")?.querySelector(".peek-hero");
+    const existing = hero?.querySelector(".task-edit-form");
+    if (existing) existing.remove();
+    else hero?.append(editForm(task, mutate));
+  });
   item("Open Task files", () => { close(); transport.taskFilesOpen({ task: task.id }).catch(onError); });
   if (task.joinRecipe) item("Copy CLI link", () => { close(); copyText(task.joinRecipe).catch(onError); });
+  item("Delete Task", async () => {
+    close();
+    if (!window.confirm(`Delete Task #${task.number} “${task.title}”?`)) return;
+    try { await transport.taskDelete({ task: task.id, confirm: true }); await onDelete?.(task.id); } catch (error) { onError?.(error); }
+  }, "menu-item danger");
   menu.append(summary, panel);
   return menu;
 }
 
-function section(title) {
-  const host = element("section", "inspector-section");
-  host.append(element("h2", "section-title", title));
-  return host;
-}
-
-function renderDetails(task, mutate) {
-  const host = element("div", "task-details");
-  if (task.description) host.append(element("p", "task-description", task.description));
-  if (task.tags?.length) host.append(element("div", "tag-line", task.tags.map((tag) => `#${tag}`).join(" ")));
-  const details = element("details", "task-edit");
-  details.append(element("summary", "", "Edit details"));
-  const form = element("form", "worker-form");
+function editForm(task, mutate) {
+  const form = element("form", "worker-form task-edit-form");
   const title = field("input", "title", "Task title", task.title);
   title.required = true;
   const description = field("textarea", "description", "Task description", task.description || "");
   const tags = field("input", "tags", "Tags, separated by commas", (task.tags || []).join(", "));
-  const save = element("button", "secondary", "Save Task details");
-  form.append(title, description, tags, save);
+  const actions = element("div", "inline-form");
+  const save = element("button", "primary", "Save");
+  const cancel = button("Cancel", "secondary", () => { editOpen.delete(task.id); form.remove(); });
+  actions.append(save, cancel);
+  form.append(title, description, tags, actions);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const existing = task.tags || [];
@@ -142,129 +273,9 @@ function renderDetails(task, mutate) {
       task: task.id, title: title.value.trim(), description: description.value,
       addTags: current.filter((tag) => !existing.includes(tag)),
       removeTags: existing.filter((tag) => !current.includes(tag)),
-    }))) details.open = false;
+    }))) { editOpen.delete(task.id); form.remove(); }
     save.disabled = false;
   });
-  details.append(form);
-  host.append(details);
-  return host;
-}
-
-function renderFiles(task) {
-  const host = section("Deliverables");
-  if (!task.files?.length) {
-    host.append(element("p", "muted", "No deliverables yet."));
-    return host;
-  }
-  for (const file of task.files) host.append(renderPreviewTrigger(task.id, file));
-  return host;
-}
-
-function renderWorkers(task, workers = [], onTerminal, mutate, onError) {
-  const foldHost = fold("Workers", workers.length, workers.length > 0);
-  const host = element("div", "fold-body");
-  const attended = new Set((task.needsYou || []).filter((item) => item?.reason === "attention" && item.worker).map((item) => item.worker));
-  for (const worker of workers) {
-    const active = activeStates.has(worker.state);
-    const label = worker.id;
-    const row = element("div", "worker-row");
-    row.dataset.workerId = worker.id;
-    const state = worker.panelStatus || worker.state;
-    row.append(element("span", `status-dot ${attended.has(worker.id) || ["blocked", "error"].includes(state) ? "needs-you" : worker.state}`));
-    row.append(element("strong", "mono", label), element("span", "muted", worker.stop_requested ? "Stopping" : worker.state));
-    if (active) {
-      const attach = button(">_", "terminal-trigger", () => onTerminal(worker.id, label));
-      attach.setAttribute("aria-label", "Open Worker terminal");
-      const stop = button("Stop", "danger-btn", async () => {
-        stop.disabled = true;
-        if (!await mutate(() => transport.workerStop({ worker: worker.id }))) stop.disabled = false;
-      });
-      stop.disabled = Boolean(worker.stop_requested);
-      row.append(attach, stop);
-      if (["blocked", "error"].includes(state)) {
-        const banner = element("div", "attention-banner", state === "error" ? "Worker terminal reported an error" : "Worker terminal is blocked");
-        banner.append(button("Open terminal", "secondary", () => onTerminal(worker.id, label)));
-        row.append(banner);
-      }
-    }
-    if (worker.error) row.append(element("span", "error", worker.error));
-    if (worker.exit_code != null || worker.signal != null) {
-      const exit = worker.exit_code == null ? "" : `Exit ${worker.exit_code}`;
-      const signal = worker.signal == null ? "" : `Signal ${worker.signal}`;
-      row.append(element("span", "muted", [exit, signal].filter(Boolean).join(" · ")));
-    }
-    const tail = worker.diagnostic_tail ?? worker.diagnosticTail;
-    if (tail) {
-      const raw = element("details", "diagnostic");
-      raw.append(element("summary", "", "Diagnostic tail"), element("pre", "", tail));
-      row.append(raw);
-    }
-    host.append(row);
-  }
-  if (!["delivered", "canceled"].includes(task.status)) {
-    const spawn = button("Spawn worker", "secondary", () => {
-      spawn.hidden = true;
-      host.append(spawnForm(task.id, mutate, onError, () => { spawn.hidden = false; spawn.focus(); }));
-    });
-    host.append(spawn);
-  }
-  if (!workers.length) host.append(element("p", "muted", "No Workers yet."));
-  foldHost.append(host);
-  return foldHost;
-}
-
-function spawnForm(task, mutate, onError, close) {
-  const form = element("form", "worker-form");
-  const prompt = field("textarea", "worker_prompt", "Worker prompt");
-  prompt.required = true;
-  const cwd = field("input", "worker_cwd", "Working directory (optional)");
-  const agentChoice = field("select", "worker_agent", "Agent preset");
-  const command = field("input", "worker_command", "Command argv");
-  command.hidden = true;
-  agentChoice.append(new Option("Custom command", "custom"));
-  const submit = element("button", "primary", "Start worker");
-  const showChoice = () => {
-    command.hidden = agentChoice.value !== "custom";
-    command.required = !command.hidden;
-  };
-  agentChoice.addEventListener("change", showChoice);
-  transport.agents().then(({ agents }) => {
-    const installed = (agents || []).filter((agent) => agent.installed);
-    for (const agent of installed) {
-      const key = agent.id || agent.name;
-      agentChoice.add(new Option(agent.label || agent.name || key, key), agentChoice.lastElementChild);
-    }
-    if (installed.length && !command.value) agentChoice.selectedIndex = 0;
-    showChoice();
-  }).catch(() => showChoice());
-  showChoice();
-  let previous = "";
-  let key;
-  const cancel = () => { form.remove(); close(); };
-  form.append(prompt, agentChoice, command, cwd, submit, button("Cancel", "secondary", cancel));
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    let args;
-    try {
-      args = {
-        task,
-        prompt: prompt.value.trim(),
-        cwd: cwd.value.trim() || undefined,
-        ...(agentChoice.value === "custom" ? { command: parseCommandArgv(command.value) } : { agent: agentChoice.value }),
-      };
-    } catch (error) {
-      onError(error);
-      return;
-    }
-    if (!args.prompt) return;
-    const signature = JSON.stringify(args);
-    if (signature !== previous) {
-      previous = signature;
-      key = idempotency("worker-spawn");
-    }
-    submit.disabled = true;
-    if (await mutate(() => transport.workerSpawn({ ...args, idempotencyKey: key }))) cancel();
-    submit.disabled = false;
-  });
+  queueMicrotask(() => title.focus());
   return form;
 }

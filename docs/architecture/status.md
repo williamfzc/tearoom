@@ -47,13 +47,8 @@ Automated checks and historical Format-5 evidence are indexed in
   runs in Tauri's test runtime and its renderer in Chromium against controlled
   IPC. The [IPC suite](../../app/tests/app_commands.rs) attaches and detaches
   live Bot, Worker, and Wake terminal fixtures against embedded hc.
-- Three renderer behaviors lag the product: a Task's title, description, and
-  tags are edited through one form rather than in place; the Thread renders
-  paragraphs, fenced code, and inline code only — headings, lists, emphasis,
-  and links show as literal text ([app.md](../reference/app.md) states both);
-  and the Bot page shows no active attention summary, which
-  [product.md](../product.md#desktop-workspace) and story S1 require while
-  the [app.md](../reference/app.md) Bot page bullet omits it.
+- One renderer behavior lags the product: a Task's title, description, and
+  tags are edited through one form rather than in place.
 - Each desktop poll serializes the open Project's Records twice and reads every
   Project's Records to derive asks, so its cost grows with Record count.
   `task list --project` can use the Project and status index. A workspace-wide

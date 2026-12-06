@@ -167,13 +167,48 @@ function files(bot) {
   return section;
 }
 
-export function renderBotPage(bot, projects, { onRefresh, onProject }) {
+function attentionSummary(bot, memberProjects, onProject, onTask) {
+  const items = [];
+  for (const project of memberProjects) {
+    for (const entry of project.needsYou || []) {
+      const reason = typeof entry === "string" ? entry : entry?.reason;
+      if (entry?.bot === bot.id || reason === "ask") {
+        const label = { ask: "Needs your answer", blocked: "Blocked terminal", attention: "Runtime attention" }[reason] || reason;
+        items.push({ label: `#${project.number} ${project.title}`, detail: label, act: () => onProject(project.id) });
+      }
+    }
+    for (const task of project.tasks || []) {
+      for (const entry of task.needsYou || []) {
+        const reason = typeof entry === "string" ? entry : entry?.reason;
+        if (reason && reason !== "ask") {
+          const label = { blocked: "Blocked terminal", attention: "Runtime attention" }[reason] || reason;
+          items.push({ label: `#${task.number} ${task.title}`, detail: label, act: () => onTask?.(task.id) });
+        }
+      }
+    }
+  }
+  const box = element("section", items.length ? "panel-box bot-attention attention-banner" : "panel-box bot-attention");
+  box.append(element("h2", "section-title", "Active attention"));
+  if (!items.length) {
+    box.append(element("p", "muted", "No active attention items."));
+    return box;
+  }
+  for (const item of items) {
+    const row = control("", "task-row");
+    row.append(element("span", "status-dot needs-you"), element("span", "task-row-title", item.label), element("span", "needs-you-badge", item.detail));
+    row.addEventListener("click", item.act);
+    box.append(row);
+  }
+  return box;
+}
+
+export function renderBotPage(bot, projects, { onRefresh, onProject, onTask }) {
   const page = element("section", "f6-canvas bot-page");
   if (!bot) return page;
-  page.append(element("h1", "room-title", bot.name), config(bot, onRefresh), files(bot));
+  const memberProjects = projects.filter((project) => project.bots.some((member) => (member.id || member) === bot.id));
+  page.append(element("h1", "room-title", bot.name), attentionSummary(bot, memberProjects, onProject, onTask), config(bot, onRefresh), files(bot));
   const membership = element("section", "panel-box");
   membership.append(element("h2", "section-title", "Projects"));
-  const memberProjects = projects.filter((project) => project.bots.some((member) => (member.id || member) === bot.id));
   for (const project of memberProjects) {
     const link = control(`#${project.number} ${project.title}`, "task-row");
     link.addEventListener("click", () => onProject(project.id));

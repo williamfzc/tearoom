@@ -3,6 +3,7 @@ import { transport } from "./transport.js";
 import { element } from "./ui.js";
 
 const PREVIEW_EXT_RE = /\.(png|jpe?g|gif|webp|svg|html?|mp4|webm)$/i;
+const expandedPreviews = new Set();
 
 export function isPreviewableFile(name) {
   return PREVIEW_EXT_RE.test(String(name || "").trim());
@@ -24,34 +25,34 @@ export function renderPreviewTrigger(taskId, file, { inline = false, slot: exter
   btn.type = "button";
   btn.title = `Preview ${file}`;
   btn.setAttribute("aria-expanded", "false");
-  const chev = element("span", "preview-chip-chev", "▸");
   const left = element("span", "");
   left.style.display = "inline-flex";
   left.style.alignItems = "center";
   left.style.gap = "7px";
-  left.append(chev, element("span", "mono", file));
-  const hint = element("span", "preview-chip-hint", "Expand");
+  left.append(element("span", "mono", file));
+  const hint = element("span", "preview-chip-hint", "Preview");
   btn.append(left);
   if (!externalSlot) btn.append(hint);
   const slot = externalSlot || element("div", "preview-slot");
   if (!externalSlot) slot.hidden = true;
 
   let revision = 0;
+  const previewKey = `${taskId}:${file}`;
   const isActive = () => !slot.hidden && slot.dataset.activeFile === file;
   const closeSlot = () => {
     revision += 1;
+    if (!externalSlot) expandedPreviews.delete(previewKey);
     slot.hidden = true;
     delete slot.dataset.activeFile;
     btn.setAttribute("aria-expanded", "false");
-    chev.textContent = "▸";
-    hint.textContent = "Expand";
+    hint.textContent = "Preview";
   };
   const loadAndShow = async () => {
     const request = ++revision;
+    if (!externalSlot) expandedPreviews.add(previewKey);
     slot.hidden = false;
     slot.dataset.activeFile = file;
     btn.setAttribute("aria-expanded", "true");
-    chev.textContent = "▾";
     hint.textContent = "Hide";
     slot.replaceChildren(element("span", "muted", "Loading preview…"));
     try {
@@ -68,7 +69,7 @@ export function renderPreviewTrigger(taskId, file, { inline = false, slot: exter
     if (isActive()) closeSlot();
     else loadAndShow();
   });
-  if (inline) loadAndShow();
+  if (inline || (!externalSlot && expandedPreviews.has(previewKey))) loadAndShow();
   if (externalSlot) return btn;
   const wrap = element("div", "preview-item");
   wrap.append(btn, slot);

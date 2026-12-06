@@ -154,35 +154,40 @@ label; keep one primary action per surface and put management behind a menu.
   docked row, with **Send** the filled action when the draft can be sent.
 - **Keep decisions with their context.** Put answer choices beside the question
   with equal visual weight. Put Worker controls beside the Worker. Keep close and
-  expand at the edge of the peek header, and put Workers and Activity behind
-  folds. Dismissing a peek restores focus to the Task card or rail row that
-  opened it and preserves the reader's place in the Thread.
+  expand at the edge of the peek header, and group **Workers** and **Activity**
+  behind clean bottom tabs. Dismissing a peek restores focus to the Task row,
+  chat chip, or triage item that opened it and preserves the reader's place.
 - **Progressive Side Peek (three-layer drill-down):** the workspace stays one
-  work window. The left rail expands Projects into their Tasks (**Layer 0**),
-  the center is the active Project's Thread, selecting a Task card slides a
-  floating **Task Side Peek** out from the right (**Layer 1**, `⤢` promotes to
-  full screen; `Esc`/`×` dismisses), and clicking a Bot avatar or Worker opens
-  its live **Terminal Side Peek** (**Layer 2**, `Esc` detaches without stopping
-  the process). There is no permanent second sidebar and no step-by-step
-  tutorial prose.
-- **Navigation rail:** global search (`Cmd/Ctrl+K`), one **Projects** list with
-  its add action beside the heading, whose rows expand into that Project's active
-  Tasks plus **All tasks**, and a quiet **Bots** group (name, active count,
+  work window. The left rail stays calm macro navigation (`Needs you`,
+  **Projects**, **Bots**), the center is the active Project with a first-class
+  **Tasks | Chat** switcher (**Layer 0**), selecting a Task slides a floating
+  **Task Side Peek** out from the right (**Layer 1**, `⤢` promotes to full
+  screen; `Esc`/`×` dismisses), and clicking a Bot avatar or Worker opens its
+  live **Terminal Side Peek** (**Layer 2**, `Esc` detaches without stopping the
+  process). There is no permanent second sidebar and no step-by-step tutorial
+  prose.
+- **Navigation rail:** global search (`Cmd/Ctrl+K`, revealing matching Tasks
+  under their Projects), a live **Needs you** triage section at the top when any
+  Project or Task needs attention, a flat **Projects** list with its add action
+  beside the heading, and a quiet **Bots** group (name, attention dot,
   configuration).
-- **Project view (Layer 0):** the Thread is the Project's primary canvas. Each
-  Record carries its author's avatar and name, structured owner asks, `## Plan`
-  records, and Wake cards. The composer stays docked at the bottom; its
-  recipient and **Send** share one row, and a message that names a Task
-  (`#number`) renders a **Task card** showing the Task's state or why it needs
-  attention. The Task board is a view reached from **All tasks**, with
-  `Active`/`Needs you`/`Delivered`/`All` filters, tag/keyword search,
-  status-grouped Task rows, and **New task**.
-- **Task view (Layer 1 Side Peek or full screen):** ordered by what the owner
-  needs next — live `Needs you` reasons, the description and edits, deliverable
-  previews (`tasks/<id>/files/`), then collapsed **Workers** (spawn, stop,
-  terminal attach, diagnostic tail) and **Activity** folds. The header carries
-  `#number`, the title, the explicit **Status** dropdown, and a menu with
-  **Open Task files** and **Copy CLI link**.
+- **Project view (Layer 0):** a first-class **Tasks | Chat** segmented switcher
+  in the Project header. Projects with Tasks open on the card-grouped **Tasks**
+  overview (`Needs you`, `In progress`, `Waiting` with `status_note`, `To do`,
+  `Delivered` with `Show N more`, `Canceled`, plus `All`/`Active`/`Needs
+  you`/`Delivered` filters, search, relative timestamps, and **New task**);
+  zero-task Projects open directly into **Chat**. In **Chat**, each Record
+  carries its author's avatar and name, structured owner asks, `## Plan`
+  records, Wake cards, and slim inline Task chips (`#number`), with a flush
+  bottom composer (`Enter` sends, `Shift+Enter` newline).
+- **Task view (Layer 1 Side Peek or full screen):** ordered around three calm
+  zones — a single-line header (`#number`, `1 of N` prev/next stepping, `⤢`,
+  `⋯` menu with **Edit details** / **Open Task files** / **Copy CLI link** /
+  **Delete Task**, `×`) + title/description hero; a live `Needs you` strip +
+  2-row **Status** and **Chat** source back-link card + focused **Outcome**
+  (`status_note`, latest Worker report, deliverable previews); and bottom
+  **Workers** (Agent provenance, duration, spawn, stop, terminal attach,
+  diagnostic tail) and **Activity** tabs with a docked bottom note composer.
 - **Bot page:** Bot configuration and persistent files (`name`, `command` argv,
   `SOUL.md`, `MEMORY.md`, `memory/`), member Projects, and active attention
   summary. No duplicate standalone Chat view is needed because a 1-Bot Project

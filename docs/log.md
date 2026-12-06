@@ -8,6 +8,39 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-06 — Attention-first Tasks overview, calm rail, and 3-zone Task Side Peek
+
+Benchmarking against Codex Desktop, Cursor Agents, Conductor, and Linear plus
+an owner walkthrough exposed two readability and flow problems: a Project with
+ongoing work read as a chat log instead of showing what is in progress, waiting,
+and closed; and the Task Side Peek stacked competing disclosures while hiding
+Worker reports, `status_note`, and `blocked` terminal actions, the terminal
+drawer covered the workspace, and the 3-second poll dropped expanded previews.
+
+**Choice:** keep the four-entity model and three-layer architecture while making
+attention and task state scannable: slim the left rail to live `Needs you`
+triage + flat `Projects` + quiet `Bots` (revealing matching Tasks on search);
+reopen `Tasks | Chat` as a first-class header switcher (defaulting to `Tasks`
+when a Project has Tasks, `Chat` when empty); render `Tasks` as collapsible
+grouped status cards (`Needs you`, `In progress`, `Waiting` with `status_note`,
+`To do`, `Delivered` with `Show N more`, `Canceled`) with relative timestamps;
+focus Task Side Peek into three zones (`1 of N` prev/next bar + hero, 2-row
+**Status** + **Chat** source back-link card + **Outcome** with Agent
+provenance, latest `worker report`, and deliverables, and **Workers** with
+durations | **Activity** tabs + docked bottom note composer, with **Edit
+details** / **Delete Task** in `⋯`); render Markdown (`## Plan`, headings,
+checklists, bold, links) and `Enter`-to-send in a flush Thread composer; keep
+creation forms in modal overlays; preserve expanded previews and disclosures
+across polls; make the desktop terminal a flex Split View with macOS
+traffic-light clearance; and show the Bot page's active attention summary.
+
+**Refused:** adding a persisted Inbox/Triage entity, duplicating nested Project
+Task trees in the rail, or keeping permanent stacked accordion folds inside the
+Task Side Peek.
+**Reopen** if single-Project workspaces show owners preferring Chat-first over
+Tasks-first even when Tasks exist, or when real-Agent runs show high-volume
+workspaces needing dedicated inbox filtering or inline Task field editing.
+
 ## 2026-12-06 — Make the Bot conversation the front door
 
 The first Format-6 work window still buried the conversation. The Project header

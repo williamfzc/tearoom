@@ -7,6 +7,7 @@
   <title>Tearoom</title>
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="format6.css">
+  <link rel="stylesheet" href="overlays.css">
   <link rel="stylesheet" href="vendor/xterm.min.css">
 </head>
 <body>
@@ -26,6 +27,10 @@
       </header>
       <div class="rail-search-wrap"><span class="rail-search-icon" aria-hidden="true"></span><input id="rail-search" class="rail-search" type="search" placeholder="Search" aria-label="Search workspace" autocomplete="off"></div>
       <div id="rail-scroll" class="rail-scroll">
+        <section id="rail-needs-group" class="rail-group rail-group-needs" aria-label="Needs you" hidden>
+          <div class="rail-group-head"><span class="rail-section rail-section-warn">Needs you</span><span id="rail-needs-count" class="rail-count-warn"></span></div>
+          <div id="rail-needs" class="rail-list"></div>
+        </section>
         <section class="rail-group" aria-label="Projects">
           <div class="rail-group-head"><span class="rail-section">Projects</span><button id="add-project-btn" class="rail-add" type="button" aria-label="New Project" title="New Project">+</button></div>
           <div id="rail-projects" class="rail-list"></div>
@@ -51,6 +56,8 @@
       <div id="drawer-location" class="drawer-context" hidden></div><div id="drawer-feedback" class="drawer-feedback" role="status" hidden></div><div id="drawer-term" class="drawer-term"></div>
     </aside>
   </div>
+
+  <div id="modal-host" class="modal-host" hidden></div>
 
   <script src="vendor/xterm.min.js"></script>
   <script src="vendor/addon-fit.min.js"></script>

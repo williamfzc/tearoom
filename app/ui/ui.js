@@ -19,6 +19,11 @@ export function icon(name, size = 16) {
     terminal: [["path", { d: "m4 17 5-5-5-5" }], ["path", { d: "M12 19h8" }]],
     person: [["circle", { cx: 12, cy: 8, r: 4 }], ["path", { d: "M4 21a8 8 0 0 1 16 0" }]],
     alert: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M12 8v5M12 16h.01" }]],
+    more: [["circle", { cx: 5, cy: 12, r: 1.5 }], ["circle", { cx: 12, cy: 12, r: 1.5 }], ["circle", { cx: 19, cy: 12, r: 1.5 }]],
+    check: [["path", { d: "M5 13l4 4L19 7" }]],
+    progress: [["path", { d: "M12 3a9 9 0 1 1-6.36 2.64" }]],
+    waiting: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M8 12h8" }]],
+    done: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M8.5 12.5l2.2 2.2L15.5 9.8" }]],
   };
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -63,6 +68,32 @@ export const taskStatusLabels = {
   delivered: "Delivered", canceled: "Canceled", reopened: "Reopen",
 };
 
+export function formatRelativeTime(iso) {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  const secs = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (secs < 60) return "Just now";
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
+export function formatDuration(startedMs, finishedMs) {
+  if (typeof startedMs !== "number" || Number.isNaN(startedMs)) return "";
+  const end = typeof finishedMs === "number" && !Number.isNaN(finishedMs) ? finishedMs : Date.now();
+  const total = Math.max(0, Math.floor((end - startedMs) / 1000));
+  if (total < 60) return `${total}s`;
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  if (mins < 60) return secs ? `${mins}m ${secs}s` : `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
+
 export function formatCommandArgv(argv) {
   if (!Array.isArray(argv) || !argv.length) return "";
   if (argv.some((arg) => !arg || /[\x00-\x1f\x7f]/.test(arg))) return JSON.stringify(argv);
@@ -106,24 +137,120 @@ export function parseCommandArgv(raw) {
   return tokens;
 }
 
+export function agentDisplayName(command) {
+  const bin = Array.isArray(command) ? command[0] : typeof command === "string" ? command.trim().split(/\s+/)[0] : "";
+  const base = String(bin || "").split(/[\\/]/).pop().replace(/\.exe$/i, "");
+  if (!base) return "";
+  return base === "pi-real" ? "pi" : base;
+}
+
 export function renderRichText(container, raw) {
   const text = String(raw || "");
   const parts = text.split(/```([^\n]*)\n([\s\S]*?)```/g);
   container.replaceChildren();
   for (let i = 0; i < parts.length; i += 3) {
-    if (parts[i]) for (const para of parts[i].split(/\n{2,}/)) {
-      if (!para.trim()) continue;
-      const p = element("p"); renderInline(p, para); container.append(p);
+    if (parts[i]) renderBlocks(container, parts[i]);
+    if (i + 2 < parts.length) {
+      const pre = element("pre");
+      pre.append(element("code", "", parts[i + 2]));
+      container.append(pre);
     }
-    if (i + 2 < parts.length) container.append(element("pre", "", parts[i + 2]));
   }
 }
 
-function renderInline(parent, text) {
-  for (const segment of text.split(/(`[^`]+`)/g)) {
-    if (segment.startsWith("`") && segment.endsWith("`")) parent.append(element("code", "", segment.slice(1, -1)));
-    else segment.split("\n").forEach((line, index) => { if (index) parent.append(document.createElement("br")); parent.append(document.createTextNode(line)); });
+function renderBlocks(container, text) {
+  const lines = text.split("\n");
+  let list = null;
+  let listTag = "";
+  let para = [];
+  const flushPara = () => {
+    if (!para.length) return;
+    const p = element("p");
+    renderInline(p, para.join("\n"));
+    container.append(p);
+    para = [];
+  };
+  const flushList = () => {
+    if (!list) return;
+    container.append(list);
+    list = null;
+    listTag = "";
+  };
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) { flushPara(); flushList(); continue; }
+    const heading = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      flushPara(); flushList();
+      const tag = heading[1].length === 1 ? "h2" : heading[1].length === 2 ? "h3" : "h4";
+      const h = element(tag, "md-h");
+      renderInline(h, heading[2]);
+      container.append(h);
+      continue;
+    }
+    const ul = line.match(/^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.+)$/);
+    if (ul) {
+      flushPara();
+      if (listTag !== "ul") { flushList(); list = element("ul", "md-list"); listTag = "ul"; }
+      const li = element("li");
+      if (ul[1] !== undefined) {
+        const checked = ul[1].toLowerCase() === "x";
+        const box = element("span", `md-check${checked ? " checked" : ""}`, checked ? "✓" : "");
+        box.setAttribute("aria-hidden", "true");
+        li.className = "md-task-item";
+        li.append(box);
+      }
+      renderInline(li, ul[2]);
+      list.append(li);
+      continue;
+    }
+    const ol = line.match(/^\s*\d+\.\s+(.+)$/);
+    if (ol) {
+      flushPara();
+      if (listTag !== "ol") { flushList(); list = element("ol", "md-list"); listTag = "ol"; }
+      const li = element("li");
+      renderInline(li, ol[1]);
+      list.append(li);
+      continue;
+    }
+    flushList();
+    para.push(line);
   }
+  flushPara();
+  flushList();
+}
+
+function renderInline(parent, text) {
+  const tokenRe = /(`[^`]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\([^)\s\n]+\))/g;
+  let last = 0;
+  for (const match of text.matchAll(tokenRe)) {
+    if (match.index > last) appendLines(parent, text.slice(last, match.index));
+    const tok = match[0];
+    if (tok.startsWith("`")) parent.append(element("code", "", tok.slice(1, -1)));
+    else if (tok.startsWith("**")) parent.append(element("strong", "", tok.slice(2, -2)));
+    else if (tok.startsWith("*")) parent.append(element("em", "", tok.slice(1, -1)));
+    else {
+      const link = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (link && /^https?:\/\//i.test(link[2])) {
+        const a = element("a", "", link[1]);
+        a.href = link[2];
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        parent.append(a);
+      } else {
+        appendLines(parent, tok);
+      }
+    }
+    last = match.index + tok.length;
+  }
+  if (last < text.length) appendLines(parent, text.slice(last));
+}
+
+function appendLines(parent, text) {
+  text.split("\n").forEach((line, index) => {
+    if (index) parent.append(document.createElement("br"));
+    parent.append(document.createTextNode(line));
+  });
 }
 
 export async function copyText(text) {

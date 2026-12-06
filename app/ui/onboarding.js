@@ -67,6 +67,7 @@ export async function renderBotOnboarding(container, { firstRun = false, cancela
   if (preferred) selectAgent(preferred);
 
   const advanced = element("details", "onboarding-advanced");
+  advanced.open = !agents.some((a) => a.installed);
   advanced.append(element("summary", "", "Advanced"));
   advanced.append(field("Display name", nameInput), field("Launch command", cmdInput), field("Standing instructions (SOUL.md)", soulInput));
 
@@ -124,7 +125,7 @@ export async function renderBotOnboarding(container, { firstRun = false, cancela
   } else {
     container.replaceChildren(card);
   }
-  if (!firstRun) nameInput.focus();
+  if (!firstRun && advanced.open) nameInput.focus();
 }
 
 function field(title, control, help) {
