@@ -281,7 +281,7 @@ fn worker_prompt(store: &Store, worker: &Worker) -> Result<String> {
         .as_str()
         .context("Worker prompt is missing")?;
     Ok(format!(
-        "You are a one-shot Tearoom Worker. Nobody reads this terminal. Report via `tearoom worker report --text \"...\"` and end your turn.\nTask #{} ({}). Read its brief and files with Tearoom CLI.\n\nCaller task content follows.\n{}",
+        "You are a one-shot Tearoom Worker. Nobody reads this terminal. Use `\"$TEAROOM_CLI\"` for all Tearoom commands. Report via `\"$TEAROOM_CLI\" worker report --text \"...\"` and end your turn.\nTask #{} ({}). Read its brief and files with Tearoom CLI.\n\nCaller task content follows.\n{}",
         task.number, task.id, brief,
     ))
 }

@@ -181,6 +181,12 @@ impl InboxPump {
             if let Some(reason) = why {
                 next.attention
                     .push_str(&format!(" (last process exit {reason})"));
+            } else if status == PanelStatus::Done {
+                next.attention
+                    .push_str(" (terminal reports done; guarded input requires idle)");
+            } else if status == PanelStatus::Unknown {
+                next.attention
+                    .push_str(" (terminal readiness is unknown; inspect its screen)");
             }
             store.update_knock(old, &next)?;
             return Ok(());
@@ -231,8 +237,10 @@ impl InboxPump {
 fn doorbell(unread: u64) -> String {
     format!(
         "[TEAROOM HOOK] {unread} unread items in this Project\n\
-First action: tearoom project inbox --project \"$TEAROOM_PROJECT\"\n\
-After handling (or saving your Plan): tearoom project inbox ack --project \"$TEAROOM_PROJECT\" --up-to <last inbox_seq returned by that read>\n\
+Use \"$TEAROOM_CLI\" for all Tearoom commands so your shell uses this workspace's CLI.\n\
+First action: \"$TEAROOM_CLI\" project inbox --project \"$TEAROOM_PROJECT\"\n\
+Read source Records before acting on an inbox summary.\n\
+After handling (or saving your Plan): \"$TEAROOM_CLI\" project inbox ack --project \"$TEAROOM_PROJECT\" --up-to <last inbox_seq returned by that read>\n\
 (Nobody reads this terminal; act via CLI and end your turn.)"
     )
 }

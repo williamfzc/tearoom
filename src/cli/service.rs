@@ -53,14 +53,7 @@ pub(super) struct Request {
 }
 
 pub(super) fn dir() -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("TEAROOM_SERVICE_DIR") {
-        return Ok(PathBuf::from(path));
-    }
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
-        .context("cannot locate user state directory (set TEAROOM_SERVICE_DIR)")?;
-    Ok(base.join("tearoom"))
+    crate::collab::service_dir()
 }
 
 #[cfg(unix)]

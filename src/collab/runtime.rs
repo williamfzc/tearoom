@@ -163,6 +163,7 @@ impl Runtime for HcRuntime {
             "argv": argv,
             "name": panel,
             "cwd": cwd,
+            "env": super::agent_env(self.client.socket())?,
             "no_parent": self.caller.is_none(),
             "no_notify": true,
             "outlive_parent": true,

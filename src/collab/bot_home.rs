@@ -62,6 +62,7 @@ fn generated_guide(bot: &Bot) -> String {
 
 ## Workspace and files
 - This Bot runs from `bots/{id}/` with `TEAROOM_ACTOR={id}`.
+- In the commands below use `"$TEAROOM_CLI"` for `tearoom` to select the workspace's CLI binary.
 - Keep task scratch and evidence in `$TEAROOM_TASK_FILES` and shared context in `$TEAROOM_PROJECT_FILES`.
 
 ## Project mailbox

@@ -3,6 +3,7 @@ tearoom Agent guide
 Tearoom is a single-workspace collaboration system built on four entities:
 **Bot**, **Project**, **Task**, and **Worker**. Durable state is under
 `~/.tearoom` (or `$TEAROOM_HOME`). Run `tearoom <command> --help` for flags.
+Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
 
 1. Bot identity and files
 - Create or update a Bot globally with `tearoom bot create|update|list|show`.

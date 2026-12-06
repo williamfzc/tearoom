@@ -25,6 +25,10 @@ argv verbatim over `herdr core`. Tearoom appends nothing silently. Credentials
 stay in the Agent's own environment — never in `command`, `SOUL.md`,
 `MEMORY.md`, or Records.
 
+Managed Bots and Workers receive `TEAROOM_CLI`, the absolute path to the
+running workspace's Tearoom binary. Invoke `"$TEAROOM_CLI"` inside those
+sessions so a login shell's `PATH` cannot select a different installation.
+
 ### Claude Code
 
 For unattended work, either include the owner's explicit skip-permissions flag

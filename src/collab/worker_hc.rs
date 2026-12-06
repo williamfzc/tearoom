@@ -6,7 +6,7 @@ use super::worker_runtime::{
 };
 use crate::hc::HcError;
 use anyhow::{bail, Context, Result};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 impl WorkerRuntime for HcRuntime {
     #[cfg(unix)]
@@ -28,17 +28,20 @@ impl WorkerRuntime for HcRuntime {
             ));
         }
         let labels = json!({"tearoom.workspace": launch.workspace_label, "tearoom.task": launch.task_id, "tearoom.worker": launch.worker_id});
-        let env: Map<String, Value> = [
-            ("TEAROOM_ACTOR", String::new()),
-            ("TEAROOM_PROJECT", String::new()),
-            ("TEAROOM_HOME", launch.workspace.clone()),
-            ("TEAROOM_TASK", launch.task_id.clone()),
-            ("TEAROOM_TASK_FILES", launch.task_files.clone()),
-            ("TEAROOM_WORKER", launch.worker_id.clone()),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.into(), Value::String(v)))
-        .collect();
+        let mut env = super::agent_env(self.client.socket())
+            .map_err(|error| WorkerLaunchFailure::Refused(error.to_string()))?;
+        env.extend(
+            [
+                ("TEAROOM_ACTOR", String::new()),
+                ("TEAROOM_PROJECT", String::new()),
+                ("TEAROOM_HOME", launch.workspace.clone()),
+                ("TEAROOM_TASK", launch.task_id.clone()),
+                ("TEAROOM_TASK_FILES", launch.task_files.clone()),
+                ("TEAROOM_WORKER", launch.worker_id.clone()),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.into(), Value::String(v))),
+        );
         let value = self.client.call("terminal.run", json!({"argv": launch.command, "cwd": launch.cwd, "name": launch.panel, "labels": labels, "env": env, "no_parent": true}), self.timeout).map_err(classify_launch)?;
         let address = value["address"]
             .as_str()
