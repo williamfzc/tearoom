@@ -39,7 +39,9 @@ fn spawn(sb: &ServiceSandbox, task: &str, project: &str, bot: &str, mode: &str) 
 #[ignore = "starts an isolated service and hc"]
 fn worker_does_not_settle_when_blocked_turn_returns_to_idle() {
     let sb = ServiceSandbox::new();
-    let (project, bot) = sb.project("ack");
+    let bot = sb.bot("lead", "ack");
+    let peer = sb.bot("peer", "ack");
+    let project = sb.project_with("Build", &[&bot, &peer]);
     let task = sb.task(&project, "Worker blocked before finishing");
     let worker = spawn(&sb, &task, &project, &bot, "worker-block");
     let files = sb.home.join("tasks").join(&task).join("files");
@@ -60,10 +62,16 @@ fn worker_does_not_settle_when_blocked_turn_returns_to_idle() {
     });
     let settled = &sb.workers(&task)[0];
     assert!(settled["result_seq"].is_u64(), "{settled}");
-    assert_eq!(
-        sb.inbox(&project, &bot, true)[0]["source_key"],
-        format!("worker:{}", id(&worker))
-    );
+    sb.wait_for("the calling Bot acknowledged the Worker callback", || {
+        sb.inbox(&project, &bot, false).is_empty()
+    });
+    let inbox = sb.inbox(&project, &bot, true);
+    assert_eq!(inbox.len(), 1, "{inbox:?}");
+    assert_eq!(inbox[0]["kind"], "worker_done", "{inbox:?}");
+    assert!(!inbox[0]["acked_at"].is_null(), "{inbox:?}");
+    assert_eq!(inbox[0]["source_key"], format!("worker:{}", id(&worker)));
+    assert!(sb.inbox(&project, &peer, true).is_empty());
+    assert!(!sb.bot_live(&project, &peer));
     sb.wait_for("worker terminal reclaimed", || {
         !sb.terminals()
             .iter()

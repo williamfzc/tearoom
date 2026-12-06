@@ -400,6 +400,170 @@ fn worker_identity_refuses_management_and_late_report() {
 }
 
 #[test]
+fn worker_agent_rejects_args_instead_of_silently_dropping_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (_, task, _) = seed(root);
+    let out = run(
+        root,
+        &[
+            "worker",
+            "spawn",
+            "--task",
+            &task,
+            "--agent",
+            "codex",
+            "--arg",
+            "ignored-no-more",
+            "--prompt",
+            "Review",
+        ],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--arg requires --command"));
+    assert_eq!(
+        db(root)
+            .query_row("SELECT count(*) FROM workers", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn structured_project_recipients_must_be_owner_or_project_bots() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, _, bot) = seed(root);
+
+    let invalid = serde_json::json!({
+        "text": "Choose scope",
+        "mentions": ["owner", "unknown"],
+        "ask": {"options": ["Small", "Full"]}
+    });
+    let refused = run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--as",
+            &bot,
+            "--json",
+            &invalid.to_string(),
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("not on the Project roster"));
+    assert_eq!(
+        db(root)
+            .query_row("SELECT count(*) FROM project_records", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap(),
+        0
+    );
+
+    let ask = serde_json::json!({
+        "text": "Choose scope",
+        "mentions": ["owner"],
+        "ask": {"options": ["Small", "Full"]}
+    });
+    assert!(run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--as",
+            &bot,
+            "--json",
+            &ask.to_string(),
+        ],
+    )
+    .status
+    .success());
+    assert!(run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--text",
+            "Plain note",
+            "--quiet",
+        ],
+    )
+    .status
+    .success());
+    assert_eq!(
+        db(root)
+            .query_row("SELECT count(*) FROM project_records", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn idempotent_project_record_retries_survive_roster_changes() {
+    use tearoom::core::{AppendRequest, OWNER_AUTHOR};
+    use tearoom::store::Store;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, _, _) = seed(root);
+    let peer = id(&ok(
+        root,
+        &["bot", "create", "--name", "peer", "--command", "/bin/false"],
+    ));
+    ok(
+        root,
+        &[
+            "project",
+            "update",
+            "--project",
+            &project,
+            "--add-bot",
+            &peer,
+        ],
+    );
+
+    let store = Store::open(root.join("workspace")).unwrap();
+    let content = serde_json::json!({"text": "Peer note", "mentions": [peer]}).to_string();
+    let request = || AppendRequest {
+        author: OWNER_AUTHOR,
+        content: &content,
+        idempotency_key: "peer-note",
+        allow_runtime_author: false,
+    };
+    let first = store.append_project(&project, request()).unwrap();
+    store
+        .update_project(&project, None, &[], std::slice::from_ref(&peer))
+        .unwrap();
+    let retry = store.append_project(&project, request()).unwrap();
+    assert_eq!(retry.seq, first.seq);
+    assert_eq!(retry.content.get(), first.content.get());
+
+    let invalid = serde_json::json!({"text": "Unknown", "mentions": ["unknown"]});
+    let invalid = store.append_project(
+        &project,
+        AppendRequest {
+            author: OWNER_AUTHOR,
+            content: &invalid.to_string(),
+            idempotency_key: "unknown-note",
+            allow_runtime_author: false,
+        },
+    );
+    assert!(invalid.is_err());
+    assert_eq!(store.read_project(&project, 0, None).unwrap().len(), 1);
+}
+
+#[test]
 fn replaced_wake_firing_cannot_resume_the_task_waiting_on_its_successor() {
     use tearoom::core::AppendRequest;
     use tearoom::store::Store;

@@ -14,7 +14,7 @@ def status(state):
 
 
 def cli(*args):
-    result = subprocess.run([binary, *args], capture_output=True, text=True)
+    result = subprocess.run([os.environ["TEAROOM_CLI"], *args], capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(f"{args}: {result.stderr}")
     return [json.loads(line) for line in result.stdout.splitlines() if line]
@@ -115,6 +115,28 @@ def own_plan(project):
     (files / f"planned-{actor}").write_text(str(os.getpid()))
 
 
+def relay(project, rows, mode):
+    """Relay one addressed item to the peer, with a fixed two-hop boundary."""
+    if mode == "relay-a":
+        expected = "Owner to A"
+        reply = "A to B"
+    else:
+        expected = "A to B"
+        reply = "B to A"
+    records = cli("project", "read", "--project", project)
+    handled = [
+        next(record for record in records if str(record["seq"]) == row["ref_id"])
+        for row in rows if row["kind"] == "message"
+    ]
+    if not any(text(record) == expected for record in handled):
+        return
+    project_row = cli("project", "show", "--project", project)[0]
+    peer = next(bot for bot in project_row["bots"]
+                if bot != os.environ["TEAROOM_ACTOR"])
+    cli("project", "send", "--project", project, "--to", f"@{peer}",
+        "--text", reply)
+
+
 def bot(mode):
     project = os.environ["TEAROOM_PROJECT"]
     files = Path(os.environ["TEAROOM_PROJECT_FILES"])
@@ -145,11 +167,19 @@ def bot(mode):
                 mark_session(project)
             if mode == "own-plan":
                 own_plan(project)
-            with (files / "batches").open("a") as batch:
+            if mode == "ask" and any(row["summary"] == "Ask for a decision" for row in rows):
+                cli("project", "send", "--project", project, "--json", json.dumps({
+                    "text": "Proceed?", "mentions": ["owner"], "ask": {"options": ["Yes", "No"]},
+                }))
+            if mode in ("relay-a", "relay-b"):
+                relay(project, rows, mode)
+            batch_name = (f"relay-batches-{os.environ['TEAROOM_ACTOR']}"
+                          if mode in ("relay-a", "relay-b") else "batches")
+            with (files / batch_name).open("a") as batch:
                 batch.write(json.dumps([r["inbox_seq"] for r in rows]) + "\n")
             cli("project", "inbox", "ack", "--project", project, "--up-to",
                 str(rows[-1]["inbox_seq"]))
-        status("idle")
+        status("done" if mode == "done" else "idle")
 
 
 mode, binary = sys.argv[1:3]

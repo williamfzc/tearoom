@@ -3,6 +3,7 @@
 //! (docs/domain/user-stories.md).
 
 use super::*;
+use serde_json::json;
 
 #[test]
 #[ignore = "starts an isolated service and hc"]
@@ -72,6 +73,127 @@ fn a_message_that_merely_names_a_bot_wakes_nobody_in_a_multi_bot_project() {
             || sb.bot_live(&project, &pm)
             || sb.bot_live(&project, &arch)
     });
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn two_bots_can_reciprocally_wake_once_without_an_echo_storm() {
+    let sb = ServiceSandbox::new();
+    let a = sb.bot("a", "relay-a");
+    let b = sb.bot("b", "relay-b");
+    let project = sb.project_with("Reciprocal", &[&a, &b]);
+    let files = sb.files_dir(&project);
+
+    let owner_seq = sb.send_to(&project, &format!("@{a}"), "Owner to A");
+    sb.wait_for("the reciprocal relay completed both hops", || {
+        let batches = |bot: &str| {
+            fs::read_to_string(files.join(format!("relay-batches-{bot}")))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Vec<u64>>(line).ok())
+                .collect::<Vec<_>>()
+        };
+        batches(&a).len() == 2
+            && batches(&b).len() == 1
+            && sb.inbox(&project, &a, false).is_empty()
+            && sb.inbox(&project, &b, false).is_empty()
+    });
+
+    let records = jsonl(&sb.success(&["project", "read", "--project", &project]));
+    assert_eq!(
+        records.len(),
+        3,
+        "the relay must produce exactly two replies: {records:?}"
+    );
+    assert_eq!(records[0]["seq"], owner_seq, "{records:?}");
+    assert_eq!(records[0]["author"], "owner", "{records:?}");
+    assert_eq!(records[0]["content"]["mentions"], json!([a]), "{records:?}");
+    assert_eq!(records[1]["author"], a, "{records:?}");
+    assert_eq!(records[1]["content"]["mentions"], json!([b]), "{records:?}");
+    assert_eq!(records[2]["author"], b, "{records:?}");
+    assert_eq!(records[2]["content"]["mentions"], json!([a]), "{records:?}");
+
+    let a_items = sb.inbox(&project, &a, true);
+    let b_items = sb.inbox(&project, &b, true);
+    assert_eq!(
+        a_items
+            .iter()
+            .map(|item| item["source_key"].clone())
+            .collect::<Vec<_>>(),
+        vec![
+            json!(format!("msg:{project}:{}", records[0]["seq"])),
+            json!(format!("msg:{project}:{}", records[2]["seq"])),
+        ],
+        "A handled only the owner item and B's reply: {a_items:?}"
+    );
+    assert_eq!(
+        b_items
+            .iter()
+            .map(|item| item["source_key"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!(format!("msg:{project}:{}", records[1]["seq"]))],
+        "B handled only A's item: {b_items:?}"
+    );
+    assert!(
+        a_items.iter().all(|item| !item["acked_at"].is_null()),
+        "{a_items:?}"
+    );
+    assert!(
+        b_items.iter().all(|item| !item["acked_at"].is_null()),
+        "{b_items:?}"
+    );
+
+    sb.hold_absent("the reciprocal replies caused another wake", || {
+        jsonl(&sb.success(&["project", "read", "--project", &project])).len() > 3
+    });
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn an_owner_answer_clears_the_ask_and_wakes_only_its_author() {
+    let sb = ServiceSandbox::new();
+    let author = sb.bot("lead", "ask");
+    let peer = sb.bot("peer", "ack");
+    let project = sb.project_with("Review", &[&author, &peer]);
+    let show = || json(&sb.success(&["project", "show", "--project", &project]));
+
+    sb.send_to(&project, "@lead", "Ask for a decision");
+    sb.wait_for("Bot opened a decision for the owner", || {
+        show()["openAsks"]
+            .as_array()
+            .is_some_and(|asks| asks.len() == 1)
+            && sb.inbox(&project, &author, false).is_empty()
+    });
+    let open = show();
+    let ask = &open["openAsks"][0];
+    assert_eq!(ask["author"], author);
+    let ask_seq = ask["seq"].as_u64().unwrap().to_string();
+    assert_eq!(sb.inbox(&project, &author, true).len(), 1);
+    assert!(sb.inbox(&project, &peer, true).is_empty());
+
+    let answer = json(&sb.success(&[
+        "project",
+        "send",
+        "--project",
+        &project,
+        "--reply-to",
+        &ask_seq,
+        "--to",
+        "@lead",
+        "--text",
+        "Yes",
+    ]));
+    sb.wait_for("the asking Bot acknowledged the answer", || {
+        let inbox = sb.inbox(&project, &author, true);
+        inbox.len() == 2 && !inbox[1]["acked_at"].is_null()
+    });
+    assert_eq!(show()["openAsks"], json!([]));
+    assert_eq!(
+        sb.inbox(&project, &author, true)[1]["source_key"],
+        format!("msg:{project}:{}", answer["seq"])
+    );
+    assert!(sb.inbox(&project, &peer, true).is_empty());
+    assert!(!sb.bot_live(&project, &peer));
 }
 
 #[test]

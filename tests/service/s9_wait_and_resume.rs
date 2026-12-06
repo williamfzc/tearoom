@@ -7,7 +7,9 @@ use super::*;
 fn a_linked_wake_resumes_the_task_and_reopens_a_fresh_bot_session() {
     let mut sb = ServiceSandbox::new();
     sb.idle_secs = Some("2".into());
-    let (project, bot) = sb.project("ack");
+    let bot = sb.bot("lead", "ack");
+    let peer = sb.bot("peer", "ack");
+    let project = sb.project_with("Build", &[&bot, &peer]);
     let task = sb.task(&project, "Wait for command");
     sb.success(&[
         "task",
@@ -26,6 +28,8 @@ fn a_linked_wake_resumes_the_task_and_reopens_a_fresh_bot_session() {
         &project,
         "--text",
         "Set up the wait",
+        "--to",
+        "@lead",
     ]);
     sb.wait_for("Bot acknowledges first message", || {
         sb.bot_live(&project, &bot) && sb.inbox(&project, &bot, false).is_empty()
@@ -45,6 +49,13 @@ fn a_linked_wake_resumes_the_task_and_reopens_a_fresh_bot_session() {
         let inbox = sb.inbox(&project, &bot, true);
         inbox.len() == 2 && inbox[1]["kind"] == "wake" && !inbox[1]["acked_at"].is_null()
     });
+    let firing = &sb.inbox(&project, &bot, true)[1];
+    assert_eq!(
+        firing["source_key"],
+        format!("wake:{project}:{}:1", record["seq"])
+    );
+    assert!(sb.inbox(&project, &peer, true).is_empty());
+    assert!(!sb.bot_live(&project, &peer));
     let current = get_task();
     assert_eq!(current["status"], "in_progress");
     assert!(current["waiting_wake_seq"].is_null());

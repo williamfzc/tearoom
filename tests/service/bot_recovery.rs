@@ -323,6 +323,43 @@ fn project_restart_is_refused_while_working_and_the_next_message_gets_a_fresh_pr
 
 #[test]
 #[ignore = "starts an isolated service and hc"]
+fn a_done_bot_leaves_the_next_record_pending_until_a_fresh_session() {
+    let sb = ServiceSandbox::new();
+    let (project, bot) = sb.project("done");
+    let files = sb.files_dir(&project);
+
+    sb.send_to(&project, "@lead", "First turn");
+    sb.wait_for("first turn acknowledged and terminal reports done", || {
+        sb.inbox(&project, &bot, true)
+            .first()
+            .is_some_and(|item| !item["acked_at"].is_null())
+            && sb
+                .terminals()
+                .iter()
+                .any(|terminal| tearoom::collab::terminal_report(terminal).state == Some("done"))
+    });
+    let seq = sb.send_to(&project, "@lead", "Second turn");
+    sb.wait_for("guarded input diagnosis", || {
+        mailbox(&sb, &project, &bot)["attention"]
+            .as_str()
+            .is_some_and(|text| text.contains("terminal reports done"))
+    });
+    let pending = sb.inbox(&project, &bot, false);
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0]["source_key"], format!("msg:{project}:{seq}"));
+    assert_eq!(recorded(&files, "batches").len(), 1);
+
+    sb.success(&["project", "restart", "--project", &project, "--bot", &bot]);
+    sb.wait_for("fresh session acknowledged the pending Record", || {
+        sb.inbox(&project, &bot, false).is_empty()
+    });
+    let batches = recorded(&files, "batches");
+    assert_eq!(batches.len(), 2, "{batches:?}");
+    assert_eq!(batches[1], format!("[{}]", pending[0]["inbox_seq"]));
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
 fn a_message_saved_while_nothing_could_run_is_delivered_exactly_once_when_the_service_starts() {
     let sb = ServiceSandbox::new();
     let (project, bot) = sb.project("mark");
@@ -568,4 +605,110 @@ fn a_scrubbed_shell_joins_the_workspace_using_only_the_project_recipe() {
         bots.contains(&bot) && bots.contains("\"lead\""),
         "bot list from the scrubbed shell: {bots}"
     );
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn a_copied_recipe_keeps_derived_service_and_hc_addresses() {
+    let sb = ServiceSandbox::new();
+    let (project, _) = sb.project("mark");
+
+    // Exercise the normal per-user defaults: the service and hc socket are
+    // both derived from XDG_STATE_HOME/XDG_RUNTIME_DIR, not explicit env.
+    let mut start = sb.command();
+    start
+        .env_remove("TEAROOM_SERVICE_DIR")
+        .env_remove("HC_SOCKET")
+        .env("HC_SESSION", "d");
+    let output = start.args(["service", "start"]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "derived service failed to start:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let mut show = sb.command();
+    show.env_remove("TEAROOM_SERVICE_DIR")
+        .env_remove("HC_SOCKET")
+        .env("HC_SESSION", "d");
+    let recipe = json(
+        &show
+            .args(["project", "show", "--project", &project])
+            .output()
+            .unwrap(),
+    )["joinRecipe"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let exports: Vec<&str> = recipe
+        .lines()
+        .filter(|line| line.starts_with("export "))
+        .collect();
+    assert!(
+        exports
+            .iter()
+            .any(|line| line.contains("export TEAROOM_SERVICE_DIR=")
+                && line.contains("/state/tearoom")),
+        "the recipe must carry the derived service directory: {recipe}"
+    );
+    assert!(
+        exports
+            .iter()
+            .any(|line| line.contains("export HC_SOCKET=") && line.contains("/herdr-core/d.sock")),
+        "the recipe must carry the derived hc socket: {recipe}"
+    );
+
+    let external = sb._temp.path().join("derived-external");
+    let home = sb._temp.path().join("derived-external-home");
+    fs::create_dir_all(&external).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    let script = format!(
+        "set -e\n{}\ntearoom service status > status.json\ntearoom project show --project '#1' > project.json\n",
+        exports.join("\n")
+    );
+    let done = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .current_dir(&external)
+        .env_clear()
+        .env(
+            "PATH",
+            format!(
+                "{}:/usr/bin:/bin",
+                Path::new(BIN).parent().unwrap().display()
+            ),
+        )
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "the copied recipe failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&done.stdout),
+        String::from_utf8_lossy(&done.stderr)
+    );
+    let status: Value =
+        serde_json::from_str(&fs::read_to_string(external.join("status.json")).unwrap()).unwrap();
+    assert_eq!(
+        status["running"], true,
+        "copied recipe service status: {status}"
+    );
+    let shown: Value =
+        serde_json::from_str(&fs::read_to_string(external.join("project.json")).unwrap()).unwrap();
+    assert_eq!(shown["id"], project, "copied recipe reached the workspace");
+
+    // The fixture Drop guard owns the explicit-address service. Clean up the
+    // derived-address service and hc core started by this case as well.
+    let mut stop = sb.command();
+    stop.env_remove("TEAROOM_SERVICE_DIR")
+        .env_remove("HC_SOCKET")
+        .env("HC_SESSION", "d");
+    let _ = stop.args(["service", "stop"]).output();
+    let mut stop_hc = sb.command();
+    stop_hc
+        .env_remove("TEAROOM_SERVICE_DIR")
+        .env_remove("HC_SOCKET")
+        .env("HC_SESSION", "d");
+    let _ = stop_hc.args(["hc", "server", "stop", "--json"]).output();
 }
