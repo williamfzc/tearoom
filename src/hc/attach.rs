@@ -49,11 +49,15 @@ impl PanelStream {
     /// Detaches this viewer; the panel keeps running.
     pub fn detach(&self) {
         let _ = self.send(wire::CLOSE, &[]);
-        let _ = self.writer.lock().unwrap().shutdown(Shutdown::Both);
+        let _ = self
+            .writer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .shutdown(Shutdown::Both);
     }
 
     fn send(&self, kind: u8, payload: &[u8]) -> Result<()> {
-        let mut stream = self.writer.lock().unwrap();
+        let mut stream = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         stream.write_all(&wire::encode(self.channel, kind, payload))?;
         stream.flush()?;
         Ok(())
@@ -124,16 +128,16 @@ pub fn attach(
                 relay(PanelEvent::Data(payload));
             }
         }
+        let mut close_reason = String::new();
         loop {
             match read_frame(&mut reader) {
                 Ok((ch, kind, payload)) if ch == channel && kind == wire::DATA => {
                     let credit = (payload.len() as u32).to_le_bytes();
                     relay(PanelEvent::Data(payload));
-                    let _ = writer.lock().unwrap().write_all(&wire::encode(
-                        channel,
-                        wire::CREDIT,
-                        &credit,
-                    ));
+                    let _ = writer
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .write_all(&wire::encode(channel, wire::CREDIT, &credit));
                 }
                 Ok((ch, kind, payload)) if ch == channel && kind == wire::CLOSE => {
                     relay(PanelEvent::Closed(
@@ -143,11 +147,19 @@ pub fn attach(
                     break;
                 }
                 Ok(_) => {}
-                Err(_) => break,
+                Err(error) => {
+                    let eof = error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof);
+                    if !eof {
+                        close_reason = format!("terminal stream interrupted: {error:#}");
+                    }
+                    break;
+                }
             }
         }
         if !ended {
-            relay(PanelEvent::Closed(String::new()));
+            relay(PanelEvent::Closed(close_reason));
         }
     });
 

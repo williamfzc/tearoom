@@ -172,6 +172,7 @@ impl HcClient {
 
 #[cfg(unix)]
 fn start_hc(timeout: Duration) -> Result<(), HcError> {
+    use std::io::Read;
     use std::process::{Command, Stdio};
     use std::time::Instant;
     // Let hc resolve its own core startup and mismatched-session safeguards.
@@ -180,7 +181,7 @@ fn start_hc(timeout: Duration) -> Result<(), HcError> {
             .args(["hc", "ls", "--json"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| HcError::Startup(error.to_string()))?;
     let start = Instant::now();
@@ -188,7 +189,12 @@ fn start_hc(timeout: Duration) -> Result<(), HcError> {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(status)) => {
-                return Err(HcError::Startup(format!("hc ls exited with {status}")))
+                let mut buf = Vec::new();
+                if let Some(stderr) = child.stderr.take() {
+                    let _ = stderr.take(4096).read_to_end(&mut buf);
+                }
+                let detail = String::from_utf8_lossy(&buf);
+                return Err(HcError::Startup(format_exit_error(status, &detail)));
             }
             Ok(None) if start.elapsed() >= timeout => {
                 let _ = child.kill();
@@ -198,6 +204,16 @@ fn start_hc(timeout: Duration) -> Result<(), HcError> {
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(error) => return Err(HcError::Startup(error.to_string())),
         }
+    }
+}
+
+#[cfg(unix)]
+fn format_exit_error(status: std::process::ExitStatus, stderr: &str) -> String {
+    let detail = stderr.trim();
+    if detail.is_empty() {
+        format!("hc ls exited with {status}")
+    } else {
+        format!("hc ls exited with {status}: {detail}")
     }
 }
 
@@ -294,5 +310,19 @@ mod tests {
         assert!(error.timed_out());
         worker.join().unwrap();
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn startup_exit_error_includes_trimmed_stderr_when_present() {
+        use std::os::unix::process::ExitStatusExt;
+        let status = std::process::ExitStatus::from_raw(256);
+        assert_eq!(
+            format_exit_error(status, "  session mismatch\n"),
+            format!("hc ls exited with {status}: session mismatch")
+        );
+        assert_eq!(
+            format_exit_error(status, "  \n"),
+            format!("hc ls exited with {status}")
+        );
     }
 }

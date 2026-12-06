@@ -146,6 +146,40 @@ pub(super) fn write_state(state: &ServiceState) -> Result<()> {
     Ok(())
 }
 
+const MAX_LOG_BYTES: u64 = 512 * 1024;
+
+pub(super) fn append_log(level: &str, message: &str) {
+    if let Ok(base) = dir() {
+        let _ = append_log_at(&base, level, message, MAX_LOG_BYTES);
+    }
+}
+
+fn append_log_at(dir: &Path, level: &str, message: &str, max_bytes: u64) -> Result<()> {
+    use std::io::Write;
+    fs::create_dir_all(dir)?;
+    let path = dir.join("service.log");
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() >= max_bytes {
+            let _ = fs::rename(&path, dir.join("service.log.1"));
+        }
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&path)?;
+    let clean: String = message
+        .chars()
+        .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
+        .collect();
+    let ts = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    writeln!(file, "{ts} [{level}] {clean}")?;
+    Ok(())
+}
+
 #[cfg(unix)]
 pub(super) fn call(value: &Value) -> Result<Value> {
     let seconds = if value["action"] == "stop" { 300 } else { 10 };
@@ -235,4 +269,26 @@ pub(super) fn run_service() -> Result<()> {
 #[cfg(not(unix))]
 pub(super) fn service_command(_args: &[String]) -> Result<()> {
     bail!("local collaboration service requires Unix")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_log_sanitizes_newlines_and_rotates_past_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        append_log_at(dir.path(), "INFO", "line1\nline2\r\nline3", 200).unwrap();
+        let first = fs::read_to_string(dir.path().join("service.log")).unwrap();
+        assert_eq!(first.lines().count(), 1);
+        assert!(first.contains("[INFO] line1 line2  line3"));
+
+        append_log_at(dir.path(), "WARN", &"x".repeat(220), 200).unwrap();
+        append_log_at(dir.path(), "ERROR", "after rotate", 200).unwrap();
+        let rotated = fs::read_to_string(dir.path().join("service.log.1")).unwrap();
+        let current = fs::read_to_string(dir.path().join("service.log")).unwrap();
+        assert!(rotated.contains(&"x".repeat(220)));
+        assert!(current.contains("[ERROR] after rotate"));
+        assert!(!current.contains(&"x".repeat(220)));
+    }
 }

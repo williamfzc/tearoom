@@ -40,3 +40,16 @@ fn hc_with_autostart_off_fails_and_starts_no_core() {
         String::from_utf8_lossy(&listed.stderr)
     );
 }
+
+#[test]
+#[ignore = "starts an isolated service and inspects service.log"]
+fn service_writes_lifecycle_events_to_service_log() {
+    let sb = ServiceSandbox::new();
+    let _ = sb.bot("lead", "ack");
+    sb.success(&["service", "start"]);
+    sb.success(&["service", "stop"]);
+    let log = std::fs::read_to_string(sb.service_dir.join("service.log")).unwrap();
+    assert!(log.contains("[INFO] service started"), "{log}");
+    assert!(log.contains("[INFO] registered workspace"), "{log}");
+    assert!(log.contains("[INFO] stop requested"), "{log}");
+}

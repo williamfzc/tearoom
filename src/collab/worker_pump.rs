@@ -15,6 +15,7 @@ pub struct WorkerPump {
     source: Option<Box<dyn WorkerEventSource>>,
     trackers: HashMap<String, WorkerEventTracker>,
     missed: bool,
+    last_disconnect: Option<String>,
 }
 
 impl WorkerPump {
@@ -48,10 +49,13 @@ impl WorkerPump {
             Ok(events) => {
                 events.iter().for_each(|event| self.observe(event));
                 if self.missed {
+                    self.last_disconnect =
+                        Some("hc worker event stream reported missed events".into());
                     self.source = None;
                 }
             }
-            Err(_) => {
+            Err(error) => {
+                self.last_disconnect = Some(format!("{error:#}"));
                 self.source = None;
                 self.missed = true;
                 for tracker in self.trackers.values_mut() {
@@ -59,6 +63,10 @@ impl WorkerPump {
                 }
             }
         }
+    }
+
+    pub fn take_disconnect_note(&mut self) -> Option<String> {
+        self.last_disconnect.take()
     }
 
     pub fn missed(&self, address: &str) -> bool {
@@ -338,5 +346,29 @@ mod tests {
         assert_eq!(still_running.state, WorkerState::Running);
         assert!(still_running.result_seq.is_none());
         assert!(dispatcher.runtime.stopped.borrow().is_empty());
+    }
+
+    struct FailingSource;
+    impl WorkerEventSource for FailingSource {
+        fn drain(&mut self) -> Result<Vec<Value>> {
+            anyhow::bail!("broken event pipe")
+        }
+    }
+
+    #[test]
+    fn drain_error_records_disconnect_note_once_and_resets_trackers() {
+        let mut pump = WorkerPump {
+            source: Some(Box::new(FailingSource)),
+            ..WorkerPump::default()
+        };
+        pump.arm_before_submit("t-1");
+        pump.drain();
+
+        assert!(pump.missed("t-1"));
+        assert_eq!(
+            pump.take_disconnect_note().as_deref(),
+            Some("broken event pipe")
+        );
+        assert!(pump.take_disconnect_note().is_none());
     }
 }

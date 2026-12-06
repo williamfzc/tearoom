@@ -43,6 +43,7 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
                     bail!("workspace identity changed; stop the service and verify before reactivating");
                 }
             }
+            let root_display = root.display().to_string();
             state.workspace = Some(WorkspaceEntry {
                 owner_label: workspace_label(&root)?,
                 root,
@@ -50,6 +51,7 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
                 error: String::new(),
             });
             write_state(state)?;
+            super::super::append_log("INFO", &format!("registered workspace {root_display}"));
             Ok(json!({"registered": true}))
         }
         "restart" => {
@@ -75,6 +77,13 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
             let inbox = InboxPump::default();
             let panel = inbox.restart(&store, &runtime, project, bot, request.confirm)?;
             let status = runtime.status(&panel)?;
+            super::super::append_log(
+                "INFO",
+                &format!(
+                    "restarted {project}/{bot} panel={panel} status={}",
+                    status.as_str()
+                ),
+            );
             Ok(json!({"panel": panel, "status": status.as_str()}))
         }
         "status" => Ok(json!({
@@ -85,7 +94,14 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
         "stop" => {
             // The service always exits on stop; an unfinished cleanup is retried
             // by the next `service stop`, from the CLI if no service is left.
+            super::super::append_log("INFO", "stop requested");
             let errors = stop(state)?;
+            if !errors.is_empty() {
+                super::super::append_log(
+                    "ERROR",
+                    &format!("stop cleanup errors: {}", errors.join("; ")),
+                );
+            }
             let stopped = errors.is_empty();
             Ok(json!({
                 "stopping": !stopped,

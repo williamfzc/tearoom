@@ -37,8 +37,9 @@ overridable via `TEAROOM_HOME`.
       files/                          task-scoped deliverables, logs, screenshots, walkthroughs
 ```
 
-Runtime socket and admission lock files for `tearoom-service` live outside the
-durable workspace under `TEAROOM_SERVICE_DIR` (`XDG_STATE_HOME` derived).
+Runtime socket, admission lock, and bounded diagnostic log files (`service.log`,
+rotated to `service.log.1`) for `tearoom-service` live outside the durable
+workspace under `TEAROOM_SERVICE_DIR` (`XDG_STATE_HOME` derived).
 
 ## Database contract (`tearoom.sqlite`)
 

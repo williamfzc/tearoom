@@ -43,39 +43,76 @@ pub(super) fn serve() -> Result<()> {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|secs| *secs > 0)
         .unwrap_or(1800);
+    super::append_log(
+        "INFO",
+        &format!(
+            "service started (pid={}, socket={}, idle_secs={idle_seconds})",
+            std::process::id(),
+            socket.display()
+        ),
+    );
     let mut pump = None;
+    let mut last_pump_error: Option<String> = None;
     loop {
-        if let Ok((mut stream, _)) = listener.accept() {
-            let result = (|| -> Result<Value> {
-                let input = super::read_line(&mut stream, Duration::from_secs(2))?;
-                let request: Request = serde_json::from_str(&input)?;
-                actions::handle(request, &mut state)
-            })();
-            let response = match result {
-                Ok(value) => json!({"ok": true, "result": value}),
-                Err(error) => json!({"ok": false, "error": error.to_string()}),
-            };
-            let _ = stream.write_all(serde_json::to_string(&response)?.as_bytes());
-            if response["result"]["exited"] == true {
-                let errors: Vec<String> =
-                    serde_json::from_value(response["result"]["cleanup_errors"].clone())
-                        .unwrap_or_default();
-                let _ = fs::remove_file(&socket);
-                return report_cleanup(errors);
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let result = (|| -> Result<Value> {
+                    let input = super::read_line(&mut stream, Duration::from_secs(2))?;
+                    let request: Request = serde_json::from_str(&input)?;
+                    actions::handle(request, &mut state)
+                })();
+                let response = match result {
+                    Ok(value) => json!({"ok": true, "result": value}),
+                    Err(error) => {
+                        let detail = format!("{error:#}");
+                        super::append_log("WARN", &format!("request failed: {detail}"));
+                        json!({"ok": false, "error": detail})
+                    }
+                };
+                if let Err(error) = stream.write_all(serde_json::to_string(&response)?.as_bytes()) {
+                    super::append_log("WARN", &format!("write response failed: {error}"));
+                }
+                if response["result"]["exited"] == true {
+                    let errors: Vec<String> =
+                        serde_json::from_value(response["result"]["cleanup_errors"].clone())
+                            .unwrap_or_default();
+                    let _ = fs::remove_file(&socket);
+                    return report_cleanup(errors);
+                }
             }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => super::append_log("WARN", &format!("accept failed: {error}")),
         }
 
         if !state.stopping {
             match pulse(&mut state, &mut pump, idle_seconds) {
                 Ok(true) => {
+                    super::append_log("INFO", "idle timeout reached; stopping service");
                     let errors = stop(&mut state)?;
+                    if !errors.is_empty() {
+                        super::append_log(
+                            "ERROR",
+                            &format!("idle cleanup errors: {}", errors.join("; ")),
+                        );
+                    }
                     let _ = fs::remove_file(&socket);
                     return report_cleanup(errors);
                 }
-                Ok(false) => {}
+                Ok(false) => {
+                    if last_pump_error.take().is_some() {
+                        super::append_log("INFO", "workspace pump recovered");
+                        let _ = super::write_state(&state);
+                    }
+                }
                 Err(error) => {
+                    let detail = format!("workspace pump delayed: {error:#}");
                     if let Some(ws) = &mut state.workspace {
-                        ws.error = format!("workspace pump delayed: {error:#}");
+                        ws.error = detail.clone();
+                    }
+                    if last_pump_error.as_deref() != Some(detail.as_str()) {
+                        super::append_log("ERROR", &detail);
+                        last_pump_error = Some(detail);
+                        let _ = super::write_state(&state);
                     }
                 }
             }
@@ -130,6 +167,9 @@ fn pulse(
     let now = chrono::Utc::now();
     let dispatcher = &mut pump.dispatcher;
     let worker_result = dispatcher.pump(&mut pump.workers);
+    if let Some(note) = pump.workers.take_disconnect_note() {
+        super::append_log("WARN", &format!("worker event stream reset: {note}"));
+    }
     let wake_result = pump.wakes.tick(&dispatcher.store, &dispatcher.runtime, now);
     let inbox_result = pump.inbox.tick(
         &dispatcher.store,
@@ -137,9 +177,23 @@ fn pulse(
         now.timestamp_millis().max(0) as u64,
         idle_seconds.saturating_mul(1000),
     );
-    worker_result?;
-    wake_result?;
-    let has_inbox = inbox_result?;
+    let mut errors = Vec::new();
+    if let Err(error) = worker_result {
+        errors.push(format!("worker: {error:#}"));
+    }
+    if let Err(error) = wake_result {
+        errors.push(format!("wake: {error:#}"));
+    }
+    let has_inbox = match inbox_result {
+        Ok(active) => active,
+        Err(error) => {
+            errors.push(format!("inbox: {error:#}"));
+            false
+        }
+    };
+    if !errors.is_empty() {
+        bail!("{}", errors.join("; "));
+    }
     let has_workers = dispatcher
         .store
         .list_workers(None)?
