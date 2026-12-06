@@ -2,9 +2,9 @@
 
 use super::runtime::{PanelStatus, Runtime};
 use super::{bot_home::ensure_bot_home, panel_name};
-use crate::store::{knocks::BotMailbox, Store};
+use crate::store::{inbox::InboxItem, knocks::BotMailbox, Store};
 use anyhow::{bail, Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_LAUNCHES: u32 = 3;
 const MAX_RETRIES: u32 = 3;
@@ -12,6 +12,7 @@ const MAX_RETRIES: u32 = 3;
 #[derive(Default)]
 pub struct InboxPump {
     idle_since: BTreeMap<String, u64>,
+    knocked_sessions: BTreeSet<String>,
 }
 
 impl InboxPump {
@@ -58,6 +59,7 @@ impl InboxPump {
                     .any(|row| row.member && row.unread > 0)
             {
                 runtime.stop(&address)?;
+                self.knocked_sessions.remove(&address);
                 store.clear_bot_panel(&project, &bot)?;
             }
         }
@@ -99,7 +101,7 @@ impl InboxPump {
     }
 
     fn inspect(
-        &self,
+        &mut self,
         store: &Store,
         runtime: &impl Runtime,
         mailbox: &mut BotMailbox,
@@ -118,6 +120,7 @@ impl InboxPump {
         if !mailbox.member {
             if let Some((address, _)) = terminal {
                 runtime.stop(&address)?;
+                self.knocked_sessions.remove(&address);
                 store.clear_bot_panel(project, bot)?;
             }
             return Ok(());
@@ -143,7 +146,7 @@ impl InboxPump {
     }
 
     fn notify(
-        &self,
+        &mut self,
         store: &Store,
         runtime: &impl Runtime,
         old: &BotMailbox,
@@ -211,14 +214,21 @@ impl InboxPump {
                 next.knock_retries += 1;
                 next.next_retry_ms = now + (1_000 << next.knock_retries);
                 if store.update_knock(old, &next)? {
-                    let result =
-                        runtime.submit(address, &doorbell(old.unread), PanelStatus::Idle)?;
+                    let first_knock = !self.knocked_sessions.contains(address);
+                    let unread_items = store.inbox(&old.project_id, &old.bot_id, false)?;
+                    let result = runtime.submit(
+                        address,
+                        &doorbell(old.unread, &unread_items, first_knock),
+                        PanelStatus::Idle,
+                    )?;
                     if result.pending {
                         let mut retry = next.clone();
                         retry.in_flight = false;
                         retry.knock_retries -= 1;
                         retry.next_retry_ms = now;
                         store.update_knock(&next, &retry)?;
+                    } else {
+                        self.knocked_sessions.insert(address.clone());
                     }
                 }
             }
@@ -234,13 +244,83 @@ impl InboxPump {
     }
 }
 
-fn doorbell(unread: u64) -> String {
+fn kind_summary(items: &[InboxItem]) -> String {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in items {
+        *counts.entry(item.kind.as_str()).or_default() += 1;
+    }
+    let label = |kind: &str, count: usize| match (kind, count) {
+        ("message", 1) => "1 message".to_owned(),
+        ("message", _) => format!("{count} messages"),
+        ("wake", 1) => "1 wake".to_owned(),
+        ("wake", _) => format!("{count} wakes"),
+        _ => format!("{count} {kind}"),
+    };
+    let mut parts: Vec<String> = ["message", "worker_done", "wake"]
+        .into_iter()
+        .filter_map(|k| counts.remove(k).map(|n| label(k, n)))
+        .collect();
+    parts.extend(counts.into_iter().map(|(k, n)| label(k, n)));
+    parts.join(", ")
+}
+
+fn doorbell(unread: u64, items: &[InboxItem], first_knock: bool) -> String {
+    let item_word = if unread == 1 { "item" } else { "items" };
+    let summary = kind_summary(items);
+    let header = if summary.is_empty() {
+        format!("[TEAROOM HOOK] {unread} unread {item_word} in this Project")
+    } else {
+        format!("[TEAROOM HOOK] {unread} unread {item_word} in this Project ({summary})")
+    };
+    let role_line = if first_knock {
+        "Session start: read SOUL.md in your current directory for your role and boundaries before acting.\n"
+    } else {
+        ""
+    };
     format!(
-        "[TEAROOM HOOK] {unread} unread items in this Project\n\
+        "{header}\n\
+{role_line}\
 Use \"$TEAROOM_CLI\" for all Tearoom commands so your shell uses this workspace's CLI.\n\
 First action: \"$TEAROOM_CLI\" project inbox --project \"$TEAROOM_PROJECT\"\n\
 Read source Records before acting on an inbox summary.\n\
 After handling (or saving your Plan): \"$TEAROOM_CLI\" project inbox ack --project \"$TEAROOM_PROJECT\" --up-to <last inbox_seq returned by that read>\n\
 (Nobody reads this terminal; act via CLI and end your turn.)"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(seq: u64, kind: &str) -> InboxItem {
+        InboxItem {
+            project_id: "proj-1".into(),
+            bot_id: "bot-1".into(),
+            inbox_seq: seq,
+            source_key: format!("k:{seq}"),
+            kind: kind.into(),
+            ref_id: seq.to_string(),
+            summary: "summary".into(),
+            created: "2026-12-06T00:00:00Z".into(),
+            acked_at: None,
+        }
+    }
+
+    #[test]
+    fn doorbell_prompts_soul_once_and_counts_by_kind() {
+        let items = vec![
+            item(1, "message"),
+            item(2, "worker_done"),
+            item(3, "message"),
+        ];
+        let first = doorbell(3, &items, true);
+        assert!(first.starts_with(
+            "[TEAROOM HOOK] 3 unread items in this Project (2 messages, 1 worker_done)\n"
+        ));
+        assert!(first.contains("Session start: read SOUL.md"));
+
+        let second = doorbell(1, &[item(4, "wake")], false);
+        assert!(second.starts_with("[TEAROOM HOOK] 1 unread item in this Project (1 wake)\n"));
+        assert!(!second.contains("Session start: read SOUL.md"));
+    }
 }
