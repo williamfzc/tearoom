@@ -8,6 +8,12 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-06 — Define the Tearoom self-development journey
+
+See the [completion standard](product.md#completion-standard),
+[Worker context delivery](product.md#conversation-push-hook-delivery-and-runtime-policy),
+and [Agent-facing interfaces](product.md#interfaces-app-and-cli).
+
 ## 2026-12-06 — Cut the code over to Format 6, and Needs you gets one owner
 
 The code caught up with the 2026-12-05 decision in two milestones on `main`:

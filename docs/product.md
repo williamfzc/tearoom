@@ -3,7 +3,7 @@ type: product
 title: Product definition
 description: Authoritative definition of Tearoom's Bots, Projects, Tasks, Workers, Record logs, push-hook delivery, and completion standard.
 tags: [product, scope, authority]
-timestamp: 2026-12-05
+timestamp: 2026-12-06
 ---
 
 # Product definition
@@ -228,6 +228,12 @@ Full delivery mechanics live in
   to that sole Bot on write (unless `--quiet` is passed) so adding a second Bot
   never silently alters past semantics. Explicit `--to @owner` starts no Bot
   session and raises `Needs you` (`ask`).
+- **Workers pull Task context:** the launch prompt supplies the Task address
+  and the assignment for that run. The Worker reads the brief, relevant Records,
+  and files through the CLI. A successful read only proves retrieval. If a
+  real workflow needs to distinguish waiting from reassigning work, add an
+  explicit acknowledgment of the relevant instruction. The Worker reports its
+  result through the existing Task write path.
 - **One-shot Workers and callback:** when a Worker finishes, Tearoom freezes
   its `worker report` (or settles honestly as `empty` with a raw diagnostic
   tail for troubleshooting if no report was written), appends a `worker_done`
@@ -267,6 +273,21 @@ Task, and Worker** core:
 - **Single contract:** the CLI exposes `bot`, `project`, `task`, `worker`,
   `service`, `hc`, and `skill` ([cli.md](reference/cli.md));
   [app.md](reference/app.md) owns the desktop interface.
+- **Agents choose how to work:** Bots use CLI reads and writes to coordinate,
+  diagnose failures, and decide when to ask for help. Tearoom owns durable
+  writes, delivery, and recovery. Add a structured event when a consumer needs
+  it to drive a defined action or state transition. Use Records and diagnostic
+  output to provide evidence the Agent can interpret.
+- **Agent-readable diagnostics (design target):** from a Task or Worker ID, an
+  Agent can trace the assignment, launch, observed delivery milestones, report,
+  and callback. A failure exposes the last confirmed state and points to the
+  relevant Record or available diagnostic output.
+- **Interactive owner asks (design target):** a Bot can include choices and
+  supporting evidence in a structured ask. The App presents it with its own
+  controls and submits the owner's choice and any added constraints as a
+  reply to the original Record. The question and answer stay readable through
+  the CLI. Revisit A2UI compatibility when actual use requires dynamic card
+  composition or interoperability with an Agent that emits A2UI.
 
 ## What it refuses
 
@@ -302,6 +323,12 @@ The product is proven only when journeys S1–S10 hold with real Agents
    fans out dozens of parallel Tasks and Workers without leaking idle sessions,
    parks on long commands or timers via Wakes, and takes over a multi-step Plan
    in a fresh session after idle release or restart.
+
+**Tearoom develops Tearoom.** From a single owner brief in the App, real Agents
+use Tearoom's CLI and diagnostics to investigate a Tearoom failure, coordinate
+the fix and verification, commit the change, and write the commit reference and
+verification evidence to the Task. This acceptance journey uses the same
+interfaces as ordinary work and requires no manual relay of context or results.
 
 ## Clean-break policy
 
