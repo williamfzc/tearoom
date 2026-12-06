@@ -8,6 +8,7 @@ import { renderProjectWorkspace } from "./project-workspace.js";
 import { renderTaskComposer } from "./task-composer.js";
 import { renderTaskInspector } from "./task-inspector.js";
 import { renderRail } from "./rail.js";
+import { icon } from "./ui.js";
 
 const byId = (id) => document.getElementById(id);
 const app = byId("app");
@@ -15,6 +16,7 @@ const gate = byId("onboarding");
 const view = byId("workspace-view");
 const peek = byId("side-peek");
 const drawer = createTerminalDrawer();
+document.querySelector(".rail-search-icon")?.append(icon("search", 14));
 
 let data;
 let route;
@@ -69,7 +71,12 @@ function navigate(kind, id) {
   route = { kind, id };
   form = null;
   render(true);
-  return refresh(true);
+  return refresh(true).then(() => { if (kind === "project") focusComposer(); });
+}
+
+function focusComposer() {
+  const input = view.querySelector("textarea[name='project_message']");
+  if (input && !peekId && !form) input.focus();
 }
 
 function openTask(id) {
@@ -88,9 +95,14 @@ function openTask(id) {
 }
 
 function closeTask() {
+  const id = peekId;
   peekId = null;
   clearMutationNotice();
   render(true);
+  queueMicrotask(() => {
+    const trigger = id && (view.querySelector(`[data-task-id="${id}"]`) || document.querySelector(`#rail-projects [data-task-id="${id}"]`));
+    trigger?.focus();
+  });
 }
 
 function openCreate(kind, projectId) {

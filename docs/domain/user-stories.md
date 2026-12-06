@@ -21,10 +21,10 @@ names/configs, persistent homes, and editable `herdr core` launch commands.
 
 **Accept when:**
 
-- On first launch with no Bots, the desktop guides creation of the first Bot
-  using locally detected Agents to prefill defaults, saving nothing until the
-  owner confirms (no silent auto-generated Bots and no hidden auto-created
-  Projects).
+- On first launch with no Bots, one setup step uses locally detected Agents to
+  prefill the first Bot and its first Project; one explicit **Create Bot and
+  start chatting** confirmation saves both and lands in the Project Thread with the
+  composer ready for the owner's first request.
 - Each Bot has an immutable `id` (`bots/<id>/`) and fully editable `name`,
   `SOUL.md` (first paragraph shown as its purpose), and full `command` argv
   (prefilled with unattended presets and executed verbatim). Renaming a Bot
@@ -50,6 +50,10 @@ manage filterable Tasks underneath.
 
 **Accept when:**
 
+- The owner can follow a Task card from a Project message, check the
+  decision or deliverable in the Task Side Peek, and close it to return to the
+  same place in the Thread with focus on the triggering control. The same Task
+  is reachable from the expanded Project in the rail.
 - The owner can create Projects staffed with one or more Bots (1 Bot = direct
   chat; N Bots = multi-Bot group), reference any Project or Task by its short
   workspace `#number`, rename them inline or via CLI, and filter Tasks by

@@ -8,6 +8,31 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-06 — Make the Bot conversation the front door
+
+The first Format-6 work window still buried the conversation. The Project header
+competed with a New-task button and management actions, messages read like a
+log, and nothing told the owner where to type; the first thing a fresh window
+showed after setup was an empty center. A design pass proposed a fuller window,
+but the concept skipped the first-run and board states and added semantics the
+data model does not have.
+
+**Choice:** a 1-Bot Project is presented as the direct chat with that Bot. The
+header names the Bot and says **Direct chat**, Thread records carry an author
+avatar and name, a Bot message naming a Task renders a **Task card** with that
+Task's state, and the composer is docked with its recipient and **Send** in one
+row and focused on arrival. An empty Thread names the Bot. Task cards open the
+Side Peek; closing it restores focus to the Task card or rail row that opened
+it. **New task** moved off the header into the Project menu and the Task board.
+The Task peek orders needs, description, and deliverables before collapsed
+**Workers** and **Activity** folds.
+
+**Refused:** a separate Chat entity or route; a primary New-task button in the
+Project header; and showing an owner ask inside a Task's peek before an
+ask↔Task link exists. **Reopen** when real use shows owners still cannot find
+how to start talking, or when Task work needs the board visible beside the
+conversation.
+
 ## 2026-12-06 — Cut the desktop to one work window
 
 The Format-6 desktop still opened on Bot configuration, then required a second

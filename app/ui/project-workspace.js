@@ -1,9 +1,7 @@
-// Project Layer-0 canvas: a quiet header with live Bot sessions, the Thread, and
-// the Task board reached from the workspace rail.
+// Project Layer-0 canvas: the Bot conversation, its header, and the Task board.
 import { renderProjectThread } from "./project-thread.js";
-import { copyText, element, needsYouLabel, taskStatusLabels } from "./ui.js";
+import { copyText, element, initials, needsYouLabel, taskStatusLabels } from "./ui.js";
 import { transport } from "./transport.js";
-import { initials } from "./rail.js";
 
 const filters = new Map();
 const doneShown = new Map();
@@ -24,9 +22,9 @@ function sessionLabel(session) {
 
 function sessionState(session) {
   if (!session?.live) return "off";
-  if (["working"].includes(session.status?.state || session.status)) return "working";
-  if (["blocked", "error"].includes(session.status?.state || session.status)) return "needs";
   const observed = session.status?.state || session.status;
+  if (observed === "working") return "working";
+  if (["blocked", "error"].includes(observed)) return "needs";
   return !observed || observed === "unknown" ? "unknown" : "ready";
 }
 
@@ -37,14 +35,22 @@ export function renderProjectWorkspace(project, options) {
   const memberIds = project.bots || [];
   const head = element("header", "f6-head");
   const title = element("div", "f6-title");
-  if (view === "board") title.append(btn("← Thread", "crumb", onThread));
-  title.append(element("span", "f6-number", `#${project.number || ""}`), headingNode(project, onRefresh, onError));
+  const titleRow = element("div", "title-row");
+  titleRow.append(element("span", "f6-number", `#${project.number || ""}`), headingNode(project, onRefresh, onError));
+  const context = element("div", "project-context");
+  if (view === "board") {
+    context.append(btn("← Thread", "crumb", onThread));
+    context.append(element("span", "muted", "All tasks"));
+  } else if (memberIds.length === 1) {
+    const member = bots.find((row) => row.id === memberIds[0]) || { name: memberIds[0] };
+    context.append(element("span", "chat-tag", "Direct chat"), element("span", "muted", `with @${member.name}`));
+  } else {
+    context.append(element("span", "muted", `${memberIds.length} Bots · @-address to wake one`));
+  }
+  title.append(titleRow, context);
   const actions = element("div", "head-actions");
-  const newTask = btn("＋", "icon-button", () => onCreateTask?.(project.id));
-  newTask.setAttribute("aria-label", "New task");
-  newTask.title = "New task";
-  actions.append(newTask, projectMenu(project, memberIds, bots, onRefresh, onTerminal, onDelete, onError));
-  head.append(title, botStack(project, memberIds, bots, onTerminal), actions);
+  actions.append(botStack(project, memberIds, bots, onTerminal), projectMenu(project, memberIds, bots, onCreateTask, onRefresh, onTerminal, onDelete, onError));
+  head.append(title, actions);
   host.append(head, rosterEditor(project, memberIds, bots, onRefresh, onError));
   host.append(view === "board"
     ? board(project, tasks, onTask, onCreateTask)
@@ -80,12 +86,11 @@ function headingNode(project, onRefresh, onError) {
   return heading;
 }
 
-// Bot sessions stay compact: one avatar with a status dot, and the name plus
-// observed state in the tooltip and the accessible label.
+// One Bot reads as a named participant; several Bots stay a compact stack whose
+// accessible labels carry each observed state.
 function botStack(project, ids, bots, onTerminal) {
   const sessions = new Map((project.botSessions || []).map((row) => [row.bot, row]));
-  const group = element("div", "bot-stack");
-  for (const id of ids) {
+  const named = ids.map((id) => {
     const member = bots.find((row) => row.id === id) || { id, name: id };
     const session = sessions.get(id) || {};
     const label = sessionLabel(session);
@@ -94,12 +99,20 @@ function botStack(project, ids, bots, onTerminal) {
     avatar.setAttribute("aria-label", `Open @${member.name} terminal — ${label}`);
     avatar.title = `@${member.name} · ${label}`;
     avatar.append(element("span", "bot-initials", initials(member.name)), element("span", `bot-dot ${sessionState(session)}`), element("span", "bot-tip", `@${member.name} · ${label}`));
-    group.append(avatar);
+    return { avatar, member, label };
+  });
+  if (named.length === 1) {
+    const pill = element("div", "bot-pill");
+    pill.append(named[0].avatar, element("span", "bot-name", named[0].member.name));
+    if (named[0].label !== "Not running") pill.append(element("span", "bot-state", named[0].label));
+    return pill;
   }
+  const group = element("div", "bot-stack");
+  for (const row of named) group.append(row.avatar);
   return group;
 }
 
-function projectMenu(project, ids, bots, onRefresh, onTerminal, onDelete, onError) {
+function projectMenu(project, ids, bots, onCreateTask, onRefresh, onTerminal, onDelete, onError) {
   const menu = element("details", "menu");
   const summary = element("summary", "icon-button", "⋯");
   summary.setAttribute("aria-label", "Project menu");
@@ -107,6 +120,9 @@ function projectMenu(project, ids, bots, onRefresh, onTerminal, onDelete, onErro
   const panel = element("div", "menu-panel");
   const close = () => { menu.open = false; };
   const item = (label, action, cls = "menu-item") => { const node = btn(label, cls, action); panel.append(node); return node; };
+  item("New task", () => { close(); onCreateTask?.(project.id); });
+  const only = ids.length === 1 ? bots.find((row) => row.id === ids[0]) : null;
+  item("Open Bot terminal", () => { close(); onTerminal?.(project.id, ids[0], only?.name || "Bot"); });
   item("Copy CLI link", () => { close(); copyText(project.joinRecipe || `tearoom project show --project ${project.id}`).catch(onError); });
   item("Open Project files", () => { close(); transport.projectFilesOpen({ project: project.id }); });
   item("Manage Bots", () => { close(); const editor = document.getElementById("roster-editor"); if (editor) editor.hidden = false; });
@@ -193,7 +209,7 @@ function board(project, tasks, onTask, onCreateTask) {
     const rows = open(name);
     if (rows.length) host.append(settledGroup(`${project.id}:${name}`, taskStatusLabels[name], rows, onTask));
   }
-  if (!visible.length) host.append(element("div", "empty-panel", tasks.length ? "No Tasks match this view." : "No Tasks yet. Create the first one from this Project."));
+  if (!visible.length) host.append(element("div", "empty-panel", tasks.length ? "No Tasks match this view." : "No Tasks yet. Ask a Bot, or create one here."));
   return host;
 }
 

@@ -1,7 +1,8 @@
-// Project Thread: owner conversation, structured asks and Wakes, and addressed sends.
+// Project Thread: the owner's conversation with the Project's Bots, its asks,
+// Wakes, Task references, and the docked composer.
 import { initMentionInput } from "./mention.js";
 import { idempotency, transport } from "./transport.js";
-import { element, renderRichText } from "./ui.js";
+import { element, icon, initials, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
 
 const drafts = new Map();
 
@@ -51,12 +52,20 @@ export function renderProjectThread(project, records, { bots, onTask, onTerminal
   const replies = new Map(records.flatMap((record) => record.author === "owner" && record.content?.reply_to
     ? [[record.content.reply_to, record.seq]] : []));
   const scroll = element("div", "thread-records");
+  if (!records.length) scroll.append(emptyThread(members));
   for (const record of records) {
     const card = element("article", "record-card");
     card.dataset.seq = record.seq;
     const content = record.content;
     const body = typeof content === "string" ? content : content?.text;
-    card.append(element("div", "record-meta", `${nameOf(record.author)} · e${record.seq}`));
+    const owner = record.author === "owner";
+    const author = owner ? "You" : nameOf(record.author);
+    const head = element("div", "record-head");
+    const avatar = element("span", `record-avatar ${owner ? "owner" : "bot"}`);
+    if (owner) avatar.append(icon("person", 14));
+    else avatar.append(document.createTextNode(initials(author)));
+    head.append(avatar, element("span", "record-author", author), element("span", "record-meta", `e${record.seq}`));
+    card.append(head);
     if (content?.mentions?.length) card.append(element("div", "record-route", content.mentions.map((id) => `@${nameOf(id)}`).join(" ")));
     if (body) {
       const recordBody = element("div", "record-text");
@@ -68,18 +77,24 @@ export function renderProjectThread(project, records, { bots, onTask, onTerminal
     const ask = asks.get(record.seq);
     if (ask) {
       const box = element("div", "ask-card");
-      box.append(element("strong", "", "Needs your answer"));
+      const askHead = element("div", "ask-head");
+      askHead.append(icon("alert", 15), element("strong", "", "Needs your answer"));
+      box.append(askHead);
       const options = ask.options || [];
-      for (const [index, option] of options.entries()) {
-        const text = typeof option === "string" ? option : option.label || option.text;
-        if (!text) continue;
-        const key = idempotency("ask-reply");
-        const answer = button(`${index + 1}. ${text}`, "ask-option", () => act(answer, () => transport.projectSend({
-          project: project.id, text, to: [ask.author], replyTo: record.seq, idempotencyKey: key,
-        })));
-        box.append(answer);
+      if (options.length) {
+        const grid = element("div", "ask-options");
+        for (const [index, option] of options.entries()) {
+          const text = typeof option === "string" ? option : option.label || option.text;
+          if (!text) continue;
+          const key = idempotency("ask-reply");
+          grid.append(button(`${index + 1}. ${text}`, "ask-option", () => act(grid, () => transport.projectSend({
+            project: project.id, text, to: [ask.author], replyTo: record.seq, idempotencyKey: key,
+          }))));
+        }
+        box.append(grid);
+      } else {
+        box.append(button("Reply", "secondary", () => composer.replyTo(ask)));
       }
-      if (!options.length) box.append(button("Reply", "secondary", () => composer.replyTo(ask)));
       card.append(box);
     } else if (content?.mentions?.includes("owner") && record.author !== "owner") {
       card.append(element("p", "record-meta", replies.has(record.seq) ? `Answered in e${replies.get(record.seq)}` : "Answered"));
@@ -98,16 +113,35 @@ export function renderProjectThread(project, records, { bots, onTask, onTerminal
   return host;
 }
 
+function emptyThread(members) {
+  const box = element("div", "thread-empty");
+  const member = members.length === 1 ? members[0] : null;
+  const avatar = element("span", "thread-empty-avatar", member ? initials(member.name) : "T");
+  box.append(avatar, element("h2", "thread-empty-title", member ? `@${member.name}` : "Your team"));
+  box.append(element("p", "muted", member
+    ? `This is your direct conversation with ${member.name}. Send a message to start.`
+    : "Send a message to start the conversation."));
+  return box;
+}
+
 // A Bot-created Task is reachable from the message that names it: any `#number`
-// in the Record body that resolves to a Task in this Project becomes a chip that
-// opens the Task peek.
+// in the Record body that resolves to a Task becomes an inline Task card.
 function taskReferences(project, body, onTask) {
   const numbers = new Set([...String(body || "").matchAll(/#(\d+)/g)].map((match) => Number(match[1])));
   const tasks = (project.tasks || []).filter((task) => numbers.has(task.number));
   if (!tasks.length) return null;
   const row = element("div", "record-tasks");
   for (const task of tasks) {
-    row.append(button(`Task #${task.number} · ${task.title}`, "task-chip", () => onTask?.(task.id)));
+    const card = button("", "task-card", () => onTask?.(task.id));
+    card.dataset.taskId = task.id;
+    const reasons = task.needsYou || [];
+    const state = task.status || "todo";
+    const subtitle = reasons.length ? needsYouLabel(typeof reasons[0] === "string" ? reasons[0] : reasons[0].reason) : (taskStatusLabels[state] || state);
+    const body = element("span", "task-card-body");
+    body.append(element("strong", "task-card-title", `#${task.number} ${task.title}`), element("span", "task-card-sub", subtitle));
+    card.append(element("span", "task-card-icon"), body, icon("chevron", 14));
+    card.firstElementChild.append(icon("file", 16));
+    row.append(card);
   }
   return row;
 }
@@ -140,14 +174,13 @@ function projectComposer(project, members, act) {
   const draft = drafts.get(id);
   const defaultBot = members.length === 1 ? members[0].id : null;
   if (draft.to && !members.some((bot) => bot.id === draft.to)) draft.to = undefined;
-  const selected = () => draft.to === undefined ? defaultBot : draft.to;
+  const selected = () => (draft.to === undefined ? defaultBot : draft.to);
   const form = element("form", "project-composer");
-  const row = element("div", "project-recipient");
   const input = element("textarea");
   input.name = "project_message";
   input.rows = 2;
   input.value = draft.text;
-  input.placeholder = "Write to this Project…";
+  input.placeholder = defaultBot ? `Message @${members[0].name}…` : "Message this Project…";
   input.setAttribute("aria-label", "Project message");
   input.setAttribute("aria-controls", "project-mentions");
   const list = element("ul", "mention-list");
@@ -161,18 +194,20 @@ function projectComposer(project, members, act) {
     draft.text = input.value;
     send.disabled = !draft.text.trim();
   };
+  const row = element("div", "composer-row");
+  const recipient = element("div", "project-recipient");
   const showRecipient = () => {
     const bot = members.find((member) => member.id === selected());
-    row.replaceChildren();
-    if (draft.reply) row.append(element("span", "record-meta", `Reply to e${draft.reply}`));
+    recipient.replaceChildren();
+    if (draft.reply) recipient.append(element("span", "record-meta", `Reply to e${draft.reply}`));
     if (bot) {
-      row.append(element("span", "recipient-chip", `@${bot.name}`));
+      recipient.append(element("span", "recipient-chip", `@${bot.name}`));
       const clear = button("×", "icon-button", () => { draft.to = null; draft.reply = undefined; showRecipient(); });
       clear.setAttribute("aria-label", "Send a quiet note");
-      row.append(clear);
+      recipient.append(clear);
     } else {
-      row.append(element("span", "muted", "Quiet note"));
-      if (members.length) row.append(button("@", "icon-button", () => suggestions.open()));
+      recipient.append(element("span", "muted", "Quiet note"));
+      if (members.length) recipient.append(button("@", "icon-button", () => suggestions.open()));
     }
   };
   const suggestions = initMentionInput({
@@ -196,30 +231,30 @@ function projectComposer(project, members, act) {
   });
   input.addEventListener("input", putDraft);
   showRecipient();
-  const message = element("div", "project-entry");
-  message.append(input, list, send);
-  form.append(row, message);
-  const submit = (event) => {
+  const entry = element("div", "composer-entry");
+  entry.append(input, list);
+  row.append(recipient, send);
+  form.append(entry, row);
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
     const text = input.value.trim();
     if (!text || send.disabled) return;
-    const recipient = selected();
-    const signature = JSON.stringify([text, recipient, draft.reply]);
+    const recipientId = selected();
+    const signature = JSON.stringify([text, recipientId, draft.reply]);
     if (draft.signature !== signature || !draft.key) {
       draft.signature = signature;
       draft.key = idempotency("project-send");
     }
     const key = draft.key;
     act(send, () => transport.projectSend({
-      project: id, text, to: recipient ? [recipient] : undefined,
-      quiet: !recipient, replyTo: draft.reply, idempotencyKey: key,
+      project: id, text, to: recipientId ? [recipientId] : undefined,
+      quiet: !recipientId, replyTo: draft.reply, idempotencyKey: key,
     }), () => {
       if (draft.text === input.value && input.value.trim() === text && draft.key === key) {
         Object.assign(draft, { text: "", to: undefined, reply: undefined, key: null });
       }
     });
-  };
-  form.addEventListener("submit", submit);
+  });
   return {
     form,
     replyTo(ask) {

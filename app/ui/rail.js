@@ -1,12 +1,8 @@
 // Workspace rail: Projects expand into their Tasks, and Bots stay one quiet group.
-import { element } from "./ui.js";
+import { element, icon, initials } from "./ui.js";
 
 // Expansion outlives a poll re-render; the active Project always shows its Tasks.
 const expanded = new Set();
-
-export function initials(name) {
-  return String(name || "?").trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
-}
 
 function projectOfTask(data, taskId) {
   return (data?.projects || []).find((project) => (project.tasks || []).some((task) => task.id === taskId));
@@ -28,8 +24,11 @@ export function renderRail(data, route, peekId, options) {
     const open = expanded.has(project.id) || Boolean(needle) || project.id === activeProject;
     rows.push(projectRow(project, {
       open, matching, active: project.id === activeProject, peekId,
-      onToggle: (next) => { if (next) expanded.add(project.id); else expanded.delete(project.id); options.rerender(); },
-      rerender: options.rerender,
+      onToggle: (next) => {
+        if (next) expanded.add(project.id);
+        else expanded.delete(project.id);
+        options.rerender();
+      },
       onNavigate, onOpenTask, onOpenBoard,
     }));
   }
@@ -50,16 +49,17 @@ function projectRow(project, options) {
   const { open, matching, active, peekId, onToggle, onNavigate, onOpenTask, onOpenBoard } = options;
   const group = element("div", "rail-project-group");
   const row = element("div", "rail-project");
-  const toggle = element("button", "rail-twisty", open ? "⌄" : "›");
+  const toggle = element("button", "rail-twisty");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", String(open));
   toggle.setAttribute("aria-label", `Tasks of #${project.number} ${project.title}`);
+  toggle.append(icon("chevron", 13));
   toggle.addEventListener("click", () => onToggle(!open));
   const item = element("button", "rail-item rail-project-item", "");
   item.type = "button";
   item.dataset.projectId = project.id;
   if (active) item.setAttribute("aria-current", "page");
-  item.append(element("span", "rail-item-title", `#${project.number} ${project.title}`));
+  item.append(icon("folder", 15), element("span", "rail-item-title", `#${project.number} ${project.title}`));
   if (project.counts?.needsYou) item.append(element("span", "rail-count-warn", String(project.counts.needsYou)));
   item.addEventListener("click", () => onNavigate("project", project.id));
   row.append(toggle, item);
@@ -70,7 +70,7 @@ function projectRow(project, options) {
   const all = element("button", "rail-task rail-task-all", "");
   all.type = "button";
   all.dataset.projectBoard = project.id;
-  all.append(element("span", "rail-task-title", `All tasks${matching.length ? ` (${matching.length})` : ""}`));
+  all.append(icon("list", 14), element("span", "rail-task-title", `All tasks${matching.length ? ` (${matching.length})` : ""}`));
   all.addEventListener("click", () => onOpenBoard(project.id));
   list.append(all);
   for (const task of matching.slice(0, 6)) {

@@ -84,8 +84,10 @@ by the task.
 **Set up Bots first.** Before creating Projects, the owner creates at least one
 Bot. On first launch the desktop shows one setup step prefilled from locally
 detected Agents; a single explicit confirmation creates that Bot and the first
-Project together and lands in the Project Thread. No Bot or Project is saved
-before that confirmation, and creating a later Bot creates no hidden Project.
+Project together and lands in the Project Thread with the composer ready for the
+first request. That Project is the direct chat with the Bot; no Bot or Project
+is saved before the confirmation, and creating a later Bot creates no hidden
+Project.
 
 **Talk in Projects; delegate through Tasks and Workers.** The owner talks to a
 Bot (or `@`-addresses a specific Bot in a multi-Bot Project) inside a Project's
@@ -135,32 +137,52 @@ A Bot is defined by its immutable `id`, editable `name`, standing instructions
 ## Desktop workspace
 
 This section defines the design target (see [app.md](reference/app.md) and
-[implementation status](architecture/status.md#format-6-cutover)). Tearoom
-is one work window with a three-layer **Progressive Side Peek** drill-down:
+[implementation status](architecture/status.md#format-6-cutover)). Tearoom is
+one work window that starts with the conversation: a 1-Bot Project is the direct
+chat with that Bot, and the owner can type as soon as setup confirms. Three
+details keep that flow legible: use system typography with warm neutral surfaces
+and fine separators; reserve amber for `Needs you` and pair it with a readable
+label; keep one primary action per surface and put management behind a menu.
 
+- **Start in the conversation.** First-run setup is one screen; one explicit
+  confirmation saves the Bot and its first Project, lands in the Thread, and
+  focuses the composer. A Project with one Bot names that Bot in its header and
+  says **Direct chat**; an empty Thread states who the conversation is with.
+- **Place actions where their effect lands.** Add a Project beside the Projects
+  heading and add a Task from its Task board or the Project menu. Group Project
+  management in the header menu. Keep the composer recipient and **Send** in one
+  docked row, with **Send** the filled action when the draft can be sent.
+- **Keep decisions with their context.** Put answer choices beside the question
+  with equal visual weight. Put Worker controls beside the Worker. Keep close and
+  expand at the edge of the peek header, and put Workers and Activity behind
+  folds. Dismissing a peek restores focus to the Task card or rail row that
+  opened it and preserves the reader's place in the Thread.
 - **Progressive Side Peek (three-layer drill-down):** the workspace stays one
   work window. The left rail expands Projects into their Tasks (**Layer 0**),
-  the center is the active Project's Thread, selecting a Task slides a floating
-  **Task Side Peek** out from the right (**Layer 1**, `⤢` promotes to full
-  screen; `Esc`/`×` dismisses), and clicking a Bot avatar or Worker opens its
-  live **Terminal Side Peek** (**Layer 2**, `Esc` detaches without stopping the
-  process). There is no permanent second sidebar and no tutorial prose.
-- **Navigation rail:** global search (`Cmd/Ctrl+K`), one **Projects** list whose
-  rows expand into that Project's active Tasks plus **All tasks**, and a quiet
-  **Bots** group (name, active count, configuration).
-- **Project view (Layer 0):** the Thread is the Project's primary canvas —
-  owner ↔ Bot conversation with `@Bot` targeting, a single-Bot default
-  recipient, structured owner asks, `## Plan` records, and Wake cards. The
-  composer stays docked at the bottom and names the resolved recipient; a
-  message that names a Task (`#number`) links to that Task. The Task board is a
-  view reached from **All tasks**, with `Active`/`Needs you`/`Delivered`/`All`
-  filters, tag/keyword search, status-grouped Task rows, and **New task**.
+  the center is the active Project's Thread, selecting a Task card slides a
+  floating **Task Side Peek** out from the right (**Layer 1**, `⤢` promotes to
+  full screen; `Esc`/`×` dismisses), and clicking a Bot avatar or Worker opens
+  its live **Terminal Side Peek** (**Layer 2**, `Esc` detaches without stopping
+  the process). There is no permanent second sidebar and no step-by-step
+  tutorial prose.
+- **Navigation rail:** global search (`Cmd/Ctrl+K`), one **Projects** list with
+  its add action beside the heading, whose rows expand into that Project's active
+  Tasks plus **All tasks**, and a quiet **Bots** group (name, active count,
+  configuration).
+- **Project view (Layer 0):** the Thread is the Project's primary canvas. Each
+  Record carries its author's avatar and name, structured owner asks, `## Plan`
+  records, and Wake cards. The composer stays docked at the bottom; its
+  recipient and **Send** share one row, and a message that names a Task
+  (`#number`) renders a **Task card** showing the Task's state or why it needs
+  attention. The Task board is a view reached from **All tasks**, with
+  `Active`/`Needs you`/`Delivered`/`All` filters, tag/keyword search,
+  status-grouped Task rows, and **New task**.
 - **Task view (Layer 1 Side Peek or full screen):** ordered by what the owner
   needs next — live `Needs you` reasons, the description and edits, deliverable
-  previews (`tasks/<id>/files/`), the **Workers** panel (spawn, stop, terminal
-  attach, diagnostic tail), then the chronological Task audit stream. The
-  header carries `#number`, the title, the explicit **Status** dropdown, and a
-  menu with **Open Task files** and **Copy CLI link**.
+  previews (`tasks/<id>/files/`), then collapsed **Workers** (spawn, stop,
+  terminal attach, diagnostic tail) and **Activity** folds. The header carries
+  `#number`, the title, the explicit **Status** dropdown, and a menu with
+  **Open Task files** and **Copy CLI link**.
 - **Bot page:** Bot configuration and persistent files (`name`, `command` argv,
   `SOUL.md`, `MEMORY.md`, `memory/`), member Projects, and active attention
   summary. No duplicate standalone Chat view is needed because a 1-Bot Project

@@ -24,7 +24,7 @@ Task Side Peek orders decisions and deliverables before execution detail.
 | Boundary | Automated proof | Remaining acceptance |
 |---|---|---|
 | Store and CLI | Format gate, entity and Record contract, status and inbox transactions, caller-controlled replay | Real-Agent journey evidence |
-| Desktop | Tauri IPC integration and Chromium renderer scenarios for first run → Thread, the rail hierarchy, asks/Wakes, Worker lifecycle, board disclosures, and terminal overlays | Native desktop and real-Agent journey evidence |
+| Desktop | Tauri IPC integration and Chromium renderer scenarios for first run → focused Thread composer, rail hierarchy, Task card and peek focus return, asks/Wakes, Worker lifecycle, board disclosures, and terminal overlays | Native desktop and real-Agent journey evidence |
 | Bot sessions | Mock Agents and embedded hc exercise aggregated knocks, explicit acknowledgment, crash recovery, idle release, and Plan takeover | Real-Agent readiness and multi-turn walks |
 | Workers | Mock Agents and embedded hc exercise one-shot report and exit settlement, the blocked boundary, and recovery across a lost launch reply | Real-Agent and distinct-CLI reviewer walks |
 | Wakes | Project clocks and command lifecycle, Task wait binding and replaced-Wake regression coverage | Real-Agent wait, release, and resume walk |
@@ -34,6 +34,9 @@ Automated checks and historical Format-5 evidence are indexed in
 
 ## Known open gaps
 
+- The Task Side Peek does not show a Project ask that mentions the Task: owner
+  asks remain in the Thread until an ask↔Task link exists. The Task card's
+  subtitle therefore reports the Task's own `Needs you` reasons and status.
 - The pinned hc send guard accepts `idle`, so a CLI that stays in `done`
   requires manual intervention or a verified readiness adapter for another
   automated knock. See [Agent integration](../reference/agent-integration.md).

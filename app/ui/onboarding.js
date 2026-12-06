@@ -15,7 +15,7 @@ export async function renderBotOnboarding(container, { firstRun = false, cancela
   const card = element("div", firstRun ? "gate-card onboarding-card" : "panel-box onboarding-card");
   const heading = element("h1", firstRun ? "hero-title" : "room-title", firstRun ? "Set up your first Bot" : "Create a Bot");
   const subtitle = element("p", "muted", firstRun
-    ? "Pick the Agent this Bot runs. One confirmation creates the Bot and its first Project."
+    ? "Pick the Agent this Bot runs. You can start chatting with it right away."
     : "Pick the Agent this Bot runs.");
   card.append(heading, subtitle);
 
@@ -74,7 +74,7 @@ export async function renderBotOnboarding(container, { firstRun = false, cancela
   form.autocomplete = "off";
   form.append(presets, selection, advanced, errEl);
   const actions = element("div", "inline-form onboarding-actions");
-  const submit = element("button", "primary", firstRun ? "Create Bot and Project" : "Create Bot");
+  const submit = element("button", "primary", firstRun ? "Create Bot and start chatting" : "Create Bot");
   submit.type = "submit";
   actions.append(submit);
   if (cancelable && onCancel) {

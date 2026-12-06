@@ -23,16 +23,15 @@
     <aside class="rail" aria-label="Workspace navigation">
       <header class="rail-head" data-tauri-drag-region>
         <span class="rail-brand">Tearoom</span>
-        <button id="add-project-btn" class="rail-icon" type="button" aria-label="New Project" title="New Project">+</button>
       </header>
-      <div class="rail-search-wrap"><input id="rail-search" class="rail-search" type="search" placeholder="Search" aria-label="Search workspace" autocomplete="off"></div>
+      <div class="rail-search-wrap"><span class="rail-search-icon" aria-hidden="true"></span><input id="rail-search" class="rail-search" type="search" placeholder="Search" aria-label="Search workspace" autocomplete="off"></div>
       <div id="rail-scroll" class="rail-scroll">
         <section class="rail-group" aria-label="Projects">
-          <div class="rail-group-head"><span class="rail-section">Projects</span></div>
+          <div class="rail-group-head"><span class="rail-section">Projects</span><button id="add-project-btn" class="rail-add" type="button" aria-label="New Project" title="New Project">+</button></div>
           <div id="rail-projects" class="rail-list"></div>
         </section>
         <section class="rail-group rail-group-bots" aria-label="Bots">
-          <div class="rail-group-head"><span class="rail-section">Bots</span><button id="add-bot-btn" class="rail-add" type="button" aria-label="New Bot">+</button></div>
+          <div class="rail-group-head"><span class="rail-section">Bots</span><button id="add-bot-btn" class="rail-add" type="button" aria-label="New Bot" title="New Bot">+</button></div>
           <div id="rail-bots" class="rail-list"></div>
         </section>
       </div>
@@ -48,7 +47,7 @@
 
     <aside id="drawer" class="drawer" aria-label="Live terminal" hidden>
       <div id="drawer-resize" class="drawer-resize" role="separator" aria-orientation="vertical" aria-label="Resize terminal"></div>
-      <header class="drawer-head"><span id="drawer-title" class="drawer-name">Terminal</span><span id="drawer-status" class="drawer-status" role="status"></span><button id="drawer-fullscreen" class="drawer-action" type="button">Full screen</button><button id="drawer-restart" class="drawer-action" type="button">Fresh restart</button><button id="drawer-close" class="drawer-close" type="button" aria-label="Close terminal">×</button></header>
+      <header class="drawer-head"><span id="drawer-title" class="drawer-name">Terminal</span><span id="drawer-status" class="drawer-status" role="status"></span><button id="drawer-fullscreen" class="drawer-action" type="button">Full screen</button><button id="drawer-restart" class="drawer-action" type="button">Restart</button><button id="drawer-close" class="drawer-close" type="button" aria-label="Close terminal">×</button></header>
       <div id="drawer-location" class="drawer-context" hidden></div><div id="drawer-feedback" class="drawer-feedback" role="status" hidden></div><div id="drawer-term" class="drawer-term"></div>
     </aside>
   </div>

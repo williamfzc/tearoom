@@ -2,7 +2,8 @@
 // one-shot Workers behind it, and its audit Records.
 import { renderPreviewTrigger } from "./media-preview.js";
 import { idempotency, transport } from "./transport.js";
-import { copyText, element, needsYouLabel, parseCommandArgv, taskStatusLabels } from "./ui.js";
+import { copyText, element, fold, icon, needsYouLabel, parseCommandArgv, taskStatusLabels } from "./ui.js";
+import { renderActivity } from "./task-activity.js";
 
 const activeStates = new Set(["pending", "launching", "running"]);
 
@@ -27,27 +28,31 @@ export function renderTaskInspector(task, options) {
   const host = element("div", peek ? "peek-panel" : "f6-canvas task-full");
   if (!task?.id) return host;
   const project = task.project_id || task.projectId;
-  const header = element("header", "f6-head");
+  const header = element("header", "f6-head task-head");
   const title = element("div", "f6-title");
   title.append(element("span", "f6-number", `#${task.number || ""}`), element("h1", "room-title", task.title));
-  const controls = element("div", "task-actions");
+  const actions = element("div", "head-actions");
+  if (peek) {
+    const expand = button("⤢", "icon-button", () => onExpand(task.id));
+    expand.setAttribute("aria-label", "Expand Task");
+    const close = button("×", "icon-button", onClose);
+    close.setAttribute("aria-label", "Close Task");
+    actions.append(expand, close);
+  }
+  header.append(title, actions);
+  host.append(header);
+
+  const meta = element("div", "task-meta");
   const status = field("select", "status", "Status");
   for (const [value, label] of Object.entries(taskStatusLabels)) {
     if (value === "reopened" && !["delivered", "canceled"].includes(task.status)) continue;
     status.append(new Option(label, value));
   }
   status.value = task.status;
-  controls.append(status, taskMenu(task, onError));
-  if (peek) {
-    const expand = button("⤢", "icon-button", () => onExpand(task.id));
-    expand.setAttribute("aria-label", "Expand Task");
-    const close = button("×", "icon-button", onClose);
-    close.setAttribute("aria-label", "Close Task");
-    controls.append(expand, close);
-  }
-  header.append(title, controls);
-  host.append(header);
-  if (project) host.append(button("← Project", "crumb", () => onProject(project)));
+  meta.append(status);
+  if (project) meta.append(button("Project", "crumb", () => onProject(project)));
+  meta.append(taskMenu(task, onError));
+  host.append(meta);
 
   // Mutations report refusals to the persistent workspace notice so a poll
   // re-render cannot detach the message mid-flight.
@@ -80,11 +85,18 @@ export function renderTaskInspector(task, options) {
     }
     return item.reason === "blocked" ? [] : [needsYouLabel(item.reason)];
   }))];
-  if (needsLines.length) host.append(element("div", "attention-banner", needsLines.join(" · ")));
+  if (needsLines.length) {
+    const banner = element("div", "attention-banner needs-card");
+    const head = element("div", "ask-head");
+    head.append(icon("alert", 15), element("strong", "", needsLines.shift()));
+    banner.append(head);
+    for (const line of needsLines) banner.append(element("p", "", line));
+    host.append(banner);
+  }
   host.append(renderDetails(task, mutate));
   host.append(renderFiles(task));
   host.append(renderWorkers(task, workers, options.onTerminal, mutate, onError));
-  host.append(renderAudit(task.id, records, mutate));
+  host.append(renderActivity(task, records, mutate));
   return host;
 }
 
@@ -113,7 +125,7 @@ function renderDetails(task, mutate) {
   if (task.description) host.append(element("p", "task-description", task.description));
   if (task.tags?.length) host.append(element("div", "tag-line", task.tags.map((tag) => `#${tag}`).join(" ")));
   const details = element("details", "task-edit");
-  details.append(element("summary", "", "Edit Task details"));
+  details.append(element("summary", "", "Edit details"));
   const form = element("form", "worker-form");
   const title = field("input", "title", "Task title", task.title);
   title.required = true;
@@ -149,7 +161,8 @@ function renderFiles(task) {
 }
 
 function renderWorkers(task, workers = [], onTerminal, mutate, onError) {
-  const host = section("Workers");
+  const foldHost = fold("Workers", workers.length, workers.length > 0);
+  const host = element("div", "fold-body");
   const attended = new Set((task.needsYou || []).filter((item) => item?.reason === "attention" && item.worker).map((item) => item.worker));
   for (const worker of workers) {
     const active = activeStates.has(worker.state);
@@ -195,7 +208,9 @@ function renderWorkers(task, workers = [], onTerminal, mutate, onError) {
     });
     host.append(spawn);
   }
-  return host;
+  if (!workers.length) host.append(element("p", "muted", "No Workers yet."));
+  foldHost.append(host);
+  return foldHost;
 }
 
 function spawnForm(task, mutate, onError, close) {
@@ -252,49 +267,4 @@ function spawnForm(task, mutate, onError, close) {
     submit.disabled = false;
   });
   return form;
-}
-
-// Runtime Record types read as one line of prose; free text stays as written.
-function auditText(content) {
-  if (typeof content === "string") return content;
-  const type = content?.type;
-  if (type === "task_created") return "Task created";
-  if (type === "task_status") return `Status: ${taskStatusLabels[content.status] || content.status}${content.text ? ` — ${content.text}` : ""}`;
-  if (type === "worker_spawn") return `Worker ${content.worker_id || ""} started`;
-  if (type === "worker_done") return `Worker ${content.worker_id || ""} finished`;
-  return content?.text || content?.note || type || JSON.stringify(content);
-}
-
-function renderAudit(task, records = [], mutate) {
-  const host = section("Activity");
-  for (const record of records) {
-    const content = record.content;
-    const detail = auditText(content);
-    const row = element("div", "audit-row");
-    row.append(element("span", "record-meta", `e${record.seq} · ${record.author || "tearoom"}`),
-      element("p", "record-text", detail));
-    host.append(row);
-  }
-  const form = element("form", "worker-form");
-  const note = field("textarea", "task_note", "Add a Task note");
-  const submit = element("button", "secondary", "Add note");
-  note.required = true;
-  form.append(note, submit);
-  let lastText;
-  let key;
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const text = note.value.trim();
-    if (!text) return;
-    if (text !== lastText) key = idempotency("task-note");
-    lastText = text;
-    submit.disabled = true;
-    if (await mutate(() => transport.taskNote({ task, text, idempotencyKey: key }))) {
-      note.value = "";
-      lastText = undefined;
-    }
-    submit.disabled = false;
-  });
-  host.append(form);
-  return host;
 }

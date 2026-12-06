@@ -22,21 +22,25 @@ The desktop is one work window with a three-layer **Progressive Side Peek**
 drill-down over **Project → Task → Terminal (Bot or Worker)**:
 
 - **Layer 0 (Project canvas):** the active Project's **Thread** owns the
-  center: chronological owner ↔ Bot conversation, structured asks, `## Plan`
-  records, Wake cards, a docked composer that names the resolved recipient, and
-  a chip on any message whose `#number` names a Task in that Project. The left
-  rail lists Projects and expands each into its active Tasks plus **All tasks**;
-  the Task board is a view reached there, with `Active` / `Needs you` /
-  `Delivered` / `All` filters, tag/keyword search, status-grouped rows, and
-  **New task**.
+  center: chronological owner ↔ Bot conversation in which every Record carries
+  its author's avatar and name, structured asks, `## Plan` records, Wake cards,
+  and a docked composer whose recipient and **Send** share one row. A message
+  that names a Task by `#number` renders a **Task card** with that Task's state
+  or attention reason; selecting it opens the Task peek. A Project with one Bot
+  says **Direct chat with @name** in its header and shows the Bot's identity
+  when the Thread is empty. The left rail lists Projects and expands each into
+  its active Tasks plus **All tasks**; the Task board is a view reached there,
+  with `Active` / `Needs you` / `Delivered` / `All` filters, tag/keyword search,
+  status-grouped rows, and **New task**.
 - **Layer 1 (Task Side Peek card):** selecting a Task slides out a
   **Task Side Peek** from the right without moving the Thread (`⤢` promotes to
-  full screen; `Esc`/`×` dismisses). It orders what the owner needs next: live
-  `Needs you` reasons, the description and **Edit Task details**, deliverable
-  previews (`tasks/<id>/files/`), the **Workers** panel (spawn, stop, `>_`
-  attach, diagnostic tail), then the Task audit stream. The header carries
-  `#number`, the title, the explicit **Status** dropdown, and a menu with
-  **Open Task files** and **Copy CLI link**.
+  full screen; `Esc`/`×` dismisses, restoring focus to the Task card or rail row
+  that opened it). It orders what the owner needs next: live `Needs you`
+  reasons, the description and **Edit details**, deliverable previews
+  (`tasks/<id>/files/`), collapsed **Workers** (spawn, stop, `>_` attach,
+  diagnostic tail; open when a Worker exists), and a collapsed **Activity**
+  fold. The header carries `#number`, the title, an explicit **Status** dropdown,
+  and a menu with **Open Task files** and **Copy CLI link**.
 - **Layer 2 (Terminal Side Peek):** selecting a Bot avatar in the Project
   header, a Worker's `>_`, or a running Wake opens its live `hc` terminal
   (`tearoom::hc::attach`) at desktop widths in split view (overlay on narrow
@@ -50,25 +54,30 @@ drill-down over **Project → Task → Terminal (Bot or Worker)**:
 - **First-run setup:** when no Bots exist, one screen prefilled from locally
   detected Agent CLIs (`agy`, `claude`, `codex`, `pi`) keeps name, launch
   command, and `SOUL.md` under **Advanced**; a single explicit **Create Bot and
-  Project** confirmation saves the Bot and its first Project and lands in the
-  Thread. Nothing is saved before that confirmation.
+  start chatting** confirmation saves the Bot and its first Project, lands in
+  the Thread, and focuses the composer. Nothing is saved before that
+  confirmation.
 - **Navigation rail:** global search (`Cmd/Ctrl+K` across Projects, Tasks,
-  tags, and Bots), a **Projects** list whose rows expand into Tasks and
-  **All tasks**, and a **Bots** group (name, active count, configuration).
-- **Project header:** inline-editable `#number`/title, one compact avatar per
-  member Bot with an observed status dot (name and state in the tooltip and
-  accessible label; selecting it opens the terminal), **New task**, and a
-  Project menu with **Copy CLI link**, **Open Project files**, **Manage Bots**,
-  and **Delete Project**.
-- **Thread:** chronological Markdown cards for owner and Bot messages,
-  `## Plan` records, structured `--to @owner` ask cards (numbered choices and a
-  receipt once answered by reference), Wake cards (schedule, running command
-  terminal trigger, explicit **Cancel**), and a Bot attention banner for
-  exhausted knock retries (**Open terminal**, **Fresh restart**, **Retry
-  knock**). The composer stays docked at the bottom, visibly resolves the
-  recipient (defaulting to the sole Bot in a 1-Bot Project with `×` to send a
-  quiet note), and offers `@Bot` autocomplete in multi-Bot Projects. A message
-  that names a Task by `#number` renders a chip that opens that Task's peek.
+  tags, and Bots), a **Projects** list with its add action beside the heading
+  whose rows expand into Tasks and **All tasks**, and a **Bots** group (name,
+  active count, configuration).
+- **Project header:** inline-editable `#number`/title, a **Direct chat with
+  @name** line (or the member count) under the title, and one named Bot pill per
+  member with an observed status dot (state in the label and accessible name;
+  selecting the avatar opens the terminal). The Project menu holds **New task**,
+  **Open Bot terminal**, **Copy CLI link**, **Open Project files**, **Manage
+  Bots**, and **Delete Project**. There is no separate primary New-task button in
+  the header.
+- **Thread:** chronological Markdown cards for owner and Bot messages with
+  author avatars and names, `## Plan` records, structured `--to @owner` ask
+  cards (equal-weight choices and a receipt once answered by reference), Wake
+  cards (schedule, running command terminal trigger, explicit **Cancel**), and a
+  Bot attention banner for exhausted knock retries (**Open terminal**,
+  **Fresh restart**, **Retry knock**). The composer stays docked at the bottom;
+  its recipient and **Send** share one row, it visibly resolves the recipient
+  (defaulting to the sole Bot in a 1-Bot Project with `×` to send a quiet note),
+  and it offers `@Bot` autocomplete in multi-Bot Projects. An empty Thread names
+  the Bot the owner is talking to.
 - **Task board (reached from the rail's `All tasks`):** status filter chips
   (`Active`, `Needs you`, `Delivered`, `All`), tag/keyword search,
   status-grouped Task rows naming each live `Needs you` reason, **New task**,
