@@ -135,7 +135,7 @@ fn insert_tx(
 
 /// The seq a key already resolved to on this stream, if it ever did.
 pub(crate) fn used_key_tx(
-    tx: &Transaction<'_>,
+    tx: &rusqlite::Connection,
     stream: Stream,
     id: &str,
     author: &str,

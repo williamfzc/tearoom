@@ -276,7 +276,8 @@ impl Runtime for HcRuntime {
     }
 }
 
-fn stable_label(value: &str) -> String {
+/// Render the deterministic label used to bind a terminal to one entity.
+pub fn stable_label(value: &str) -> String {
     use sha2::{Digest, Sha256};
     if value.len() <= 32 && !value.contains(['=', ',', '\n', '\r']) {
         return value.into();

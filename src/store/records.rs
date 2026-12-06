@@ -5,7 +5,7 @@
 //! the caller.
 use super::projects::resolve_project_tx;
 use super::record_effects::{apply_wake_effects, apply_wake_firing, enqueue_mentions};
-use super::streams::{append_tx, Stream};
+use super::streams::{append_tx, used_key_tx, Stream};
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{AppendRequest, Record, RUNTIME_AUTHOR, WAKE_EVENT_TYPE};
@@ -14,6 +14,20 @@ use rusqlite::TransactionBehavior;
 use serde_json::Value;
 
 impl Store {
+    /// A replay still goes through append_project, which compares fingerprints.
+    pub(crate) fn has_project_record_key(
+        &self,
+        project: &str,
+        author: &str,
+        key: &str,
+    ) -> Result<bool> {
+        if key.is_empty() {
+            return Ok(false);
+        }
+        let conn = self.conn()?;
+        Ok(used_key_tx(&conn, Stream::Project, project, author, key)?.is_some())
+    }
+
     pub fn append_project(&self, project_ref: &str, req: AppendRequest<'_>) -> Result<Record> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

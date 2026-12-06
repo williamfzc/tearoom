@@ -3,17 +3,27 @@
 //! command, the newest finished check, and how many firings it has. Read
 //! from Store facts only; the scheduler's tick policy lives in `wakes.rs`.
 
-use super::super::wake_records::{OpenWake, WAKE_EVENT_TYPE};
+use super::super::wake_records::{project_open_wakes, OpenWake, WAKE_EVENT_TYPE};
 use super::wake_runtime::WakeRunRow;
 use crate::core::{Record, RUNTIME_AUTHOR};
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+
+/// Open, unexpired Wake cards backed by the Project's durable records.
+pub fn open_wake_entries(records: &[Record], runs: &[WakeRunRow], bots: &[String]) -> Vec<Value> {
+    let now = Utc::now();
+    project_open_wakes(records)
+        .iter()
+        .filter(|wake| !wake.expired(now))
+        .map(|wake| open_wake_entry(records, runs, bots, wake))
+        .collect()
+}
 
 /// One `project show --json` openWakes entry: the stored clause facts, whether
 /// the wake is dormant on the current roster, and this wake's runtime rows —
 /// the running command and the newest finished check — and how many firings
 /// it has. Store facts only.
-pub fn open_wake_entry(
+fn open_wake_entry(
     records: &[Record],
     runs: &[WakeRunRow],
     roster: &[String],

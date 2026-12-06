@@ -112,7 +112,13 @@ fn text_form_content(
     }
     let mentions = if cancel {
         object.insert("cancel".into(), Value::Bool(true));
-        check_standing(store, project, author, &object)?;
+        if let Err(refusal) = check_standing(store, project, author, &object) {
+            // A lost response may be retried after this very Record closed the
+            // Wake. The Store still compares the normalized payload fingerprint.
+            if !store.has_project_record_key(&project.id, author, a.get("idempotency-key"))? {
+                return Err(refusal);
+            }
+        }
         Vec::new()
     } else if a.get("to").trim().is_empty() {
         // A 1-Bot Project is direct chat: the owner is understood to be

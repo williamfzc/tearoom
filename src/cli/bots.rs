@@ -91,7 +91,7 @@ fn update_bot(args: &[String]) -> Result<()> {
 
 fn delete_bot(args: &[String]) -> Result<()> {
     let args = parse(args, &["bot"], &["confirm"])?;
-    if args.help("Usage: tearoom bot delete --bot <bot> [--confirm]\n\nA Bot that has a direct Room takes that conversation with it and needs --confirm.") {
+    if args.help("Usage: tearoom bot delete --bot <bot> [--confirm]\n\nRemove the Bot from its Projects before deleting it.") {
         return Ok(());
     }
     args.no_positional()?;

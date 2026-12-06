@@ -50,7 +50,7 @@ impl Store {
     }
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
-        reject_retired(&root)?;
+        Self::reject_retired(&root)?;
         let db = root.join("tearoom.sqlite");
         if !db.is_file() {
             bail!("no workspace: run 'tearoom bot create' first");
@@ -64,7 +64,7 @@ impl Store {
     }
     pub fn open_or_init(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
-        reject_retired(&root)?;
+        Self::reject_retired(&root)?;
         let db = root.join("tearoom.sqlite");
         if db.is_file() {
             return Self::open(root);
@@ -110,17 +110,20 @@ impl Store {
     pub(crate) fn ensure_dir(path: &Path) -> Result<()> {
         fs::create_dir_all(path).map_err(Into::into)
     }
+    /// The one retired-workspace gate: refuse a pre-Format-6 workspace at
+    /// `root` with the cutover's fixed refusal. Every face — CLI and desktop —
+    /// pays this same check before treating a root as a workspace.
+    pub fn reject_retired(root: &Path) -> Result<()> {
+        if root.join("store.json").exists() || root.join(".tearoom").join("store.json").exists() {
+            bail!("incompatible store format 4 (store.json): format 6 required");
+        }
+        if root.join("rooms").is_dir() && !root.join("tearoom.sqlite").exists() {
+            bail!("incompatible legacy workspace without tearoom.sqlite: format 6 required");
+        }
+        Ok(())
+    }
 }
 
-fn reject_retired(root: &Path) -> Result<()> {
-    if root.join("store.json").exists() || root.join(".tearoom").join("store.json").exists() {
-        bail!("incompatible store format 4 (store.json): format 6 required");
-    }
-    if root.join("rooms").is_dir() && !root.join("tearoom.sqlite").exists() {
-        bail!("incompatible legacy workspace without tearoom.sqlite: format 6 required");
-    }
-    Ok(())
-}
 fn open_conn(path: &Path, create: bool) -> Result<Connection> {
     let flags = if create {
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE

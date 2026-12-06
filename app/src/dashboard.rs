@@ -1,20 +1,15 @@
-//! Single-workspace snapshot for the desktop rail, Bot pages, and projects.
-//!
-//! Project and task Rooms become `projects` and per-Bot `tasks`; a Bot's
-//! direct Room is reported on that Bot and never as a project or task.
-use crate::agent_discovery::cli_badge_label;
-use crate::blocked_panels::blocked_panels_nonblocking;
+//! Format-6 workspace read projection for the desktop navigation rail.
+//! Store rows remain canonical; this module only joins live-derived counts
+//! through the shared `needs` projection.
+use crate::blocked_panels::panel_states;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use tearoom::collab::bot_home::extract_purpose;
-use tearoom::collab::panel_name;
-use tearoom::collab::progress::{
-    needs_you_reasons, project_open_asks, project_owner_ask, project_progress, NeedsYou,
-    ProgressStage,
-};
-use tearoom::core::RoomKind;
-use tearoom::store::dispatch_db::DeliveryState;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use tearoom::collab::needs::{project_reasons, task_reasons};
+use tearoom::collab::{panel_name, project_open_asks};
+use tearoom::core::{Project, Task, Worker};
 use tearoom::store::Store;
 
 #[tauri::command]
@@ -24,218 +19,109 @@ pub async fn workspace_snapshot() -> Result<Value, String> {
         .map_err(|e| format!("workspace snapshot failed: {e}"))?
 }
 
+pub(crate) fn cached_store(root: &Path) -> Result<Store> {
+    static CACHE: OnceLock<Mutex<Option<(PathBuf, u64, Store)>>> = OnceLock::new();
+    let path = root.join("tearoom.sqlite");
+    let inode = file_identity(&path);
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cached_root, cached_inode, store)) = guard.as_ref() {
+        if cached_root == root && inode != 0 && *cached_inode == inode {
+            return Ok(store.clone());
+        }
+    }
+    let store = Store::open(root)?;
+    *guard = Some((root.to_path_buf(), file_identity(&path), store.clone()));
+    Ok(store)
+}
+
+#[cfg(unix)]
+fn file_identity(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).map(|m| m.ino()).unwrap_or(0)
+}
+#[cfg(not(unix))]
+fn file_identity(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
 pub(crate) fn snapshot_json() -> Result<Value> {
     let root = Store::workspace_root()?;
-    if !root.join("tearoom.sqlite").is_file() && !root.join("store.json").exists() {
-        return Ok(json!({
-            "initialized": false,
-            "home": root.display().to_string(),
-            "workspaceTags": [],
-            "bots": [],
-            "projects": [],
-        }));
+    if !root.join("tearoom.sqlite").is_file() {
+        // A retired Format-4 workspace must surface the same refusal the CLI
+        // gives, instead of posing as an empty workspace awaiting onboarding.
+        Store::reject_retired(&root)?;
+        return Ok(
+            json!({"initialized": false, "home": root, "bots": [], "projects": [], "workspaceTags": []}),
+        );
     }
-    let store = crate::room_commands::cached_store(&root)?;
+    let store = cached_store(&root)?;
     let bots = store.list_bots()?;
-    let rooms = store.list_rooms(&Default::default())?;
-    let deliveries = store.list_deliveries(None)?;
-    let workspace_tags = store.list_workspace_tags()?;
-    let mut records_by_room = store.read_all_records()?;
-    let live_blocked = blocked_panels_nonblocking();
-
-    let mut unknown_by_room_bot: BTreeSet<(String, String)> = BTreeSet::new();
-    for d in deliveries {
-        if d.state == DeliveryState::Unknown {
-            unknown_by_room_bot.insert((d.room_id, d.bot_id));
-        }
-    }
-
-    let mut room_titles = BTreeMap::new();
-    for r in &rooms {
-        room_titles.insert(r.id.clone(), r.title.clone());
-    }
-
-    let mut direct_rooms: BTreeMap<String, Value> = BTreeMap::new();
-    let mut task_cards = Vec::new();
-    let mut bot_tasks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    // Project Room's own latest ask and Needs-you reasons, by Room id.
-    let mut project_needs: BTreeMap<String, (Option<u64>, Vec<NeedsYou>)> = BTreeMap::new();
-    for r in &rooms {
-        let records = records_by_room.remove(&r.id).unwrap_or_default();
-        if r.kind == RoomKind::Direct {
-            if let Some(bot_id) = r.roster.first() {
-                direct_rooms.insert(bot_id.clone(), json!({ "id": r.id, "number": r.number }));
-            }
-        } else if r.parent.is_none() {
-            project_needs.insert(
-                r.id.clone(),
-                (
-                    project_owner_ask(&records),
-                    needs_you_reasons(&records, false, false),
-                ),
-            );
-        } else {
-            let updated_at = records
-                .last()
-                .map(|rec| rec.at.as_str())
-                .unwrap_or(&r.created);
-            let mut any_bot_blocked = false;
-            let mut any_bot_unknown = false;
-            for bot_id in &r.roster {
-                let panel = panel_name(store.root(), &r.id, bot_id)?;
-                let blocked = live_blocked.contains(&panel);
-                let unknown = unknown_by_room_bot.contains(&(r.id.clone(), bot_id.clone()));
-                any_bot_blocked |= blocked;
-                any_bot_unknown |= unknown;
-                let card = task_card_json(
-                    r,
-                    &room_titles,
-                    &records,
-                    needs_you_reasons(&records, blocked, unknown),
-                    updated_at,
-                );
-                bot_tasks.entry(bot_id.clone()).or_default().push(card);
-            }
-            task_cards.push(task_card_json(
-                r,
-                &room_titles,
-                &records,
-                needs_you_reasons(&records, any_bot_blocked, any_bot_unknown),
-                updated_at,
-            ));
-        }
-    }
-
-    let bot_json: Vec<Value> = bots
+    let projects = store.list_projects(None)?;
+    let tasks = store.list_tasks(None, None)?;
+    let workers = store.list_workers(None)?;
+    let states = panel_states();
+    let tags = tasks
         .iter()
-        .map(|b| {
-            let home = store.bot_home_dir(&b.id);
-            let tasks = bot_tasks.remove(&b.id).unwrap_or_default();
-            let active_count = tasks
-                .iter()
-                .filter(|t| !is_history_stage(t["progress"].as_str()))
-                .count();
-            let needs_you_count = tasks.iter().filter(|t| needs_you(t)).count();
-            json!({
-                "id": b.id,
-                "name": b.name,
-                "command": b.command,
-                "cliBadge": cli_badge_label(&b.command),
-                "home": home.display().to_string(),
-                "purpose": extract_purpose(&home),
-                "activeCount": active_count,
-                "needsYouCount": needs_you_count,
-                "tasks": tasks,
-                "directRoom": direct_rooms.get(&b.id).cloned().unwrap_or(Value::Null),
-            })
-        })
-        .collect();
-
-    let projects: Vec<Value> = rooms
+        .flat_map(|t| t.tags.iter())
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let bot_json = bots.iter().map(|b| {
+        let members = projects.iter().filter(|p| p.bots.contains(&b.id)).count();
+        let active = workers.iter().filter(|w| w.caller_bot_id.as_deref() == Some(b.id.as_str()) && w.state.active()).count();
+        json!({"id": b.id, "name": b.name, "command": b.command, "home": store.bot_home_dir(&b.id), "projectCount": members, "activeCount": active})
+    }).collect::<Vec<_>>();
+    let project_json = projects
         .iter()
-        .filter(|r| r.parent.is_none() && r.kind == RoomKind::Project)
-        .map(|p| {
-            let children: Vec<&Value> = task_cards
-                .iter()
-                .filter(|t| t["parentId"].as_str() == Some(p.id.as_str()))
-                .collect();
-            let mut active: Vec<Value> = children
-                .iter()
-                .filter(|t| !is_history_stage(t["progress"].as_str()))
-                .map(|t| (*t).clone())
-                .collect();
-            let mut history: Vec<Value> = children
-                .iter()
-                .filter(|t| is_history_stage(t["progress"].as_str()))
-                .map(|t| (*t).clone())
-                .collect();
-            active.sort_by(|a, b| {
-                task_rank(a)
-                    .cmp(&task_rank(b))
-                    .then_with(|| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()))
-            });
-            history.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
-            let needs_you_count = active.iter().filter(|t| needs_you(t)).count();
-            json!({
-                "id": p.id,
-                "number": p.number,
-                "title": p.title,
-                "tags": p.tags,
-                "roster": p.roster,
-                "coordinator": p.coordinator,
-                "ownerAskSeq": project_needs.get(&p.id).and_then(|n| n.0),
-                "needsYou": project_needs.get(&p.id).map(|n| n.1.clone()).unwrap_or_default(),
-                "created": p.created,
-                "counts": {
-                    "needsYou": needs_you_count,
-                    "inProgress": active.iter().filter(|t| t["progress"] == "in_progress").count(),
-                    "waiting": active.iter().filter(|t| t["progress"] == "waiting").count(),
-                    "todo": active.iter().filter(|t| t["progress"] == "todo").count(),
-                    "delivered": history.iter().filter(|t| t["progress"] == "delivered").count(),
-                    "canceled": history.iter().filter(|t| t["progress"] == "canceled").count(),
-                },
-                "active": active,
-                "history": history,
-            })
-        })
-        .collect();
-
-    Ok(json!({
-        "initialized": true,
-        "home": store.root().display().to_string(),
-        "workspaceTags": workspace_tags,
-        "bots": bot_json,
-        "projects": projects,
-    }))
+        .map(|p| project_card(&store, p, &tasks, &workers, &states))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(
+        json!({"initialized": true, "home": store.root(), "workspaceTags": tags, "bots": bot_json, "projects": project_json}),
+    )
 }
 
-fn is_history_stage(progress: Option<&str>) -> bool {
-    matches!(progress, Some("delivered" | "canceled"))
+fn project_card(
+    store: &Store,
+    project: &Project,
+    tasks: &[Task],
+    workers: &[Worker],
+    states: &BTreeMap<String, String>,
+) -> Result<Value> {
+    let own = tasks
+        .iter()
+        .filter(|t| t.project_id == project.id)
+        .collect::<Vec<_>>();
+    let asks = project_open_asks(&store.read_project(&project.id, 0, None)?);
+    let mailboxes = store.bot_mailboxes(Some(&project.id))?;
+    let bot_panels = project
+        .bots
+        .iter()
+        .map(|bot| Ok((bot.clone(), panel_name(store.root(), &project.id, bot)?)))
+        .collect::<Result<Vec<_>>>()?;
+    let cards = own
+        .iter()
+        .map(|task| task_card(store, task, workers, &asks, states))
+        .collect::<Vec<_>>();
+    let needs = project_reasons(&asks, &bot_panels, &mailboxes, tasks, workers, |panel| {
+        states.get(panel).map(String::as_str)
+    });
+    Ok(
+        json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "created": project.created, "filesDir": store.project_files_dir(&project.id), "needsYou": needs, "counts": {"needsYou": needs.len(), "todo": own.iter().filter(|t| t.status.as_str()=="todo").count(), "inProgress": own.iter().filter(|t| t.status.as_str()=="in_progress").count(), "waiting": own.iter().filter(|t| t.status.as_str()=="waiting").count(), "delivered": own.iter().filter(|t| t.status.as_str()=="delivered").count(), "canceled": own.iter().filter(|t| t.status.as_str()=="canceled").count()}, "tasks": cards}),
+    )
 }
 
-fn needs_you(task: &Value) -> bool {
-    task["needsYou"]
-        .as_array()
-        .is_some_and(|reasons| !reasons.is_empty())
-}
-
-fn task_card_json(
-    r: &tearoom::core::Room,
-    titles: &BTreeMap<String, String>,
-    records: &[tearoom::core::Record],
-    needs_you: Vec<NeedsYou>,
-    updated_at: &str,
+fn task_card(
+    store: &Store,
+    task: &Task,
+    workers: &[Worker],
+    asks: &[Value],
+    states: &BTreeMap<String, String>,
 ) -> Value {
-    let prog = project_progress(true, records, &r.roster);
-    let prog = prog.as_ref();
-    let stage = prog.map(|p| p.stage).unwrap_or(ProgressStage::Todo);
-    let parent_title = r.parent.as_deref().and_then(|pid| titles.get(pid)).cloned();
-    json!({
-        "id": r.id,
-        "number": r.number,
-        "title": r.title,
-        "parentId": r.parent,
-        "parentTitle": parent_title,
-        "tags": r.tags,
-        "roster": r.roster,
-        "progress": stage.as_str(),
-        "waitingOn": prog.and_then(|p| p.waiting_on.clone()),
-        "outcome": prog.and_then(|p| p.outcome_text.clone()),
-        "deliverySeq": prog.and_then(|p| p.delivery_seq),
-        "askText": project_open_asks(records).last().map(|ask| ask.text.clone()),
-        "needsYou": needs_you,
-        "updatedAt": updated_at,
-    })
-}
-
-fn task_rank(task: &Value) -> u8 {
-    if needs_you(task) {
-        return 0;
-    }
-    match task["progress"].as_str() {
-        Some("in_progress") => 1,
-        Some("waiting") => 2,
-        Some("todo") => 3,
-        _ => 4,
-    }
+    let own = workers
+        .iter()
+        .filter(|w| w.task_id == task.id)
+        .cloned()
+        .collect::<Vec<_>>();
+    let needs = task_reasons(asks, &own, |panel| states.get(panel).map(String::as_str));
+    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "needsYou": needs})
 }

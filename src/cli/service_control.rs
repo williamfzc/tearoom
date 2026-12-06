@@ -5,7 +5,7 @@ use super::{
     secure_state_dir, socket,
 };
 use crate::cli::{open_store, parse, print_json};
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::json;
 use std::fs;
 use std::os::unix::net::UnixStream;
@@ -228,6 +228,14 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
             let project = store.resolve_project(parsed.get("project"))?;
             let bot = store.resolve_bot(parsed.get("bot"))?;
             store.reset_knock(&project.id, &bot.id)?;
+            if store
+                .bot_mailboxes(Some(&project.id))?
+                .iter()
+                .any(|mail| mail.bot_id == bot.id && mail.unread > 0)
+            {
+                activate(store.root())
+                    .context("knock reset saved but the local service did not start")?;
+            }
             print_json(&json!({"project": project.id, "bot": bot.id, "reset": true}))
         }
         _ => bail!("unknown service command {action:?}"),

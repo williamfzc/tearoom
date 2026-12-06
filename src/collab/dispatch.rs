@@ -28,7 +28,7 @@ mod wake_sync;
 mod wake_view;
 #[path = "dispatch/wakes.rs"]
 mod wakes;
-pub use wake_view::open_wake_entry;
+pub use wake_view::open_wake_entries;
 
 use super::worker_pump::WorkerPump;
 use super::worker_runtime::{

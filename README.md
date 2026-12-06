@@ -14,9 +14,12 @@ run in isolated `herdr core` sessions and call back when each turn ends.
 
 > **Cutover notice:** On 2026-12-05, the docs cut over cleanly to the Format-6
 > **Bot, Project, Task, and Worker** model ([product.md](docs/product.md),
-> [cli.md](docs/reference/cli.md)). The currently shipped binary on `main` still
-> runs the Format-5 `Bot / Room / Record` implementation; track the cutover gap
-> in [docs/architecture/status.md](docs/architecture/status.md#format-6-cutover).
+> [cli.md](docs/reference/cli.md)), and the code followed in the same tree: the
+> CLI, Store, and desktop app now run Format 6 only. A workspace created by a
+> pre-cutover binary is refused with exit 4 rather than migrated — move
+> `~/.tearoom` aside or point `TEAROOM_HOME` elsewhere. Persistence rules live
+> in [persistence.md](docs/architecture/persistence.md); remaining acceptance
+> is tracked in [status.md](docs/architecture/status.md).
 
 ## Install
 
@@ -73,7 +76,7 @@ not a hosted service or an access-control system.
 
 For build checks, run `make check`. Read [product.md](docs/product.md) for
 scope, [concepts.md](docs/domain/concepts.md) for entity rules,
-[status.md](docs/architecture/status.md#format-6-cutover) for the cutover gap,
+[status.md](docs/architecture/status.md#format-6-cutover) for remaining acceptance,
 [cli.md](docs/reference/cli.md) for the command contract, and
 [evaluations.md](docs/evaluations.md) for proof status. See the
 [open-source references](docs/architecture/index.md#open-source-references) for

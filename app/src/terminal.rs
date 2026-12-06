@@ -1,215 +1,264 @@
-//! Live Bot-panel drawer: Tauri commands over framed `terminal.attach` (`tearoom::hc::attach`).
-use anyhow::Result;
-use base64::Engine as _;
+//! Resolves scoped live terminals and relays one detachable hc viewer to Tauri.
+
+use crate::dashboard::cached_store;
+use anyhow::{bail, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::path::Path;
-use std::process::Command;
+use std::io::ErrorKind;
 use std::sync::{Arc, Mutex};
-use tauri::ipc::Channel;
-use tauri::State;
-use tearoom::collab::{panel_name, terminal_report};
-use tearoom::hc;
+use std::time::Duration;
+use tauri::{ipc::Channel, State};
+use tearoom::collab::{panel_name, stable_label, terminal_report, workspace_label};
 use tearoom::hc::attach::{PanelEvent, PanelStream};
-use tearoom::store::dispatch_db::DeliveryState;
+use tearoom::hc::{HcClient, HcError};
 use tearoom::store::Store;
 
+#[derive(Default)]
 pub struct TerminalState {
-    sessions: Mutex<HashMap<u32, Arc<PanelStream>>>,
+    viewer: Mutex<Viewer>,
 }
 
-impl Default for TerminalState {
-    fn default() -> Self {
-        Self::new()
-    }
+#[derive(Default)]
+struct Viewer {
+    generation: u32,
+    active: Option<(u32, Arc<PanelStream>)>,
 }
 
 impl TerminalState {
     pub fn new() -> Self {
-        Self {
-            sessions: Mutex::new(HashMap::new()),
-        }
+        Self::default()
     }
 
-    fn replace(&self, stream: Arc<PanelStream>) -> u32 {
-        let mut sessions = self.sessions.lock().unwrap();
-        let id = (sessions.keys().max().copied().unwrap_or(0) + 1).max(1);
-        for old in sessions.values() {
+    fn begin(&self) -> Result<u32> {
+        let mut viewer = self.viewer.lock().unwrap();
+        viewer.generation = viewer
+            .generation
+            .checked_add(1)
+            .context("terminal viewer IDs exhausted")?;
+        Ok(viewer.generation)
+    }
+
+    fn replace(&self, generation: u32, stream: Arc<PanelStream>) -> Result<()> {
+        let mut viewer = self.viewer.lock().unwrap();
+        if generation != viewer.generation {
+            stream.detach();
+            bail!("a newer terminal viewer replaced this request");
+        }
+        if let Some((_, old)) = viewer.active.replace((generation, stream)) {
             old.detach();
         }
-        sessions.clear();
-        sessions.insert(id, stream);
-        id
+        Ok(())
     }
 
-    fn take(&self, id: u32) -> Option<Arc<PanelStream>> {
-        self.sessions.lock().unwrap().remove(&id)
+    fn stream(&self, session: u32) -> Option<Arc<PanelStream>> {
+        self.viewer
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .filter(|(id, _)| *id == session)
+            .map(|(_, stream)| Arc::clone(stream))
+    }
+
+    fn detach(&self, session: u32) {
+        let mut viewer = self.viewer.lock().unwrap();
+        if viewer.active.as_ref().is_some_and(|(id, _)| *id == session) {
+            if let Some((_, stream)) = viewer.active.take() {
+                stream.detach();
+            }
+        }
+    }
+}
+
+struct Target {
+    name: String,
+    address: Option<String>,
+    workspace: String,
+    labels: Vec<(&'static str, String)>,
+    command: Vec<String>,
+    attention: String,
+}
+
+#[derive(Deserialize)]
+pub struct WakeTarget {
+    seq: u64,
+    occurrence: u64,
+}
+
+impl Target {
+    fn resolve(
+        project: Option<&str>,
+        bot: Option<&str>,
+        worker: Option<&str>,
+        wake: Option<WakeTarget>,
+    ) -> Result<Self> {
+        let store = cached_store(&Store::workspace_root()?)?;
+        let workspace = workspace_label(store.root())?;
+        match (project, bot, worker, wake) {
+            (Some(project), Some(bot), None, None) => {
+                let project = store.resolve_project(project)?;
+                let bot = store.resolve_bot(bot)?;
+                if !project.bots.contains(&bot.id) {
+                    bail!("Bot {} is not on this Project", bot.name);
+                }
+                let attention = store
+                    .bot_mailboxes(Some(&project.id))?
+                    .into_iter()
+                    .find(|mail| mail.bot_id == bot.id)
+                    .map(|mail| mail.attention)
+                    .unwrap_or_default();
+                Ok(Self {
+                    name: panel_name(store.root(), &project.id, &bot.id)?,
+                    address: None,
+                    workspace,
+                    labels: vec![
+                        ("tearoom.project", stable_label(&project.id)),
+                        ("tearoom.bot", stable_label(&bot.id)),
+                    ],
+                    command: bot.command,
+                    attention,
+                })
+            }
+            (None, None, Some(worker), None) => {
+                let worker = store.get_worker(worker)?.context("unknown Worker")?;
+                Ok(Self {
+                    name: worker.panel,
+                    address: worker.hc_address,
+                    workspace,
+                    labels: vec![("tearoom.worker", worker.id)],
+                    command: worker.command,
+                    attention: String::new(),
+                })
+            }
+            (Some(project), None, None, Some(wake)) => {
+                let project = store.resolve_project(project)?;
+                let run = store
+                    .unfinished_wake_run(&project.id, wake.seq)?
+                    .filter(|run| run.occurrence == wake.occurrence)
+                    .context("Wake command is no longer running")?;
+                Ok(Self {
+                    name: run.name,
+                    address: None,
+                    workspace,
+                    labels: vec![
+                        ("tearoom.wake.project", project.id),
+                        ("tearoom.wake.seq", wake.seq.to_string()),
+                        ("tearoom.wake.occ", wake.occurrence.to_string()),
+                    ],
+                    command: Vec::new(),
+                    attention: String::new(),
+                })
+            }
+            _ => bail!("select a Project Bot, a Worker, or a Project Wake terminal"),
+        }
+    }
+
+    fn live(&self, client: &HcClient) -> Result<Option<Value>> {
+        let observed = client.call_existing(
+            "terminal.get",
+            json!({"terminal":self.address.as_ref().unwrap_or(&self.name)}),
+            Duration::from_millis(800),
+        );
+        match observed {
+            Ok(terminal) if terminal["state"] == "live" => {
+                let labels = &terminal["labels"];
+                let matches_target = self
+                    .labels
+                    .iter()
+                    .all(|(key, value)| labels[*key] == *value);
+                if terminal["name"] != self.name
+                    || labels["tearoom.workspace"] != self.workspace
+                    || !matches_target
+                {
+                    bail!("terminal does not belong to this workspace target");
+                }
+                Ok(Some(terminal))
+            }
+            Ok(_) => Ok(None),
+            Err(error) if error.is_not_found() => Ok(None),
+            Err(HcError::Connect(error))
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
 #[tauri::command]
 pub async fn panel_info(
-    room: String,
-    bot: String,
+    project: Option<String>,
+    bot: Option<String>,
+    worker: Option<String>,
+    wake: Option<WakeTarget>,
     include_context: Option<bool>,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let client = hc::HcClient::from_env().map_err(|e| e.to_string())?;
-        panel_info_json(&room, &bot, include_context.unwrap_or(false), &client)
-            .map_err(|e| format!("{e:#}"))
+    tauri::async_runtime::spawn_blocking(move || -> Result<Value> {
+        let target = Target::resolve(project.as_deref(), bot.as_deref(), worker.as_deref(), wake)?;
+        let Some(terminal) = target.live(&HcClient::from_env()?)? else {
+            return Ok(json!({
+                "panel":target.name, "live":false, "status":"not running",
+                "command":target.command, "attention":target.attention
+            }));
+        };
+        let report = terminal_report(&terminal);
+        let mut panel = json!({
+            "panel":target.name, "address":terminal["address"], "live":true,
+            "status":report.state.unwrap_or("unknown"), "activity":report.msg,
+            "reason":report.kind, "progress":report.progress, "command":target.command,
+            "attention":target.attention
+        });
+        if include_context.unwrap_or(false) {
+            panel["directory"] = terminal["cwd"].clone();
+        }
+        Ok(panel)
     })
     .await
-    .map_err(|e| format!("panel lookup failed: {e}"))?
-}
-
-pub(crate) fn panel_info_json(
-    room_ref: &str,
-    bot_ref: &str,
-    include_context: bool,
-    client: &hc::HcClient,
-) -> Result<Value> {
-    let store = crate::room_commands::cached_store(&Store::workspace_root()?)?;
-    let room = store.resolve_room(room_ref)?;
-    let bot = store.resolve_bot(bot_ref)?;
-    let panel = panel_name(store.root(), &room.id, &bot.id)?;
-    let details = match client.call_existing(
-        "terminal.get",
-        json!({ "terminal": panel }),
-        std::time::Duration::from_millis(800),
-    ) {
-        Ok(term) if term["state"] == "live" => Some(term),
-        Ok(_) => None,
-        Err(err) if err.is_not_found() => None,
-        Err(hc::HcError::Connect(e))
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            None
-        }
-        Err(err) => return Err(err.into()),
-    };
-    let delivery = unresolved_delivery(&store, &room.id, &bot.id);
-    let mut value = match details {
-        Some(term) => {
-            let report = terminal_report(&term);
-            let cwd = term["cwd"].as_str().filter(|p| !p.is_empty());
-            let status = report.state.unwrap_or(if report.reported {
-                "unknown"
-            } else {
-                "unreported"
-            });
-            json!({
-                "panel": panel,
-                "live": true,
-                "status": status,
-                "activity": report.msg.filter(|t| !t.trim().is_empty()),
-                "reason": report.kind.filter(|k| !k.trim().is_empty()),
-                "progress": report.progress,
-                "title": term["title"],
-                "directory": cwd,
-                "branch": cwd.filter(|_| include_context).and_then(|p| git_branch_at(Path::new(p))),
-            })
-        }
-        None => {
-            let launch_error = delivery
-                .as_ref()
-                .filter(|(kind, _, err)| !err.trim().is_empty() && *kind == "unknown")
-                .map(|(_, _, err)| err.trim().to_owned());
-            json!({ "panel": panel, "live": false, "launchError": launch_error })
-        }
-    };
-    if let Some((kind, seq, err)) = delivery {
-        value["deliveryState"] = json!(kind);
-        value["deliverySeq"] = json!(seq);
-        if !err.trim().is_empty() {
-            value["deliveryError"] = json!(err);
-        }
-    }
-    value["command"] = json!(bot.command);
-    Ok(value)
-}
-
-fn unresolved_delivery(
-    store: &Store,
-    room_id: &str,
-    bot_id: &str,
-) -> Option<(&'static str, u64, String)> {
-    let rows = store.list_deliveries(Some(room_id)).ok()?;
-    rows.into_iter().find_map(|d| {
-        if d.bot_id != bot_id {
-            return None;
-        }
-        let kind = match d.state {
-            DeliveryState::Pending => "pending",
-            DeliveryState::Submitting => "submitting",
-            DeliveryState::Unknown => "unknown",
-            DeliveryState::Submitted | DeliveryState::Completed | DeliveryState::Skipped => {
-                return None
-            }
-        };
-        Some((kind, d.seq, d.error))
-    })
-}
-
-fn git_branch_at(path: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        .filter(|b| !b.is_empty())
+    .map_err(|error| error.to_string())?
+    .map_err(|error| format!("{error:#}"))
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn attach_panel(
     state: State<'_, Arc<TerminalState>>,
-    room: String,
-    bot: String,
+    project: Option<String>,
+    bot: Option<String>,
+    worker: Option<String>,
+    wake: Option<WakeTarget>,
     cols: u16,
     rows: u16,
     on: Channel<Value>,
 ) -> Result<Value, String> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || attach_json(&state, &room, &bot, cols, rows, on))
-        .await
-        .map_err(|e| format!("attach task failed: {e}"))?
-        .map_err(|e| format!("{e:#}"))
-}
-
-fn attach_json(
-    state: &TerminalState,
-    room_ref: &str,
-    bot_ref: &str,
-    cols: u16,
-    rows: u16,
-    on: Channel<Value>,
-) -> Result<Value> {
-    let store = crate::room_commands::cached_store(&Store::workspace_root()?)?;
-    let room = store.resolve_room(room_ref)?;
-    let bot = store.resolve_bot(bot_ref)?;
-    let panel = panel_name(store.root(), &room.id, &bot.id)?;
-    let socket = hc::HcClient::from_env()?.socket().to_path_buf();
-
-    let relay = move |event: PanelEvent| match event {
-        PanelEvent::Data(bytes) => {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            let _ = on.send(json!({ "t": "data", "d": encoded }));
-        }
-        PanelEvent::Closed(reason) => {
-            let _ = on.send(json!({ "t": "close", "reason": reason }));
-        }
-    };
-    let stream = Arc::new(hc::attach::attach(
-        &socket, &panel, cols, rows, 1000, relay,
-    )?);
-    let session = state.replace(stream);
-    Ok(json!({ "session": session, "panel": panel }))
+    let state = Arc::clone(state.inner());
+    let generation = state.begin().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<Value> {
+        let target = Target::resolve(project.as_deref(), bot.as_deref(), worker.as_deref(), wake)?;
+        let client = HcClient::from_env()?;
+        let terminal = target.live(&client)?.context("terminal is not running")?;
+        let address = terminal["address"]
+            .as_str()
+            .context("terminal address missing")?;
+        let relay = move |event| {
+            let value = match event {
+                PanelEvent::Data(bytes) => json!({"t":"data","d":STANDARD.encode(bytes)}),
+                PanelEvent::Closed(reason) => json!({"t":"close","reason":reason}),
+            };
+            let _ = on.send(value);
+        };
+        let stream =
+            tearoom::hc::attach::attach(client.socket(), address, cols, rows, 1000, relay)?;
+        state.replace(generation, Arc::new(stream))?;
+        Ok(json!({"session":generation,"panel":target.name}))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| format!("{error:#}"))
 }
 
 #[tauri::command]
@@ -218,12 +267,14 @@ pub fn terminal_write(
     session: u32,
     data: String,
 ) -> Result<(), String> {
-    let bytes = base64::engine::general_purpose::STANDARD
+    let bytes = STANDARD
         .decode(data)
-        .map_err(|e| format!("bad input encoding: {e}"))?;
-    stream(&state, session)?
+        .map_err(|error| format!("bad input encoding: {error}"))?;
+    state
+        .stream(session)
+        .ok_or("this panel stream is already closed")?
         .write(&bytes)
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|error| format!("{error:#}"))
 }
 
 #[tauri::command]
@@ -233,25 +284,14 @@ pub fn terminal_resize(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    stream(&state, session)?
+    state
+        .stream(session)
+        .ok_or("this panel stream is already closed")?
         .resize(cols, rows)
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|error| format!("{error:#}"))
 }
 
 #[tauri::command]
-pub fn detach_panel(state: State<'_, Arc<TerminalState>>, session: u32) -> Result<(), String> {
-    if let Some(stream) = state.take(session) {
-        stream.detach();
-    }
-    Ok(())
-}
-
-fn stream(state: &TerminalState, session: u32) -> Result<Arc<PanelStream>, String> {
-    state
-        .sessions
-        .lock()
-        .unwrap()
-        .get(&session)
-        .cloned()
-        .ok_or_else(|| "this panel stream is already closed".to_owned())
+pub fn detach_panel(state: State<'_, Arc<TerminalState>>, session: u32) {
+    state.detach(session);
 }

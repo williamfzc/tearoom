@@ -1,26 +1,26 @@
-//! Non-blocking cache of live Bot panels reporting `blocked` or `error`.
+//! Non-blocking cache of live Bot and Worker panel states.
 //!
 //! Snapshot reads must never wait on `hc`, so the first call returns the last
 //! known set and refreshes on a background thread at most every 3 seconds.
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tearoom::collab::terminal_report;
 use tearoom::hc::HcClient;
 
 struct BlockedCache {
-    panels: BTreeSet<String>,
+    panels: BTreeMap<String, String>,
     refreshed_at: Option<Instant>,
     refreshing: bool,
 }
 
-/// Panel names whose agent is paused for a person, as of the last refresh.
-pub(crate) fn blocked_panels_nonblocking() -> BTreeSet<String> {
+/// Live panel states as of the last refresh, including blocked and error.
+pub(crate) fn panel_states() -> BTreeMap<String, String> {
     static CACHE: OnceLock<Mutex<BlockedCache>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| {
         Mutex::new(BlockedCache {
-            panels: BTreeSet::new(),
+            panels: BTreeMap::new(),
             refreshed_at: None,
             refreshing: false,
         })
@@ -38,7 +38,7 @@ pub(crate) fn blocked_panels_nonblocking() -> BTreeSet<String> {
     };
     if should_spawn {
         std::thread::spawn(move || {
-            let fresh = fetch_blocked_panels();
+            let fresh = fetch_panel_states();
             let mut guard = cache.lock().unwrap();
             guard.panels = fresh;
             guard.refreshed_at = Some(Instant::now());
@@ -48,23 +48,28 @@ pub(crate) fn blocked_panels_nonblocking() -> BTreeSet<String> {
     snapshot
 }
 
-fn fetch_blocked_panels() -> BTreeSet<String> {
+fn fetch_panel_states() -> BTreeMap<String, String> {
     let Ok(client) = HcClient::from_env() else {
-        return BTreeSet::new();
+        return BTreeMap::new();
     };
     let Ok(listed) = client.call_existing(
         "terminal.list",
         json!({"all": false}),
         Duration::from_millis(800),
     ) else {
-        return BTreeSet::new();
+        return BTreeMap::new();
     };
     listed["terminals"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|t| t["state"] == "live")
-        .filter(|t| matches!(terminal_report(t).state, Some("blocked" | "error")))
-        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+        .filter_map(|t| {
+            let name = t["name"].as_str()?;
+            Some((
+                name.to_owned(),
+                terminal_report(t).state.unwrap_or("unknown").to_owned(),
+            ))
+        })
         .collect()
 }

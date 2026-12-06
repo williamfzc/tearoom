@@ -1,4 +1,4 @@
-//! Tearoom desktop Tauri library: single-workspace IPC over Format-5 Store and CLI.
+//! Tearoom desktop Tauri library: single-workspace IPC over the Format-6 Store and CLI.
 #[cfg(not(target_os = "ios"))]
 pub mod agent_discovery;
 #[cfg(not(target_os = "ios"))]
@@ -10,13 +10,15 @@ pub mod cli_runner;
 #[cfg(not(target_os = "ios"))]
 pub mod dashboard;
 #[cfg(not(target_os = "ios"))]
-pub mod delivery_commands;
+pub mod project_commands;
 #[cfg(not(target_os = "ios"))]
-pub mod room_commands;
+pub mod scoped_files;
 #[cfg(not(target_os = "ios"))]
-pub mod room_preview;
+pub mod task_commands;
 #[cfg(not(target_os = "ios"))]
 pub mod terminal;
+#[cfg(not(target_os = "ios"))]
+pub mod worker_commands;
 
 #[cfg(not(target_os = "ios"))]
 pub use desktop::handler;
@@ -32,8 +34,8 @@ pub fn run() {
 #[cfg(not(target_os = "ios"))]
 mod desktop {
     use super::{
-        agent_discovery, bot_commands, dashboard, delivery_commands, room_commands, room_preview,
-        terminal,
+        agent_discovery, bot_commands, dashboard, project_commands, scoped_files, task_commands,
+        terminal, worker_commands,
     };
     use std::sync::Arc;
     use tauri::Manager;
@@ -45,20 +47,31 @@ mod desktop {
             bot_commands::bot_create,
             bot_commands::bot_update,
             bot_commands::bot_delete,
-            bot_commands::bot_direct_room,
             bot_commands::bot_files_list,
             bot_commands::bot_file_read,
             bot_commands::bot_file_write,
-            room_commands::room_create,
-            room_commands::room_update,
-            room_commands::room_delete,
-            room_commands::room_restart,
-            room_commands::room_detail,
-            room_commands::room_records,
-            room_commands::send_message,
-            delivery_commands::delivery_resolve,
-            room_preview::room_files_open,
-            room_preview::room_file_preview,
+            project_commands::project_create,
+            project_commands::project_update,
+            project_commands::project_delete,
+            project_commands::project_restart,
+            project_commands::project_send,
+            project_commands::project_detail,
+            project_commands::project_records,
+            project_commands::reset_knock,
+            project_commands::wake_cancel,
+            task_commands::task_create,
+            task_commands::task_update,
+            task_commands::task_status,
+            task_commands::task_note,
+            task_commands::task_delete,
+            task_commands::task_detail,
+            task_commands::task_records,
+            worker_commands::worker_spawn,
+            worker_commands::worker_stop,
+            worker_commands::worker_list,
+            scoped_files::project_files_open,
+            scoped_files::task_files_open,
+            scoped_files::task_file_preview,
             terminal::panel_info,
             terminal::attach_panel,
             terminal::terminal_write,

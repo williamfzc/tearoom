@@ -24,7 +24,7 @@ make build          # bin/tearoom
 make cli            # the shipped binary, built fresh
 make test           # unit and independent-process concurrency tests
 make journeys       # S9 and S10 at process level, with a mock Agent
-make target-room    # E1: the room-tree contract through the shipped binary
+make target-room    # E1: the Format-6 entity contract through the shipped binary
 make target-replay  # E2: replay across real processes, no read progress
 make check-evals    # the evaluation set stays bidirectionally consistent
 make docs           # the docs bundle stays consistent (frontmatter, links)

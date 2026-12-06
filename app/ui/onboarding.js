@@ -5,7 +5,7 @@ import { element, formatCommandArgv, parseCommandArgv } from "./ui.js";
 export async function renderBotOnboarding(container, { cancelable = false, onCreated, onCancel }) {
   let agents = [];
   try {
-    const res = await transport.availableAgents();
+    const res = await transport.agents();
     agents = res?.agents || [];
   } catch {
     agents = [];
@@ -20,7 +20,7 @@ export async function renderBotOnboarding(container, { cancelable = false, onCre
   const subtitle = element(
     "p",
     "muted",
-    "Bots are long-lived collaborators that share work across Projects and Tasks. Choose a detected Agent preset or customize the launch command.",
+    "Choose the local Agent command this Bot will run.",
   );
   card.append(heading, subtitle);
 
@@ -28,6 +28,7 @@ export async function renderBotOnboarding(container, { cancelable = false, onCre
   const nameInput = Object.assign(document.createElement("input"), {
     className: "text-input",
     name: "bot_name",
+    required: true,
     autocomplete: "off",
     spellcheck: false,
     placeholder: "e.g. builder",
@@ -35,6 +36,7 @@ export async function renderBotOnboarding(container, { cancelable = false, onCre
   const cmdInput = Object.assign(document.createElement("textarea"), {
     className: "text-area mono-input",
     name: "launch_command",
+    required: true,
     autocomplete: "off",
     spellcheck: false,
     placeholder: "e.g. pi --model fast",
@@ -81,9 +83,9 @@ export async function renderBotOnboarding(container, { cancelable = false, onCre
   form.autocomplete = "off";
   form.append(
     presets,
-    field("Display name", nameInput, "Editable anytime without breaking Room history."),
-    field("Launch command", cmdInput, "Executed verbatim inside bots/<id>/. Accepts shell flags or a JSON argv array."),
-    field("Standing instructions (SOUL.md)", soulInput, "The first paragraph is shown as this Bot's purpose across Rooms."),
+    field("Display name", nameInput),
+    field("Launch command", cmdInput),
+    field("Standing instructions (SOUL.md)", soulInput),
     errEl,
   );
 

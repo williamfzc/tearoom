@@ -45,7 +45,6 @@ pub(super) struct Request {
     #[serde(default)]
     pub hc_socket: Option<PathBuf>,
     #[serde(default)]
-    #[serde(alias = "room")]
     pub project: Option<String>,
     #[serde(default)]
     pub bot: Option<String>,

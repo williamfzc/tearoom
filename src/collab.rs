@@ -1,7 +1,10 @@
 //! Collaboration services for Project Bot sessions, Workers, and Wakes.
+mod asks;
+pub use asks::project_open_asks;
 pub mod bot_home;
 pub mod dispatch;
 pub mod inbox;
+pub mod needs;
 pub mod runtime;
 pub mod wake_payload;
 pub mod wake_records;
@@ -10,6 +13,7 @@ pub mod wakes;
 pub mod worker_hc;
 pub mod worker_pump;
 pub mod worker_runtime;
+pub use runtime::stable_label;
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};

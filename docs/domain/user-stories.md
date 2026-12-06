@@ -214,8 +214,9 @@ fires ([wakes.md](../architecture/wakes.md)).
   one-shot `at`/`in`, or recurring `every` with optional `run` + `when` gate
   and `once` / `until`) and ends its turn. If linked to an `in_progress` Task,
   a one-shot wait atomically sets `tasks.status = waiting` with `status_note`.
-- **Wake with the result:** the command runs in its own Room/Project-independent
-  wake `hc` terminal while the Bot session releases on idle. When it finishes
+- **Wake with the result:** the command runs in its own wake `hc` terminal,
+  independent of any Bot's Project session, while the Bot session releases on
+  idle. When it finishes
   (or the clock hits), Tearoom writes exactly one `tearoom`-authored
   `wake_event` Record (exit code/signal/duration/20-line tail, or `deadline` /
   `missed` / `failed`), restores any linked `waiting` Task to `in_progress`,

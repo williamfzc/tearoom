@@ -168,7 +168,7 @@ build_target() {
     mkdir -p "$work/stage"
     cp "$work/target/$triple/release/tearoom" "$work/stage/tearoom"
     reported=$("$work/stage/tearoom" --version)
-    [ "$reported" = "tearoom version=$tag commit=$commit store-format=4" ] || {
+    [ "$reported" = "tearoom version=$tag commit=$commit store-format=6" ] || {
         echo "release: version proof failed: $reported" >&2; return 1;
     }
     cp LICENSE "$work/stage/LICENSE"

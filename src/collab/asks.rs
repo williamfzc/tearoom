@@ -1,0 +1,41 @@
+//! Read projection of open owner asks from a Project's immutable Records.
+
+use crate::core::{Record, OWNER_AUTHOR, RUNTIME_AUTHOR};
+use serde_json::{json, Value};
+
+/// Asks a Project holds open: Records addressing `owner`, each cleared by an
+/// owner reply naming it, or by an owner message that names nothing and so
+/// clears the latest one.
+pub fn project_open_asks(records: &[Record]) -> Vec<Value> {
+    let mut open: Vec<Value> = Vec::new();
+    for record in records {
+        let Ok(value) = serde_json::from_str::<Value>(record.content.get()) else {
+            continue;
+        };
+        if record.author == RUNTIME_AUTHOR || value.get("wake").is_some() {
+            continue;
+        }
+        if record.author == OWNER_AUTHOR {
+            match value.get("reply_to").and_then(Value::as_u64) {
+                Some(seq) => open.retain(|ask| ask["seq"].as_u64() != Some(seq)),
+                None => {
+                    open.pop();
+                }
+            }
+            continue;
+        }
+        let addresses_owner = value
+            .get("mentions")
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(OWNER_AUTHOR)));
+        if addresses_owner {
+            open.push(json!({
+                "seq": record.seq,
+                "author": record.author,
+                "text": value["text"],
+                "options": value["ask"]["options"],
+            }));
+        }
+    }
+    open
+}

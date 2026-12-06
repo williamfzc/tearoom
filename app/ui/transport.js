@@ -1,4 +1,4 @@
-// Tauri IPC transport for Format-5 single-workspace desktop commands.
+// Format-6 IPC boundary. Writes remain CLI-backed in the app layer.
 const invoke = (cmd, args = {}) => {
   const internals = window.__TAURI_INTERNALS__;
   if (!internals?.invoke) {
@@ -17,28 +17,41 @@ export function createChannel(onMessage) {
 }
 
 export const transport = {
-  workspaceSnapshot: () => invoke("workspace_snapshot"),
-  availableAgents: () => invoke("available_agents"),
+  snapshot: () => invoke("workspace_snapshot"),
+  agents: () => invoke("available_agents"),
   botCreate: (args) => invoke("bot_create", args),
   botUpdate: (args) => invoke("bot_update", args),
   botDelete: (args) => invoke("bot_delete", args),
-  botDirectRoom: (args) => invoke("bot_direct_room", args),
-  botFilesList: (args) => invoke("bot_files_list", args),
-  botFileRead: (args) => invoke("bot_file_read", args),
-  botFileWrite: (args) => invoke("bot_file_write", args),
-  roomCreate: (args) => invoke("room_create", args),
-  roomUpdate: (args) => invoke("room_update", args),
-  roomDelete: (args) => invoke("room_delete", args),
-  roomRestart: (args) => invoke("room_restart", args),
-  roomDetail: (args) => invoke("room_detail", args),
-  roomRecords: (args) => invoke("room_records", args),
-  sendMessage: (args) => invoke("send_message", args),
-  deliveryResolve: (args) => invoke("delivery_resolve", args),
-  roomFilesOpen: (args) => invoke("room_files_open", args),
-  roomFilePreview: (args) => invoke("room_file_preview", args),
+  botFiles: (args) => invoke("bot_files_list", args),
+  botRead: (args) => invoke("bot_file_read", args),
+  botWrite: (args) => invoke("bot_file_write", args),
+  projectCreate: (args) => invoke("project_create", args),
+  projectUpdate: (args) => invoke("project_update", args),
+  projectDelete: (args) => invoke("project_delete", args),
+  projectRestart: (args) => invoke("project_restart", args),
+  projectDetail: (args) => invoke("project_detail", args),
+  projectRecords: (args) => invoke("project_records", args),
+  projectSend: (args) => invoke("project_send", args),
+  taskCreate: (args) => invoke("task_create", args),
+  taskUpdate: (args) => invoke("task_update", args),
+  taskStatus: (args) => invoke("task_status", args),
+  taskNote: (args) => invoke("task_note", args),
+  taskDelete: (args) => invoke("task_delete", args),
+  taskDetail: (args) => invoke("task_detail", args),
+  taskRecords: (args) => invoke("task_records", args),
+  workerList: (args) => invoke("worker_list", args),
+  workerSpawn: (args) => invoke("worker_spawn", args),
+  workerStop: (args) => invoke("worker_stop", args),
+  projectFilesOpen: (args) => invoke("project_files_open", args),
+  taskFilesOpen: (args) => invoke("task_files_open", args),
+  taskPreview: (args) => invoke("task_file_preview", args),
   panelInfo: (args) => invoke("panel_info", args),
   attachPanel: (args) => invoke("attach_panel", args),
   terminalWrite: (args) => invoke("terminal_write", args),
   terminalResize: (args) => invoke("terminal_resize", args),
   detachPanel: (args) => invoke("detach_panel", args),
+  resetKnock: (args) => invoke("reset_knock", args),
+  wakeCancel: (args) => invoke("wake_cancel", args),
 };
+
+export const idempotency = (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;

@@ -94,12 +94,16 @@ tearoom --version
 - `project update` edits `--title` and Bot membership (`--add-bot`,
   `--remove-bot`; removing the final Bot or a non-member Bot is refused).
 - `project list [--bot <bot>]` prints JSONL Projects with `id`, `number`,
-  `title`, `bots`, open task counts, and live `needs_you` counts.
+  `title`, `bots`, open task counts, and `needs_you` counts. The reasons are
+  the three defined in
+  [product.md](../product.md#desktop-workspace) (`ask`, `blocked`,
+  `attention`); listing derives them from Store rows only and never needs `hc`.
 - `project show --project <p> [--observe]` prints Project metadata, member
   Bots, `openAsks`, `openWakes`, per-Bot unread `bot_inbox` counts and knock
   status, `joinRecipe`, and (with `--observe`) live `hc` session states
-  (`idle`, `working`, `done`, `blocked`, `error`, `unknown`, `not running`)
-  folded into `needs_you`.
+  (`idle`, `working`, `done`, `blocked`, `error`, `unknown`, `not running`);
+  of these, only an observed `blocked`/`error` terminal raises `Needs you`
+  (`blocked`).
 - `project restart --project <p> --bot <bot> [--confirm]` stops that
   `(Project, Bot)` `hc` session cleanly (refusing while `working`) and resets
   its knock backoff so the next doorbell knock starts a fresh process.
@@ -148,7 +152,8 @@ tearoom --version
   summary and `needs_you` flags).
 - `task show --task <t> [--observe]` prints Task metadata, `status`,
   `status_note`, `tags`, `filesDir`, `workers[]`, `joinRecipe`, and live
-  `needs_you` reasons (`ask`, `blocked`, `unknown`).
+  `needs_you` reasons (`ask`, `blocked`, `attention` — the three sources
+  defined in [product.md](../product.md#desktop-workspace)).
 - `task note` appends a plain or reply Record to `task_records` (refused for
   `TEAROOM_WORKER` targeting any Task other than `TEAROOM_TASK`).
 - `task read --task <t> [--after e<seq>] [--tail <n>]` prints JSONL Task

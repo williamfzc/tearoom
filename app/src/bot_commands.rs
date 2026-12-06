@@ -1,5 +1,7 @@
-//! Desktop IPC for Bot CRUD (via CLI), a Bot's direct Room, and scoped Bot-home file access.
+//! Desktop IPC for Bot CRUD (via CLI) and scoped Bot-home file access.
 use crate::cli_runner::run_checked;
+use crate::dashboard::cached_store;
+use crate::scoped_files::scoped_dir;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::fs;
@@ -34,7 +36,7 @@ pub async fn bot_update(
     .map_err(|e| format!("bot update task failed: {e}"))?
 }
 
-/// `confirm` is required once the Bot has a direct Room: it goes with the Bot.
+/// The CLI enforces confirmation and Project membership before removing a Bot.
 #[tauri::command]
 pub async fn bot_delete(bot: String, confirm: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -51,17 +53,6 @@ pub async fn bot_delete(bot: String, confirm: Option<bool>) -> Result<Value, Str
     })
     .await
     .map_err(|e| format!("bot delete task failed: {e}"))?
-}
-
-/// The Bot's direct Room with the owner, created on first use.
-#[tauri::command]
-pub async fn bot_direct_room(bot: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        run_checked(&["room", "create", "--direct", "--bot", bot.as_str()])
-            .map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| format!("bot direct room task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -137,9 +128,10 @@ fn bot_update_impl(
 }
 
 fn bot_files_list_impl(bot_ref: &str) -> Result<Value> {
-    let store = Store::open_default()?;
+    let store = cached_store(&Store::workspace_root()?)?;
     let bot = store.resolve_bot(bot_ref)?;
     let home = store.bot_home_dir(&bot.id);
+    let canon_home = scoped_dir(&store, &home)?;
     let mut files = Vec::new();
     for (name, readonly) in [
         ("SOUL.md", false),
@@ -147,17 +139,19 @@ fn bot_files_list_impl(bot_ref: &str) -> Result<Value> {
         ("AGENTS.md", true),
         ("CLAUDE.md", true),
     ] {
-        if home.join(name).is_file() {
+        if regular_target(&canon_home, &home.join(name), false).is_ok() {
             files.push(json!({ "path": name, "readonly": readonly }));
         }
     }
     let mem_dir = home.join("memory");
-    if mem_dir.is_dir() {
+    if let Ok(mem_dir) = scoped_dir(&store, &mem_dir) {
         let mut notes: Vec<String> = fs::read_dir(&mem_dir)?
             .flatten()
             .filter_map(|entry| {
                 let p = entry.path();
-                if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md") {
+                if regular_target(&canon_home, &p, false).is_ok()
+                    && p.extension().and_then(|e| e.to_str()) == Some("md")
+                {
                     Some(format!("memory/{}", entry.file_name().to_string_lossy()))
                 } else {
                     None
@@ -173,33 +167,59 @@ fn bot_files_list_impl(bot_ref: &str) -> Result<Value> {
 }
 
 fn bot_file_read_impl(bot_ref: &str, rel: &str) -> Result<Value> {
-    let store = Store::open_default()?;
+    let store = cached_store(&Store::workspace_root()?)?;
     let bot = store.resolve_bot(bot_ref)?;
     let home = store.bot_home_dir(&bot.id);
     let (target, readonly) = resolve_bot_file(&home, rel)?;
+    let canon_home = scoped_dir(&store, &home)?;
+    regular_target(&canon_home, &target, false)?;
     let content =
         fs::read_to_string(&target).with_context(|| format!("read {}", target.display()))?;
     Ok(json!({ "path": rel, "readonly": readonly, "content": content }))
 }
 
 fn bot_file_write_impl(bot_ref: &str, rel: &str, content: &str) -> Result<Value> {
-    let store = Store::open_default()?;
+    let store = cached_store(&Store::workspace_root()?)?;
     let bot = store.resolve_bot(bot_ref)?;
     let home = store.bot_home_dir(&bot.id);
     let (target, readonly) = resolve_bot_file(&home, rel)?;
+    let canon_home = scoped_dir(&store, &home)?;
     if readonly {
         bail!("generated instruction files are read-only; edit SOUL.md instead");
     }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
+    if target
+        .parent()
+        .is_some_and(|parent| parent == home.join("memory"))
+        && !home.join("memory").exists()
+    {
+        fs::create_dir(home.join("memory"))?;
     }
-    let canon_home = fs::canonicalize(&home)?;
-    let canon_parent = fs::canonicalize(target.parent().context("missing parent")?)?;
-    if !canon_parent.starts_with(&canon_home) {
-        bail!("path escapes Bot home directory");
-    }
+    regular_target(&canon_home, &target, true)?;
     fs::write(&target, content)?;
     Ok(json!({ "path": rel, "saved": true }))
+}
+
+fn regular_target(canon_home: &Path, target: &Path, write: bool) -> Result<()> {
+    let expected_parent = if target.parent().and_then(Path::file_name) == Some("memory".as_ref()) {
+        canon_home.join("memory")
+    } else {
+        canon_home.to_owned()
+    };
+    let parent = target.parent().context("Bot file has no parent")?;
+    if parent.canonicalize()? != expected_parent {
+        bail!("path escapes Bot home directory");
+    }
+    match fs::symlink_metadata(target) {
+        Ok(meta) if !meta.is_file() => bail!(
+            "refusing non-regular or symlinked Bot file {}",
+            target.display()
+        ),
+        Err(error) if !write || error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(error).with_context(|| format!("cannot access {}", target.display()))
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn resolve_bot_file(home: &Path, rel: &str) -> Result<(PathBuf, bool)> {

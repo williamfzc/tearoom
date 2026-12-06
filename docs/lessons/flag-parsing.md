@@ -25,8 +25,7 @@ flags do, and unknown flags fail loudly.
 The primary caller is often a program. Silently treating `--to` or another
 recognized option as content would change the record rather than merely its
 presentation. The parser lesson survived both the command migration and the
-language cutover: the shipped CLI exposes the room-tree commands (`room`,
-`send`, `read`, `tree`, `watch`, `server`, `skill`, `role`, `collab`), with
-no legacy `event` group or flags.
+language cutover: the shipped command groups are the ones listed in
+[cli.md](../reference/cli.md), with no legacy `event` group or flags.
 
 Guarded by `tests/cli_room.rs`.

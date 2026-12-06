@@ -110,5 +110,5 @@ evidence in `tasks/<id>/files/`.
 ## Validation state
 
 Observed CLI probe results and acceptance runs live in
-[evaluations.md](../evaluations.md#hand-run-evidence); cutover gaps live in
-[status.md](../architecture/status.md#format-6-cutover).
+[evaluations.md](../evaluations.md#hand-run-evidence); remaining acceptance
+lives in [status.md](../architecture/status.md#format-6-cutover).

@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-05
+timestamp: 2026-12-06
 ---
 
 # Implementation status
@@ -15,14 +15,14 @@ executable/hand-run proof in [../evaluations.md](../evaluations.md).
 
 ## Format-6 cutover
 
-Milestone 1 cuts the main Rust crate over to Format 6. The
-[storage layout](../reference/storage-layout.md) and [CLI reference](../reference/cli.md)
-define the workspace and command contracts. The Tauri desktop still uses the
-Format-5 command surface and is the next milestone.
+The main Rust crate and [desktop app](../reference/app.md) use the Format-6
+Bot, Project, Task, and Worker contracts. The desktop uses the same Store and
+CLI and provides the Project, Task, and terminal layers.
 
-| Boundary | Milestone 1 proof | Remaining acceptance |
+| Boundary | Automated proof | Remaining acceptance |
 |---|---|---|
-| Store and CLI | Format gate, entity and Record contract, status and inbox transactions, caller-controlled replay | Desktop command integration |
+| Store and CLI | Format gate, entity and Record contract, status and inbox transactions, caller-controlled replay | Real-Agent journey evidence |
+| Desktop | Tauri IPC integration and Chromium renderer scenarios with controlled IPC | Native desktop and real-Agent journey evidence |
 | Bot sessions | Mock Agents and embedded hc exercise aggregated knocks, explicit acknowledgment, crash recovery, idle release, and Plan takeover | Real-Agent readiness and multi-turn walks |
 | Workers | Mock Agents and embedded hc exercise one-shot report and exit settlement, the blocked boundary, and recovery across a lost launch reply | Real-Agent and distinct-CLI reviewer walks |
 | Wakes | Project clocks and command lifecycle, Task wait binding and replaced-Wake regression coverage | Real-Agent wait, release, and resume walk |
@@ -35,6 +35,17 @@ Automated checks and historical Format-5 evidence are indexed in
 - The pinned hc send guard accepts `idle`, so a CLI that stays in `done`
   requires manual intervention or a verified readiness adapter for another
   automated knock. See [Agent integration](../reference/agent-integration.md).
-- Desktop and browser journeys stay with the desktop cutover. LAN and iOS are deferred.
+- LAN and iOS are deferred.
 - Linux service/runtime verification, hc-server crash recovery, detached
   child process cleanup, and signed/notarized desktop bundles remain open.
+- The Format-6 desktop has not been walked in the native Tauri window: its IPC
+  runs in Tauri's test runtime and its renderer in Chromium against controlled
+  IPC. Attaching a running Wake's terminal has no independent test; only Bot
+  and Worker terminals are exercised.
+- Two renderer behaviors lag [app.md](../reference/app.md): a Task's title,
+  description, and tags are edited through one form rather than in place, and
+  the Thread renders paragraphs, fenced code, and inline code only — headings,
+  lists, emphasis, and links show as literal text.
+- Each desktop poll serializes the open Project's Records twice and reads every
+  Project's Records to derive asks, so its cost grows with Record count.
+  Reopen on a visibly slow workspace.

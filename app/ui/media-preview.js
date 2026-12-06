@@ -1,26 +1,25 @@
-// Safe inline image and sandboxed HTML walkthrough previews inside rooms/<id>/files/.
+// Task deliverable previews for bounded media and sandboxed HTML.
 import { transport } from "./transport.js";
 import { element } from "./ui.js";
 
-const PREVIEW_EXT_RE = /\.(png|jpe?g|gif|webp|svg|html?)$/i;
-const cache = new Map();
+const PREVIEW_EXT_RE = /\.(png|jpe?g|gif|webp|svg|html?|mp4|webm)$/i;
 
 export function isPreviewableFile(name) {
   return PREVIEW_EXT_RE.test(String(name || "").trim());
 }
 
-export function findMentionedFiles(text, roomFiles) {
+export function findMentionedFiles(text, taskFiles) {
   const body = String(text || "");
-  if (!body || !Array.isArray(roomFiles) || !roomFiles.length) return [];
+  if (!body || !Array.isArray(taskFiles) || !taskFiles.length) return [];
   const hits = [];
-  for (const file of roomFiles) {
+  for (const file of taskFiles) {
     if (isPreviewableFile(file) && body.includes(file)) hits.push(file);
     if (hits.length >= 4) break;
   }
   return hits;
 }
 
-export function renderPreviewTrigger(roomId, file, { inline = false, slot: externalSlot = null } = {}) {
+export function renderPreviewTrigger(taskId, file, { inline = false, slot: externalSlot = null } = {}) {
   const btn = element("button", "file-chip preview-chip");
   btn.type = "button";
   btn.title = `Preview ${file}`;
@@ -37,8 +36,10 @@ export function renderPreviewTrigger(roomId, file, { inline = false, slot: exter
   const slot = externalSlot || element("div", "preview-slot");
   if (!externalSlot) slot.hidden = true;
 
+  let revision = 0;
   const isActive = () => !slot.hidden && slot.dataset.activeFile === file;
   const closeSlot = () => {
+    revision += 1;
     slot.hidden = true;
     delete slot.dataset.activeFile;
     btn.setAttribute("aria-expanded", "false");
@@ -46,6 +47,7 @@ export function renderPreviewTrigger(roomId, file, { inline = false, slot: exter
     hint.textContent = "Expand";
   };
   const loadAndShow = async () => {
+    const request = ++revision;
     slot.hidden = false;
     slot.dataset.activeFile = file;
     btn.setAttribute("aria-expanded", "true");
@@ -53,13 +55,11 @@ export function renderPreviewTrigger(roomId, file, { inline = false, slot: exter
     hint.textContent = "Hide";
     slot.replaceChildren(element("span", "muted", "Loading preview…"));
     try {
-      const key = `${roomId}:${file}`;
-      const data = cache.has(key) ? cache.get(key) : await transport.roomFilePreview({ room: roomId, file });
-      cache.set(key, data);
-      if (slot.dataset.activeFile !== file) return;
+      const data = await transport.taskPreview({ task: taskId, file });
+      if (request !== revision || slot.dataset.activeFile !== file) return;
       slot.replaceChildren(buildPreviewCard(data, closeSlot));
     } catch (err) {
-      if (slot.dataset.activeFile !== file) return;
+      if (request !== revision || slot.dataset.activeFile !== file) return;
       slot.replaceChildren(element("p", "error", String(err?.message || err)));
     }
   };
@@ -89,9 +89,15 @@ function buildPreviewCard(data, onClose) {
     const img = document.createElement("img");
     img.className = "preview-image";
     img.src = data.dataUrl;
-    img.alt = data.file || "Room image";
+    img.alt = data.file || "Task image";
     img.addEventListener("click", () => openLightbox(data.file, data.dataUrl));
     card.append(img);
+  } else if (data.kind === "video" && data.dataUrl) {
+    const video = element("video", "preview-image");
+    video.src = data.dataUrl;
+    video.controls = true;
+    video.preload = "metadata";
+    card.append(video);
   } else if (data.kind === "html" && typeof data.html === "string") {
     const frame = document.createElement("iframe");
     frame.className = "preview-html-frame";

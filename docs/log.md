@@ -8,6 +8,48 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-06 — Cut the code over to Format 6, and Needs you gets one owner
+
+The code caught up with the 2026-12-05 decision in two milestones on `main`:
+the main Rust crate (`a748613`), then the desktop (`app/`), which now reads the
+same Store and writes through the same CLI. The Room, Direct Room, and
+delivery modules are gone from `app/src` and `app/ui`; the Progressive Side
+Peek drills down Project → Task → Terminal (Bot, Worker, or running Wake); and
+the standalone Bot Chat view is retired because a 1-Bot Project is the direct
+chat.
+
+The Milestone 2 review found the two faces drifting apart and settled each
+dispute in the page that owns the decision:
+
+- **Needs you has one projection and three reasons.** The CLI and the desktop
+  each derived "needs you" on their own, in different vocabularies: the CLI
+  printed `unknown` for `unconfirmed`/`lost` Workers and for silent panels and
+  labeled exhausted knock retries `blocked`; the desktop never flagged such a
+  Worker at all; [cli.md](reference/cli.md) disagreed with
+  [product.md](product.md#desktop-workspace). **Choice:** the three sources in
+  product.md stand — `ask`, `blocked`, `attention` — and
+  `src/collab/needs.rs` is their only implementation; both faces call it. An
+  `unconfirmed`/`lost` Worker is `attention`; an unobserved or `unknown` panel
+  raises nothing ([open-questions.md](domain/open-questions.md): no `Needs you`
+  derived from silence). **Refused:** a fourth `unknown` reason, and a second
+  copy of the derivation. **Reopen** when a real-Agent journey shows a Worker
+  ending that is neither a settled state nor reviewable attention.
+- **Both faces pay one retired-workspace gate.** A pre-Format-6 `~/.tearoom`
+  is refused with the CLI's message on the desktop too, instead of posing as an
+  empty workspace awaiting onboarding.
+- **The desktop contract grew by two items the implementation needed:**
+  `wake_cancel`, for the Wake card's **Cancel**, and the running-Wake terminal
+  as a Layer-2 target ([app.md](reference/app.md)).
+- **`service reset-knock` starts the local service** when the Bot has unread
+  inbox items, so **Retry knock** reaches a running service rather than arming
+  a knock nobody delivers.
+- **A retried cancel replays its Record.** `project send --cancel` with an
+  already-used idempotency key returns the Record that closed the Wake instead
+  of refusing on a Wake that is no longer standing.
+
+Remaining acceptance — native-window walks, real-Agent S1–S10, and the smaller
+renderer gaps — is tracked in [status.md](architecture/status.md).
+
 ## 2026-12-05 — Cut over the product model to Bot, Project, Task, and Worker (Format 6)
 
 Reviewing the entity model across Bots, Rooms, persistent Task panels, and the

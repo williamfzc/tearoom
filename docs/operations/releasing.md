@@ -24,14 +24,14 @@ darwin-amd64  darwin-arm64  linux-amd64  linux-arm64
 
 Each archive contains the binary, root `LICENSE`, and deterministic
 `THIRD_PARTY_NOTICES`. The notices and SPDX document come from the Cargo
-dependency graph. Missing license text fails packaging. Windows is not a
-supported concurrent Room platform: its current lock implementation does not
-provide a safe cross-process primitive.
+dependency graph. Missing license text fails packaging. Windows is not
+supported for concurrent workspace access: its current lock implementation
+does not provide a safe cross-process primitive.
 
 The binary reports its build identity and storage compatibility:
 
 ```text
-tearoom version=<version> commit=<sha> store-format=4
+tearoom version=<version> commit=<sha> store-format=6
 ```
 
 ## Install a pinned release
@@ -92,7 +92,7 @@ is only a default author name, not a credential. See
 
 Use a previously verified release rather than overwriting a published version.
 Storage formats are gated explicitly (`store.json` with `format: 4` in
-pre-cutover releases, `tearoom.sqlite` `PRAGMA user_version = 5` after the
+pre-cutover releases, `tearoom.sqlite` `PRAGMA user_version = 6` after the
 [Format-6 cutover](../architecture/status.md#format-6-cutover)); an older
 binary does not read a newer layout. Before a storage-changing release,
 preserve the operator-owned data snapshot needed by the prior binary. To roll

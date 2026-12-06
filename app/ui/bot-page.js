@@ -1,163 +1,185 @@
-// Per-Bot page: Chat with the Bot, its cross-project tasks, and its Config, one tab at a time.
-import { createBotChat } from "./bot-chat.js";
-import { createBotConfig } from "./bot-config.js";
-import { filterTaskList, renderGroupedTasks } from "./room-tags.js";
-import { avatarFill, element, needsYouReasons, taskStateKey } from "./ui.js";
+// Bot configuration, scoped Markdown editing, and navigation to member Projects.
+import { transport } from "./transport.js";
+import { element, formatCommandArgv, parseCommandArgv } from "./ui.js";
 
-const TABS = [["chat", "Chat"], ["tasks", "Tasks"], ["config", "Config"]];
+const selectedFile = new Map();
+const drafts = new Map();
 
-export function createBotPage(container, handlers) {
-  const chat = createBotChat();
-  const config = createBotConfig();
-  let currentBotId = null;
-  let activeTab = "chat"; // "chat" | "tasks" | "config"
-  let selectedTaskId = null;
-  let filter = { status: "active", tag: "", query: "" };
-  let expandedGroups = new Set();
-  let tasksKey = "";
-  let renderVersion = 0;
+function control(text, classes = "secondary") {
+  return Object.assign(element("button", classes, text), { type: "button" });
+}
 
-  async function render(bot, snapshot) {
-    const version = ++renderVersion;
-    tasksKey = taskStateKey(bot.tasks);
-    if (currentBotId !== bot.id) {
-      currentBotId = bot.id;
-      activeTab = "chat";
-      filter = { status: "active", tag: "", query: "" };
-      expandedGroups = new Set();
-    }
+function field(label, input) {
+  const wrap = element("label", "bot-field");
+  wrap.append(element("span", "field-label", label), input);
+  return wrap;
+}
 
-    const head = element("header", "room-head");
-    head.setAttribute("data-tauri-drag-region", "");
-    const top = element("div", "room-head-top");
-    const av = element("span", "avatar");
-    avatarFill(av, bot.name, true);
-    const tabs = element("div", "head-tabs");
-    tabs.setAttribute("role", "tablist");
-    // The badge counts tasks with something left to do: still open, or closed but needing the owner.
-    const attention = (bot.tasks || []).filter((t) => (t.progress !== "delivered" && t.progress !== "canceled") || needsYouReasons(t).length).length;
-    for (const [id, label] of TABS) {
-      const btn = element("button", "tab-btn", id === "tasks" && attention ? `Tasks (${attention})` : label);
-      btn.type = "button";
-      btn.dataset.tab = id;
-      btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", String(activeTab === id));
-      btn.addEventListener("click", () => { activeTab = id; render(bot, snapshot); });
-      tabs.append(btn);
-    }
-    const actions = element("div", "head-actions");
-    if (bot.needsYouCount > 0) {
-      const n = element("span", "mono", `${bot.needsYouCount} needs you`);
-      n.style.color = "var(--warn)";
-      actions.append(n);
-    }
-    if (bot.activeCount > 0) {
-      const a = element("span", "mono", `${bot.activeCount} active`);
-      a.style.color = "var(--accent)";
-      actions.append(a);
-    }
-    top.append(av, element("h1", "room-title", bot.name), tabs, actions);
-    head.append(top);
-    if (bot.purpose) head.append(element("div", "muted", bot.purpose));
+function showNotice(node, text, error = false) {
+  node.textContent = text;
+  node.className = error ? "error" : "muted";
+  node.hidden = !text;
+}
 
-    const body = element("div", "tab-body");
-    if (activeTab === "chat") {
-      body.append(chat.host);
-      await chat.render(bot, snapshot, handlers);
-    } else if (activeTab === "tasks") {
-      renderTasks(body, bot, snapshot);
-    } else {
-      await config.render(body, bot, handlers);
+function config(bot, onRefresh) {
+  const box = element("section", "panel-box bot-form");
+  const name = Object.assign(element("input", "text-input"), { name: "name", value: bot.name });
+  const command = Object.assign(element("textarea", "text-area mono-input"), {
+    name: "command", value: formatCommandArgv(bot.command), rows: 3, spellcheck: false,
+  });
+  const status = element("p");
+  status.setAttribute("role", "status");
+  status.hidden = true;
+  const save = control("Save config", "primary");
+  const remove = control("Delete Bot", "danger-btn");
+  let armed = false;
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    armed = false;
+    remove.textContent = "Delete Bot";
+    try {
+      await transport.botUpdate({ bot: bot.id, name: name.value.trim(), command: parseCommandArgv(command.value) });
+      showNotice(status, "Saved Bot config.");
+      await onRefresh();
+    } catch (error) {
+      showNotice(status, String(error?.message || error), true);
+    } finally {
+      save.disabled = false;
     }
-    if (renderVersion === version) container.replaceChildren(head, body);
+  });
+  remove.addEventListener("click", async () => {
+    if (!armed) { armed = true; remove.textContent = `Confirm delete @${bot.name}`; return; }
+    remove.disabled = true;
+    try {
+      await transport.botDelete({ bot: bot.id, confirm: true });
+      await onRefresh();
+    } catch (error) {
+      showNotice(status, String(error?.message || error), true);
+      armed = false;
+      remove.textContent = "Delete Bot";
+    } finally {
+      remove.disabled = false;
+    }
+  });
+  const metadata = element("div", "kv-meta");
+  metadata.append(element("span", "mono", bot.id), element("span", "mono", bot.home));
+  const actions = element("div", "inline-form");
+  actions.append(save, remove);
+  box.append(metadata, field("Display name", name), field("Launch command", command), actions, status);
+  return box;
+}
+
+function files(bot) {
+  const section = element("section", "panel-box bot-files");
+  const tabs = element("div", "chip-row");
+  const details = element("div");
+  const noteForm = element("form", "inline-form");
+  noteForm.hidden = true;
+  const noteName = Object.assign(element("input", "text-input"), {
+    name: "note_name", placeholder: "Topic name", required: true,
+  });
+  noteName.setAttribute("aria-label", "Memory note name");
+  const create = control("Add note");
+  create.type = "submit";
+  noteForm.append(noteName, create);
+  const newNote = control("New memory note");
+  newNote.addEventListener("click", () => { noteForm.hidden = !noteForm.hidden; if (!noteForm.hidden) noteName.focus(); });
+  section.append(element("h2", "section-title", "Bot files"), tabs, details, newNote, noteForm);
+  let entries = [];
+  let request = 0;
+
+  async function loadEntries() {
+    entries = (await transport.botFiles({ bot: bot.id })).files || [];
+    if (!entries.length) return;
+    const active = entries.some(({ path }) => path === selectedFile.get(bot.id))
+      ? selectedFile.get(bot.id) : entries[0].path;
+    await show(active);
   }
 
-  function renderTasks(body, bot, snapshot) {
-    const scroll = element("div", "view-scroll");
-    const inner = element("div", "view-inner");
-    const tasks = bot.tasks || [];
-    const listHost = element("div", "task-groups-host");
-    const statusRow = element("div", "filter-bar");
-    for (const [id, label] of [["active", "Active"], ["needs_you", "Needs you"], ["delivered", "Delivered"], ["all", "All"]]) {
-      const btn = Object.assign(element("button", "filter-pill", label), { type: "button" });
-      btn.dataset.status = id;
-      btn.setAttribute("aria-pressed", String(filter.status === id));
-      btn.addEventListener("click", () => { filter.status = id; render(bot, snapshot); });
-      statusRow.append(btn);
-    }
-    inner.append(statusRow);
-    if (tasks.length) {
-      const qIn = Object.assign(document.createElement("input"), {
-        className: "filter-search", placeholder: "Filter tasks…", value: filter.query,
+  function renderTabs(active) {
+    tabs.replaceChildren(...entries.map(({ path, readonly }) => {
+      const tab = control(path, "toggle-pill mono");
+      tab.setAttribute("aria-pressed", String(path === active));
+      if (readonly) tab.title = "Read only";
+      tab.addEventListener("click", () => show(path));
+      return tab;
+    }));
+  }
+
+  async function show(path, empty = false) {
+    const generation = ++request;
+    selectedFile.set(bot.id, path);
+    renderTabs(path);
+    const status = element("p", "muted", empty ? "" : "Loading file…");
+    status.setAttribute("role", "status");
+    details.replaceChildren(status);
+    try {
+      const data = empty ? { content: "", readonly: false } : await transport.botRead({ bot: bot.id, path });
+      if (generation !== request) return;
+      const key = `${bot.id}:${path}`;
+      const editor = Object.assign(element("textarea", "text-area mono-input"), {
+        name: "bot_file_content", rows: 10, value: drafts.get(key) ?? data.content ?? "",
+        readOnly: Boolean(data.readonly), spellcheck: false,
       });
-      qIn.addEventListener("input", () => { filter.query = qIn.value; renderFilteredGroups(listHost, bot, snapshot); });
-      const bar = element("div", "filter-bar");
-      bar.append(qIn);
-      inner.append(bar);
-    }
-    inner.append(listHost);
-    const any = renderFilteredGroups(listHost, bot, snapshot);
-    if (!any && !tasks.length) renderEmpty(inner, bot, snapshot);
-    scroll.append(inner);
-    body.append(scroll);
-  }
-
-  function renderEmpty(inner, bot, snapshot) {
-    const empty = element("div", "panel-box");
-    if (!snapshot?.projects?.length) {
-      empty.append(
-        element("strong", "", `Create a Project Room for @${bot.name}`),
-        element("p", "muted", "Projects organize work into child task Rooms across your Bots."),
-      );
-      const createBtn = Object.assign(element("button", "primary", "Create Project Room"), { type: "button" });
-      createBtn.addEventListener("click", () => handlers.onCreateProject?.());
-      const row = element("div", "inline-form");
-      row.append(createBtn);
-      empty.append(row);
-    } else {
-      empty.append(element("strong", "", `No tasks assigned to @${bot.name} yet`));
-      const newTaskBtn = Object.assign(element("button", "primary", "New task"), { type: "button" });
-      newTaskBtn.addEventListener("click", () => handlers.onNewTask?.(snapshot.projects[0].id));
-      const row = element("div", "inline-form");
-      row.append(newTaskBtn);
-      empty.append(row);
-    }
-    inner.append(empty);
-  }
-
-  function renderFilteredGroups(host, bot, snapshot) {
-    const visible = filterTaskList(bot.tasks || [], filter, snapshot?.bots || []);
-    const count = renderGroupedTasks(host, visible, snapshot?.bots || [], handlers.onPeekRoom || handlers.onOpenRoom, {
-      showParent: true,
-      selectedId: selectedTaskId,
-      foldHistoryLimit: filter.query ? 0 : 5,
-      expandedGroups,
-      onToggleExpand: () => renderFilteredGroups(host, bot, snapshot),
-    });
-    if (!count && (bot.tasks || []).length) {
-      host.append(element("p", "helper-text", "No tasks match this filter."));
-    }
-    return count > 0;
-  }
-
-  function setSelectedTask(id) {
-    selectedTaskId = id;
-    for (const row of container.querySelectorAll(".hairline-row[data-task-id]")) {
-      const on = Boolean(id && row.dataset.taskId === id);
-      row.classList.toggle("selected", on);
-      if (on) row.setAttribute("aria-current", "true");
-      else row.removeAttribute("aria-current");
+      editor.setAttribute("aria-label", path);
+      editor.addEventListener("input", () => drafts.set(key, editor.value));
+      const save = control("Save file");
+      save.disabled = editor.readOnly;
+      save.addEventListener("click", async () => {
+        save.disabled = true;
+        try {
+          await transport.botWrite({ bot: bot.id, path, content: editor.value });
+          drafts.delete(key);
+          if (generation !== request) return;
+          if (empty) {
+            entries = (await transport.botFiles({ bot: bot.id })).files || entries;
+            renderTabs(path);
+          }
+          showNotice(status, `Saved ${path}.`);
+        } catch (error) {
+          if (generation === request) showNotice(status, String(error?.message || error), true);
+        } finally {
+          save.disabled = false;
+        }
+      });
+      showNotice(status, data.readonly ? "Generated file · read only" : "");
+      details.replaceChildren(editor, save, status);
+      if (empty) editor.focus();
+    } catch (error) {
+      if (generation === request) showNotice(status, String(error?.message || error), true);
     }
   }
 
-  return {
-    render,
-    setSelectedTask,
-    poll: (bot, snapshot) => chat.poll(bot, snapshot),
-    currentId: () => currentBotId,
-    activeTab: () => activeTab,
-    tasksChanged: (bot) => taskStateKey(bot.tasks) !== tasksKey,
-    // Only the Config tab holds form state worth protecting from a re-render.
-    isEditing: () => Boolean(container.querySelector("input:focus, textarea:focus")),
-  };
+  noteForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const topic = noteName.value.trim().replace(/\.md$/, "");
+    if (!topic || /[\\/]/.test(topic) || topic.includes("..")) {
+      noteName.setCustomValidity("Use a single file name.");
+      noteName.reportValidity();
+      return;
+    }
+    noteForm.hidden = true;
+    const path = `memory/${topic}.md`;
+    show(path, !entries.some((entry) => entry.path === path));
+  });
+  noteName.addEventListener("input", () => noteName.setCustomValidity(""));
+  loadEntries().catch((error) => details.replaceChildren(element("p", "error", String(error?.message || error))));
+  return section;
+}
+
+export function renderBotPage(bot, projects, { onRefresh, onProject }) {
+  const page = element("section", "f6-canvas bot-page");
+  if (!bot) return page;
+  page.append(element("h1", "room-title", bot.name), config(bot, onRefresh), files(bot));
+  const membership = element("section", "panel-box");
+  membership.append(element("h2", "section-title", "Projects"));
+  const memberProjects = projects.filter((project) => project.bots.some((member) => (member.id || member) === bot.id));
+  for (const project of memberProjects) {
+    const link = control(`#${project.number} ${project.title}`, "task-row");
+    link.addEventListener("click", () => onProject(project.id));
+    membership.append(link);
+  }
+  if (!memberProjects.length) membership.append(element("p", "muted", "No member Projects."));
+  page.append(membership);
+  return page;
 }

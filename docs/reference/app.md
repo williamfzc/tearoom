@@ -12,7 +12,7 @@ The desktop app (`app/`) is the optional visual interface over Tearoom's single
 user workspace (`~/.tearoom` / `TEAROOM_HOME`), paired with the CLI under the
 [intent-parity principle](../product.md#interfaces-app-and-cli). It adds no
 entity, identity, desktop-only capability, or remote-serving boundary.
-Implementation gaps against the currently shipped Format-5 app are tracked in
+Remaining acceptance for the Format-6 desktop is tracked in
 [status.md](../architecture/status.md#format-6-cutover); the pre-cutover
 iOS/LAN phone face remains deferred ([lan-face.md](lan-face.md)).
 
@@ -32,9 +32,9 @@ directly onto **Project → Task → Terminal (Bot or Worker)**:
   header, description, explicit **Status** dropdown, tags, collapsed
   deliverable previews (`tasks/<id>/files/`), the **Workers** panel, and the
   Task audit stream.
-- **Layer 2 (Terminal Side Peek):** clicking `>_` on any Project Bot or Task
-  Worker opens its live `hc` terminal (`tearoom::hc::attach`) in split view at
-  desktop widths (overlay on narrow windows) with **Full screen** / **Split
+- **Layer 2 (Terminal Side Peek):** clicking `>_` on a Project Bot, Task
+  Worker, or running Wake opens its live `hc` terminal (`tearoom::hc::attach`) at
+  desktop widths in split view (overlay on narrow windows) with **Full screen** / **Split
   view** toggle, **Fresh restart** (for Bots) or **Stop** (for Workers), and
   `Esc`/`×` detach without stopping running processes.
 - **Seamless macOS window chrome:** Tauri overlay titlebar
@@ -89,7 +89,9 @@ directly onto **Project → Task → Terminal (Bot or Worker)**:
   member Projects list, and **Delete Bot**. No duplicate standalone Chat view
   exists because a 1-Bot Project handles direct chat cleanly.
 - **Needs you (live-derived):** amber indicator naming `ask`, `blocked`, and
-  `attention` separately; settling one leaves any others flagged until resolved.
+  `attention` separately — an `unconfirmed`/`lost` Worker awaiting review is
+  `attention`; settling one leaves any others flagged until resolved. The
+  definitions live in [product.md](../product.md#desktop-workspace).
 
 ## Desktop IPC contract
 
@@ -106,7 +108,7 @@ refusals verbatim.
 - **CLI-backed mutations:** `bot_create`, `bot_update`, `bot_delete`,
   `project_create`, `project_update`, `project_delete`, `project_restart`,
   `project_send`, `task_create`, `task_update`, `task_status`, `task_note`,
-  `task_delete`, `worker_spawn`, `worker_stop`, `reset_knock`.
+  `task_delete`, `worker_spawn`, `worker_stop`, `reset_knock`, `wake_cancel`.
 - **Scoped files & terminal drawer:** `bot_files_list`, `bot_file_read`,
   `bot_file_write` (`bots/<id>/` containment; generated guides read-only),
   `project_files_open`, `task_files_open`, `task_file_preview`

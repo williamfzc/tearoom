@@ -3,12 +3,13 @@
 //! is printed — from Store rows and, when asked, one live `hc` observation —
 //! and nothing is stored.
 use super::hc_runtime;
-use crate::collab::dispatch::open_wake_entry;
+use crate::collab::dispatch::open_wake_entries;
 use crate::collab::join_recipe;
+use crate::collab::needs::{project_reasons, task_reasons};
 use crate::collab::panel_name;
+use crate::collab::project_open_asks;
 use crate::collab::runtime::{HcRuntime, PanelStatus, Runtime};
-use crate::collab::wake_records::project_open_wakes;
-use crate::core::{Project, Record, Task, Worker, WorkerState, OWNER_AUTHOR, RUNTIME_AUTHOR};
+use crate::core::{Project, Task, Worker};
 use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -40,6 +41,22 @@ impl Live {
             None => Ok("not observed"),
         }
     }
+    /// The Needs-you panel lookup behind this view. It never turns a failed
+    /// or absent observation into a need; a view that was asked to observe
+    /// still fails loudly through `state` before relying on it.
+    pub fn panel_state(&self) -> impl Fn(&str) -> Option<&'static str> + '_ {
+        move |panel: &str| self.state(panel).ok()
+    }
+    /// `--observe` promised a live look: an `hc` that cannot be read is an
+    /// error to report, not a panel that happens to be silent.
+    fn require_observed(&self, workers: &[Worker]) -> Result<()> {
+        if self.is_on() {
+            for worker in workers.iter().filter(|worker| worker.state.active()) {
+                self.state(&worker.panel)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The asks of each Project that are still open, read once for a list.
@@ -53,7 +70,7 @@ impl OpenAsks {
                 .map(|project| {
                     Ok((
                         project.id.clone(),
-                        open_asks(&store.read_project(&project.id, 0, None)?),
+                        project_open_asks(&store.read_project(&project.id, 0, None)?),
                     ))
                 })
                 .collect::<Result<_>>()?,
@@ -64,43 +81,6 @@ impl OpenAsks {
     }
 }
 
-/// Asks a Project holds open: Records addressing `owner`, each cleared by an
-/// owner reply naming it, or by an owner message that names nothing and so
-/// clears the latest one.
-pub(super) fn open_asks(records: &[Record]) -> Vec<Value> {
-    let mut open: Vec<Value> = Vec::new();
-    for record in records {
-        let Ok(value) = serde_json::from_str::<Value>(record.content.get()) else {
-            continue;
-        };
-        if record.author == RUNTIME_AUTHOR || value.get("wake").is_some() {
-            continue;
-        }
-        if record.author == OWNER_AUTHOR {
-            match value.get("reply_to").and_then(Value::as_u64) {
-                Some(seq) => open.retain(|ask| ask["seq"].as_u64() != Some(seq)),
-                None => {
-                    open.pop();
-                }
-            }
-            continue;
-        }
-        let addresses_owner = value
-            .get("mentions")
-            .and_then(Value::as_array)
-            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(OWNER_AUTHOR)));
-        if addresses_owner {
-            open.push(json!({
-                "seq": record.seq,
-                "author": record.author,
-                "text": value["text"],
-                "options": value["ask"]["options"],
-            }));
-        }
-    }
-    open
-}
-
 pub(super) fn project_summary(
     store: &Store,
     project: &Project,
@@ -108,32 +88,19 @@ pub(super) fn project_summary(
     live: &Live,
 ) -> Result<Value> {
     let records = store.read_project(&project.id, 0, None)?;
-    let now = chrono::Utc::now();
     let runs = store.list_wake_runs(Some(&project.id))?;
-    let open_wakes = project_open_wakes(&records)
-        .iter()
-        .filter(|wake| !wake.expired(now))
-        .map(|wake| open_wake_entry(&records, &runs, &project.bots, wake))
-        .collect::<Vec<_>>();
-    let asks = open_asks(&records);
+    let open_wakes = open_wake_entries(&records, &runs, &project.bots);
+    let asks = project_open_asks(&records);
     let mailboxes = store.bot_mailboxes(Some(&project.id))?;
     let tasks = store.list_tasks(Some(&project.id), None)?;
     let mut sessions = Vec::new();
-    let mut needs = Vec::new();
+    let mut bot_panels = Vec::new();
     for bot in &project.bots {
         let mailbox = mailboxes.iter().find(|row| row.bot_id == *bot);
         let unread = mailbox.map_or(0, |row| row.unread);
         let attention = mailbox.map_or("", |row| row.attention.as_str());
         let panel = panel_name(store.root(), &project.id, bot)?;
         let status = live.state(&panel)?;
-        if !attention.is_empty() {
-            needs.push(json!({"bot":bot,"reason":"blocked","text":attention}));
-        }
-        match status {
-            "blocked" | "error" => needs.push(json!({"bot":bot,"reason":"blocked","state":status})),
-            "unknown" => needs.push(json!({"bot":bot,"reason":"unknown"})),
-            _ => {}
-        }
         sessions.push(json!({
             "bot": bot,
             "panel": panel,
@@ -143,11 +110,16 @@ pub(super) fn project_summary(
             "knockRetries": mailbox.map_or(0, |row| row.knock_retries),
             "attention": attention,
         }));
+        bot_panels.push((bot.clone(), panel));
     }
-    for ask in &asks {
-        needs.push(json!({"reason":"ask","seq":ask["seq"],"text":ask["text"]}));
-    }
-    needs.extend(unknown_workers(&tasks, workers));
+    let needs_you = project_reasons(
+        &asks,
+        &bot_panels,
+        &mailboxes,
+        &tasks,
+        workers,
+        live.panel_state(),
+    );
     Ok(json!({
         "id": project.id,
         "number": project.number,
@@ -161,26 +133,27 @@ pub(super) fn project_summary(
         "botSessions": sessions,
         "openAsks": asks,
         "openWakes": open_wakes,
-        "needs_you": needs,
+        "needs_you": needs_you,
         "joinRecipe": join_recipe(store.root(), project.number, &project.id),
     }))
 }
 
 /// A Project as `project list` prints it: the row, its open Tasks by status,
-/// and how many reasons it currently needs you.
+/// and how many reasons it currently needs you — from Store rows only, so
+/// listing never needs `hc`.
 pub(super) fn project_row(store: &Store, project: &Project, workers: &[Worker]) -> Result<Value> {
-    let asks = open_asks(&store.read_project(&project.id, 0, None)?);
+    let asks = project_open_asks(&store.read_project(&project.id, 0, None)?);
     let tasks = store.list_tasks(Some(&project.id), None)?;
-    let mut needs = asks.len() as u64;
-    needs += store
-        .bot_mailboxes(Some(&project.id))?
+    let mailboxes = store.bot_mailboxes(Some(&project.id))?;
+    let bot_panels = project
+        .bots
         .iter()
-        .filter(|row| row.member && !row.attention.is_empty())
-        .count() as u64;
-    needs += unknown_workers(&tasks, workers).len() as u64;
+        .map(|bot| Ok((bot.clone(), panel_name(store.root(), &project.id, bot)?)))
+        .collect::<Result<Vec<_>>>()?;
+    let needs = project_reasons(&asks, &bot_panels, &mailboxes, &tasks, workers, unobserved);
     let mut row = serde_json::to_value(project)?;
     row["openTasks"] = open_task_counts(&tasks);
-    row["needsYou"] = json!(needs);
+    row["needsYou"] = json!(needs.len() as u64);
     Ok(row)
 }
 
@@ -189,43 +162,16 @@ fn open_task_counts(tasks: &[Task]) -> Value {
     json!({"todo": count("todo"), "in_progress": count("in_progress"), "waiting": count("waiting")})
 }
 
-/// Workers whose ending is unknown — `unconfirmed` or `lost` — on these Tasks.
-fn unknown_workers(tasks: &[Task], workers: &[Worker]) -> Vec<Value> {
-    workers
-        .iter()
-        .filter(|worker| {
-            matches!(worker.state, WorkerState::Unconfirmed | WorkerState::Lost)
-                && tasks.iter().any(|task| task.id == worker.task_id)
-        })
-        .map(|worker| json!({"reason":"unknown","task":worker.task_id,"worker":worker.id,"state":worker.state.as_str()}))
-        .collect()
-}
-
-/// Why a Task needs the owner: an open ask on its Project, a Worker terminal
-/// reporting `blocked`/`error` (only when observed), or an unknown Worker ending.
-pub(super) fn task_reasons(asks: &[Value], workers: &[Worker], live: &Live) -> Result<Vec<Value>> {
-    let mut reasons: Vec<Value> = asks
-        .iter()
-        .map(|ask| json!({"reason":"ask","seq":ask["seq"],"text":ask["text"]}))
-        .collect();
-    for worker in workers {
-        if matches!(worker.state, WorkerState::Unconfirmed | WorkerState::Lost) {
-            reasons
-                .push(json!({"reason":"unknown","worker":worker.id,"state":worker.state.as_str()}));
-        } else if live.is_on() && worker.state.active() {
-            let status = live.state(&worker.panel)?;
-            if matches!(status, "blocked" | "error") {
-                reasons.push(json!({"reason":"blocked","worker":worker.id,"state":status}));
-            }
-        }
-    }
-    Ok(reasons)
+/// Listing reads no live panels: every panel counts as unobserved.
+fn unobserved(_panel: &str) -> Option<&'static str> {
+    None
 }
 
 pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Value> {
     let workers = store.list_workers(Some(&task.id))?;
-    let asks = open_asks(&store.read_project(&task.project_id, 0, None)?);
-    let needs = task_reasons(&asks, &workers, live)?;
+    let asks = project_open_asks(&store.read_project(&task.project_id, 0, None)?);
+    live.require_observed(&workers)?;
+    let needs = task_reasons(&asks, &workers, live.panel_state());
     let mut value = serde_json::to_value(task)?;
     value["filesDir"] = json!(store.task_files_dir(&task.id));
     value["workers"] = serde_json::to_value(&workers)?;
@@ -242,7 +188,7 @@ pub(super) fn task_row(task: &Task, asks: &[Value], workers: &[Worker]) -> Resul
         "active": workers.iter().filter(|w| w.state.active()).count(),
         "settled": workers.iter().filter(|w| !w.state.active()).count(),
     });
-    value["needsYou"] = json!(task_reasons(asks, workers, &Live::off())?
+    value["needsYou"] = json!(task_reasons(asks, workers, unobserved)
         .iter()
         .map(|reason| reason["reason"].clone())
         .collect::<Vec<_>>());

@@ -48,12 +48,30 @@ pub fn run_checked(args: &[impl AsRef<str>]) -> Result<Value> {
     let cli = cli_path()?;
     let output = run(&cli, args)?;
     if !output.status.success() {
+        let refusal = String::from_utf8_lossy(&output.stderr);
+        let refusal = refusal.trim_end();
         bail!(
             "{}",
-            last_stderr_line(&output.stderr, "tearoom CLI command failed")
+            if refusal.is_empty() {
+                "tearoom CLI command failed"
+            } else {
+                refusal
+            }
         );
     }
     Ok(last_cli_json(&output.stdout).unwrap_or(Value::Null))
+}
+
+pub(crate) async fn cli_json(args: Vec<String>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || run_checked(&args).map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|e| format!("CLI task failed: {e}"))?
+}
+
+pub(crate) fn push_opt(args: &mut Vec<String>, flag: &str, value: Option<String>) {
+    if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
+        args.extend([flag.into(), value]);
+    }
 }
 
 pub fn search_dirs() -> Vec<PathBuf> {
@@ -170,22 +188,10 @@ pub fn last_cli_json(stdout: &[u8]) -> Option<Value> {
         .find_map(|line| serde_json::from_str(line).ok())
 }
 
-pub fn last_stderr_line(stderr: &[u8], fallback: &str) -> String {
-    String::from_utf8_lossy(stderr)
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .map(str::trim)
-        .unwrap_or(fallback)
-        .to_owned()
-}
-
-pub fn parse_bot_values(values: &[String]) -> Result<Vec<String>> {
-    parse_mentions_with(values, tearoom::mentions::parse_explicit)
-}
-
 pub fn parse_send_values(values: &[String]) -> Result<Vec<String>> {
-    parse_mentions_with(values, tearoom::mentions::parse_send_mentions)
+    parse_mentions_with(values, |value| {
+        tearoom::mentions::parse_send_mentions(value, true)
+    })
 }
 
 fn parse_mentions_with(

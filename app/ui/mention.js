@@ -1,5 +1,5 @@
-// Shared @mention machinery for the text inputs that address Roles — the
-// Room composer and the new-task composer. Owns the trigger regex, candidate
+// Shared @mention machinery for the text inputs that address Bots — the
+// Project composer and the new-task composer. Owns the trigger regex, candidate
 // filtering, keyboard navigation, and the IME guard; each surface supplies
 // its candidates ({name, note}) and what choosing one does.
 

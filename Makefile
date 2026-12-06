@@ -60,9 +60,9 @@ check-evals:
 line-budget:
 	@./scripts/check-line-budget.sh
 
-# E1: the room-tree contract through the shipped binary — named rooms under
-# parents, per-room dense sequences, concurrent append, idempotent retries,
-# tails, subtrees, the skeleton, and missing signatures.
+# E1: the Format-6 Store through the shipped binary — entity and Record
+# contracts, atomic status and inbox transactions, idempotent retries, and
+# concurrent appends.
 target-room: cli
 	@./scripts/target-room.sh
 

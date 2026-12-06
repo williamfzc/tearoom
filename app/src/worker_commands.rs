@@ -1,0 +1,81 @@
+//! Desktop Worker IPC: task-bound one-shot lifecycle through the CLI.
+use crate::cli_runner::{cli_json, push_opt};
+use crate::dashboard::cached_store;
+use serde_json::{json, Value};
+use tearoom::store::Store;
+
+#[tauri::command]
+pub async fn worker_spawn(
+    task: String,
+    agent: Option<String>,
+    command: Option<Vec<String>>,
+    prompt: String,
+    cwd: Option<String>,
+    idempotency_key: Option<String>,
+) -> Result<Value, String> {
+    let mut args = vec![
+        "worker".into(),
+        "spawn".into(),
+        "--task".into(),
+        task,
+        "--prompt".into(),
+        prompt,
+    ];
+    match (agent, command) {
+        (Some(agent), None) => args.extend(["--agent".into(), agent]),
+        (None, Some(command)) if !command.is_empty() => {
+            args.extend(["--command".into(), command[0].clone()]);
+            for arg in command.into_iter().skip(1) {
+                args.extend(["--arg".into(), arg]);
+            }
+        }
+        _ => return Err("exactly one of agent or command is required".into()),
+    }
+    push_opt(&mut args, "--cwd", cwd);
+    push_opt(&mut args, "--idempotency-key", idempotency_key);
+    cli_json(args).await
+}
+
+#[tauri::command]
+pub async fn worker_stop(worker: String, reason: Option<String>) -> Result<Value, String> {
+    let mut args = vec!["worker".into(), "stop".into(), "--worker".into(), worker];
+    push_opt(&mut args, "--reason", reason);
+    cli_json(args).await
+}
+
+#[tauri::command]
+pub fn worker_list(task: Option<String>, state: Option<String>) -> Result<Value, String> {
+    let store = cached_store(&Store::workspace_root().map_err(|e| format!("{e:#}"))?)
+        .map_err(|e| format!("{e:#}"))?;
+    let task_id = task
+        .as_deref()
+        .map(|r| store.resolve_task(r).map(|t| t.id))
+        .transpose()
+        .map_err(|e| format!("{e:#}"))?;
+    let rows = store
+        .list_workers(task_id.as_deref())
+        .map_err(|e| format!("{e:#}"))?;
+    let rows = rows
+        .into_iter()
+        .filter(|w| {
+            state
+                .as_deref()
+                .is_none_or(|s| s == w.state.as_str() || (s == "active" && w.state.active()))
+        })
+        .collect::<Vec<_>>();
+    let states = crate::blocked_panels::panel_states();
+    let rows = rows
+        .into_iter()
+        .map(|worker| {
+            let status = if worker.state.active() {
+                states.get(&worker.panel)
+            } else {
+                None
+            };
+            let mut value = json!(worker);
+            value["panelStatus"] = json!(status);
+            value
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"workers": rows}))
+}

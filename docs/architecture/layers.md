@@ -11,8 +11,8 @@ timestamp: 2026-12-05
 
 Dependencies point strictly inward, and every production source file obeys the
 300-line budget (`make line-budget` with an empty `scripts/line-baseline.txt`).
-Implementation gaps between this Format-6 target layout and the shipped
-Format-5 tree live in [status.md](status.md#format-6-cutover).
+Remaining acceptance against this Format-6 layout lives in
+[status.md](status.md#format-6-cutover).
 
 | Layer | Package or owner | Responsibility |
 |---|---|---|
