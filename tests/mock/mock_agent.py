@@ -33,6 +33,12 @@ def worker(mode):
     if mode == "fail":
         print("diagnostic from failed worker", flush=True)
         sys.exit(17)
+    if mode == "read":
+        task = os.environ["TEAROOM_TASK"]
+        context = next(r for r in cli("task", "read", "--task", task)
+                       if r["author"] == "owner")
+        cli("worker", "report", "--text", text(context))
+        return
     if mode != "empty":
         cli("worker", "report", "--text", "verified artifact")
     else:
@@ -81,6 +87,34 @@ def text(record):
     return content if isinstance(content, str) else content.get("text", "")
 
 
+def mark_session(project):
+    """Record which Bot and Project this process was launched for."""
+    actor = os.environ["TEAROOM_ACTOR"]
+    files = Path(os.environ["TEAROOM_PROJECT_FILES"])
+    (files / f"ran-{actor}").write_text(json.dumps({
+        "pid": os.getpid(),
+        "actor": actor,
+        "project": project,
+        "files": os.environ["TEAROOM_PROJECT_FILES"],
+    }))
+
+
+def own_plan(project):
+    """Start a Plan of one's own; never adopt a peer Bot's Plan. Like
+    plan_takeover, a Plan counts as one's own only when its author is
+    TEAROOM_ACTOR or the owner."""
+    actor = os.environ["TEAROOM_ACTOR"]
+    files = Path(os.environ["TEAROOM_PROJECT_FILES"])
+    records = cli("project", "read", "--project", project)
+    mine = [r for r in records if text(r).startswith("## Plan\n") and
+            r["author"] in (actor, "owner")]
+    if mine:
+        return
+    cli("project", "send", "--project", project, "--quiet", "--text",
+        "## Plan\nOwned by " + actor)
+    (files / f"planned-{actor}").write_text(str(os.getpid()))
+
+
 def bot(mode):
     project = os.environ["TEAROOM_PROJECT"]
     files = Path(os.environ["TEAROOM_PROJECT_FILES"])
@@ -91,7 +125,15 @@ def bot(mode):
     for line in sys.stdin:
         if "[TEAROOM HOOK]" not in line:
             continue
+        if mode == "deaf":
+            with (files / "knocks").open("a") as log:
+                log.write(str(os.getpid()) + "\n")
+            continue
         status("working")
+        if mode == "hold":
+            (files / "held-pid").write_text(str(os.getpid()))
+            while not (files / "release").exists():
+                time.sleep(0.05)
         rows = cli("project", "inbox", "--project", project)
         if rows:
             if mode == "crash-read" and not (files / "read-before-crash").exists():
@@ -99,6 +141,10 @@ def bot(mode):
                 os.kill(os.getpid(), signal.SIGKILL)
             if mode == "plan":
                 plan_takeover(project)
+            if mode == "mark":
+                mark_session(project)
+            if mode == "own-plan":
+                own_plan(project)
             with (files / "batches").open("a") as batch:
                 batch.write(json.dumps([r["inbox_seq"] for r in rows]) + "\n")
             cli("project", "inbox", "ack", "--project", project, "--up-to",
@@ -107,6 +153,10 @@ def bot(mode):
 
 
 mode, binary = sys.argv[1:3]
+if mode == "dying":
+    with (Path(os.environ["TEAROOM_PROJECT_FILES"]) / "launches").open("a") as log:
+        log.write(str(os.getpid()) + "\n")
+    sys.exit(9)
 if mode.startswith("worker-"):
     status("idle")
     next(sys.stdin)

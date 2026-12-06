@@ -478,3 +478,1110 @@ fn replaced_wake_firing_cannot_resume_the_task_waiting_on_its_successor() {
     assert_eq!(current.status.as_str(), "in_progress");
     assert_eq!(current.waiting_wake_seq, None);
 }
+
+fn ok_lines(root: &Path, args: &[&str]) -> Vec<Value> {
+    let out = run(root, args);
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// Run a `sh -c` script with NO inherited environment — in particular none of
+/// the sandbox's `TEAROOM_*`/`HC_*` variables — except `PATH` pointing at the
+/// built binary directory and a `HOME` different from the sandbox's. The
+/// exported recipe lines under test must carry the workspace themselves.
+fn scrubbed_sh(root: &Path, script: &str) -> Output {
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .env_clear()
+        .env(
+            "PATH",
+            Path::new(env!("CARGO_BIN_EXE_tearoom")).parent().unwrap(),
+        )
+        .env("HOME", root.join("stranger-home"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn number_references_resolve_to_the_same_rows_across_read_and_write_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, task, bot) = seed(root);
+    let project_ref = format!(
+        "#{}",
+        ok(root, &["project", "show", "--project", &project])["number"]
+            .as_u64()
+            .unwrap()
+    );
+    let task_ref = format!(
+        "#{}",
+        ok(root, &["task", "show", "--task", &task])["number"]
+            .as_u64()
+            .unwrap()
+    );
+    let extra = id(&ok(
+        root,
+        &[
+            "bot",
+            "create",
+            "--name",
+            "extra",
+            "--command",
+            "/bin/false",
+        ],
+    ));
+
+    // Reads through '#number' return exactly what the id returns.
+    assert_eq!(
+        ok(root, &["project", "show", "--project", &project_ref])["id"],
+        project.as_str(),
+        "{project_ref} must resolve to the same Project"
+    );
+    assert_eq!(
+        run(root, &["project", "read", "--project", &project_ref]).stdout,
+        run(root, &["project", "read", "--project", &project]).stdout,
+    );
+    assert_eq!(
+        ok(root, &["task", "show", "--task", &task_ref])["id"],
+        task.as_str(),
+        "{task_ref} must resolve to the same Task"
+    );
+    assert_eq!(
+        run(root, &["task", "read", "--task", &task_ref]).stdout,
+        run(root, &["task", "read", "--task", &task]).stdout,
+    );
+
+    // Writes through '#number' land on the same rows. A send that wakes a Bot
+    // reports the undeliverable knock and still saves the Record and inbox
+    // item (TEAROOM_HC_AUTOSTART=0), so its status is not asserted.
+    run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project_ref,
+            "--text",
+            "sent via number",
+        ],
+    );
+    assert_eq!(
+        run(
+            root,
+            &[
+                "project",
+                "inbox",
+                "--project",
+                &project_ref,
+                "--bot",
+                "lead"
+            ]
+        )
+        .stdout,
+        run(
+            root,
+            &["project", "inbox", "--project", &project, "--bot", "lead"]
+        )
+        .stdout,
+    );
+    ok(
+        root,
+        &[
+            "project",
+            "inbox",
+            "ack",
+            "--project",
+            &project_ref,
+            "--bot",
+            "lead",
+            "--up-to",
+            "1",
+        ],
+    );
+    let acked: i64 = db(root)
+        .query_row(
+            "SELECT count(*) FROM bot_inbox WHERE acked_at IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        acked, 1,
+        "ack through {project_ref} must acknowledge the same Project's inbox"
+    );
+
+    let second = id(&ok(
+        root,
+        &[
+            "task",
+            "create",
+            "--project",
+            &project_ref,
+            "--title",
+            "Second",
+        ],
+    ));
+    let second_ref = format!(
+        "#{}",
+        ok(root, &["task", "show", "--task", &second])["number"]
+            .as_u64()
+            .unwrap()
+    );
+    let parent: String = db(root)
+        .query_row("SELECT project_id FROM tasks WHERE id=?1", [&second], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(
+        parent, project,
+        "{project_ref} must create under the same Project"
+    );
+
+    ok(
+        root,
+        &[
+            "worker",
+            "spawn",
+            "--task",
+            &task_ref,
+            "--command",
+            "/bin/false",
+            "--prompt",
+            "via number",
+        ],
+    );
+    let bound: String = db(root)
+        .query_row("SELECT task_id FROM workers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(bound, task, "{task_ref} must spawn on the same Task");
+
+    ok(
+        root,
+        &[
+            "task",
+            "update",
+            "--task",
+            &task_ref,
+            "--add-tag",
+            "numbered",
+        ],
+    );
+    assert_eq!(
+        ok(root, &["task", "show", "--task", &task])["tags"],
+        serde_json::json!(["numbered"]),
+    );
+    ok(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task_ref,
+            "--text",
+            "noted via number",
+        ],
+    );
+    let noted: i64 = db(root)
+        .query_row(
+            "SELECT count(*) FROM task_records WHERE task_id=?1 AND content LIKE '%noted via number%'",
+            [&task],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        noted, 1,
+        "a note through {task_ref} must reach the same Task"
+    );
+    ok(
+        root,
+        &[
+            "task",
+            "status",
+            "--task",
+            &task_ref,
+            "--set",
+            "delivered",
+            "--text",
+            "Done",
+        ],
+    );
+    assert_eq!(
+        ok(root, &["task", "show", "--task", &task])["status"],
+        "delivered"
+    );
+    assert_eq!(
+        run(root, &["task", "list", "--project", &project_ref]).stdout,
+        run(root, &["task", "list", "--project", &project]).stdout,
+    );
+
+    ok(
+        root,
+        &[
+            "project",
+            "update",
+            "--project",
+            &project_ref,
+            "--add-bot",
+            "extra",
+        ],
+    );
+    assert_eq!(
+        ok(root, &["project", "show", "--project", &project])["bots"],
+        serde_json::json!([bot.as_str(), extra.as_str()]),
+    );
+
+    ok(
+        root,
+        &["task", "delete", "--task", &second_ref, "--confirm"],
+    );
+    let gone: i64 = db(root)
+        .query_row("SELECT count(*) FROM tasks WHERE id=?1", [&second], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(gone, 0, "{second_ref} must delete the same Task");
+
+    let spare = id(&ok(
+        root,
+        &["project", "create", "--title", "Spare", "--bot", "extra"],
+    ));
+    let spare_ref = format!(
+        "#{}",
+        ok(root, &["project", "show", "--project", &spare])["number"]
+            .as_u64()
+            .unwrap()
+    );
+    ok(
+        root,
+        &["project", "delete", "--project", &spare_ref, "--confirm"],
+    );
+    let gone: i64 = db(root)
+        .query_row("SELECT count(*) FROM projects WHERE id=?1", [&spare], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(gone, 0, "{spare_ref} must delete the same Project");
+}
+
+#[test]
+fn renaming_a_bot_keeps_its_id_membership_records_and_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, _, bot) = seed(root);
+    // A send that wakes a Bot reports the undeliverable knock under
+    // TEAROOM_HC_AUTOSTART=0 while still saving the Record and inbox item.
+    run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--text",
+            "written before the rename",
+        ],
+    );
+
+    let renamed = ok(root, &["bot", "update", "--bot", "lead", "--name", "chief"]);
+    assert_eq!(id(&renamed), bot, "renaming must keep the Bot id");
+    assert_eq!(renamed["name"], "chief");
+    assert_eq!(
+        ok(root, &["project", "show", "--project", &project])["bots"],
+        serde_json::json!([bot.as_str()]),
+        "renaming must keep Project membership",
+    );
+    let past: i64 = db(root)
+        .query_row(
+            "SELECT count(*) FROM project_records WHERE project_id=?1 AND content LIKE '%before the rename%'",
+            [&project],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(past, 1, "past Records must survive the rename");
+    assert!(
+        ok_lines(root, &["bot", "list"])
+            .iter()
+            .any(|row| row["id"] == bot.as_str() && row["name"] == "chief"),
+        "bot list must show the new name for the same id"
+    );
+
+    run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--to",
+            "@chief",
+            "--text",
+            "after the rename",
+        ],
+    );
+    let inbox = ok_lines(
+        root,
+        &["project", "inbox", "--project", &project, "--bot", &bot],
+    );
+    assert_eq!(
+        inbox.len(),
+        2,
+        "@chief must resolve to the same Bot's inbox"
+    );
+    let stale = run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--to",
+            "@lead",
+            "--text",
+            "stale",
+        ],
+    );
+    assert_eq!(
+        stale.status.code(),
+        Some(1),
+        "@lead must no longer resolve after the rename"
+    );
+    let stale_error = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        stale_error.contains("unknown bot") && stale_error.contains("lead"),
+        "the refusal must name the stale address, not the knock: {stale_error}"
+    );
+}
+
+#[test]
+fn task_update_edits_title_description_and_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (_, task, _) = seed(root);
+    let updated = ok(
+        root,
+        &[
+            "task",
+            "update",
+            "--task",
+            &task,
+            "--title",
+            "Reframed",
+            "--description",
+            "Sharper scope",
+            "--add-tag",
+            " Red ",
+            "--add-tag",
+            "blue",
+        ],
+    );
+    assert_eq!(updated["title"], "Reframed");
+    assert_eq!(updated["description"], "Sharper scope");
+    assert_eq!(
+        updated["tags"],
+        serde_json::json!(["blue", "red"]),
+        "tags are normalized and sorted"
+    );
+    let described = ok(
+        root,
+        &[
+            "task",
+            "update",
+            "--task",
+            &task,
+            "--description",
+            "Even sharper",
+        ],
+    );
+    assert_eq!(
+        described["title"], "Reframed",
+        "a description edit keeps the title"
+    );
+    assert_eq!(described["description"], "Even sharper");
+    let removed = ok(
+        root,
+        &["task", "update", "--task", &task, "--remove-tag", "red"],
+    );
+    assert_eq!(removed["tags"], serde_json::json!(["blue"]));
+}
+
+#[test]
+fn task_list_filters_return_exactly_the_matching_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, seeded, _) = seed(root);
+    let other = id(&ok(
+        root,
+        &["project", "create", "--title", "Elsewhere", "--bot", "lead"],
+    ));
+    let create = |title: &str, project: &str, description: &str, tags: &[&str]| {
+        let mut args = vec![
+            "task",
+            "create",
+            "--project",
+            project,
+            "--title",
+            title,
+            "--description",
+            description,
+        ];
+        for tag in tags {
+            args.push("--tag");
+            args.push(tag);
+        }
+        id(&ok(root, &args))
+    };
+    let guide = create("Write guide", &project, "", &["alpha"]);
+    let summary = create("Write summary", &project, "", &["alpha", "beta"]);
+    let polish = create("Polish guide", &project, "", &["beta"]);
+    let checklist = create("Checklist", &project, "the marmalade orders", &["gamma"]);
+    let elsewhere = create("Write summary", &other, "", &["alpha"]);
+    ok(
+        root,
+        &[
+            "task",
+            "status",
+            "--task",
+            &summary,
+            "--set",
+            "in_progress",
+            "--text",
+            "Started",
+        ],
+    );
+    ok(
+        root,
+        &[
+            "task",
+            "status",
+            "--task",
+            &polish,
+            "--set",
+            "in_progress",
+            "--text",
+            "Started",
+        ],
+    );
+    ok(
+        root,
+        &[
+            "task",
+            "status",
+            "--task",
+            &polish,
+            "--set",
+            "waiting",
+            "--text",
+            "Blocked on review",
+        ],
+    );
+
+    let ids = |args: &[&str]| -> Vec<String> {
+        let mut found: Vec<String> = ok_lines(root, args).iter().map(id).collect();
+        found.sort();
+        found
+    };
+    let expected = |mut wanted: Vec<&String>| -> Vec<String> {
+        wanted.sort();
+        wanted.into_iter().cloned().collect()
+    };
+
+    assert_eq!(
+        ids(&["task", "list", "--project", &project]),
+        expected(vec![&seeded, &guide, &summary, &polish, &checklist]),
+    );
+    assert_eq!(
+        ids(&["task", "list", "--status", "in_progress"]),
+        expected(vec![&summary])
+    );
+    assert_eq!(
+        ids(&["task", "list", "--status", "waiting"]),
+        expected(vec![&polish])
+    );
+    assert_eq!(
+        ids(&["task", "list", "--tag", "alpha", "--tag", "beta"]),
+        expected(vec![&summary]),
+    );
+    assert_eq!(
+        ids(&["task", "list", "--query", "polish"]),
+        expected(vec![&polish]),
+        "--query matches titles",
+    );
+    assert_eq!(
+        ids(&["task", "list", "--query", "marmalade"]),
+        expected(vec![&checklist]),
+        "--query matches descriptions",
+    );
+    assert_eq!(
+        ids(&[
+            "task",
+            "list",
+            "--project",
+            &project,
+            "--status",
+            "todo",
+            "--tag",
+            "alpha"
+        ]),
+        expected(vec![&guide]),
+    );
+    assert_eq!(
+        ids(&["task", "list", "--project", &other, "--tag", "alpha"]),
+        expected(vec![&elsewhere]),
+    );
+    assert_eq!(
+        ids(&["task", "list", "--tag", "gamma"]),
+        expected(vec![&checklist])
+    );
+}
+
+#[test]
+fn reopened_returns_closed_tasks_to_in_progress_and_requires_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (_, task, _) = seed(root);
+    ok(
+        root,
+        &[
+            "task",
+            "status",
+            "--task",
+            &task,
+            "--set",
+            "in_progress",
+            "--text",
+            "Start",
+        ],
+    );
+    ok(
+        root,
+        &[
+            "task",
+            "status",
+            "--task",
+            &task,
+            "--set",
+            "delivered",
+            "--text",
+            "Accepted",
+        ],
+    );
+    let reopened = ok(
+        root,
+        &[
+            "task",
+            "status",
+            "--task",
+            &task,
+            "--set",
+            "reopened",
+            "--text",
+            "Needs another pass",
+        ],
+    );
+    assert_eq!(reopened["status"], "in_progress");
+    assert_eq!(reopened["status_note"], "Needs another pass");
+
+    ok(
+        root,
+        &[
+            "task", "status", "--task", &task, "--set", "canceled", "--text", "Scrapped",
+        ],
+    );
+    ok(
+        root,
+        &[
+            "task",
+            "status",
+            "--task",
+            &task,
+            "--set",
+            "reopened",
+            "--text",
+            "Wrongly scrapped",
+        ],
+    );
+    let content: String = db(root)
+        .query_row(
+            "SELECT content FROM task_records WHERE task_id=?1 ORDER BY seq DESC LIMIT 1",
+            [&task],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let audit: Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(audit["type"], "task_status");
+    assert_eq!(audit["from"], "canceled");
+    assert_eq!(
+        audit["to"], "in_progress",
+        "reopened must append an audit Record back to in_progress",
+    );
+    assert_eq!(audit["text"], "Wrongly scrapped");
+
+    ok(
+        root,
+        &[
+            "task",
+            "status",
+            "--task",
+            &task,
+            "--set",
+            "delivered",
+            "--text",
+            "Close again",
+        ],
+    );
+    for set in ["waiting", "delivered", "canceled", "reopened"] {
+        let out = run(root, &["task", "status", "--task", &task, "--set", set]);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{set}: moving without --text must be refused",
+        );
+    }
+    assert_eq!(
+        ok(root, &["task", "show", "--task", &task])["status"],
+        "delivered",
+        "refused moves must not change status",
+    );
+}
+
+#[test]
+fn spawning_past_slot_cap_counts_is_accepted_and_store_claims_enforce_the_caps() {
+    use tearoom::store::Store;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, task_a, _) = seed(root);
+    let task_b = id(&ok(
+        root,
+        &[
+            "task",
+            "create",
+            "--project",
+            &project,
+            "--title",
+            "Batch B",
+        ],
+    ));
+    let task_c = id(&ok(
+        root,
+        &[
+            "task",
+            "create",
+            "--project",
+            &project,
+            "--title",
+            "Batch C",
+        ],
+    ));
+    let spawn = |task: &str, prompt: &str| {
+        id(&ok(
+            root,
+            &[
+                "worker",
+                "spawn",
+                "--task",
+                task,
+                "--command",
+                "/bin/false",
+                "--prompt",
+                prompt,
+            ],
+        ))
+    };
+    let a: Vec<String> = (0..9).map(|i| spawn(&task_a, &format!("a{i}"))).collect();
+    let b: Vec<String> = (0..7).map(|i| spawn(&task_b, &format!("b{i}"))).collect();
+    let c: Vec<String> = (0..2).map(|i| spawn(&task_c, &format!("c{i}"))).collect();
+    let conn = db(root);
+    let (total, pending): (i64, i64) = conn
+        .query_row(
+            "SELECT count(*), sum(state='pending') FROM workers",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        total, 18,
+        "9 Workers on one Task and 18 across the workspace must all be accepted",
+    );
+    assert_eq!(
+        pending, 18,
+        "spawned Workers wait in pending with no service running",
+    );
+    assert_eq!(
+        ok(root, &["service", "status"])["running"],
+        false,
+        "spawning must not start a service",
+    );
+
+    // The launch-time caps (TASK_SLOTS=8, WORKSPACE_SLOTS=16) live behind
+    // Store::claim_worker_launch; prove them at that Store boundary.
+    let store = Store::open(root.join("workspace")).unwrap();
+    let launch = |conn: &Connection, wid: &str| {
+        conn.execute("UPDATE workers SET state='launching' WHERE id=?1", [wid])
+            .unwrap();
+    };
+    for wid in &a[..8] {
+        launch(&conn, wid);
+    }
+    assert!(
+        !store.claim_worker_launch(&a[8]).unwrap(),
+        "the 9th launch claim on one Task must be refused at 8",
+    );
+    conn.execute("UPDATE workers SET state='done' WHERE id=?1", [&a[0]])
+        .unwrap();
+    assert!(
+        store.claim_worker_launch(&a[8]).unwrap(),
+        "the Task claim succeeds again once one Worker settles",
+    );
+    for wid in &b[..6] {
+        launch(&conn, wid);
+    }
+    launch(&conn, &c[0]);
+    // Busy now: 8 on Task A + 6 on Task B + 1 on Task C = 15 across Tasks.
+    assert!(
+        store.claim_worker_launch(&b[6]).unwrap(),
+        "the 16th claim across Tasks is accepted",
+    );
+    assert!(
+        !store.claim_worker_launch(&c[1]).unwrap(),
+        "the 17th concurrent claim must be refused at 16 across Tasks (Task C holds 1)",
+    );
+    conn.execute("UPDATE workers SET state='done' WHERE id=?1", [&c[0]])
+        .unwrap();
+    assert!(
+        store.claim_worker_launch(&c[1]).unwrap(),
+        "the workspace claim succeeds again once one Worker settles",
+    );
+}
+
+#[test]
+fn creating_tasks_wakes_nobody_and_starts_no_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, _, _) = seed(root);
+    for i in 0..3 {
+        ok(
+            root,
+            &[
+                "task",
+                "create",
+                "--project",
+                &project,
+                "--title",
+                &format!("Quiet {i}"),
+            ],
+        );
+    }
+    let conn = db(root);
+    let inbox: i64 = conn
+        .query_row("SELECT count(*) FROM bot_inbox", [], |r| r.get(0))
+        .unwrap();
+    let workers: i64 = conn
+        .query_row("SELECT count(*) FROM workers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(inbox, 0, "task create must not insert inbox items");
+    assert_eq!(workers, 0, "task create must not create Workers");
+    assert_eq!(
+        ok(root, &["service", "status"])["running"],
+        false,
+        "creating Tasks must not start a service",
+    );
+}
+
+#[test]
+fn large_task_listings_filter_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, _, _) = seed(root);
+    let other = id(&ok(
+        root,
+        &["project", "create", "--title", "Overflow", "--bot", "lead"],
+    ));
+    let tags = ["alpha", "beta", "gamma"];
+    // One created Task as this test remembers it: (id, project, status, tags).
+    type Created = (String, String, String, Vec<String>);
+    // Marmalade holds the ids whose description carries the query word.
+    let mut rows: Vec<Created> = Vec::new();
+    let mut marmalade: Vec<String> = Vec::new();
+    for i in 0..120 {
+        let target = if i % 6 == 5 { &other } else { &project };
+        let mut args: Vec<String> = vec![
+            "task".into(),
+            "create".into(),
+            "--project".into(),
+            target.clone(),
+            "--title".into(),
+            format!("Fan {i:03}"),
+            "--tag".into(),
+            tags[i % 3].into(),
+            "--tag".into(),
+            tags[(i + 1) % 3].into(),
+        ];
+        if i % 40 == 0 {
+            args.push("--description".into());
+            args.push(format!("marmalade batch {i}"));
+        }
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let created = id(&ok(root, &refs));
+        if i % 40 == 0 {
+            marmalade.push(created.clone());
+        }
+        let status = match i % 8 {
+            4 => {
+                ok(
+                    root,
+                    &[
+                        "task",
+                        "status",
+                        "--task",
+                        &created,
+                        "--set",
+                        "in_progress",
+                        "--text",
+                        "Started",
+                    ],
+                );
+                "in_progress".to_owned()
+            }
+            5 => {
+                ok(
+                    root,
+                    &[
+                        "task",
+                        "status",
+                        "--task",
+                        &created,
+                        "--set",
+                        "in_progress",
+                        "--text",
+                        "Started",
+                    ],
+                );
+                ok(
+                    root,
+                    &[
+                        "task", "status", "--task", &created, "--set", "waiting", "--text", "Held",
+                    ],
+                );
+                "waiting".to_owned()
+            }
+            6 => {
+                ok(
+                    root,
+                    &[
+                        "task",
+                        "status",
+                        "--task",
+                        &created,
+                        "--set",
+                        "delivered",
+                        "--text",
+                        "Done",
+                    ],
+                );
+                "delivered".to_owned()
+            }
+            7 => {
+                ok(
+                    root,
+                    &[
+                        "task", "status", "--task", &created, "--set", "canceled", "--text",
+                        "Dropped",
+                    ],
+                );
+                "canceled".to_owned()
+            }
+            _ => "todo".to_owned(),
+        };
+        let task_tags = vec![tags[i % 3].to_owned(), tags[(i + 1) % 3].to_owned()];
+        rows.push((created, target.clone(), status, task_tags));
+    }
+
+    let listed = |args: &[&str]| -> Vec<String> {
+        let mut found: Vec<String> = ok_lines(root, args).iter().map(id).collect();
+        found.sort();
+        found
+    };
+    let expected = |predicate: &dyn Fn(&Created) -> bool| -> Vec<String> {
+        let mut wanted: Vec<String> = rows
+            .iter()
+            .filter(|row| predicate(row))
+            .map(|row| row.0.clone())
+            .collect();
+        wanted.sort();
+        wanted
+    };
+
+    // 120 fan-out Tasks plus the one seeded Task.
+    assert_eq!(listed(&["task", "list"]).len(), 121);
+    assert_eq!(
+        listed(&["task", "list", "--status", "canceled"]),
+        expected(&|row: &Created| row.2 == "canceled"),
+    );
+    assert_eq!(
+        listed(&["task", "list", "--project", &project, "--status", "waiting"]),
+        expected(&|row: &Created| row.1 == project && row.2 == "waiting"),
+    );
+    assert_eq!(
+        listed(&["task", "list", "--tag", "alpha", "--tag", "beta"]),
+        expected(&|row: &Created| row.3.contains(&"alpha".to_owned())
+            && row.3.contains(&"beta".to_owned())),
+    );
+    let mut wanted_marmalade = marmalade.clone();
+    wanted_marmalade.sort();
+    assert_eq!(
+        listed(&["task", "list", "--query", "marmalade"]),
+        wanted_marmalade
+    );
+    assert_eq!(
+        listed(&[
+            "task",
+            "list",
+            "--project",
+            &project,
+            "--status",
+            "todo",
+            "--tag",
+            "alpha"
+        ]),
+        expected(&|row: &Created| row.1 == project
+            && row.2 == "todo"
+            && row.3.contains(&"alpha".to_owned())),
+    );
+    // 100 fan-out Tasks in the seeded Project plus the seeded Task itself.
+    assert_eq!(listed(&["task", "list", "--project", &project]).len(), 101);
+}
+
+#[test]
+fn project_join_recipe_reaches_the_workspace_from_a_scrubbed_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, _, bot) = seed(root);
+    // A send that wakes a Bot reports the undeliverable knock under
+    // TEAROOM_HC_AUTOSTART=0 while still saving the Record.
+    run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--text",
+            "visible from the recipe",
+        ],
+    );
+    let number = ok(root, &["project", "show", "--project", &project])["number"]
+        .as_u64()
+        .unwrap();
+    let recipe = ok(root, &["project", "show", "--project", &project])["joinRecipe"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        recipe.contains(&format!("project show --project '#{number}'")),
+        "the recipe must carry the target: {recipe}",
+    );
+    let exports: Vec<&str> = recipe
+        .lines()
+        .filter(|line| line.starts_with("export "))
+        .collect();
+    for name in ["TEAROOM_HOME", "TEAROOM_SERVICE_DIR", "HC_SOCKET"] {
+        assert!(
+            exports
+                .iter()
+                .any(|line| line.contains(&format!("export {name}="))),
+            "{name} must be exported: {recipe}",
+        );
+    }
+    let reads: Vec<String> = recipe
+        .lines()
+        .filter(|line| {
+            line.starts_with("tearoom project show")
+                || line.starts_with("tearoom project read")
+                || line.starts_with("tearoom bot list")
+        })
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(reads.len(), 3, "the recipe's read commands: {recipe}");
+
+    for line in &reads {
+        let out = scrubbed_sh(root, &format!("{}\n{line}", exports.join("\n")));
+        assert!(
+            out.status.success(),
+            "{line}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if line.contains("project show") {
+            let shown: Value = serde_json::from_str(stdout.trim()).unwrap();
+            assert_eq!(
+                shown["id"],
+                project.as_str(),
+                "the recipe must reach the sandbox workspace",
+            );
+        } else if line.contains("project read") {
+            assert!(
+                stdout.contains("visible from the recipe"),
+                "the recipe must read the sandbox Records",
+            );
+        } else {
+            assert!(
+                stdout.contains(&bot) && stdout.contains("lead"),
+                "the recipe must list the sandbox Bots",
+            );
+        }
+    }
+}
+
+#[test]
+fn task_join_recipe_reaches_the_workspace_from_a_scrubbed_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (_, task, _) = seed(root);
+    let shown = ok(root, &["task", "show", "--task", &task]);
+    let recipe = shown["joinRecipe"].as_str().unwrap().to_owned();
+    assert!(
+        recipe.contains(&task),
+        "the recipe must name the Task: {recipe}"
+    );
+    assert!(
+        recipe.contains(&format!("tearoom task show --task '#{}", shown["number"])),
+        "the recipe must carry the Task's workspace number: {recipe}"
+    );
+    let exports: Vec<&str> = recipe
+        .lines()
+        .filter(|line| line.starts_with("export "))
+        .collect();
+    assert!(
+        exports
+            .iter()
+            .any(|line| line.contains("export TEAROOM_HOME=")),
+        "the recipe must carry the workspace environment: {recipe}",
+    );
+    let commands: Vec<&str> = recipe
+        .lines()
+        .filter(|line| line.starts_with("tearoom "))
+        .collect();
+    assert_eq!(commands.len(), 1, "the recipe's command: {recipe}");
+    let out = scrubbed_sh(root, &format!("{}\n{}", exports.join("\n"), commands[0]));
+    assert!(
+        out.status.success(),
+        "{}: {}",
+        commands[0],
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let shown: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        shown["id"],
+        task.as_str(),
+        "the recipe must reach the sandbox workspace",
+    );
+}

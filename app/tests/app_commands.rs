@@ -385,6 +385,12 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
         attention(&detail["needsYou"], "task_detail", vanished)["state"],
         "lost"
     );
+    let cli_detail: Value =
+        serde_json::from_slice(&sandbox.cli(&["task", "show", "--task", task]).stdout).unwrap();
+    assert_eq!(detail["joinRecipe"], cli_detail["joinRecipe"]);
+    assert!(detail["joinRecipe"]
+        .as_str()
+        .is_some_and(|recipe| recipe.contains("tearoom task show --task '#")));
 
     let wake = json!({"text":"Check later","wake":{"to":[bot],"task":task,"in":3600}}).to_string();
     let register = Command::new(&sandbox.cli)

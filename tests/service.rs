@@ -9,10 +9,14 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "service/bot_recovery.rs"]
+mod bot_recovery;
 #[path = "service/crash.rs"]
 mod crash;
 #[path = "service/hc_autostart.rs"]
 mod hc_autostart;
+#[path = "service/multi_bot.rs"]
+mod multi_bot;
 #[path = "service/s10_plan_takeover.rs"]
 mod s10_plan_takeover;
 #[path = "service/s9_wait_and_resume.rs"]
@@ -69,7 +73,14 @@ impl ServiceSandbox {
             .env("XDG_CONFIG_HOME", self._temp.path().join("config"))
             .env("XDG_STATE_HOME", self._temp.path().join("state"))
             .env("HOME", self._temp.path().join("home"))
-            .env("PATH", "/usr/bin:/bin");
+            .env("PATH", "/usr/bin:/bin")
+            // A run launched by a Tearoom Agent still starts this fixture as owner.
+            .env_remove("TEAROOM_ACTOR")
+            .env_remove("TEAROOM_PROJECT")
+            .env_remove("TEAROOM_WORKER")
+            .env_remove("TEAROOM_TASK")
+            .env_remove("TEAROOM_HC_AUTOSTART")
+            .env_remove("HC_TERMINAL_ID");
         if let Some(idle) = &self.idle_secs {
             command.env("TEAROOM_IDLE_SECS", idle);
         }
@@ -107,6 +118,17 @@ impl ServiceSandbox {
             String::from_utf8_lossy(&status.stdout),
         );
     }
+
+    /// The mirror of `wait_for` for a "never" claim: holds the observation
+    /// across two seconds of polling, so absence is an interval, not an
+    /// instant. `probe` returning true is the failure.
+    fn hold_absent(&self, description: &str, mut probe: impl FnMut() -> bool) {
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            assert!(!probe(), "{description}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
 }
 
 impl Drop for ServiceSandbox {
@@ -138,12 +160,12 @@ fn jsonl(out: &Output) -> Vec<Value> {
 }
 
 impl ServiceSandbox {
-    fn project(&self, mode: &str) -> (String, String) {
-        let bot = json(&self.success(&[
+    fn bot(&self, name: &str, mode: &str) -> String {
+        id(&json(&self.success(&[
             "bot",
             "create",
             "--name",
-            "lead",
+            name,
             "--command",
             "/usr/bin/python3",
             "--arg",
@@ -152,10 +174,51 @@ impl ServiceSandbox {
             mode,
             "--arg",
             BIN,
-        ]));
-        let project =
-            json(&self.success(&["project", "create", "--title", "Build", "--bot", "lead"]));
-        (id(&project), id(&bot))
+        ])))
+    }
+
+    fn project_with(&self, title: &str, bots: &[&str]) -> String {
+        id(&json(&self.success(&[
+            "project",
+            "create",
+            "--title",
+            title,
+            "--bot",
+            &bots.join(","),
+        ])))
+    }
+
+    fn project(&self, mode: &str) -> (String, String) {
+        let bot = self.bot("lead", mode);
+        let project = self.project_with("Build", &[&bot]);
+        (project, bot)
+    }
+
+    /// An owner message addressed to one roster Bot; returns the Record seq.
+    fn send_to(&self, project: &str, to: &str, text: &str) -> u64 {
+        json(&self.success(&[
+            "project",
+            "send",
+            "--project",
+            project,
+            "--text",
+            text,
+            "--to",
+            to,
+        ]))["seq"]
+            .as_u64()
+            .unwrap()
+    }
+
+    /// The Project's shared files directory exactly as panel env names it:
+    /// the service canonicalizes the workspace root, so comparisons across
+    /// processes must start from the canonical root too.
+    fn files_dir(&self, project: &str) -> PathBuf {
+        fs::canonicalize(&self.home)
+            .unwrap()
+            .join("projects")
+            .join(project)
+            .join("files")
     }
 
     fn task(&self, project: &str, title: &str) -> String {

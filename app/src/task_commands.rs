@@ -137,7 +137,11 @@ fn detail(reference: &str) -> Result<Value> {
     let mut out = serde_json::to_value(&task)?;
     out["filesDir"] = json!(store.task_files_dir(&task.id));
     out["files"] = json!(crate::scoped_files::task_preview_files(&store, &task.id));
-    out["joinRecipe"] = json!(format!("tearoom task show --task {}", task.id));
+    out["joinRecipe"] = json!(tearoom::collab::task_join_recipe(
+        store.root(),
+        task.number,
+        &task.id
+    ));
     out["needsYou"] = json!(task_reasons(&asks, &workers, |panel| states
         .get(panel)
         .map(String::as_str)));

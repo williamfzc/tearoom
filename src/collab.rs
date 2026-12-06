@@ -71,21 +71,28 @@ pub fn panel_name(workspace: &Path, project_id: &str, bot_id: &str) -> Result<St
     Ok(format!("tr-{}", hex::encode(&hash.finalize()[..12])))
 }
 
-/// Build a CLI recipe that preserves the active workspace and service address.
-pub fn join_recipe(root: &Path, number: u64, project_id: &str) -> String {
-    let mut recipe = String::new();
+/// The exports an outside shell needs to reach this workspace and its
+/// service: each non-default address, and nothing when all are default.
+fn join_exports(root: &Path) -> String {
+    let mut exports = String::new();
     let quote = |v: &std::ffi::OsStr| v.to_string_lossy().replace('\'', "'\\''");
     if std::env::var_os("TEAROOM_HOME").is_some_and(|v| !v.is_empty()) {
-        recipe.push_str(&format!(
+        exports.push_str(&format!(
             "export TEAROOM_HOME='{}'\n",
             quote(root.as_os_str())
         ));
     }
     for name in ["TEAROOM_SERVICE_DIR", "HC_SOCKET", "HC_SESSION"] {
         if let Some(v) = std::env::var_os(name).filter(|v| !v.is_empty()) {
-            recipe.push_str(&format!("export {name}='{}'\n", quote(&v)));
+            exports.push_str(&format!("export {name}='{}'\n", quote(&v)));
         }
     }
+    exports
+}
+
+/// Build a CLI recipe that preserves the active workspace and service address.
+pub fn join_recipe(root: &Path, number: u64, project_id: &str) -> String {
+    let mut recipe = join_exports(root);
     let reference = format!("'#{number}'");
     recipe.push_str(&format!(
         "# Project #{number} ({project_id})\n\
@@ -93,6 +100,19 @@ pub fn join_recipe(root: &Path, number: u64, project_id: &str) -> String {
          tearoom project read --project {reference}\n\
          tearoom bot list\n\
          tearoom project send --project {reference} --to @bot --text \"...\""
+    ));
+    recipe
+}
+
+/// A Task's recipe carries the same workspace header and names the Task by
+/// its workspace-wide `#number`, so an outside assistant reaches the Task
+/// and its workspace with nothing else.
+pub fn task_join_recipe(root: &Path, number: u64, task_id: &str) -> String {
+    let mut recipe = join_exports(root);
+    let reference = format!("'#{number}'");
+    recipe.push_str(&format!(
+        "# Task #{number} ({task_id})\n\
+         tearoom task show --task {reference}"
     ));
     recipe
 }

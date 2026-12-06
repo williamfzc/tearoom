@@ -143,17 +143,21 @@ tearoom --version
 - `task status --task <t> --set <status> --text <reason>` runs through the
   Store's Task transition guard, atomically updating `tasks.status`,
   `status_note`, and `waiting_wake_seq` and appending a `task_status` Record to
-  `task_records` (`reopened` maps `tasks.status` back to `in_progress`). Moving
-  to `delivered` or `canceled` records stop intent on all active Workers on
-  that Task, refuses new spawns, and closes its bound one-shot wake. Non-blank
-  `--text` is required for `waiting`, `delivered`, `canceled`, and `reopened`.
+  `task_records`. A closed Task only moves back to `in_progress` (`reopened`,
+  or `in_progress` with a reason); on an open Task `reopened` is a plain move
+  to `in_progress`. Moving to `delivered` or `canceled` records stop intent on
+  all active Workers on that Task, refuses new spawns, and closes its bound
+  one-shot wake. Non-blank `--text` is required for `waiting`, `delivered`,
+  `canceled`, and reopening a closed Task.
 - `task list [--project <p>] [--status ...] [--tag ...] [--query <text>]`
-  prints JSONL Tasks directly from indexed `tasks` rows (plus live Worker
-  summary and `needs_you` flags).
+  prints matching Tasks as JSONL, with live Worker summary and `needs_you`
+  reasons.
 - `task show --task <t> [--observe]` prints Task metadata, `status`,
-  `status_note`, `tags`, `filesDir`, `workers[]`, `joinRecipe`, and live
-  `needs_you` reasons (`ask`, `blocked`, `attention` — the three sources
-  defined in [product.md](../product.md#desktop-workspace)).
+  `status_note`, `tags`, `filesDir`, `workers[]`, `joinRecipe` (the same
+  workspace exports as the Project recipe, then `tearoom task show --task
+  '#<number>'`), and live `needs_you` reasons (`ask`, `blocked`, `attention` —
+  the three sources defined in
+  [product.md](../product.md#desktop-workspace)).
 - `task note` appends a plain or reply Record to `task_records` (refused for
   `TEAROOM_WORKER` targeting any Task other than `TEAROOM_TASK`).
 - `task read --task <t> [--after e<seq>] [--tail <n>]` prints JSONL Task

@@ -4,11 +4,11 @@
 //! and nothing is stored.
 use super::hc_runtime;
 use crate::collab::dispatch::open_wake_entries;
-use crate::collab::join_recipe;
 use crate::collab::needs::{project_reasons, task_reasons};
 use crate::collab::panel_name;
 use crate::collab::project_open_asks;
 use crate::collab::runtime::{HcRuntime, PanelStatus, Runtime};
+use crate::collab::{join_recipe, task_join_recipe};
 use crate::core::{Project, Task, Worker};
 use crate::store::Store;
 use anyhow::Result;
@@ -176,7 +176,7 @@ pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Va
     value["filesDir"] = json!(store.task_files_dir(&task.id));
     value["workers"] = serde_json::to_value(&workers)?;
     value["needs_you"] = json!(needs);
-    value["joinRecipe"] = json!(format!("tearoom task show --task {}", task.id));
+    value["joinRecipe"] = json!(task_join_recipe(store.root(), task.number, &task.id));
     Ok(value)
 }
 

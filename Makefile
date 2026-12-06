@@ -23,7 +23,7 @@ cli:
 test:
 	$(CARGO) test --locked --manifest-path $(RUST_MANIFEST)
 
-# Story journeys S9 and S10 at process level (docs/evaluations.md): the built
+# Process-level story journeys (docs/evaluations.md): the built
 # binary, an isolated service and hc core per test, and a mock Agent
 # (tests/mock/mock_agent.py) where a real one would run. A test named
 # `known_gap_*` states what the owner expects and fails today

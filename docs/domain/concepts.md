@@ -97,7 +97,7 @@ work item, not a chatroom of persistent Bot panels.
 | `description` | Optional, editable Markdown goal and acceptance criteria (`task update --description`). |
 | `tags` | Optional set of normalized lowercase tags (`^[a-z0-9][a-z0-9:_-]{0,31}$`, e.g., `p0`, `bug`, `area:ui`). Mutable metadata, never a fifth entity. |
 | `status` | Explicit durable lifecycle state: `todo`, `in_progress`, `waiting`, `delivered`, or `canceled`. Stored on `tasks` and updated atomically with an immutable `task_status` audit Record in `task_records`. |
-| `status_note` | Optional concise note accompanying the current status (required non-blank when transitioning to `waiting`, `delivered`, `canceled`, or `reopened`). |
+| `status_note` | Concise note accompanying the current status. See the [CLI transition rules](../reference/cli.md#tasks) for when a reason is required. |
 | `waiting_wake_seq` | Optional Project wake Record `seq` bound to this Task while `status = 'waiting'`. At most one status-driving blocking Wake binds a Task at a time, preventing stale or replaced Wakes from prematurely resuming it. |
 | `created` / `updated` | Timestamps maintained by the Store. |
 

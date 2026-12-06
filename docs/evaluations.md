@@ -74,6 +74,16 @@ runs are required after the
 | E10 | Wakes ([spec](architecture/wakes.md)): a Bot parks on a long command or time, linked Task atomically binds `tasks.waiting_wake_seq` and moves `in_progress` → `waiting` → `in_progress` (with late replaced Wake unable to resume a newer wait), Bot session releases on idle while command runs, firing enqueues into `bot_inbox` and knocks a fresh `(Project, Bot)` session, restart/cancel/dormancy reconcile cleanly, and zero wake terminals remain | `make test` and `make journeys`, then a real-Agent hand-run | Format-6 process and mock-Agent coverage, real-Agent walk pending | planned |
 | E11 | Plan takeover ([spec](architecture/collaboration.md#the-plan-record)): a fresh `(Project, Bot)` session after idle release or restart reads `project inbox`, finds its latest `## Plan`, applies newer owner constraints and answered asks, inspects referenced Tasks/Workers, waits for full batches without early integration or duplicate `worker spawn` (via idempotency keys), explicitly acknowledges `project inbox ack`, and delivers once with checkable evidence | `make journeys`, then a real-Agent hand-run | Format-6 mock-Agent Plan takeover, real-Agent walk pending | planned |
 
+`make journeys` also checks parts of E4, E6, E7, and E8 with the built CLI,
+isolated services, embedded hc, and scripted Agents. The
+[multi-Bot journeys](../tests/service/multi_bot.rs) cover explicit addressing,
+session isolation, and each scripted Bot writing its own Plan. The
+[recovery and external CLI journeys](../tests/service/bot_recovery.rs) cover
+launch and knock recovery, restart, deferred delivery, and using a copied
+Project recipe in a fresh shell. In the recipe journey, a Worker reads a Task
+Record through the CLI and reports its contents back onto that Task. The full
+real-Agent and desktop journeys remain planned.
+
 ## Story → evaluation
 
 | Story | Evaluations |
