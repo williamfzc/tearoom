@@ -42,10 +42,13 @@ Automated checks and historical Format-5 evidence are indexed in
   runs in Tauri's test runtime and its renderer in Chromium against controlled
   IPC. Attaching a running Wake's terminal has no independent test; only Bot
   and Worker terminals are exercised.
-- Two renderer behaviors lag [app.md](../reference/app.md): a Task's title,
-  description, and tags are edited through one form rather than in place, and
-  the Thread renders paragraphs, fenced code, and inline code only — headings,
-  lists, emphasis, and links show as literal text.
+- Three renderer behaviors lag the product: a Task's title, description, and
+  tags are edited through one form rather than in place; the Thread renders
+  paragraphs, fenced code, and inline code only — headings, lists, emphasis,
+  and links show as literal text ([app.md](../reference/app.md) states both);
+  and the Bot page shows no active attention summary, which
+  [product.md](../product.md#desktop-workspace) and story S1 require while
+  the [app.md](../reference/app.md) Bot page bullet omits it.
 - Each desktop poll serializes the open Project's Records twice and reads every
   Project's Records to derive asks, so its cost grows with Record count.
   Reopen on a visibly slow workspace.
