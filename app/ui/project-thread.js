@@ -12,7 +12,7 @@ function button(text, className, action) {
   return node;
 }
 
-export function renderProjectThread(project, records, { bots, onTerminal, onWakeTerminal, onRefresh, onError }) {
+export function renderProjectThread(project, records, { bots, onTask, onTerminal, onWakeTerminal, onRefresh, onError }) {
   const host = element("section", "thread-view");
   const members = project.bots.map((id) => bots.find((bot) => bot.id === id) || { id, name: id });
   const nameOf = (id) => members.find((bot) => bot.id === id)?.name || id;
@@ -50,6 +50,7 @@ export function renderProjectThread(project, records, { bots, onTerminal, onWake
   const wakes = new Map((project.openWakes || []).map((wake) => [wake.seq, wake]));
   const replies = new Map(records.flatMap((record) => record.author === "owner" && record.content?.reply_to
     ? [[record.content.reply_to, record.seq]] : []));
+  const scroll = element("div", "thread-records");
   for (const record of records) {
     const card = element("article", "record-card");
     card.dataset.seq = record.seq;
@@ -62,6 +63,8 @@ export function renderProjectThread(project, records, { bots, onTerminal, onWake
       renderRichText(recordBody, body);
       card.append(recordBody);
     }
+    const references = taskReferences(project, body, onTask);
+    if (references) card.append(references);
     const ask = asks.get(record.seq);
     if (ask) {
       const box = element("div", "ask-card");
@@ -84,12 +87,29 @@ export function renderProjectThread(project, records, { bots, onTerminal, onWake
     const wake = wakes.get(record.seq);
     if (wake) card.append(wakeCard(project.id, wake, act, onWakeTerminal));
     else if (content?.wake) card.append(element("p", "record-meta", "Wake ended"));
-    host.append(card);
+    scroll.append(card);
   }
+  host.append(scroll);
 
   const composer = projectComposer(project, members, act);
-  host.append(composer.form);
+  const dock = element("div", "composer-dock");
+  dock.append(composer.form);
+  host.append(dock);
   return host;
+}
+
+// A Bot-created Task is reachable from the message that names it: any `#number`
+// in the Record body that resolves to a Task in this Project becomes a chip that
+// opens the Task peek.
+function taskReferences(project, body, onTask) {
+  const numbers = new Set([...String(body || "").matchAll(/#(\d+)/g)].map((match) => Number(match[1])));
+  const tasks = (project.tasks || []).filter((task) => numbers.has(task.number));
+  if (!tasks.length) return null;
+  const row = element("div", "record-tasks");
+  for (const task of tasks) {
+    row.append(button(`Task #${task.number} · ${task.title}`, "task-chip", () => onTask?.(task.id)));
+  }
+  return row;
 }
 
 function wakeCard(project, wake, act, onWakeTerminal) {
@@ -98,7 +118,7 @@ function wakeCard(project, wake, act, onWakeTerminal) {
   const interval = seconds && seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`;
   const when = !schedule ? "Scheduled"
     : schedule.kind === "at" ? new Date(schedule.at).toLocaleString()
-    : schedule.kind === "now" ? "Now" : `${schedule.kind} ${interval}`;
+      : schedule.kind === "now" ? "Now" : `${schedule.kind} ${interval}`;
   const card = element("div", "wake-card");
   card.append(element("strong", "", `Wake · ${when}`));
   if (wake.dormant) card.append(element("p", "", "Dormant"));
@@ -135,6 +155,7 @@ function projectComposer(project, members, act) {
   list.setAttribute("role", "listbox");
   list.hidden = true;
   const send = element("button", "primary", "Send");
+  send.type = "submit";
   send.disabled = !input.value.trim();
   const putDraft = () => {
     draft.text = input.value;
@@ -178,7 +199,7 @@ function projectComposer(project, members, act) {
   const message = element("div", "project-entry");
   message.append(input, list, send);
   form.append(row, message);
-  form.addEventListener("submit", (event) => {
+  const submit = (event) => {
     event.preventDefault();
     const text = input.value.trim();
     if (!text || send.disabled) return;
@@ -197,7 +218,8 @@ function projectComposer(project, members, act) {
         Object.assign(draft, { text: "", to: undefined, reply: undefined, key: null });
       }
     });
-  });
+  };
+  form.addEventListener("submit", submit);
   return {
     form,
     replyTo(ask) {

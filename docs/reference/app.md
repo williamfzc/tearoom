@@ -3,7 +3,7 @@ type: reference
 title: App contract
 description: Authoritative contract for the optional Tauri desktop window under the Format-6 Bot, Project, Task, and Worker model.
 tags: [reference, app, desktop, contract]
-timestamp: 2026-12-05
+timestamp: 2026-12-06
 ---
 
 # App contract
@@ -18,72 +18,61 @@ iOS/LAN phone face remains deferred ([lan-face.md](lan-face.md)).
 
 ## Desktop behavior
 
-The desktop follows a three-layer **Progressive Side Peek** drill-down mapping
-directly onto **Project → Task → Terminal (Bot or Worker)**:
+The desktop is one work window with a three-layer **Progressive Side Peek**
+drill-down over **Project → Task → Terminal (Bot or Worker)**:
 
-- **Layer 0 (Project view):** calm primary canvas for the active Project with
-  two tabs — **`Thread`** (owner ↔ Bot conversation) and **`Tasks`**
-  (status-grouped tactile cards: `Needs you`, `In progress`, `Waiting`,
-  `To do`, collapsible `Delivered`/`Canceled` with `Show N more`). No permanent
-  sidebars, no pill-soup clutter, no folder/worktree pickers.
-- **Layer 1 (Task Side Peek sheet):** clicking any Task row slides out a
-  floating rounded **Task Side Peek** card from the right without losing scroll
-  position (`⤢` promotes to full screen; `Esc`/`×` dismisses). Shows Task
-  header, description, explicit **Status** dropdown, tags, collapsed
-  deliverable previews (`tasks/<id>/files/`), the **Workers** panel, and the
-  Task audit stream.
-- **Layer 2 (Terminal Side Peek):** clicking `>_` on a Project Bot, Task
-  Worker, or running Wake opens its live `hc` terminal (`tearoom::hc::attach`) at
-  desktop widths in split view (overlay on narrow windows) with **Full screen** / **Split
-  view** toggle, **Fresh restart** (for Bots) or **Stop** (for Workers), and
-  `Esc`/`×` detach without stopping running processes.
+- **Layer 0 (Project canvas):** the active Project's **Thread** owns the
+  center: chronological owner ↔ Bot conversation, structured asks, `## Plan`
+  records, Wake cards, a docked composer that names the resolved recipient, and
+  a chip on any message whose `#number` names a Task in that Project. The left
+  rail lists Projects and expands each into its active Tasks plus **All tasks**;
+  the Task board is a view reached there, with `Active` / `Needs you` /
+  `Delivered` / `All` filters, tag/keyword search, status-grouped rows, and
+  **New task**.
+- **Layer 1 (Task Side Peek card):** selecting a Task slides out a
+  **Task Side Peek** from the right without moving the Thread (`⤢` promotes to
+  full screen; `Esc`/`×` dismisses). It orders what the owner needs next: live
+  `Needs you` reasons, the description and **Edit Task details**, deliverable
+  previews (`tasks/<id>/files/`), the **Workers** panel (spawn, stop, `>_`
+  attach, diagnostic tail), then the Task audit stream. The header carries
+  `#number`, the title, the explicit **Status** dropdown, and a menu with
+  **Open Task files** and **Copy CLI link**.
+- **Layer 2 (Terminal Side Peek):** selecting a Bot avatar in the Project
+  header, a Worker's `>_`, or a running Wake opens its live `hc` terminal
+  (`tearoom::hc::attach`) at desktop widths in split view (overlay on narrow
+  windows) with **Full screen** / **Split view**, **Fresh restart** (Bots) or
+  **Stop** (Workers), and `Esc`/`×` detach without stopping running processes.
 - **Seamless macOS window chrome:** Tauri overlay titlebar
   (`titleBarStyle: "Overlay"`, `hiddenTitle: true`).
 
 ### Navigation & views
 
-- **First-run Bot onboarding:** when no Bots exist, opens Bot creation
-  prefilled from locally detected Agent CLIs (`agy`, `claude`, `codex`, `pi`),
-  saving nothing until confirmed.
+- **First-run setup:** when no Bots exist, one screen prefilled from locally
+  detected Agent CLIs (`agy`, `claude`, `codex`, `pi`) keeps name, launch
+  command, and `SOUL.md` under **Advanced**; a single explicit **Create Bot and
+  Project** confirmation saves the Bot and its first Project and lands in the
+  Thread. Nothing is saved before that confirmation.
 - **Navigation rail:** global search (`Cmd/Ctrl+K` across Projects, Tasks,
-  tags, and Bots), **Projects** list (both 1-Bot direct Projects and multi-Bot
-  Projects with live `Needs you` counts), and **Bots** list (name, active
-  count, config access).
-- **Project view (`Thread` | `Tasks`):**
-  - **Header:** `#number`, inline-editable title, member Bots with observed
-    session pills (`Working`, `Ready`, `Needs you`, `Not running`) + `>_`
-    terminal triggers, **Copy CLI link**, and Project menu (`Manage Bots`,
-    `Open Project files`, `Delete`).
-  - **`Thread` tab:** chronological Markdown cards for owner and Bot messages,
-    `## Plan` records, structured `--to @owner` ask cards (numbered choices +
-    receipt once answered by reference), Wake cards (schedule, running command
-    terminal trigger, explicit **Cancel**), and a Bot attention banner when a
-    Bot session exhausted knock retries with unacknowledged inbox items
-    (**Open terminal**, **Fresh restart**, or **Retry knock**). Composer
-    visibly displays the resolved recipient (defaulting to the sole Bot in a
-    1-Bot Project with `×` to send a quiet note) and offers `@Bot` autocomplete
-    in multi-Bot Projects so explicit `mentions` are written deterministically.
-  - **`Tasks` tab:** status filter tabs (`Active`, `Needs you`, `Delivered`,
-    `All`), tag/keyword search, status-grouped dense Task cards naming each
-    live `Needs you` reason, and **New task** (`Cmd/Ctrl+N`) composer.
-- **Task view (Layer 1 Side Peek or full screen):**
-  - **Header:** `#number`, inline-editable title and description, parent
-    Project link, unified **Status** dropdown (`To do`, `In progress`,
-    `Waiting`, `Delivered`, `Canceled`, `Reopen` backed by `task status`),
-    inline tag editor, `Needs you` reasons chip, **Copy CLI link**, and **Open
-    Task files**.
-  - **Workers section:** lists all one-shot Workers bound to the Task — active
-    (`pending`/`launching`/`running`) and settled
-    (`done`/`empty`/`failed`/`canceled`/`lost`/`unconfirmed`). Includes **Spawn
-    worker** (preset Agent CLI selector or custom argv + prompt + optional
-    cwd), **Stop**, `>_` terminal attach, and an expandable raw diagnostic tail
-    viewer when a Worker settled without a `worker report`. A live
-    `blocked`/`error` Worker displays an amber banner with direct terminal
-    attach.
-  - **Audit stream & deliverables:** chronological `task_records` (status
-    transitions, Worker spawns, reports, settled summaries, owner notes) with
-    collapsed-by-default deliverable cards under `tasks/<id>/files/` expanding
-    inline for images, videos, and local `.html` walkthroughs.
+  tags, and Bots), a **Projects** list whose rows expand into Tasks and
+  **All tasks**, and a **Bots** group (name, active count, configuration).
+- **Project header:** inline-editable `#number`/title, one compact avatar per
+  member Bot with an observed status dot (name and state in the tooltip and
+  accessible label; selecting it opens the terminal), **New task**, and a
+  Project menu with **Copy CLI link**, **Open Project files**, **Manage Bots**,
+  and **Delete Project**.
+- **Thread:** chronological Markdown cards for owner and Bot messages,
+  `## Plan` records, structured `--to @owner` ask cards (numbered choices and a
+  receipt once answered by reference), Wake cards (schedule, running command
+  terminal trigger, explicit **Cancel**), and a Bot attention banner for
+  exhausted knock retries (**Open terminal**, **Fresh restart**, **Retry
+  knock**). The composer stays docked at the bottom, visibly resolves the
+  recipient (defaulting to the sole Bot in a 1-Bot Project with `×` to send a
+  quiet note), and offers `@Bot` autocomplete in multi-Bot Projects. A message
+  that names a Task by `#number` renders a chip that opens that Task's peek.
+- **Task board (reached from the rail's `All tasks`):** status filter chips
+  (`Active`, `Needs you`, `Delivered`, `All`), tag/keyword search,
+  status-grouped Task rows naming each live `Needs you` reason, **New task**,
+  and separate collapsed `Delivered`/`Canceled` disclosures with `Show N more`.
 - **Bot page:** editable `name`, verbatim `command` argv, read-only `id` and
   `bots/<id>/` path, Markdown editor for `SOUL.md`, `MEMORY.md`, and `memory/`,
   member Projects list, and **Delete Bot**. No duplicate standalone Chat view

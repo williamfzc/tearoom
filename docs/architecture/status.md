@@ -17,12 +17,14 @@ executable/hand-run proof in [../evaluations.md](../evaluations.md).
 
 The main Rust crate and [desktop app](../reference/app.md) use the Format-6
 Bot, Project, Task, and Worker contracts. The desktop uses the same Store and
-CLI and provides the Project, Task, and terminal layers.
+CLI and provides the Project, Task, and terminal layers. It is one work window:
+the rail expands Projects into Tasks, the Thread is the Project canvas, and the
+Task Side Peek orders decisions and deliverables before execution detail.
 
 | Boundary | Automated proof | Remaining acceptance |
 |---|---|---|
 | Store and CLI | Format gate, entity and Record contract, status and inbox transactions, caller-controlled replay | Real-Agent journey evidence |
-| Desktop | Tauri IPC integration and Chromium renderer scenarios with controlled IPC | Native desktop and real-Agent journey evidence |
+| Desktop | Tauri IPC integration and Chromium renderer scenarios for first run → Thread, the rail hierarchy, asks/Wakes, Worker lifecycle, board disclosures, and terminal overlays | Native desktop and real-Agent journey evidence |
 | Bot sessions | Mock Agents and embedded hc exercise aggregated knocks, explicit acknowledgment, crash recovery, idle release, and Plan takeover | Real-Agent readiness and multi-turn walks |
 | Workers | Mock Agents and embedded hc exercise one-shot report and exit settlement, the blocked boundary, and recovery across a lost launch reply | Real-Agent and distinct-CLI reviewer walks |
 | Wakes | Project clocks and command lifecycle, Task wait binding and replaced-Wake regression coverage | Real-Agent wait, release, and resume walk |

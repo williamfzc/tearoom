@@ -8,6 +8,28 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-06 — Cut the desktop to one work window
+
+The Format-6 desktop still opened on Bot configuration, then required a second
+Project step, and kept the Project's Thread and Tasks in tabs beside a header
+crowded with CLI, file, membership, and delete actions. The owner could finish
+each action but not see one clear path from a request to a checked result.
+
+**Choice:** one work window. A single setup screen pre-fills a Bot from detected
+Agents and, on one explicit **Create Bot and Project** confirmation, saves the
+Bot and its first Project and lands in the Thread. The rail is the only
+hierarchy: each Project expands into its active Tasks and **All tasks**, and the
+Task board is a view reached there. The Project header reduces sessions to
+compact avatars with observed status dots and moves management into one menu;
+the Thread's composer is docked and names its recipient; a message naming a
+Task (`#number`) links to that Task. The Task Side Peek orders live decisions and
+deliverables before Workers and activity.
+
+**Refused:** a second configuration landing after Bot creation, a permanent
+second sidebar, and keeping the Thread | Tasks tab strip as a second primary
+navigation. **Reopen** when real journeys show the rail hierarchy failing to
+scale or the Thread without a board tab hiding work the owner needs.
+
 ## 2026-12-06 — Define the Tearoom self-development journey
 
 See the [completion standard](product.md#completion-standard),

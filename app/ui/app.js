@@ -1,4 +1,4 @@
-// Desktop coordinator for Project, Task, Bot, and the detachable terminal layers.
+// Desktop coordinator for the Project, Task, and terminal layers.
 import { transport } from "./transport.js";
 import { createTerminalDrawer } from "./terminal.js";
 import { renderBotOnboarding } from "./onboarding.js";
@@ -7,7 +7,7 @@ import { renderProjectComposer } from "./project-composer.js";
 import { renderProjectWorkspace } from "./project-workspace.js";
 import { renderTaskComposer } from "./task-composer.js";
 import { renderTaskInspector } from "./task-inspector.js";
-import { element } from "./ui.js";
+import { renderRail } from "./rail.js";
 
 const byId = (id) => document.getElementById(id);
 const app = byId("app");
@@ -27,11 +27,11 @@ let taskRead;
 let currentViewKey;
 let currentPeekKey;
 let mutationError = "";
-const tabs = new Map();
 
 const project = (id) => data?.projects.find((row) => row.id === id);
 const task = (id) => data?.projects.flatMap((row) => row.tasks || []).find((row) => row.id === id);
 const bot = (id) => data?.bots.find((row) => row.id === id);
+const projectRoute = () => route?.kind === "project" || route?.kind === "board";
 
 // The persistent notice carries two lifetimes. A poll failure is wiped by the
 // next successful poll; a mutation refusal (reported here by the views) stays
@@ -73,13 +73,12 @@ function navigate(kind, id) {
 }
 
 function openTask(id) {
-  if (task(id)?.projectId !== route?.id || route?.kind !== "project") {
-    const parent = task(id)?.projectId;
-    if (!parent) return;
+  const parent = task(id)?.projectId;
+  if (!parent) return;
+  if (route?.id !== parent || !projectRoute()) {
     drawer.close();
     form = null;
     route = { kind: "project", id: parent };
-    tabs.set(parent, "tasks");
     clearMutationNotice();
   }
   peekId = id;
@@ -101,48 +100,39 @@ function openCreate(kind, projectId) {
   render(true);
   const dismiss = () => { form = null; render(true); };
   if (kind === "bot") {
-    renderBotOnboarding(view, { cancelable: true, onCancel: dismiss, onCreated: (created) => navigate("bot", created.id) });
+    renderBotOnboarding(view, {
+      cancelable: true, onCancel: dismiss,
+      onCreated: async () => { form = null; await refresh(true); },
+    });
   } else if (kind === "project") {
-    renderProjectComposer(view, data, { onCancel: dismiss, onCreated: (id) => navigate("project", id) });
+    renderProjectComposer(view, data, {
+      onCancel: dismiss,
+      onCreated: (id) => { form = null; return navigate("project", id); },
+    });
   } else {
     const ownProject = project(projectId);
     renderTaskComposer(view, data.projects, {
       projectId: ownProject?.id,
       onCancel: dismiss,
-      onCreated: (id) => {
-        tabs.set(id, "tasks");
-        return navigate("project", id);
+      onCreated: (owner, created) => {
+        form = null;
+        if (route?.id !== owner || !projectRoute()) route = { kind: "project", id: owner };
+        peekId = created.id;
+        render(true);
+        return refresh(true);
       },
     });
   }
 }
 
-function railItem(key, id, title, count, select) {
-  const row = element("button", "rail-item", title);
-  row.type = "button";
-  row.dataset[key + "Id"] = id;
-  if ((key === route?.kind && route.id === id) || (key === "task" && peekId === id)) row.setAttribute("aria-current", "page");
-  if (count) row.append(element("span", key === "bot" ? "rail-meta" : "rail-count-warn", String(count)));
-  row.addEventListener("click", select);
-  return row;
-}
-
-function renderRail() {
-  const query = byId("rail-search").value.toLowerCase().trim().replace(/^#/, "");
-  const match = (...values) => !query || values.some((value) => String(value ?? "").toLowerCase().includes(query));
-  const projects = [];
-  for (const item of data?.projects || []) {
-    const matchingTasks = query ? (item.tasks || []).filter((row) => match(row.title, row.description, row.number, ...(row.tags || []))) : [];
-    if (!match(item.title, item.number) && !matchingTasks.length) continue;
-    projects.push(railItem("project", item.id, `#${item.number} ${item.title}`, item.counts?.needsYou, () => navigate("project", item.id)));
-    for (const row of matchingTasks) {
-      projects.push(railItem("task", row.id, `#${row.number} ${row.title}`, row.needsYou?.length, () => openTask(row.id)));
-    }
-  }
-  byId("rail-projects").replaceChildren(...projects);
-  byId("rail-bots").replaceChildren(...(data?.bots || []).filter((item) => match(item.name, item.id)).map((item) =>
-    railItem("bot", item.id, item.name, item.activeCount, () => navigate("bot", item.id))));
-  byId("new-task-btn").disabled = !data?.projects?.length;
+function rail() {
+  renderRail(data, route, peekId, {
+    query: byId("rail-search").value,
+    onNavigate: navigate,
+    onOpenTask: openTask,
+    onOpenBoard: (id) => navigate("board", id),
+    rerender: () => render(true),
+  });
 }
 
 function inspector(id, insidePeek) {
@@ -163,38 +153,37 @@ function interactive(node) {
 
 function render(force = false) {
   if (!data?.bots.length || !route) return;
-  renderRail();
+  rail();
   if (!form) {
     const { kind, id } = route;
-    const selected = kind === "project" ? project(id) : kind === "task" ? task(id) : bot(id);
-    const read = kind === "project" ? projectRead : kind === "task" ? taskRead : null;
+    const selected = projectRoute() ? project(id) : kind === "task" ? task(id) : bot(id);
+    const read = projectRoute() ? projectRead : kind === "task" ? taskRead : null;
     const relevant = read?.id === id ? read : null;
     const members = kind === "bot" ? data.projects.filter((item) => item.bots.includes(id)) : data.bots;
-    const tab = tabs.get(id) || "thread";
-    const key = JSON.stringify([route, selected, relevant, members, tab]);
+    const key = JSON.stringify([route, selected, relevant, members]);
     if ((key !== currentViewKey || force) && (force || !interactive(view))) {
       currentViewKey = key;
-      const content = kind === "bot" ? selected && renderBotPage(selected, members, {
-        onRefresh: () => refresh(true), onProject: (target) => navigate("project", target),
-      }) : kind === "task" ? inspector(id, false) : selected && renderProjectWorkspace(
-        relevant?.detail || selected, {
-          bots: members, tab, tasks: selected.tasks || [], records: relevant?.records || [],
-          onTab: (next) => { tabs.set(id, next); render(true); },
-          onTask: openTask, onCreateTask: () => openCreate("task", id),
-          onRefresh: () => refresh(true),
-          onTerminal: (project, bot, name) => drawer.show({ project, bot }, name),
-          onWakeTerminal: (project, seq, occurrence) => drawer.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`),
-          onDelete: () => refresh(true),
-          onError: reportMutation,
-        },
-      );
+      const content = kind === "bot"
+        ? selected && renderBotPage(selected, members, {
+          onRefresh: () => refresh(true), onProject: (target) => navigate("project", target),
+        })
+        : kind === "task" ? inspector(id, false)
+          : selected && renderProjectWorkspace(relevant?.detail || selected, {
+            bots: members, view: kind === "board" ? "board" : "thread",
+            tasks: selected.tasks || [], records: relevant?.records || [],
+            onTask: openTask, onThread: () => navigate("project", id),
+            onCreateTask: () => openCreate("task", id), onRefresh: () => refresh(true),
+            onTerminal: (targetProject, member, name) => drawer.show({ project: targetProject, bot: member }, name),
+            onWakeTerminal: (targetProject, seq, occurrence) => drawer.show({ project: targetProject, wake: { seq, occurrence } }, `Wake e${seq}`),
+            onDelete: () => refresh(true), onError: reportMutation,
+          });
       const scroll = view.scrollTop;
       view.replaceChildren(...(content ? [content] : []));
       view.scrollTop = scroll;
       view.hidden = false;
     }
   }
-  peek.hidden = !peekId || route.kind !== "project" || Boolean(form);
+  peek.hidden = !peekId || !projectRoute() || Boolean(form);
   if (peek.hidden) {
     currentPeekKey = null;
     peek.replaceChildren();
@@ -211,7 +200,7 @@ function render(force = false) {
 }
 
 function selectSurvivingRoute() {
-  const match = route?.kind === "project" ? project(route.id) : route?.kind === "task" ? task(route.id) : bot(route?.id);
+  const match = projectRoute() ? project(route.id) : route?.kind === "task" ? task(route.id) : bot(route?.id);
   if (match) return;
   const nextProject = data.projects[0];
   route = nextProject ? { kind: "project", id: nextProject.id } : { kind: "bot", id: data.bots[0].id };
@@ -230,7 +219,10 @@ async function refresh(force = false) {
       app.hidden = true;
       gate.hidden = false;
       if (!gate.firstElementChild) {
-        renderBotOnboarding(gate, { onCreated: (created) => navigate("bot", created.id) });
+        renderBotOnboarding(gate, {
+          firstRun: true,
+          onCreated: (projectId) => { gate.replaceChildren(); return navigate("project", projectId); },
+        });
       }
       return;
     }
@@ -239,7 +231,7 @@ async function refresh(force = false) {
     gate.replaceChildren();
     selectSurvivingRoute();
     if (peekId && !task(peekId)) peekId = null;
-    const projectId = route.kind === "project" ? route.id : null;
+    const projectId = projectRoute() ? route.id : null;
     const taskId = route.kind === "task" ? route.id : peekId;
     const readProject = projectId && Promise.all([
       transport.projectDetail({ project: projectId }),
@@ -261,11 +253,11 @@ async function refresh(force = false) {
   }
 }
 
-byId("rail-search").addEventListener("input", renderRail);
+byId("rail-search").addEventListener("input", () => renderRailOnly());
+function renderRailOnly() { if (data?.bots.length) rail(); }
 byId("add-bot-btn").addEventListener("click", () => openCreate("bot"));
 byId("add-project-btn").addEventListener("click", () => openCreate("project"));
-const newTask = () => openCreate("task", route?.kind === "project" ? route.id : task(route?.id)?.projectId);
-byId("new-task-btn").addEventListener("click", newTask);
+const newTask = () => openCreate("task", projectRoute() ? route.id : task(route?.id)?.projectId);
 window.addEventListener("keydown", (event) => {
   if (event.defaultPrevented) return;
   if (event.metaKey || event.ctrlKey) {
@@ -280,6 +272,7 @@ window.addEventListener("keydown", (event) => {
     if (drawer.open) drawer.close();
     else if (peekId) closeTask();
     else if (form) { form = null; render(true); }
+    else if (route?.kind === "board") navigate("project", route.id);
   }
 });
 refresh();

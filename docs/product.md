@@ -82,9 +82,10 @@ by the task.
 ## Everyday use
 
 **Set up Bots first.** Before creating Projects, the owner creates at least one
-Bot. On first launch the desktop opens Bot creation prefilled from locally
-detected Agents; nothing is saved until confirmed. Bots persist globally across
-every Project, and creating a Bot creates no hidden default Projects.
+Bot. On first launch the desktop shows one setup step prefilled from locally
+detected Agents; a single explicit confirmation creates that Bot and the first
+Project together and lands in the Project Thread. No Bot or Project is saved
+before that confirmation, and creating a later Bot creates no hidden Project.
 
 **Talk in Projects; delegate through Tasks and Workers.** The owner talks to a
 Bot (or `@`-addresses a specific Bot in a multi-Bot Project) inside a Project's
@@ -135,31 +136,31 @@ A Bot is defined by its immutable `id`, editable `name`, standing instructions
 
 This section defines the design target (see [app.md](reference/app.md) and
 [implementation status](architecture/status.md#format-6-cutover)). Tearoom
-pairs quiet **Project** and **Task** views with a three-layer **Progressive
-Side Peek** drill-down:
+is one work window with a three-layer **Progressive Side Peek** drill-down:
 
-- **Progressive Side Peek (three-layer drill-down):** primary Project views
-  stay calm (**Layer 0**), with zero permanent sidebars, zero pill-soup
-  clutter, and zero tutorial prose. Selecting any Task row slides out a
-  floating **Task Side Peek** sheet from the right (**Layer 1**, `⤢` promotes
-  to full screen; `Esc`/`×` dismisses). Clicking `>_` on any Bot or Worker
-  opens a **Terminal Side Peek** (**Layer 2**, `Esc` detaches without stopping
-  the process).
-- **Navigation rail:** global search (`Cmd/Ctrl+K`), **Projects** list (both
-  1-Bot direct Projects and multi-Bot Projects, with `Needs you` counts), and
-  **Bots** list (name, active count, config & memory access).
-- **Project view (Layer 0):** two tabs — **`Thread`** (owner ↔ Bot
-  conversation with `@Bot` targeting, single-Bot default recipient, live Bot
-  session pills and `>_` triggers, structured owner asks, and `## Plan`
-  records) and **`Tasks`** (status-grouped cards: `Needs you`, `In progress`,
-  `Waiting`, `To do`, collapsible `Delivered`/`Canceled`, with tag/status/query
-  filters and **New task** composer).
-- **Task view (Layer 1 Side Peek or full screen):** structured Issue layout
-  with `#number`, inline-editable title and description, explicit **Status**
-  dropdown (`To do`, `In progress`, `Waiting`, `Delivered`, `Canceled`), inline
-  tags, collapsed deliverable cards (`tasks/<id>/files/`), a **Workers**
-  section showing active and settled Workers (with **Spawn worker**, **Stop**,
-  and `>_` terminal attach), and the chronological Task audit stream.
+- **Progressive Side Peek (three-layer drill-down):** the workspace stays one
+  work window. The left rail expands Projects into their Tasks (**Layer 0**),
+  the center is the active Project's Thread, selecting a Task slides a floating
+  **Task Side Peek** out from the right (**Layer 1**, `⤢` promotes to full
+  screen; `Esc`/`×` dismisses), and clicking a Bot avatar or Worker opens its
+  live **Terminal Side Peek** (**Layer 2**, `Esc` detaches without stopping the
+  process). There is no permanent second sidebar and no tutorial prose.
+- **Navigation rail:** global search (`Cmd/Ctrl+K`), one **Projects** list whose
+  rows expand into that Project's active Tasks plus **All tasks**, and a quiet
+  **Bots** group (name, active count, configuration).
+- **Project view (Layer 0):** the Thread is the Project's primary canvas —
+  owner ↔ Bot conversation with `@Bot` targeting, a single-Bot default
+  recipient, structured owner asks, `## Plan` records, and Wake cards. The
+  composer stays docked at the bottom and names the resolved recipient; a
+  message that names a Task (`#number`) links to that Task. The Task board is a
+  view reached from **All tasks**, with `Active`/`Needs you`/`Delivered`/`All`
+  filters, tag/keyword search, status-grouped Task rows, and **New task**.
+- **Task view (Layer 1 Side Peek or full screen):** ordered by what the owner
+  needs next — live `Needs you` reasons, the description and edits, deliverable
+  previews (`tasks/<id>/files/`), the **Workers** panel (spawn, stop, terminal
+  attach, diagnostic tail), then the chronological Task audit stream. The
+  header carries `#number`, the title, the explicit **Status** dropdown, and a
+  menu with **Open Task files** and **Copy CLI link**.
 - **Bot page:** Bot configuration and persistent files (`name`, `command` argv,
   `SOUL.md`, `MEMORY.md`, `memory/`), member Projects, and active attention
   summary. No duplicate standalone Chat view is needed because a 1-Bot Project

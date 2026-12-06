@@ -1,8 +1,9 @@
-// First-run Bot onboarding and "+ New Bot" creation view, prefilled from available_agents.
+// First-run and "+ New Bot" creation, prefilled from locally detected Agents.
+// The first run confirms one Bot together with its first Project.
 import { transport } from "./transport.js";
 import { element, formatCommandArgv, parseCommandArgv } from "./ui.js";
 
-export async function renderBotOnboarding(container, { cancelable = false, onCreated, onCancel }) {
+export async function renderBotOnboarding(container, { firstRun = false, cancelable = false, onCreated, onCancel }) {
   let agents = [];
   try {
     const res = await transport.agents();
@@ -11,40 +12,25 @@ export async function renderBotOnboarding(container, { cancelable = false, onCre
     agents = [];
   }
 
-  const card = element("div", cancelable ? "panel-box" : "gate-card");
-  if (cancelable) {
-    card.style.margin = "24px auto";
-    card.style.width = "min(100%, 620px)";
-  }
-  const heading = element("h1", cancelable ? "room-title" : "hero-title", cancelable ? "Create a Bot" : "Set up your team of Bots");
-  const subtitle = element(
-    "p",
-    "muted",
-    "Choose the local Agent command this Bot will run.",
-  );
+  const card = element("div", firstRun ? "gate-card onboarding-card" : "panel-box onboarding-card");
+  const heading = element("h1", firstRun ? "hero-title" : "room-title", firstRun ? "Set up your first Bot" : "Create a Bot");
+  const subtitle = element("p", "muted", firstRun
+    ? "Pick the Agent this Bot runs. One confirmation creates the Bot and its first Project."
+    : "Pick the Agent this Bot runs.");
   card.append(heading, subtitle);
 
   const presets = element("div", "preset-grid");
+  const selection = element("p", "onboarding-selection");
   const nameInput = Object.assign(document.createElement("input"), {
-    className: "text-input",
-    name: "bot_name",
-    required: true,
-    autocomplete: "off",
-    spellcheck: false,
-    placeholder: "e.g. builder",
+    className: "text-input", name: "bot_name", required: true,
+    autocomplete: "off", spellcheck: false, placeholder: "e.g. builder",
   });
   const cmdInput = Object.assign(document.createElement("textarea"), {
-    className: "text-area mono-input",
-    name: "launch_command",
-    required: true,
-    autocomplete: "off",
-    spellcheck: false,
-    placeholder: "e.g. pi --model fast",
+    className: "text-area mono-input", name: "launch_command", required: true,
+    autocomplete: "off", spellcheck: false, placeholder: "e.g. pi --model fast",
   });
   const soulInput = Object.assign(document.createElement("textarea"), {
-    className: "text-area",
-    name: "bot_soul",
-    rows: 3,
+    className: "text-area", name: "bot_soul", rows: 3,
     placeholder: "Describe this Bot's role and standing rules (SOUL.md)…",
   });
   const errEl = element("p", "error");
@@ -57,6 +43,7 @@ export async function renderBotOnboarding(container, { cancelable = false, onCre
     nameInput.value = agent.id;
     cmdInput.value = formatCommandArgv(agent.command || [agent.id]);
     soulInput.value = `# ${agent.id}\n\nGeneral-purpose collaborator powered by ${agent.name}.`;
+    selection.textContent = `${agent.name} · ${formatCommandArgv(agent.command || [agent.id])}`;
     for (const btn of presets.children) {
       btn.setAttribute("aria-pressed", String(btn.dataset.agentId === selectedId));
     }
@@ -79,18 +66,15 @@ export async function renderBotOnboarding(container, { cancelable = false, onCre
   const preferred = agents.find((a) => a.installed && a.configured) || agents.find((a) => a.installed) || agents[0];
   if (preferred) selectAgent(preferred);
 
+  const advanced = element("details", "onboarding-advanced");
+  advanced.append(element("summary", "", "Advanced"));
+  advanced.append(field("Display name", nameInput), field("Launch command", cmdInput), field("Standing instructions (SOUL.md)", soulInput));
+
   const form = document.createElement("form");
   form.autocomplete = "off";
-  form.append(
-    presets,
-    field("Display name", nameInput),
-    field("Launch command", cmdInput),
-    field("Standing instructions (SOUL.md)", soulInput),
-    errEl,
-  );
-
-  const actions = element("div", "inline-form");
-  const submit = element("button", "primary", "Create Bot");
+  form.append(presets, selection, advanced, errEl);
+  const actions = element("div", "inline-form onboarding-actions");
+  const submit = element("button", "primary", firstRun ? "Create Bot and Project" : "Create Bot");
   submit.type = "submit";
   actions.append(submit);
   if (cancelable && onCancel) {
@@ -101,25 +85,34 @@ export async function renderBotOnboarding(container, { cancelable = false, onCre
   }
   form.append(actions);
 
+  let createdBot = null;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     errEl.hidden = true;
     submit.disabled = true;
+    const label = submit.textContent;
     submit.textContent = "Creating…";
     try {
-      const command = parseCommandArgv(cmdInput.value);
-      const bot = await transport.botCreate({
-        name: nameInput.value.trim(),
-        command,
-        soul: soulInput.value.trim() || null,
-      });
-      await onCreated?.(bot);
+      if (!createdBot) {
+        const command = parseCommandArgv(cmdInput.value);
+        createdBot = await transport.botCreate({
+          name: nameInput.value.trim() || selectedId,
+          command,
+          soul: soulInput.value.trim() || null,
+        });
+      }
+      if (firstRun) {
+        const project = await transport.projectCreate({ title: "New Project", bots: [createdBot.id] });
+        await onCreated?.(project.id, createdBot);
+      } else {
+        await onCreated?.(createdBot);
+      }
     } catch (err) {
       errEl.textContent = String(err?.message || err);
       errEl.hidden = false;
     } finally {
       submit.disabled = false;
-      submit.textContent = "Create Bot";
+      submit.textContent = label;
     }
   });
 
@@ -131,7 +124,7 @@ export async function renderBotOnboarding(container, { cancelable = false, onCre
   } else {
     container.replaceChildren(card);
   }
-  nameInput.focus();
+  if (!firstRun) nameInput.focus();
 }
 
 function field(title, control, help) {

@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Tearoom desktop face: the Format-6 Bot, Project, Task, and Worker workspace. -->
+<!-- Tearoom desktop face: one work window over the Format-6 Bot, Project, Task, and Worker model. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -21,9 +21,21 @@
 
   <div id="app" class="app desktop-face" hidden>
     <aside class="rail" aria-label="Workspace navigation">
-      <header class="rail-head" data-tauri-drag-region><div class="rail-drag-spacer"></div><button id="new-task-btn" class="new-chat" type="button">+ New task <kbd>⌘N</kbd></button></header>
-      <div class="rail-search-wrap"><input id="rail-search" class="rail-search" type="search" placeholder="Search Projects, Tasks, Bots… (⌘K)" aria-label="Search workspace" autocomplete="off"></div>
-      <div id="rail-scroll" class="rail-scroll"><section class="rail-group" aria-label="Projects"><div class="rail-group-head"><span class="rail-section">Projects</span><button id="add-project-btn" class="rail-add" type="button">+ New</button></div><div id="rail-projects" class="rail-list"></div></section><section class="rail-group" aria-label="Bots"><div class="rail-group-head"><span class="rail-section">Bots</span><button id="add-bot-btn" class="rail-add" type="button">+ New</button></div><div id="rail-bots" class="rail-list"></div></section></div>
+      <header class="rail-head" data-tauri-drag-region>
+        <span class="rail-brand">Tearoom</span>
+        <button id="add-project-btn" class="rail-icon" type="button" aria-label="New Project" title="New Project">+</button>
+      </header>
+      <div class="rail-search-wrap"><input id="rail-search" class="rail-search" type="search" placeholder="Search" aria-label="Search workspace" autocomplete="off"></div>
+      <div id="rail-scroll" class="rail-scroll">
+        <section class="rail-group" aria-label="Projects">
+          <div class="rail-group-head"><span class="rail-section">Projects</span></div>
+          <div id="rail-projects" class="rail-list"></div>
+        </section>
+        <section class="rail-group rail-group-bots" aria-label="Bots">
+          <div class="rail-group-head"><span class="rail-section">Bots</span><button id="add-bot-btn" class="rail-add" type="button" aria-label="New Bot">+</button></div>
+          <div id="rail-bots" class="rail-list"></div>
+        </section>
+      </div>
     </aside>
 
     <main id="main" class="conversation">

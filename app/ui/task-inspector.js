@@ -1,4 +1,5 @@
-// Task canvas and Side Peek: status, deliverables, one-shot Workers, and audit Records.
+// Task canvas and Side Peek: what the Task needs, what it produced, the
+// one-shot Workers behind it, and its audit Records.
 import { renderPreviewTrigger } from "./media-preview.js";
 import { idempotency, transport } from "./transport.js";
 import { copyText, element, needsYouLabel, parseCommandArgv, taskStatusLabels } from "./ui.js";
@@ -28,10 +29,15 @@ export function renderTaskInspector(task, options) {
   const project = task.project_id || task.projectId;
   const header = element("header", "f6-head");
   const title = element("div", "f6-title");
-  const heading = element("h1", "room-title", task.title);
-  title.append(element("span", "f6-number", `#${task.number}`), heading);
+  title.append(element("span", "f6-number", `#${task.number || ""}`), element("h1", "room-title", task.title));
   const controls = element("div", "task-actions");
-  header.append(title, controls);
+  const status = field("select", "status", "Status");
+  for (const [value, label] of Object.entries(taskStatusLabels)) {
+    if (value === "reopened" && !["delivered", "canceled"].includes(task.status)) continue;
+    status.append(new Option(label, value));
+  }
+  status.value = task.status;
+  controls.append(status, taskMenu(task, onError));
   if (peek) {
     const expand = button("⤢", "icon-button", () => onExpand(task.id));
     expand.setAttribute("aria-label", "Expand Task");
@@ -39,7 +45,10 @@ export function renderTaskInspector(task, options) {
     close.setAttribute("aria-label", "Close Task");
     controls.append(expand, close);
   }
+  header.append(title, controls);
   host.append(header);
+  if (project) host.append(button("← Project", "crumb", () => onProject(project)));
+
   // Mutations report refusals to the persistent workspace notice so a poll
   // re-render cannot detach the message mid-flight.
   const mutate = async (operation) => {
@@ -53,15 +62,6 @@ export function renderTaskInspector(task, options) {
       return false;
     }
   };
-
-  const actions = element("div", "task-actions");
-  if (project) actions.append(button("← Project", "crumb", () => onProject(project)));
-  const status = field("select", "status", "Status");
-  for (const [value, label] of Object.entries(taskStatusLabels)) {
-    if (value === "reopened" && !["delivered", "canceled"].includes(task.status)) continue;
-    status.append(new Option(label, value));
-  }
-  status.value = task.status;
   const statusKeys = new Map();
   status.addEventListener("change", async () => {
     const set = status.value;
@@ -72,10 +72,6 @@ export function renderTaskInspector(task, options) {
     }))) status.value = task.status;
     status.disabled = false;
   });
-  actions.append(status, button("Open Task files", "secondary",
-    () => transport.taskFilesOpen({ task: task.id }).catch(onError)));
-  if (task.joinRecipe) actions.append(button("Copy CLI link", "secondary", () => copyText(task.joinRecipe).catch(onError)));
-  host.append(actions);
 
   const needsLines = [...new Set((task.needsYou || []).flatMap((item) => {
     if (typeof item === "string") return item === "blocked" ? [] : [needsYouLabel(item)];
@@ -85,15 +81,25 @@ export function renderTaskInspector(task, options) {
     return item.reason === "blocked" ? [] : [needsYouLabel(item.reason)];
   }))];
   if (needsLines.length) host.append(element("div", "attention-banner", needsLines.join(" · ")));
-  host.append(renderDetails(task, mutate), renderWorkers(task, workers, options.onTerminal, mutate, onError));
-
-  if (task.files?.length) {
-    const files = section("Deliverables");
-    for (const file of task.files) files.append(renderPreviewTrigger(task.id, file));
-    host.append(files);
-  }
+  host.append(renderDetails(task, mutate));
+  host.append(renderFiles(task));
+  host.append(renderWorkers(task, workers, options.onTerminal, mutate, onError));
   host.append(renderAudit(task.id, records, mutate));
   return host;
+}
+
+function taskMenu(task, onError) {
+  const menu = element("details", "menu");
+  const summary = element("summary", "icon-button", "⋯");
+  summary.setAttribute("aria-label", "Task menu");
+  summary.title = "Task menu";
+  const panel = element("div", "menu-panel");
+  const close = () => { menu.open = false; };
+  const item = (label, action) => { const node = button(label, "menu-item", action); panel.append(node); return node; };
+  item("Open Task files", () => { close(); transport.taskFilesOpen({ task: task.id }).catch(onError); });
+  if (task.joinRecipe) item("Copy CLI link", () => { close(); copyText(task.joinRecipe).catch(onError); });
+  menu.append(summary, panel);
+  return menu;
 }
 
 function section(title) {
@@ -129,6 +135,16 @@ function renderDetails(task, mutate) {
   });
   details.append(form);
   host.append(details);
+  return host;
+}
+
+function renderFiles(task) {
+  const host = section("Deliverables");
+  if (!task.files?.length) {
+    host.append(element("p", "muted", "No deliverables yet."));
+    return host;
+  }
+  for (const file of task.files) host.append(renderPreviewTrigger(task.id, file));
   return host;
 }
 
@@ -238,11 +254,22 @@ function spawnForm(task, mutate, onError, close) {
   return form;
 }
 
+// Runtime Record types read as one line of prose; free text stays as written.
+function auditText(content) {
+  if (typeof content === "string") return content;
+  const type = content?.type;
+  if (type === "task_created") return "Task created";
+  if (type === "task_status") return `Status: ${taskStatusLabels[content.status] || content.status}${content.text ? ` — ${content.text}` : ""}`;
+  if (type === "worker_spawn") return `Worker ${content.worker_id || ""} started`;
+  if (type === "worker_done") return `Worker ${content.worker_id || ""} finished`;
+  return content?.text || content?.note || type || JSON.stringify(content);
+}
+
 function renderAudit(task, records = [], mutate) {
-  const host = section("Task activity");
+  const host = section("Activity");
   for (const record of records) {
     const content = record.content;
-    const detail = typeof content === "string" ? content : content?.text || content?.note || content?.type || JSON.stringify(content);
+    const detail = auditText(content);
     const row = element("div", "audit-row");
     row.append(element("span", "record-meta", `e${record.seq} · ${record.author || "tearoom"}`),
       element("p", "record-text", detail));

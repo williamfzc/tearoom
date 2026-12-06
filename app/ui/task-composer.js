@@ -34,8 +34,8 @@ export function renderTaskComposer(container, projects, { projectId, onCancel, o
     create.disabled = true;
     const owner = project.value;
     try {
-      await transport.taskCreate({ project: owner, title: title.value.trim(), description: description.value.trim() });
-      await onCreated(owner);
+      const created = await transport.taskCreate({ project: owner, title: title.value.trim(), description: description.value.trim() });
+      await onCreated(owner, created);
     } catch (error) {
       feedback.textContent = String(error?.message || error);
     } finally {
