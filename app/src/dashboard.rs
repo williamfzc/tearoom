@@ -1,7 +1,7 @@
 //! Format-6 workspace read projection for the desktop navigation rail.
 //! Store rows remain canonical; this module only joins live-derived counts
 //! through the shared `needs` projection.
-use crate::blocked_panels::panel_states;
+use crate::blocked_panels::{panel_error, panel_states};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,7 +52,7 @@ pub(crate) fn snapshot_json() -> Result<Value> {
         // gives, instead of posing as an empty workspace awaiting onboarding.
         Store::reject_retired(&root)?;
         return Ok(
-            json!({"initialized": false, "home": root, "bots": [], "projects": [], "workspaceTags": []}),
+            json!({"initialized": false, "home": root, "serviceError": null, "bots": [], "projects": [], "workspaceTags": []}),
         );
     }
     let store = cached_store(&root)?;
@@ -100,9 +100,32 @@ pub(crate) fn snapshot_json() -> Result<Value> {
         .iter()
         .map(|p| project_card(&store, p, &tasks, &workers, &states))
         .collect::<Result<Vec<_>>>()?;
+    let service_err = service_error(store.root());
     Ok(
-        json!({"initialized": true, "home": store.root(), "workspaceTags": tags, "bots": bot_json, "projects": project_json}),
+        json!({"initialized": true, "home": store.root(), "serviceError": service_err, "workspaceTags": tags, "bots": bot_json, "projects": project_json}),
     )
+}
+
+fn service_error(root: &Path) -> Option<String> {
+    service_state_error(root).or_else(panel_error)
+}
+
+fn service_state_error(root: &Path) -> Option<String> {
+    let state_path = tearoom::collab::service_dir()
+        .ok()?
+        .join("service-state.json");
+    let raw = std::fs::read(state_path).ok()?;
+    let state: Value = serde_json::from_slice(&raw).ok()?;
+    let ws_root = state["workspace"]["root"].as_str()?;
+    let same = std::fs::canonicalize(ws_root).ok()? == std::fs::canonicalize(root).ok()?;
+    if !same {
+        return None;
+    }
+    state["workspace"]["error"]
+        .as_str()
+        .map(str::trim)
+        .filter(|err| !err.is_empty())
+        .map(str::to_owned)
 }
 
 fn project_card(
@@ -161,4 +184,44 @@ fn task_card(
         .collect::<Vec<_>>();
     let needs = task_reasons(asks, &own, |panel| states.get(panel).map(String::as_str));
     json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "needsYou": needs})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_state_error_matches_current_workspace_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        let other = dir.path().join("other");
+        let svc = dir.path().join("svc");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(&svc).unwrap();
+        let prev = std::env::var_os("TEAROOM_SERVICE_DIR");
+        std::env::set_var("TEAROOM_SERVICE_DIR", &svc);
+        std::fs::write(
+            svc.join("service-state.json"),
+            json!({
+                "workspace": {
+                    "root": ws,
+                    "error": "workspace pump delayed: hc offline"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let matched = service_state_error(&ws);
+        let mismatched = service_state_error(&other);
+        match prev {
+            Some(v) => std::env::set_var("TEAROOM_SERVICE_DIR", v),
+            None => std::env::remove_var("TEAROOM_SERVICE_DIR"),
+        }
+        assert_eq!(
+            matched.as_deref(),
+            Some("workspace pump delayed: hc offline")
+        );
+        assert!(mismatched.is_none());
+    }
 }

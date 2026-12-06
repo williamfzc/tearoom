@@ -30,8 +30,12 @@ impl TerminalState {
         Self::default()
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, Viewer> {
+        self.viewer.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn begin(&self) -> Result<u32> {
-        let mut viewer = self.viewer.lock().unwrap();
+        let mut viewer = self.lock();
         viewer.generation = viewer
             .generation
             .checked_add(1)
@@ -40,7 +44,7 @@ impl TerminalState {
     }
 
     fn replace(&self, generation: u32, stream: Arc<PanelStream>) -> Result<()> {
-        let mut viewer = self.viewer.lock().unwrap();
+        let mut viewer = self.lock();
         if generation != viewer.generation {
             stream.detach();
             bail!("a newer terminal viewer replaced this request");
@@ -52,9 +56,7 @@ impl TerminalState {
     }
 
     fn stream(&self, session: u32) -> Option<Arc<PanelStream>> {
-        self.viewer
-            .lock()
-            .unwrap()
+        self.lock()
             .active
             .as_ref()
             .filter(|(id, _)| *id == session)
@@ -62,7 +64,7 @@ impl TerminalState {
     }
 
     fn detach(&self, session: u32) {
-        let mut viewer = self.viewer.lock().unwrap();
+        let mut viewer = self.lock();
         if viewer.active.as_ref().is_some_and(|(id, _)| *id == session) {
             if let Some((_, stream)) = viewer.active.take() {
                 stream.detach();

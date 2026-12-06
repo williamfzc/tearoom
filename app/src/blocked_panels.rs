@@ -4,29 +4,45 @@
 //! known set and refreshes on a background thread at most every 3 seconds.
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tearoom::collab::terminal_report;
-use tearoom::hc::HcClient;
+use tearoom::hc::{HcClient, HcError};
 
 struct BlockedCache {
     panels: BTreeMap<String, String>,
+    error: Option<String>,
     refreshed_at: Option<Instant>,
     refreshing: bool,
 }
 
-/// Live panel states as of the last refresh, including blocked and error.
-pub(crate) fn panel_states() -> BTreeMap<String, String> {
+fn cache_lock() -> &'static Mutex<BlockedCache> {
     static CACHE: OnceLock<Mutex<BlockedCache>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| {
+    CACHE.get_or_init(|| {
         Mutex::new(BlockedCache {
             panels: BTreeMap::new(),
+            error: None,
             refreshed_at: None,
             refreshing: false,
         })
-    });
-    let (snapshot, should_spawn) = {
-        let mut guard = cache.lock().unwrap();
+    })
+}
+
+/// Live panel states as of the last refresh, including blocked and error.
+pub(crate) fn panel_states() -> BTreeMap<String, String> {
+    refresh_if_stale().0
+}
+
+/// Cached non-connect error from the last background `hc` status probe, if any.
+pub(crate) fn panel_error() -> Option<String> {
+    refresh_if_stale().1
+}
+
+fn refresh_if_stale() -> (BTreeMap<String, String>, Option<String>) {
+    let cache = cache_lock();
+    let (snapshot, error, should_spawn) = {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         let stale = guard
             .refreshed_at
             .is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
@@ -34,32 +50,60 @@ pub(crate) fn panel_states() -> BTreeMap<String, String> {
         if spawn {
             guard.refreshing = true;
         }
-        (guard.panels.clone(), spawn)
+        (guard.panels.clone(), guard.error.clone(), spawn)
     };
     if should_spawn {
         std::thread::spawn(move || {
-            let fresh = fetch_panel_states();
-            let mut guard = cache.lock().unwrap();
+            struct ResetGuard(&'static Mutex<BlockedCache>);
+            impl Drop for ResetGuard {
+                fn drop(&mut self) {
+                    self.0.lock().unwrap_or_else(|e| e.into_inner()).refreshing = false;
+                }
+            }
+            let _reset = ResetGuard(cache);
+            let (fresh, error) = fetch_panel_states();
+            let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
             guard.panels = fresh;
+            guard.error = error;
             guard.refreshed_at = Some(Instant::now());
             guard.refreshing = false;
         });
     }
-    snapshot
+    (snapshot, error)
 }
 
-fn fetch_panel_states() -> BTreeMap<String, String> {
-    let Ok(client) = HcClient::from_env() else {
-        return BTreeMap::new();
+fn fetch_panel_states() -> (BTreeMap<String, String>, Option<String>) {
+    let client = match HcClient::from_env() {
+        Ok(client) => client,
+        Err(error) => {
+            return (
+                BTreeMap::new(),
+                Some(format!("hc configuration error: {error}")),
+            )
+        }
     };
-    let Ok(listed) = client.call_existing(
+    let listed = match client.call_existing(
         "terminal.list",
         json!({"all": false}),
         Duration::from_millis(800),
-    ) else {
-        return BTreeMap::new();
+    ) {
+        Ok(listed) => listed,
+        Err(HcError::Connect(error))
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return (BTreeMap::new(), None)
+        }
+        Err(error) => {
+            return (
+                BTreeMap::new(),
+                Some(format!("hc status unavailable: {error}")),
+            )
+        }
     };
-    listed["terminals"]
+    let panels = listed["terminals"]
         .as_array()
         .into_iter()
         .flatten()
@@ -71,5 +115,6 @@ fn fetch_panel_states() -> BTreeMap<String, String> {
                 terminal_report(t).state.unwrap_or("unknown").to_owned(),
             ))
         })
-        .collect()
+        .collect();
+    (panels, None)
 }

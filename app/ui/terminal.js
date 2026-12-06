@@ -163,7 +163,9 @@ class TerminalDrawer {
     this.#viewer = result.session;
     terminal.onData((text) => {
       if (this.#viewer === result.session) {
-        transport.terminalWrite({ session: result.session, data: encode(text) }).catch(() => {});
+        transport.terminalWrite({ session: result.session, data: encode(text) }).catch((error) => {
+          if (this.#viewer === result.session) this.#feedback(String(error?.message || error));
+        });
       }
     });
     this.#fit();

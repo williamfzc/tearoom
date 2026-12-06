@@ -261,7 +261,7 @@ async function refresh(force = false) {
     if (token !== request) return;
     if (projectResult) projectRead = { id: activeProjectId, detail: projectResult[0], records: projectResult[1].records };
     if (taskResult) taskRead = { id: peekId, detail: taskResult[0], records: taskResult[1].records, workers: taskResult[2].workers };
-    if (!mutationError) byId("workspace-notice").hidden = true;
+    if (!mutationError) { const notice = byId("workspace-notice"); notice.textContent = data.serviceError || ""; notice.hidden = !data.serviceError; }
     render(force);
   } catch (error) {
     if (token === request) showError(error);
@@ -286,9 +286,13 @@ window.addEventListener("keydown", (event) => {
     else if (peekId) closeTask();
   }
 });
+window.addEventListener("error", (event) => showError(event.error || event.message));
+window.addEventListener("unhandledrejection", (event) => showError(event.reason));
 refresh();
 setInterval(async () => {
   if (document.hidden || polling) return;
   polling = true;
-  try { await refresh(); } finally { polling = false; }
+  try { await window.addEventListener("error", (event) => showError(event.error || event.message));
+window.addEventListener("unhandledrejection", (event) => showError(event.reason));
+refresh(); } finally { polling = false; }
 }, 3000);
