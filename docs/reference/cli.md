@@ -103,7 +103,8 @@ tearoom --version
   status, `joinRecipe`, and (with `--observe`) live `hc` session states
   (`idle`, `working`, `done`, `blocked`, `error`, `unknown`, `not running`);
   of these, only an observed `blocked`/`error` terminal raises `Needs you`
-  (`blocked`).
+  (`blocked`). The copied recipe exports the absolute workspace path and the
+  resolved service and hc addresses for use in another shell.
 - `project restart --project <p> --bot <bot> [--confirm]` stops that
   `(Project, Bot)` `hc` session cleanly (refusing while `working`) and resets
   its knock backoff so the next doorbell knock starts a fresh process.
@@ -120,14 +121,18 @@ tearoom --version
     multi-Bot Project, omitting `--to` writes a quiet note (used for `## Plan`
     Records).
   - `--json` writes structured asks (`ask.options`) or standing wakes (`wake`,
-    validated before write); `--reply-to <seq> --cancel` cancels an open wake.
+    validated before write). Explicit `mentions` must name `owner` or IDs of
+    current Project Bots. `--reply-to <seq> --cancel` cancels an open wake.
 - `project read --project <p> [--after e<seq>] [--tail <n>]` prints JSONL
   Records purely without saving any cursor.
 - `project inbox --project <p> [--bot <bot>] [--all]` is **strictly read-only**:
   prints unacknowledged `bot_inbox` items (defaulting `--bot` from
   `TEAROOM_ACTOR`, `--all` includes acknowledged items) ordered by `inbox_seq`
-  together with the referenced Project message, Worker result, or Wake firing
-  details.
+  with a concise `summary` and `ref_id`. For a message, `ref_id` is a Project
+  Record sequence. For a wake, it is the registration sequence, and the
+  occurrence is in `source_key`. Read Project Records for full context. For
+  a Worker callback, use `worker show --worker <ref_id>` for the Task ID and
+  result sequence, then read the Task Records for the report.
 - `project inbox ack --project <p> [--bot <bot>] --up-to <inbox-seq>`
   explicitly marks `bot_inbox` rows with `inbox_seq <= <inbox-seq>` as
   acknowledged, resetting knock retry backoff without ever touching items that

@@ -36,6 +36,7 @@ impl Store {
         let appended = append_tx(&tx, Stream::Project, &project.id, req)?;
         if appended.fresh {
             let value: Value = serde_json::from_str(appended.record.content.get())?;
+            validate_project_mentions(&value, &project.bots)?;
             // A firing resumes Tasks; only the runtime may write one.
             if value["type"].as_str() == Some(WAKE_EVENT_TYPE) && author != RUNTIME_AUTHOR {
                 bail!("a wake firing is written by Tearoom alone");
@@ -57,4 +58,25 @@ impl Store {
         tx.commit()?;
         Ok(record)
     }
+}
+
+/// Every stored Project recipient is either the owner or a Bot on that
+/// Project. Keep this at the append boundary so structured CLI writes and
+/// runtime-generated Records cannot leave an undeliverable mention behind.
+fn validate_project_mentions(value: &Value, roster: &[String]) -> Result<()> {
+    let Some(mentions) = value.get("mentions") else {
+        return Ok(());
+    };
+    let Some(mentions) = mentions.as_array() else {
+        bail!("mentions must be a JSON array")
+    };
+    for mention in mentions {
+        let Some(recipient) = mention.as_str() else {
+            bail!("mentions must contain recipient strings")
+        };
+        if recipient != crate::core::OWNER_AUTHOR && !roster.iter().any(|id| id == recipient) {
+            bail!("recipient {recipient:?} is not on the Project roster")
+        }
+    }
+    Ok(())
 }

@@ -10,7 +10,7 @@ use rusqlite::{params, Transaction, TransactionBehavior};
 use serde::Serialize;
 
 /// The most characters of the originating text an item carries. The item is a
-/// pointer; `project inbox` prints the full Record beside it.
+/// pointer; clients read the source Record or Worker separately.
 const SUMMARY_CHARS: usize = 240;
 
 #[derive(Clone, Debug, Serialize)]

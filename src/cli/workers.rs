@@ -43,6 +43,9 @@ fn spawn(raw: &[String]) -> Result<()> {
     if !a.get("agent").is_empty() && !a.get("command").is_empty() {
         bail!("exactly one of --agent or --command is allowed")
     }
+    if !a.get("agent").is_empty() && a.repeated.contains_key("arg") {
+        bail!("--arg requires --command")
+    }
     let command = if !a.get("agent").is_empty() {
         agent_command(a.get("agent"))?
     } else if !a.get("command").is_empty() {
