@@ -25,7 +25,8 @@ proof lives in [../evaluations.md](../evaluations.md).
 - **Orca** informs the clean split between persistent Bots (control-plane
   coordinators with homes and memory), task-bound temporary Workers (with a
   short warm grace window for follow-ups and callback hand-back), and
-  Automations ([Wakes](wakes.md), [Workers](workers.md)).
+  Automations ([Wakes](wakes.md), [Workers](workers.md),
+  [Orca event & recovery study](../lessons/orca-event-restraint.md)).
   [Orca source](https://github.com/stablyai/orca) · [Bots quickstart](https://orca.dev/docs/bots)
 - **Pi Durable** informs crash recovery: persist intent before calling `hc`,
   commit the outcome atomically with the event Record, and reconcile uncertain
