@@ -1,6 +1,7 @@
 //! Format-6 Project commands: membership, read-side views, inbox, and immutable Records.
 use super::views::{project_row, project_summary, Live};
 use super::{open_store, parse, parse_seq, print_json, refuse_worker, require, split_refs};
+use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
 
@@ -33,7 +34,10 @@ fn create(raw: &[String]) -> Result<()> {
     if a.get("title").trim().is_empty() {
         bail!("--title is required")
     }
-    print_json(&open_store()?.create_project(a.get("title"), &bots)?)
+    // Project creation is a first-launch write, so it must be independent of
+    // Bot setup while retaining the shared Store's retired-workspace gate.
+    let store = Store::open_or_init_default()?;
+    print_json(&store.create_project(a.get("title"), &bots)?)
 }
 
 fn update(raw: &[String]) -> Result<()> {

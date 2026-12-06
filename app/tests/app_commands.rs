@@ -539,6 +539,39 @@ fn snapshot_keeps_an_empty_home_empty_and_refuses_a_retired_workspace() {
 }
 
 #[test]
+fn desktop_ipc_creates_a_project_before_bot_setup() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let sandbox = Sandbox::new();
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+
+    let before = invoke_json(&webview, "workspace_snapshot", json!({})).unwrap();
+    assert_eq!(before["initialized"], false);
+    assert!(!sandbox.root.exists());
+
+    let project =
+        invoke_json(&webview, "project_create", json!({"title":"First Project"})).unwrap();
+    let project_id = identifier(&project);
+    assert_eq!(project["title"], "First Project");
+    assert_eq!(project["bots"], json!([]));
+    assert!(sandbox.root.join("tearoom.sqlite").is_file());
+
+    let store = Store::open(&sandbox.root).unwrap();
+    let stored = store.resolve_project(project_id).unwrap();
+    assert_eq!(stored.title, "First Project");
+    assert!(stored.bots.is_empty());
+    let after = invoke_json(&webview, "workspace_snapshot", json!({})).unwrap();
+    assert_eq!(after["initialized"], true);
+    assert!(after["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == project_id));
+}
+
+#[test]
 fn desktop_terminal_viewers_follow_exact_bot_worker_and_wake_instances() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let sandbox = Sandbox::new();

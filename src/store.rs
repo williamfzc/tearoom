@@ -54,7 +54,7 @@ impl Store {
         Self::reject_retired(&root)?;
         let db = root.join("tearoom.sqlite");
         if !db.is_file() {
-            bail!("no workspace: run 'tearoom bot create' first");
+            bail!("no workspace: run 'tearoom project create' or 'tearoom bot create' first");
         }
         let mut conn = open_conn(&db, false)?;
         check_version(&conn)?;

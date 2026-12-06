@@ -58,7 +58,7 @@ work = Path(sys.argv[1])
 workspace = work / "ws"
 db = sqlite3.connect(workspace / "tearoom.sqlite")
 assert db.execute("PRAGMA user_version").fetchone() == (6,)
-assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone() == (15,)
+assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone() == (16,)
 tasks = [json.loads(line) for line in (work / "tasks.jsonl").read_text().splitlines()]
 assert [task["title"] for task in tasks] == ["build"], tasks
 for directory in ("projects", "tasks"):

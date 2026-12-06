@@ -21,10 +21,9 @@ names/configs, persistent homes, and editable `herdr core` launch commands.
 
 **Accept when:**
 
-- On first launch with no Bots, one setup step uses locally detected Agents to
-  prefill the first Bot and its first Project; one explicit **Create Bot and
-  start chatting** confirmation saves both and lands in the Project Thread with the
-  composer ready for the owner's first request.
+- On first launch with no Bots or Projects, the desktop opens directly to the
+  empty workspace. The owner can choose **New Bot** or **New Project** as an
+  independent first action. Locally detected Agents prefill **New Bot**.
 - Each Bot has an immutable `id` (`bots/<id>/`) and fully editable `name`,
   `SOUL.md` (first paragraph shown as its purpose), and full `command` argv
   (prefilled with unattended presets and executed verbatim). Renaming a Bot
@@ -33,38 +32,38 @@ names/configs, persistent homes, and editable `herdr core` launch commands.
 - Tearoom keeps generated cwd instruction files (`AGENTS.md`, `CLAUDE.md`)
   inside `bots/<id>/` pointing at `SOUL.md`, `MEMORY.md`, and Tearoom CLI
   conventions without overwriting `SOUL.md` or `MEMORY.md`.
-- Selecting a Bot in the desktop opens its **Bot page** showing its active
-  Projects, attention summary, editable `name`/`command`, `SOUL.md`,
-  `MEMORY.md`, `memory/`, and delete action. Direct conversation happens inside
-  a 1-Bot Project with no separate direct-chat entity.
+- Selecting a Bot in the desktop opens its **Direct Chat** with its own
+  **Settings** for Agent, Model, and Role. The Bot's identity and memory remain
+  durable in its workspace home and are available through the CLI and stored files.
 - Changing launch fields affects only newly started `(Project, Bot)` sessions;
   missing or unavailable executables are reported clearly rather than silently
   substituted.
 
 ## S2: Organize workstreams in Projects and break out Tasks
 
-**When** the owner works across distinct workstreams (including a 1-Bot
-personal Project for direct chat or multi-Bot Projects for products), **they
-can** keep one Project per workstream with isolated per-Bot `hc` sessions and
-manage filterable Tasks underneath.
+**When** the owner works across distinct workstreams, **they can** keep pure
+Task Projects in the desktop, open a separate Direct Chat for each Bot, and use
+the CLI to configure optional 1-Bot or multi-Bot Project groups with isolated
+per-Bot `hc` sessions.
 
 **Accept when:**
 
-- The owner can follow a Task card from a Project message, check the
-  decision or deliverable in the Task Side Peek, and close it to return to the
-  same place in the Thread with focus on the triggering control. The same Task
-  is reachable from the expanded Project in the rail.
-- The owner can create Projects staffed with one or more Bots (1 Bot = direct
-  chat; N Bots = multi-Bot group), reference any Project or Task by its short
-  workspace `#number`, rename them inline or via CLI, and filter Tasks by
-  `status` (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`),
-  `needs_you`, `tags`, and keyword — with no Git repository binding required.
+- The owner can open a Task from its Project board or a reference in Bot Direct
+  Chat, check the decision or deliverable in the Task Side Peek, and close it
+  to return focus to the triggering control.
+- The owner can create an empty Project in the desktop. Through the CLI they
+  can optionally attach one or more Bots (one Bot for a Bot-backed Project or
+  multiple Bots for a group), reference any user Project or Task by its short
+  workspace `#number`, rename them, and filter Tasks by `status` (`todo`,
+  `in_progress`, `waiting`, `delivered`, `canceled`), `needs_you`, `tags`, and
+  keyword — with no Git repository binding required.
 - Within a Project, each Bot has at most one `hc` session; the same Bot in two
   Projects has two isolated `hc` sessions that never block or bleed context
   into each other.
-- In a 1-Bot Project, owner messages default to waking that Bot; in a multi-Bot
-  Project, only explicitly `@`-addressed Bots receive a lightweight push-hook
-  wake and pull full context via `tearoom project read`.
+- In a Bot Direct Chat, owner messages wake that Bot. In a multi-Bot Project
+  configured through the CLI, only explicitly `@`-addressed Bots receive a
+  lightweight push-hook wake and pull full context via `tearoom project read`.
+  A zero-Bot Project remains owner-managed until Bots are added.
 - From any Project session, a Bot can CRUD Tasks (`task create|update|status|list|show`)
   and consult shared project context in `projects/<id>/files/`
   (`TEAROOM_PROJECT_FILES`).

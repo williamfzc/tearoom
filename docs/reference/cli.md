@@ -91,7 +91,9 @@ tearoom --version
 - `project create --title <t> [--bot <bot,...>]` creates a top-level user
   Project with immutable `id`, monotonic `#number`, editable `title`, optional
   Bot roster (allowing pure Task Projects with zero explicit Bot members), and
-  `projects/<id>/files/`. Creates no hidden Tasks and wakes nobody.
+  `projects/<id>/files/`. If no workspace exists yet, this command initializes
+  the Format-6 store first; no Bot setup is required. Creates no hidden Tasks
+  and wakes nobody.
 - `project update` edits `--title` and Bot membership (`--add-bot`,
   `--remove-bot`; removing the final Bot of a direct Project is refused).
 - `project list [--bot <bot>]` prints JSONL user Projects (`direct_bot_id IS

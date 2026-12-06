@@ -26,7 +26,7 @@ over `herdr core` that execute in isolation and call back when finished.**
 | Entity | Sole responsibility |
 |---|---|
 | **Bot** | A long-lived collaborator with an immutable `id`, an editable display `name`, a global home directory (`bots/<id>/`) holding its identity (`SOUL.md`) and cross-project memory (`MEMORY.md`, `memory/`), and a `herdr core` launch command. A Bot is free-floating across the workspace and operates through the `tearoom` CLI. |
-| **Project** | A top-level conversation space and Task container: an immutable `id`, a workspace-monotonic short `number` (`#1`, `#2`, ...), an editable title, a non-empty list of member Bots, a shared `files/` directory, and one append-only conversation Record stream. A 1-Bot Project is a direct chat; a multi-Bot Project is a group. |
+| **Project** | A top-level conversation space and Task container: an immutable `id`, a workspace-monotonic short `number` (`#1`, `#2`, ...), an editable title, an optional list of member Bots, a shared `files/` directory, and one append-only conversation Record stream. A zero-Bot user Project is a pure Task workspace; each Bot's implicit 1-Bot Project backs Direct Chat; a multi-Bot user Project is a group. |
 | **Task** | One concrete deliverable belonging to a Project: an immutable `id`, a workspace-monotonic short `number`, an editable `title` and `description`, optional normalized `tags`, an explicit `status` (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`) with `status_note`, a task-scoped `files/` directory, and one append-only audit Record stream. |
 | **Worker** | A temporary, stateless, one-shot execution instance bound to one **Task**: instantiated from an Agent CLI command/preset, a `prompt`, an optional `cwd`, and a `caller` (`(project_id, bot_id)` or `owner`). Runs in its own `herdr core` session, never touches any Bot's `MEMORY.md`, writes its result to the Task, records a callback in `caller`'s inbox, and tears down cleanly on settlement. |
 
@@ -53,9 +53,10 @@ Tearoom replaces overloaded multi-purpose Rooms with clean separation between
 **control-plane conversation** and **execution-plane work**:
 
 - **Projects (control plane):** every conversation with one or more Bots lives
-  in a Project. There is no separate `Direct Room` entity: a direct chat with
-  one Bot is simply a 1-Bot Project. Within one Project, each Bot has **at most
-  one `herdr core` session** (`(project_id, bot_id)`), keeping project context
+  in a Project, while a user can also create a pure Task Project with no Bot
+  members. There is no separate `Direct Room` entity: a direct chat with one
+  Bot is simply a 1-Bot Project. Within one Project, each Bot has **at most one
+  `herdr core` session** (`(project_id, bot_id)`), keeping project context
   isolated from other Projects while preventing unbounded cross-project context
   growth.
 - **Tasks (shared work items):** a Task belongs to one Project and carries
