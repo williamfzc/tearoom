@@ -1,10 +1,12 @@
-// Focused Task Side Peek: Status + Source chat link, conditional Outcome, and Workers list.
+// Focused Task Side Peek: Criteria, single-row Status/Assignees/Workers strip, Decisions, Timeline, and Comment bar.
 import { renderPreviewTrigger } from "./media-preview.js";
-import { idempotency, transport } from "./transport.js";
-import { agentDisplayName, element, icon, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
+import { renderTaskComposerBar, renderTaskDecisions, renderTaskTimeline } from "./task-timeline.js";
 import { renderWorkersPanel } from "./task-workers.js";
+import { idempotency, transport } from "./transport.js";
+import { element, icon, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
 
 const editOpen = new Set();
+const workersOpen = new Set();
 
 function button(text, className, action) {
   const node = element("button", className, text);
@@ -22,18 +24,11 @@ function field(tag, name, label, value = "") {
   return node;
 }
 
-function findSourceRecord(taskNumber, projectRecords = []) {
-  const re = new RegExp(`(?:^|[\\s([{"'，。；：、])#${taskNumber}\\b`);
-  return projectRecords.find((rec) => {
-    const text = typeof rec.content === "string" ? rec.content : rec.content?.text;
-    return text && re.test(text);
-  }) || null;
-}
-
 export function renderTaskInspector(task, options) {
-  const { records = [], workers = [], project = null, projectRecords = [], onClose, onJumpToChat, onTerminal, onDelete, onRefresh, onError } = options;
+  const { bots = [], records = [], workers = [], onClose, onTerminal, onDelete, onRefresh, onError } = options;
   const host = element("div", "peek-panel");
   if (!task?.id) return host;
+
   const mutate = async (operation) => {
     onError?.(null);
     try { await operation(); await onRefresh(); return true; }
@@ -55,40 +50,94 @@ export function renderTaskInspector(task, options) {
 
   const hero = element("div", "peek-hero");
   hero.append(element("h1", "peek-title", task.title));
-  if (task.description) {
-    const desc = element("div", "task-description");
-    renderRichText(desc, task.description);
-    hero.append(desc);
-  }
   if (editOpen.has(task.id)) hero.append(editForm(task, mutate));
+  if (task.description) {
+    const criteria = element("section", "criteria-box");
+    criteria.append(element("span", "section-title", "Completion criteria"));
+    const body = element("div", "task-description");
+    renderRichText(body, task.description);
+    criteria.append(body);
+    hero.append(criteria);
+  }
   scroll.append(hero);
 
-  renderNeedsStrip(scroll, task, onTerminal);
-  scroll.append(metadataRows(task, project, projectRecords, mutate, onJumpToChat));
-  const outcome = renderOutcome(task, workers, records);
-  if (outcome) scroll.append(outcome);
-  scroll.append(renderWorkersPanel(task, workers, onTerminal, mutate));
+  scroll.append(metaStrip(task, bots, workers, onTerminal, mutate));
+  renderWorkerAttentionStrip(scroll, task, onTerminal);
 
-  host.append(scroll);
+  const decisions = renderTaskDecisions(task, bots, mutate);
+  if (decisions) scroll.append(decisions);
+
+  if (workersOpen.has(task.id)) {
+    const box = element("div", "workers-drawer");
+    box.append(renderWorkersPanel(task, workers, onTerminal, mutate));
+    scroll.append(box);
+  }
+
+  if (task.files?.length) {
+    const filesSec = element("section", "files-section");
+    filesSec.append(element("h2", "section-title", "Files"));
+    for (const file of task.files) filesSec.append(renderPreviewTrigger(task.id, file));
+    scroll.append(filesSec);
+  }
+
+  scroll.append(renderTaskTimeline(task, records, workers, bots));
+  host.append(scroll, renderTaskComposerBar(task, bots, mutate));
   return host;
 }
 
-function metadataRows(task, project, projectRecords, mutate, onJumpToChat) {
-  const list = element("div", "prop-list");
-  const statusRow = element("div", "prop-row");
-  statusRow.append(element("span", "prop-label", "Status"), statusControl(task, mutate));
-  list.append(statusRow);
+function metaStrip(task, bots, workers, _onTerminal, mutate) {
+  const strip = element("div", "task-meta-strip");
+  strip.append(statusControl(task, mutate));
 
-  if (project) {
-    const source = findSourceRecord(task.number, projectRecords);
-    const chatBtn = button("", "prop-row prop-link", () => onJumpToChat?.(project.id, source?.seq));
-    chatBtn.dataset.jumpChat = project.id;
-    const val = element("span", "prop-value");
-    val.append(element("span", "", "Main chat"), icon("chevron", 13));
-    chatBtn.append(element("span", "prop-label", "Source"), val);
-    list.append(chatBtn);
+  const assignees = element("div", "assignee-strip");
+  const botMap = new Map(bots.map((b) => [b.id, b]));
+  for (const id of task.assignees || []) {
+    const name = botMap.get(id)?.name || id;
+    const pill = element("span", "assignee-pill");
+    pill.append(element("span", "", `@${name}`));
+    const remove = button("×", "assignee-remove", () => mutate(() =>
+      transport.taskUpdate({ task: task.id, unassignBots: [id] })));
+    remove.setAttribute("aria-label", `Unassign @${name}`);
+    pill.append(remove);
+    assignees.append(pill);
   }
-  return list;
+
+  const available = bots.filter((b) => !(task.assignees || []).includes(b.id));
+  if (available.length) {
+    const picker = element("details", "assignee-picker");
+    const add = element("summary", "assignee-add", "+");
+    add.title = "Assign Bot";
+    add.setAttribute("aria-label", "Assign Bot");
+    const menu = element("div", "menu-panel assignee-menu");
+    for (const bot of available) {
+      menu.append(button(`@${bot.name}`, "menu-item", () => {
+        picker.open = false;
+        mutate(() => transport.taskUpdate({ task: task.id, assignBots: [bot.id] }));
+      }));
+    }
+    picker.append(add, menu);
+    assignees.append(picker);
+  } else if (!(task.assignees || []).length) {
+    assignees.append(element("span", "muted", "Unassigned"));
+  }
+
+  const workersBtn = button(`Workers ${workers.length} >_`, "workers-toggle-pill", () => {
+    if (workersOpen.has(task.id)) workersOpen.delete(task.id);
+    else workersOpen.add(task.id);
+    const panel = workersBtn.closest(".peek-panel");
+    const drawer = panel?.querySelector(".workers-drawer");
+    if (drawer) drawer.remove();
+    else {
+      const box = element("div", "workers-drawer");
+      box.append(renderWorkersPanel(task, workers, _onTerminal, mutate));
+      strip.after(box);
+    }
+    workersBtn.setAttribute("aria-expanded", String(workersOpen.has(task.id)));
+  });
+  workersBtn.setAttribute("aria-expanded", String(workersOpen.has(task.id)));
+
+  strip.append(assignees, workersBtn);
+  return strip;
 }
 
 function statusControl(task, mutate) {
@@ -112,60 +161,21 @@ function statusControl(task, mutate) {
   return status;
 }
 
-function renderNeedsStrip(host, task, onTerminal) {
-  const seen = new Set();
-  const entries = [];
-  for (const item of task.needsYou || []) {
-    const reason = typeof item === "string" ? item : item?.reason;
-    const worker = typeof item === "object" ? item?.worker : null;
-    const state = typeof item === "object" ? item?.state : null;
-    if (!reason) continue;
-    const label = reason === "attention" && worker
-      ? `${needsYouLabel("attention")} · ${worker}${state ? ` (${state})` : ""}`
-      : reason === "blocked" && worker ? `${needsYouLabel("blocked")} · ${worker}` : needsYouLabel(reason);
-    if (seen.has(label)) continue;
-    seen.add(label);
-    entries.push({ label, reason, worker });
-  }
+function renderWorkerAttentionStrip(host, task, onTerminal) {
+  const entries = (task.needsYou || []).filter((item) => item?.reason && item.reason !== "ask");
   if (!entries.length) return;
+  const labels = [...new Set(entries.map((item) => {
+    const w = item.worker ? ` · ${item.worker}` : "";
+    const s = item.state ? ` (${item.state})` : "";
+    return `${needsYouLabel(item.reason)}${w}${s}`;
+  }))];
   const strip = element("div", "needs-strip");
   const info = element("div", "needs-strip-info");
-  info.append(icon("alert", 15), element("span", "needs-strip-text", entries.map((e) => e.label).join(" · ")));
+  info.append(icon("alert", 15), element("span", "needs-strip-text", labels.join(" · ")));
   strip.append(info);
   const blocked = entries.find((entry) => entry.reason === "blocked" && entry.worker);
   if (blocked) strip.append(button("Open terminal", "secondary", () => onTerminal(blocked.worker, blocked.worker)));
   host.append(strip);
-}
-
-function renderOutcome(task, workers, records) {
-  const statusNote = task.statusNote || task.status_note;
-  const recordsBySeq = new Map((records || []).map((rec) => [rec.seq, rec]));
-  const latestWithReport = [...(workers || [])].reverse().find((w) => {
-    const seq = w.result_seq ?? w.resultSeq;
-    return seq != null && recordsBySeq.has(seq);
-  });
-  let reportText = "";
-  if (latestWithReport) {
-    const rec = recordsBySeq.get(latestWithReport.result_seq ?? latestWithReport.resultSeq);
-    reportText = typeof rec.content === "string" ? rec.content : (rec.content?.text || rec.content?.note || "");
-  }
-  const files = task.files || [];
-  if (!statusNote && !reportText && !files.length) return null;
-
-  const box = element("section", "outcome-section");
-  box.append(element("h2", "section-title", "Outcome"));
-  if (statusNote) box.append(element("p", "task-status-note", statusNote));
-  if (reportText) {
-    const report = element("div", "outcome-report");
-    const agent = agentDisplayName(latestWithReport.command);
-    if (agent) report.append(element("div", "outcome-meta", `${agent} · ${latestWithReport.state}`));
-    const body = element("div", "outcome-body");
-    renderRichText(body, reportText);
-    report.append(body);
-    box.append(report);
-  }
-  for (const file of files) box.append(renderPreviewTrigger(task.id, file));
-  return box;
 }
 
 function taskMenu(task, mutate, onDelete, onError) {
@@ -177,7 +187,7 @@ function taskMenu(task, mutate, onDelete, onError) {
   const panel = element("div", "menu-panel");
   const close = () => { menu.open = false; };
   const item = (label, action, cls = "menu-item") => { const node = button(label, cls, action); panel.append(node); return node; };
-  item("Edit", () => {
+  item("Edit title & criteria", () => {
     close();
     if (editOpen.has(task.id)) editOpen.delete(task.id);
     else editOpen.add(task.id);
@@ -199,7 +209,7 @@ function editForm(task, mutate) {
   const form = element("form", "worker-form task-edit-form");
   const title = field("input", "title", "Task title", task.title);
   title.required = true;
-  const description = field("textarea", "description", "Task description", task.description || "");
+  const description = field("textarea", "description", "Completion criteria", task.description || "");
   const actions = element("div", "inline-form");
   const save = element("button", "primary", "Save");
   const cancel = button("Cancel", "secondary", () => { editOpen.delete(task.id); form.remove(); });

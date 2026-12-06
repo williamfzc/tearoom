@@ -1,25 +1,42 @@
-// Quiet Task creation inside a Project.
+// Task creation modal with optional Project selection, criteria, and Bot assignees.
 import { transport } from "./transport.js";
 import { element } from "./ui.js";
 
-export function renderTaskComposer(container, projects, { projectId, onCancel, onCreated }) {
+export function renderTaskComposer(container, projects, { bots = [], projectId, onCancel, onCreated }) {
   const form = element("form", "modal-form");
   form.id = "task-composer";
   form.append(element("h2", "", "New Task"));
+
   const project = element("select", "text-input");
   project.name = "project";
   project.setAttribute("aria-label", "Project");
   for (const row of projects) project.append(new Option(row.title, row.id));
   if (projectId) project.value = projectId;
+
   const title = element("input", "text-input");
   title.name = "title";
   title.required = true;
   title.placeholder = "Task title";
   title.setAttribute("aria-label", "Task title");
+
   const description = element("textarea", "text-area");
   description.name = "description";
-  description.placeholder = "Description (optional)";
-  description.setAttribute("aria-label", "Description");
+  description.placeholder = "Completion criteria (optional)";
+  description.setAttribute("aria-label", "Completion criteria");
+
+  form.append(project, title, description);
+  if (bots.length) {
+    const strip = element("fieldset", "member-strip");
+    strip.append(element("legend", "field-label", "Assignees (optional)"));
+    for (const bot of bots) {
+      const box = Object.assign(document.createElement("input"), { type: "checkbox", name: "assign", value: bot.id });
+      const label = element("label", "member-pill");
+      label.append(box, document.createTextNode(`@${bot.name}`));
+      strip.append(label);
+    }
+    form.append(strip);
+  }
+
   const feedback = element("p", "error");
   feedback.setAttribute("role", "status");
   const actions = element("div", "inline-form");
@@ -28,13 +45,20 @@ export function renderTaskComposer(container, projects, { projectId, onCancel, o
   cancel.type = "button";
   cancel.addEventListener("click", onCancel);
   actions.append(create, cancel);
-  form.append(project, title, description, feedback, actions);
+  form.append(feedback, actions);
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     create.disabled = true;
     const owner = project.value;
+    const assignBots = [...new FormData(form).getAll("assign")];
     try {
-      const created = await transport.taskCreate({ project: owner, title: title.value.trim(), description: description.value.trim() });
+      const created = await transport.taskCreate({
+        project: owner,
+        title: title.value.trim(),
+        description: description.value.trim(),
+        assignBots: assignBots.length ? assignBots : undefined,
+      });
       await onCreated(owner, created);
     } catch (error) {
       feedback.textContent = String(error?.message || error);

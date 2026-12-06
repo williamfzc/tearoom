@@ -7,16 +7,10 @@ use tearoom::collab::needs::project_reasons;
 use tearoom::store::Store;
 
 #[tauri::command]
-pub async fn project_create(title: String, bots: Vec<String>) -> Result<Value, String> {
-    cli_json(vec![
-        "project".into(),
-        "create".into(),
-        "--title".into(),
-        title,
-        "--bot".into(),
-        bots.join(","),
-    ])
-    .await
+pub async fn project_create(title: String, bots: Option<Vec<String>>) -> Result<Value, String> {
+    let mut args = vec!["project".into(), "create".into(), "--title".into(), title];
+    push_many(&mut args, "--bot", bots);
+    cli_json(args).await
 }
 
 #[tauri::command]
@@ -205,7 +199,7 @@ fn detail(reference: &str) -> Result<Value> {
         states.get(panel).map(String::as_str)
     });
     Ok(
-        json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id)}),
+        json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "directBotId": project.direct_bot_id, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id)}),
     )
 }
 

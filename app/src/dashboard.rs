@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tearoom::collab::needs::{project_reasons, task_reasons};
-use tearoom::collab::{panel_name, project_open_asks};
+use tearoom::collab::{panel_name, project_open_asks, task_open_asks};
 use tearoom::core::{Project, Task, Worker};
 use tearoom::store::Store;
 
@@ -66,11 +66,31 @@ pub(crate) fn snapshot_json() -> Result<Value> {
         .flat_map(|t| t.tags.iter())
         .cloned()
         .collect::<BTreeSet<_>>();
-    let bot_json = bots.iter().map(|b| {
-        let members = projects.iter().filter(|p| p.bots.contains(&b.id)).count();
-        let active = workers.iter().filter(|w| w.caller_bot_id.as_deref() == Some(b.id.as_str()) && w.state.active()).count();
-        json!({"id": b.id, "name": b.name, "command": b.command, "home": store.bot_home_dir(&b.id), "projectCount": members, "activeCount": active})
-    }).collect::<Vec<_>>();
+    let bot_json = bots
+        .iter()
+        .map(|b| {
+            let members = projects.iter().filter(|p| p.bots.contains(&b.id)).count();
+            let active = workers
+                .iter()
+                .filter(|w| w.caller_bot_id.as_deref() == Some(b.id.as_str()) && w.state.active())
+                .count();
+            let direct_id = store.bot_direct_project(&b.id).ok().flatten();
+            let status = direct_id
+                .as_deref()
+                .and_then(|did| panel_name(store.root(), did, &b.id).ok())
+                .and_then(|panel| states.get(&panel).cloned());
+            json!({
+                "id": b.id,
+                "name": b.name,
+                "command": b.command,
+                "home": store.bot_home_dir(&b.id),
+                "projectCount": members,
+                "activeCount": active,
+                "directProjectId": direct_id,
+                "status": status,
+            })
+        })
+        .collect::<Vec<_>>();
     let project_json = projects
         .iter()
         .map(|p| project_card(&store, p, &tasks, &workers, &states))
@@ -98,13 +118,25 @@ fn project_card(
         .iter()
         .map(|bot| Ok((bot.clone(), panel_name(store.root(), &project.id, bot)?)))
         .collect::<Result<Vec<_>>>()?;
-    let cards = own
-        .iter()
-        .map(|task| task_card(store, task, workers, &asks, states))
-        .collect::<Vec<_>>();
-    let needs = project_reasons(&asks, &bot_panels, &mailboxes, tasks, workers, |panel| {
-        states.get(panel).map(String::as_str)
-    });
+    let mut all_asks = asks;
+    let mut cards = Vec::with_capacity(own.len());
+    for task in &own {
+        let task_asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
+        for mut ask in task_asks.clone() {
+            ask["task"] = json!(task.id);
+            all_asks.push(ask);
+        }
+        cards.push(task_card(store, task, workers, &task_asks, states));
+    }
+    let own_values = own.iter().copied().cloned().collect::<Vec<_>>();
+    let needs = project_reasons(
+        &all_asks,
+        &bot_panels,
+        &mailboxes,
+        &own_values,
+        workers,
+        |panel| states.get(panel).map(String::as_str),
+    );
     Ok(
         json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "created": project.created, "filesDir": store.project_files_dir(&project.id), "needsYou": needs, "counts": {"needsYou": needs.len(), "todo": own.iter().filter(|t| t.status.as_str()=="todo").count(), "inProgress": own.iter().filter(|t| t.status.as_str()=="in_progress").count(), "waiting": own.iter().filter(|t| t.status.as_str()=="waiting").count(), "delivered": own.iter().filter(|t| t.status.as_str()=="delivered").count(), "canceled": own.iter().filter(|t| t.status.as_str()=="canceled").count()}, "tasks": cards}),
     )
@@ -123,5 +155,5 @@ fn task_card(
         .cloned()
         .collect::<Vec<_>>();
     let needs = task_reasons(asks, &own, |panel| states.get(panel).map(String::as_str));
-    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "needsYou": needs})
+    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "needsYou": needs})
 }

@@ -12,6 +12,7 @@ pub async fn task_create(
     title: String,
     description: Option<String>,
     tags: Option<Vec<String>>,
+    assign_bots: Option<Vec<String>>,
 ) -> Result<Value, String> {
     let mut args = vec![
         "task".into(),
@@ -24,11 +25,8 @@ pub async fn task_create(
     if let Some(description) = description {
         args.extend(["--description".into(), description]);
     }
-    if let Some(tags) = tags {
-        for tag in tags {
-            args.extend(["--tag".into(), tag]);
-        }
-    }
+    push_many(&mut args, "--tag", tags);
+    push_many(&mut args, "--assign", assign_bots);
     cli_json(args).await
 }
 
@@ -39,6 +37,8 @@ pub async fn task_update(
     description: Option<String>,
     add_tags: Option<Vec<String>>,
     remove_tags: Option<Vec<String>>,
+    assign_bots: Option<Vec<String>>,
+    unassign_bots: Option<Vec<String>>,
 ) -> Result<Value, String> {
     let mut args = vec!["task".into(), "update".into(), "--task".into(), task];
     push_opt(&mut args, "--title", title);
@@ -47,6 +47,8 @@ pub async fn task_update(
     }
     push_many(&mut args, "--add-tag", add_tags);
     push_many(&mut args, "--remove-tag", remove_tags);
+    push_many(&mut args, "--assign", assign_bots);
+    push_many(&mut args, "--unassign", unassign_bots);
     cli_json(args).await
 }
 
@@ -75,7 +77,10 @@ pub async fn task_status(
 pub async fn task_note(
     task: String,
     text: String,
+    to: Option<Vec<String>>,
+    ask_options: Option<Vec<String>>,
     reply_to: Option<u64>,
+    quiet: Option<bool>,
     idempotency_key: Option<String>,
 ) -> Result<Value, String> {
     let mut args = vec![
@@ -86,8 +91,21 @@ pub async fn task_note(
         "--text".into(),
         text,
     ];
+    if let Some(to) = to {
+        let refs = to
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>();
+        if !refs.is_empty() {
+            args.extend(["--to".into(), refs.join(",")]);
+        }
+    }
+    push_many(&mut args, "--ask-option", ask_options);
     if let Some(seq) = reply_to {
         args.extend(["--reply-to".into(), seq.to_string()]);
+    }
+    if quiet == Some(true) {
+        args.push("--quiet".into());
     }
     push_opt(&mut args, "--idempotency-key", idempotency_key);
     cli_json(args).await
@@ -132,11 +150,11 @@ fn detail(reference: &str) -> Result<Value> {
     let task = store.resolve_task(reference)?;
     let workers = store.list_workers(Some(&task.id))?;
     let states = crate::blocked_panels::panel_states();
-    let asks =
-        tearoom::collab::project_open_asks(&store.read_project(&task.project_id, 0, None)?);
+    let asks = tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?);
     let mut out = serde_json::to_value(&task)?;
     out["filesDir"] = json!(store.task_files_dir(&task.id));
     out["files"] = json!(crate::scoped_files::task_preview_files(&store, &task.id));
+    out["openAsks"] = json!(asks);
     out["joinRecipe"] = json!(tearoom::collab::task_join_recipe(
         store.root(),
         task.number,

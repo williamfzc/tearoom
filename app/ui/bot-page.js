@@ -1,67 +1,109 @@
-// Bot settings page: Bot switcher with model summary, Agent/Model/Role editor, Delete, and member Projects.
+// Bot Direct Chat workspace and decoupled Bot Settings modal (Agent, Model, Role, Delete).
 import { renderBotForm, summarizeBot } from "./bot-form.js";
+import { renderProjectThread } from "./project-thread.js";
 import { transport } from "./transport.js";
 import { element } from "./ui.js";
 
 let cachedAgents = null;
 
-function control(text, classes = "secondary") {
-  return Object.assign(element("button", classes, text), { type: "button" });
+function button(text, classes = "secondary", action = null) {
+  const btn = element("button", classes, text);
+  btn.type = "button";
+  if (action) btn.addEventListener("click", action);
+  return btn;
 }
 
-function switcherBar(bots, activeId, agents, onSelectBot) {
-  const bar = element("div", "bot-tabs");
-  for (const row of bots) {
-    const btn = control("", "bot-tab");
-    btn.dataset.botId = row.id;
-    btn.setAttribute("aria-pressed", String(row.id === activeId));
-    btn.append(
-      element("span", "bot-tab-name", row.name),
-      element("span", "bot-tab-model", summarizeBot(row, agents)),
-    );
-    btn.addEventListener("click", () => onSelectBot?.(row.id));
-    bar.append(btn);
-  }
-  return bar;
+function dotClass(bot) {
+  const state = bot?.status?.state || bot?.status;
+  if (state === "working") return "working";
+  if (["blocked", "error"].includes(state)) return "needs";
+  if (state === "idle" || state === "done") return "ready";
+  return "off";
 }
 
-export function renderBotPage(bot, projects, { bots = [], onRefresh, onProject, onSelectBot, onAddBot }) {
-  const page = element("section", "f6-canvas bot-page");
-  const head = element("header", "f6-head");
-  const left = element("div", "f6-head-left");
-  left.append(element("h1", "room-title", "Bots"));
-  const right = element("div", "head-actions");
-  const add = control("+ New Bot", bot ? "secondary" : "primary");
-  add.addEventListener("click", () => onAddBot?.());
-  right.append(add);
-  head.append(left, right);
-  page.append(head);
+export function renderBotPage(bot, directProject, options) {
+  const {
+    records = [], tasks = [], agents = [], onTask, onTerminal, onWakeTerminal,
+    onRefresh, onError, onOpenSettings, onAddBot,
+  } = options;
+  if (agents.length) cachedAgents = agents;
+  const page = element("section", "f6-canvas project-workspace is-thread bot-direct-page");
 
   if (!bot) {
+    const head = element("header", "f6-head");
+    head.append(element("div", "f6-head-left", ""), element("div", "head-actions"));
+    page.append(head);
     const empty = element("div", "empty-panel");
-    empty.append(element("p", "muted", "No bots yet. Create a Bot to connect an Agent CLI."));
+    empty.append(
+      element("p", "muted", "No bots yet. Create a Bot to connect an Agent CLI."),
+      button("+ New Bot", "primary", () => onAddBot?.()),
+    );
     page.append(empty);
     return page;
   }
 
-  const tabsHost = element("div", "bot-tabs-host");
-  const formHost = element("div", "bot-section bot-form-host");
-  const drawTabs = (agents) => {
-    if (bots.length) tabsHost.replaceChildren(switcherBar(bots, bot.id, agents, onSelectBot));
+  const head = element("header", "f6-head");
+  const left = element("div", "f6-head-left");
+  left.append(
+    element("span", `bot-dot ${dotClass(bot)}`),
+    element("h1", "room-title", bot.name),
+    element("span", "bot-model-badge", summarizeBot(bot, cachedAgents || agents)),
+  );
+  const actions = element("div", "head-actions");
+  if (bot.directProjectId) {
+    const term = button(">_ Terminal", "secondary", () => onTerminal?.(bot.directProjectId, bot.id, bot.name));
+    actions.append(term);
+  }
+  const settings = button("Settings", "secondary", () => onOpenSettings?.(bot));
+  actions.append(settings);
+  head.append(left, actions);
+  page.append(head);
+
+  const syntheticProject = directProject || {
+    id: bot.directProjectId,
+    title: bot.name,
+    bots: [bot.id],
+    botSessions: [],
+    openAsks: [],
+    openWakes: [],
   };
-  drawTabs(cachedAgents || []);
+  page.append(renderProjectThread(syntheticProject, records, {
+    bots: [bot],
+    tasks,
+    onTask,
+    onTerminal,
+    onWakeTerminal,
+    onRefresh,
+    onError,
+  }));
+  return page;
+}
+
+export async function renderBotSettingsModal(container, bot, { onSaved, onDeleted, onCancel }) {
+  const card = element("div", "panel-box bot-settings-modal");
+  const head = element("div", "modal-head");
+  head.append(element("h1", "room-title", `${bot.name} · Settings`));
+  const close = button("×", "icon-button", onCancel);
+  close.setAttribute("aria-label", "Close settings");
+  head.append(close);
+
+  const body = element("div", "bot-settings-body");
+  card.append(head, body);
+  const scroll = element("div", "view-scroll");
+  scroll.append(card);
+  container.replaceChildren(scroll);
 
   const buildDelete = () => {
-    const remove = control("Delete Bot", "danger-btn");
+    const remove = button("Delete Bot", "danger-btn");
     let armed = false;
     remove.addEventListener("click", async () => {
       if (!armed) { armed = true; remove.textContent = `Confirm delete @${bot.name}`; return; }
       remove.disabled = true;
       try {
         await transport.botDelete({ bot: bot.id, confirm: true });
-        await onRefresh();
+        await onDeleted?.(bot.id);
       } catch (error) {
-        const alert = formHost.querySelector("[role='alert']");
+        const alert = body.querySelector("[role='alert']");
         if (alert) { alert.className = "error"; alert.textContent = String(error?.message || error); alert.hidden = false; }
         armed = false;
         remove.textContent = "Delete Bot";
@@ -80,41 +122,24 @@ export function renderBotPage(bot, projects, { bots = [], onRefresh, onProject, 
       initialSoul: soul,
       submitLabel: "Save",
       extraActions: [buildDelete()],
+      onCancel,
       onSubmit: async ({ name, command, soul: nextSoul }) => {
         await transport.botUpdate({ bot: bot.id, name, command, soul: nextSoul || undefined });
-        await onRefresh();
+        await onSaved?.(bot.id);
         return "Saved.";
       },
     });
-    formHost.replaceChildren(form);
+    body.replaceChildren(form);
   };
 
   drawForm(cachedAgents || [], "");
-  Promise.all([
-    cachedAgents ? Promise.resolve({ agents: cachedAgents }) : transport.agents().catch(() => ({ agents: [] })),
-    transport.botRead({ bot: bot.id, path: "SOUL.md" }).catch(() => ({ content: "" })),
-  ]).then(([agentsRes, soulRes]) => {
-    if (!formHost.isConnected || formHost.contains(document.activeElement)) return;
+  try {
+    const [agentsRes, soulRes] = await Promise.all([
+      cachedAgents ? Promise.resolve({ agents: cachedAgents }) : transport.agents().catch(() => ({ agents: [] })),
+      transport.botRead({ bot: bot.id, path: "SOUL.md" }).catch(() => ({ content: "" })),
+    ]);
+    if (!body.isConnected) return;
     cachedAgents = agentsRes?.agents || [];
-    drawTabs(cachedAgents);
     drawForm(cachedAgents, soulRes?.content || "");
-  });
-
-  const memberProjects = projects.filter((project) => project.bots.some((member) => (member.id || member) === bot.id));
-  const membership = element("section", "bot-section");
-  membership.append(element("h2", "section-title", "Projects"));
-  if (memberProjects.length) {
-    const list = element("div", "bot-projects-list");
-    for (const project of memberProjects) {
-      const link = control(project.title, "task-row");
-      link.addEventListener("click", () => onProject(project.id));
-      list.append(link);
-    }
-    membership.append(list);
-  } else {
-    membership.append(element("p", "muted", "No member Projects."));
-  }
-
-  page.append(tabsHost, formHost, membership);
-  return page;
+  } catch { /* ignore fallback */ }
 }

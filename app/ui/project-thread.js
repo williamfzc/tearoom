@@ -1,5 +1,4 @@
-// Project Thread: clean conversation stream, live Bot working status, Asks, Wakes, and docked composer.
-import { initMentionInput } from "./mention.js";
+// Direct Chat thread: conversation stream, live Bot working status, Asks, Wakes, and docked composer.
 import { idempotency, transport } from "./transport.js";
 import { element, icon, initials, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
 
@@ -203,28 +202,20 @@ function wakeCard(project, wake, act, onWakeTerminal) {
 
 function projectComposer(project, members, act) {
   const { id } = project;
-  if (!drafts.has(id)) drafts.set(id, { text: "", to: undefined, reply: undefined, key: null });
+  if (!drafts.has(id)) drafts.set(id, { text: "", reply: undefined, key: null });
   const draft = drafts.get(id);
-  const defaultBot = members[0]?.id || null;
-  const multiBot = members.length > 1;
-  if (draft.to && !members.some((bot) => bot.id === draft.to)) draft.to = undefined;
-  const selected = () => (draft.to === undefined ? defaultBot : draft.to);
+  const recipientId = members[0]?.id || null;
   const form = element("form", "project-composer");
   const input = element("textarea");
   input.name = "project_message";
   input.rows = 1;
   input.value = draft.text;
-  input.placeholder = defaultBot ? `Message @${members[0].name}…` : "Message this Project…";
-  input.setAttribute("aria-label", "Project message");
-  input.setAttribute("aria-controls", "project-mentions");
+  input.placeholder = recipientId ? `Message @${members[0].name}…` : "Send a message…";
+  input.setAttribute("aria-label", "Direct message");
   const resize = () => {
     input.style.height = "auto";
     input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
   };
-  const list = element("ul", "mention-list");
-  list.id = "project-mentions";
-  list.setAttribute("role", "listbox");
-  list.hidden = true;
   const send = element("button", "primary", "Send");
   send.type = "submit";
   send.disabled = !input.value.trim();
@@ -233,31 +224,10 @@ function projectComposer(project, members, act) {
   const row = element("div", "composer-row");
   const recipient = element("div", "project-recipient");
   const showRecipient = () => {
-    const activeId = selected();
-    const activeBot = members.find((member) => member.id === activeId);
-    input.placeholder = activeBot ? `Message @${activeBot.name}…` : "Quiet note (saved without waking)…";
-    send.textContent = activeBot ? "Send" : "Save note";
     recipient.replaceChildren();
     if (draft.reply) recipient.append(element("span", "record-meta", "Replying"));
-    if (!multiBot) return;
-    for (const member of members) {
-      const chip = button(`@${member.name}`, "composer-bot-chip", () => {
-        draft.to = activeId === member.id ? null : member.id;
-        showRecipient();
-      });
-      chip.dataset.botId = member.id;
-      chip.setAttribute("aria-pressed", String(activeId === member.id));
-      recipient.append(chip);
-    }
-    if (!activeId) recipient.append(element("span", "muted", "Quiet note"));
   };
-  const suggestions = initMentionInput({
-    input, list,
-    candidates: () => members.map((bot) => ({ name: bot.name })),
-    onChoose(name) { draft.to = members.find((bot) => bot.name === name)?.id; putDraft(); showRecipient(); },
-  });
   input.addEventListener("keydown", (event) => {
-    if (suggestions.keydown(event)) { event.stopPropagation(); return; }
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -268,14 +238,13 @@ function projectComposer(project, members, act) {
   showRecipient();
   queueMicrotask(resize);
   const entry = element("div", "composer-entry");
-  entry.append(input, list);
+  entry.append(input);
   row.append(recipient, send);
   form.append(entry, row);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const text = input.value.trim();
     if (!text || send.disabled) return;
-    const recipientId = selected();
     const signature = JSON.stringify([text, recipientId, draft.reply]);
     if (draft.signature !== signature || !draft.key) { draft.signature = signature; draft.key = idempotency("project-send"); }
     const key = draft.key;
@@ -284,12 +253,12 @@ function projectComposer(project, members, act) {
       quiet: !recipientId, replyTo: draft.reply, idempotencyKey: key,
     }), () => {
       if (draft.text === input.value && input.value.trim() === text && draft.key === key) {
-        Object.assign(draft, { text: "", to: undefined, reply: undefined, key: null });
+        Object.assign(draft, { text: "", reply: undefined, key: null });
       }
     });
   });
   return {
     form,
-    replyTo(ask) { draft.to = ask.author; draft.reply = ask.seq; showRecipient(); input.focus(); },
+    replyTo(ask) { draft.reply = ask.seq; showRecipient(); input.focus(); },
   };
 }

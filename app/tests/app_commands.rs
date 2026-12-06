@@ -214,26 +214,14 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
         }),
     );
     let task = identifier(&task);
-    let rejected = invoke(
+    let solo = ok(
         "project_update",
         json!({"project":project,"removeBots":[bot]}),
-    )
-    .unwrap_err();
-    let direct_refusal = Command::new(&sandbox.cli)
-        .args([
-            "project",
-            "update",
-            "--project",
-            project,
-            "--remove-bot",
-            bot,
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        String::from_utf8_lossy(&direct_refusal.stderr).contains(&rejected),
-        "{rejected}"
     );
+    assert_eq!(solo["bots"], json!([]));
+    ok("project_update", json!({"project":project,"addBots":[bot]}));
+    let bare = ok("project_create", json!({"title":"Pure Task Project"}));
+    assert_eq!(bare["bots"], json!([]));
 
     let work = ok("workspace_snapshot", json!({}));
     assert_eq!(work["initialized"], true);
@@ -297,13 +285,55 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
         .any(|row| row["seq"] == ask["seq"]));
     let snapshot = ok("workspace_snapshot", json!({}));
     let card = &snapshot["projects"][0];
-    assert_eq!(card["tasks"][0]["needsYou"][0]["reason"], "ask");
     assert_eq!(card["counts"]["needsYou"], 1, "one Project ask");
     ok(
         "project_send",
         json!({"project":project,"text":"Small","replyTo":ask["seq"],"quiet":true}),
     );
     assert!(ok("project_detail", json!({"project":project}))["openAsks"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let task_ask = sandbox.cli(&[
+        "task",
+        "note",
+        "--task",
+        task,
+        "--as",
+        bot,
+        "--text",
+        "Pick Task strategy",
+        "--ask-option",
+        "Fast",
+        "--ask-option",
+        "Thorough",
+    ]);
+    let task_ask: Value = serde_json::from_slice(&task_ask.stdout).unwrap();
+    let task_snap = ok("workspace_snapshot", json!({}));
+    assert_eq!(
+        task_snap["projects"][0]["tasks"][0]["needsYou"][0]["reason"],
+        "ask"
+    );
+    assert_eq!(
+        task_snap["projects"][0]["tasks"][0]["openAsks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        ok("task_detail", json!({"task":task}))["openAsks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    ok(
+        "task_note",
+        json!({"task":task,"text":"Fast","replyTo":task_ask["seq"],"quiet":true}),
+    );
+    assert!(ok("task_detail", json!({"task":task}))["openAsks"]
         .as_array()
         .unwrap()
         .is_empty());
