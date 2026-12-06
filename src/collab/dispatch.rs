@@ -191,7 +191,9 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         };
         match self.runtime.facts(address, &worker.id, &worker.task_id)? {
             WorkerFacts::Live { state, .. }
-                if matches!(state.as_str(), "idle" | "done") && events.clean_end(address) =>
+                if matches!(state.as_str(), "idle" | "done")
+                    && (events.clean_end(address)
+                        || events.report_settles(address, worker.result_seq.is_some())) =>
             {
                 let ending = if worker.result_seq.is_some() {
                     WorkerState::Done

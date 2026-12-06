@@ -88,6 +88,14 @@ impl WorkerPump {
             .is_some_and(WorkerEventTracker::clean_end)
     }
 
+    pub fn report_settles(&self, address: &str, reported: bool) -> bool {
+        !self.missed
+            && self
+                .trackers
+                .get(address)
+                .is_some_and(|tracker| tracker.report_settles(reported))
+    }
+
     fn observe_snapshot(&mut self, snapshot: &Value) {
         for terminal in snapshot["terminals"].as_array().into_iter().flatten() {
             let Some(address) = terminal["address"].as_str() else {
@@ -119,5 +127,216 @@ impl WorkerPump {
                 .or_default()
                 .observe(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collab::dispatch::Dispatcher;
+    use crate::collab::worker_runtime::{
+        PromptResult, WorkerFacts, WorkerLaunch, WorkerLaunchFailure, WorkerReceipt, WorkerRuntime,
+    };
+    use crate::core::WorkerState;
+    use crate::store::{workers::WorkerSpawn, Store};
+    use std::cell::{Cell, RefCell};
+
+    struct EmptySource;
+    impl WorkerEventSource for EmptySource {
+        fn drain(&mut self) -> Result<Vec<Value>> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct StubRuntime {
+        address: String,
+        live_state: String,
+        live: Cell<bool>,
+        stopped: RefCell<Vec<String>>,
+    }
+
+    impl StubRuntime {
+        fn new(address: &str, live_state: &str) -> Self {
+            Self {
+                address: address.to_owned(),
+                live_state: live_state.to_owned(),
+                live: Cell::new(true),
+                stopped: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl WorkerRuntime for StubRuntime {
+        fn subscribe_worker_events(&self, _labels: &Value) -> Result<Option<WorkerSubscription>> {
+            let terminals = if self.live.get() {
+                json!([{"address": self.address, "status": {"state": self.live_state}, "turn": 2}])
+            } else {
+                json!([])
+            };
+            Ok(Some(WorkerSubscription {
+                snapshot: json!({"terminals": terminals}),
+                source: Box::new(EmptySource),
+            }))
+        }
+
+        fn launch_worker(
+            &self,
+            _launch: &WorkerLaunch,
+        ) -> std::result::Result<WorkerReceipt, WorkerLaunchFailure> {
+            unreachable!("not used in reconnect test")
+        }
+
+        fn facts(&self, _address: &str, _worker_id: &str, _task_id: &str) -> Result<WorkerFacts> {
+            if self.live.get() {
+                Ok(WorkerFacts::Live {
+                    address: self.address.clone(),
+                    state: self.live_state.clone(),
+                    turn: Some(2),
+                })
+            } else {
+                Ok(WorkerFacts::Missing)
+            }
+        }
+
+        fn submit_worker(&self, _address: &str, _prompt: &str) -> Result<PromptResult> {
+            unreachable!("not used in reconnect test")
+        }
+
+        fn diagnostic_tail(&self, _address: &str) -> Result<Option<String>> {
+            Ok(None)
+        }
+
+        fn stop_worker(&self, address: &str) -> Result<()> {
+            self.stopped.borrow_mut().push(address.to_owned());
+            self.live.set(false);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn report_settles_requires_reported_non_missed_and_settled_state() {
+        let mut pump = WorkerPump::default();
+        let runtime = StubRuntime::new("t-1", "idle");
+        pump.arm_before_submit("t-1");
+        pump.trackers
+            .get_mut("t-1")
+            .unwrap()
+            .reset_after_reconnect();
+        pump.start(&runtime, "ws").unwrap();
+
+        assert!(!pump.clean_end("t-1"));
+        assert!(pump.report_settles("t-1", true));
+        assert!(!pump.report_settles("t-1", false));
+
+        for busy in ["working", "blocked", "error"] {
+            pump.observe(&json!({
+                "params": {"type": "status", "terminal": "t-1", "data": {"status": {"state": busy}}}
+            }));
+            assert!(!pump.report_settles("t-1", true), "{busy} must not settle");
+        }
+
+        pump.observe(&json!({
+            "params": {"type": "status", "terminal": "t-1", "data": {"status": {"state": "idle"}}}
+        }));
+        assert!(pump.report_settles("t-1", true));
+
+        pump.observe(&json!({"params": {"type": "missed"}}));
+        assert!(!pump.report_settles("t-1", true));
+    }
+
+    #[test]
+    fn dispatcher_settles_reported_worker_after_reconnect_without_clean_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Lead", &["mock".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Build", "", &[]).unwrap();
+
+        let reported = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["mock".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "do reported work".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "k1".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&reported.id).unwrap());
+        store
+            .set_worker_running(&reported.id, Some("t-rep"), Some(0), 1_000)
+            .unwrap();
+        store
+            .report_worker(&reported.id, "verified artifact", "r1")
+            .unwrap();
+
+        let runtime = StubRuntime::new("t-rep", "idle");
+        let dispatcher = Dispatcher {
+            store: Store::open_or_init(dir.path()).unwrap(),
+            runtime,
+        };
+        let mut pump = WorkerPump::default();
+        dispatcher.pump(&mut pump).unwrap();
+
+        let settled = dispatcher.store.get_worker(&reported.id).unwrap().unwrap();
+        assert_eq!(settled.state, WorkerState::Done);
+        assert!(settled.result_seq.is_some());
+        assert!(settled.cleaned_up);
+        assert_eq!(dispatcher.runtime.stopped.borrow().as_slice(), ["t-rep"]);
+        let inbox = dispatcher.store.inbox(&project.id, &bot.id, false).unwrap();
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].kind, "worker_done");
+    }
+
+    #[test]
+    fn dispatcher_keeps_unreported_worker_running_after_reconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Lead", &["mock".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Build", "", &[]).unwrap();
+
+        let unreported = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["mock".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "do unreported work".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "k2".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&unreported.id).unwrap());
+        store
+            .set_worker_running(
+                &unreported.id,
+                Some("t-unrep"),
+                Some(0),
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .unwrap();
+
+        let runtime = StubRuntime::new("t-unrep", "idle");
+        let dispatcher = Dispatcher {
+            store: Store::open_or_init(dir.path()).unwrap(),
+            runtime,
+        };
+        let mut pump = WorkerPump::default();
+        dispatcher.pump(&mut pump).unwrap();
+
+        let still_running = dispatcher
+            .store
+            .get_worker(&unreported.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(still_running.state, WorkerState::Running);
+        assert!(still_running.result_seq.is_none());
+        assert!(dispatcher.runtime.stopped.borrow().is_empty());
     }
 }
