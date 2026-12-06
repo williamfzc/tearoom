@@ -62,24 +62,30 @@ with CLI/admin mechanics kept beneath the interface:
   the rail.
 - **Project header:** inline-editable title (no `#number` prefix), **Tasks |
   Chat** switcher, per-Bot terminal trigger buttons, and a `⋯` menu holding
-  **New task**, Bot terminal entries, **Manage Bots** (multi-Bot Projects
-  only), and **Delete Project**.
+  **New task**, Bot terminal entries, **Manage Bots** (when workspace has >1
+  Bot), and **Delete Project**.
 - **Chat (Thread):** chronological author-named Markdown cards (headings,
   lists/checklists, bold, links, code) without per-message avatars, sequence
-  numbers, or Plan badges; structured `--to @owner` ask cards (equal-weight
-  choices and receipt), minimal active Wake bars (**Cancel** + `>_` if running),
-  Bot runtime attention banners (**Open terminal**, **Fresh restart**, **Retry
-  knock**), and a clean bottom composer (`Enter` sends, `Shift+Enter` newline;
-  `@Bot` picker in multi-Bot Projects).
+  numbers, or Plan badges; live inline `@Bot is working…` / `Waking @Bot…`
+  status row when a Bot session is active; structured `--to @owner` ask cards
+  (equal-weight choices and receipt); minimal active Wake bars (**Cancel** +
+  `>_` if running); Bot runtime attention banners (**Open terminal**, **Fresh
+  restart**, **Retry knock**); and an auto-growing bottom composer (`Enter`
+  sends, `Shift+Enter` newline; multi-Bot Projects default to the first Bot and
+  expose 1-click `@Bot` target chips plus `@` autocomplete).
 - **Tasks overview:** hairline-separated collapsible groups (`Needs you`,
   `In progress`, `Waiting`, `To do`, `Done`, `Canceled`) with no filter toolbar
   or `#tags`. Each row shows status dot/glyph, `#number` + title (+ optional
   `status_note`), and one right-aligned signal (amber `Needs you` label,
   `${n} running`, or relative time).
-- **Bot page:** reached from the rail footer; holds Bot switcher (when >1 Bot),
-  **+ New Bot**, editable `name`, verbatim `command` argv, **Save**, **Delete
-  Bot**, and member Projects list. Advanced `SOUL.md` / `MEMORY.md` files and
-  raw workspace IDs/CLI recipes remain accessible via the CLI beneath the UI.
+- **Bot page & creation modal:** reached from the rail footer or **New Bot**;
+  exposes locally detected Agent presets (`Antigravity CLI`, `Codex`, `Claude
+  Code`, `Pi`), a live **Model** picker populated from local Agent configs and
+  model caches (plus `Agent default` and `Custom model…`), editable `name`,
+  and Role & instructions (`SOUL.md`), keeping raw launch `command` argv under
+  **▸ Advanced**. Edit mode includes a Bot switcher showing each Bot's active
+  Agent/model summary, **Save**, **Delete Bot**, and member Projects list.
+  Memory/advanced workspace files remain accessible via the CLI beneath the UI.
 - **Needs you (live-derived):** amber indicator naming `ask`, `blocked`, and
   `attention` separately — an `unconfirmed`/`lost` Worker awaiting review is
   `attention`; settling one leaves any others flagged until resolved. The
@@ -94,9 +100,9 @@ refusals verbatim.
 
 - **Reads:** `workspace_snapshot` (bots, projects, indexed tasks with live
   `needsYou` reasons and active Worker counts, workspace tags),
-  `available_agents` (probed local CLI presets), `project_detail` /
-  `project_records`, `task_detail` / `task_records`, `worker_list`,
-  `panel_info`.
+  `available_agents` (probed local CLI presets, `baseCommand`, and discovered
+  `models`), `project_detail` / `project_records`, `task_detail` /
+  `task_records`, `worker_list`, `panel_info`.
 - **CLI-backed mutations:** `bot_create`, `bot_update`, `bot_delete`,
   `project_create`, `project_update`, `project_delete`, `project_restart`,
   `project_send`, `task_create`, `task_update`, `task_status`, `task_note`,

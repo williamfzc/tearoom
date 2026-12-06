@@ -172,8 +172,8 @@ async function runScenario(name, body, options = {}) {
           throw new Error(stall.message);
         }
         if (command === "available_agents") return { agents: [
-          { id: "pi", name: "Pi", installed: true, configured: true, detectedModel: "fast", command: ["pi", "--model", "fast"] },
-          { id: "codex", name: "Codex", installed: true, configured: true, detectedModel: null, command: ["codex", "--no-daemon"] },
+          { id: "pi", name: "Pi", installed: true, configured: true, detectedModel: "GLM-5.3-Flash", models: ["GLM-5.3-Flash", "GLM-5.3"], baseCommand: ["pi"], command: ["pi", "--model", "GLM-5.3-Flash"] },
+          { id: "codex", name: "Codex", installed: true, configured: true, detectedModel: "gpt-6.2-sol", models: ["gpt-6.2-sol", "gpt-6-luna"], baseCommand: ["codex", "--no-daemon"], command: ["codex", "--no-daemon", "--model", "gpt-6.2-sol"] },
         ] };
         if (command === "workspace_snapshot") return snapshot();
         if (command === "bot_create") {
@@ -182,7 +182,13 @@ async function runScenario(name, body, options = {}) {
           const item = { id, name: args.name, command: args.command, home: `/tmp/tearoom-format6/bots/${id}`, purpose: String(args.soul || "").split("\n").find((line) => line.trim() && !line.startsWith("#")) || "Builds and verifies changes." };
           state.bots.push(item); state.files.set(id, { "SOUL.md": args.soul || "# Bot\n\nBuilds.", "MEMORY.md": "# Memory\n", "AGENTS.md": "# Generated\n" }); return item;
         }
-        if (command === "bot_update") { const item = bot(args.bot); if (args.name) item.name = args.name; if (args.command) item.command = args.command; return item; }
+        if (command === "bot_update") {
+          const item = bot(args.bot);
+          if (args.name) item.name = args.name;
+          if (args.command) item.command = args.command;
+          if (args.soul !== undefined) { const map = state.files.get(args.bot); if (map) map["SOUL.md"] = args.soul; }
+          return item;
+        }
         if (command === "bot_files_list") { const map = state.files.get(args.bot) || {}; return { botId: args.bot, files: Object.keys(map).map((path) => ({ path, readonly: ["AGENTS.md", "CLAUDE.md"].includes(path) })) }; }
         if (command === "bot_file_read") { const map = state.files.get(args.bot) || {}; return { path: args.path, readonly: args.path === "AGENTS.md", content: map[args.path] || "" }; }
         if (command === "bot_file_write") { state.files.get(args.bot)[args.path] = args.content; return { saved: true }; }
@@ -352,11 +358,24 @@ await runScenario("empty home -> Bots -> Project -> Chat & Tasks", async (page) 
   check("empty Bots page invites creating the first Bot",
     (await page.locator("#workspace-view .bot-page").textContent()).includes("No bots yet"));
   await page.getByRole("button", { name: "+ New Bot", exact: true }).click();
-  await createBotViaModal(page);
-  await page.waitForFunction(() => document.querySelector("#workspace-view .bot-page input[name='name']")?.value === "pi");
-  check("Bot page keeps only minimal config and Projects (no Bot files or raw IDs)",
-    await page.locator("#workspace-view .bot-page .bot-files").count() === 0
-    && await page.locator("#workspace-view .bot-page .bot-attention").count() === 0);
+  await page.waitForSelector("#modal-host:not([hidden]) .onboarding-card");
+  await page.waitForFunction(() => document.querySelector("#modal-host select[name='bot_model']")?.value === "GLM-5.3-Flash");
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-bot-create-dark.png" });
+  await page.locator("#modal-host select[name='bot_model']").selectOption("GLM-5.3");
+  await page.getByRole("button", { name: "Create Bot", exact: true }).click();
+  await page.waitForSelector("#modal-host", { state: "hidden" });
+  await page.waitForFunction(() => document.querySelector("#workspace-view .bot-page input[name='bot_name']")?.value === "pi");
+  check("Bot creation respects chosen Model and sets --model flag",
+    await page.evaluate(() => JSON.stringify(window.__STATE__.bots[0].command) === JSON.stringify(["pi", "--model", "GLM-5.3"])));
+  await page.locator("#workspace-view select[name='bot_model']").selectOption("GLM-5.3-Flash");
+  await field(page, "#workspace-view textarea[name='bot_soul']").fill("Lead dispatch coordinator.");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.waitForFunction(() => JSON.stringify(window.__STATE__.bots[0].command) === JSON.stringify(["pi", "--model", "GLM-5.3-Flash"]));
+  check("Bot page edits Agent model and Role (SOUL.md) cleanly",
+    (await page.locator("#workspace-view .bot-tab-model").textContent()).includes("Pi · GLM-5.3-Flash")
+    && await page.evaluate(() => window.__STATE__.files.get(window.__STATE__.bots[0].id)["SOUL.md"].includes("Lead dispatch coordinator"))
+    && await page.locator("#workspace-view .bot-files").count() === 0
+    && await page.locator("#workspace-view .bot-attention").count() === 0);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-bot-dark.png" });
 
   await createProject(page, "New Project");
@@ -376,9 +395,9 @@ await runScenario("empty home -> Bots -> Project -> Chat & Tasks", async (page) 
     && await page.locator("#rail-needs-group").count() === 0
     && await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).count() === 1
     && await page.locator("#rail-bots-btn").count() === 1);
-  check("single-Bot Chat composer omits redundant recipient toggle and hint text",
+  check("single-Bot Chat composer omits redundant recipient chips and hint text",
     await page.locator("#workspace-view .composer-hint").count() === 0
-    && await page.locator("#workspace-view .recipient-chip").count() === 0);
+    && await page.locator("#workspace-view .composer-bot-chip").count() === 0);
 
   await page.locator('#workspace-view summary[aria-label="Project menu"]').click();
   const menuItems = await page.locator("#workspace-view .menu-panel .menu-item").allTextContents();
@@ -454,20 +473,33 @@ await runScenario("empty home -> Bots -> Project -> Chat & Tasks", async (page) 
 await runScenario("Project ask + Wake + runtime attention", async (page) => {
   await setupBotAndProject(page, "Operations");
   const projectId = await page.evaluate(() => window.__STATE__.projects[0].id);
-  await page.evaluate(async (id) => {
-    const bot = await window.__TAURI_INTERNALS__.invoke("bot_create", { name: "Reviewer", command: ["codex"] });
-    await window.__TAURI_INTERNALS__.invoke("project_update", { project: id, addBots: [bot.id] });
-  }, projectId);
+  await page.evaluate(async () => {
+    await window.__TAURI_INTERNALS__.invoke("bot_create", { name: "Reviewer", command: ["codex"] });
+  });
   await openProject(page, projectId);
   await page.locator('#workspace-view summary[aria-label="Project menu"]').click();
-  check("multi-Bot Project menu includes Manage Bots",
+  check("1-Bot Project still shows Manage Bots when workspace has >1 Bot",
     (await page.locator("#workspace-view .menu-panel .menu-item").allTextContents()).includes("Manage Bots"));
   await page.locator('#workspace-view summary[aria-label="Project menu"]').click();
+  await page.evaluate(async (id) => {
+    const rev = window.__STATE__.bots.find((b) => b.name === "Reviewer");
+    await window.__TAURI_INTERNALS__.invoke("project_update", { project: id, addBots: [rev.id] });
+  }, projectId);
+  await openProject(page, projectId);
+  check("multi-Bot composer defaults to first Bot chip (never quiet by accident)",
+    (await page.locator("#workspace-view .composer-bot-chip[aria-pressed='true']").textContent()) === "@pi");
 
   const composer = page.locator("#workspace-view textarea[name='project_message']");
   await composer.fill("@rev"); await composer.press("ArrowDown"); await composer.press("Enter");
-  await page.waitForFunction(() => document.querySelector("#workspace-view .recipient-chip")?.textContent.includes("@Reviewer"));
-  check("multi-Bot composer resolves keyboard mention autocomplete", (await page.locator("#workspace-view .recipient-chip").textContent()).includes("@Reviewer"));
+  await page.waitForFunction(() => document.querySelector("#workspace-view .composer-bot-chip[aria-pressed='true']")?.textContent === "@Reviewer");
+  check("multi-Bot composer resolves keyboard mention autocomplete",
+    (await page.locator("#workspace-view .composer-bot-chip[aria-pressed='true']").textContent()) === "@Reviewer");
+
+  await page.evaluate(([id, botId]) => window.__MOCK__.setPanel(`${id}:${botId}`, "working"), [projectId, await page.evaluate(() => window.__STATE__.bots[0].id)]);
+  await openProject(page, projectId);
+  await page.waitForSelector("#workspace-view .thread-working");
+  check("Chat shows calm inline working status when Bot panel is working",
+    (await page.locator("#workspace-view .thread-working").textContent()).includes("@pi is working"));
 
   await page.evaluate(() => window.__MOCK__.failNextSend());
   const message = page.locator("#workspace-view textarea[name='project_message']");

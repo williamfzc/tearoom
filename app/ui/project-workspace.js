@@ -41,7 +41,7 @@ export function renderProjectWorkspace(project, options) {
   head.append(titleWrap, switchBar, actions);
   host.append(head);
 
-  if (memberIds.length > 1) host.append(rosterEditor(project, memberIds, bots, onRefresh, onError));
+  if (bots.length > 1) host.append(rosterEditor(project, memberIds, bots, onRefresh, onError));
   host.append(view === "board"
     ? board(project, tasks, activeTaskId, onTask, onThread)
     : renderProjectThread(project, records, { bots, tasks, onTask, onTerminal, onWakeTerminal, onRefresh, onError }));
@@ -134,6 +134,8 @@ function projectMenu(project, ids, bots, onCreateTask, onTerminal, onDelete, onE
       const member = bots.find((row) => row.id === id) || { id, name: id };
       item(`Open @${member.name} terminal`, () => { close(); onTerminal?.(project.id, id, member.name); });
     }
+  }
+  if (bots.length > 1) {
     item("Manage Bots", () => { close(); const editor = document.getElementById("roster-editor"); if (editor) editor.hidden = false; });
   }
   item("Delete Project", async () => {

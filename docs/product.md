@@ -170,10 +170,12 @@ system typography, hairline separators, monochrome hierarchy, amber reserved for
   **Status** + **Source** (`Main chat` jump) rows, conditional **Outcome**
   (`status_note`, latest Worker report, deliverable previews), and direct
   **Workers** rows (duration, `>_`, **Stop**, diagnostic tail).
-- **Bot page:** reached from the rail footer for minimal Bot administration
-  (`name`, `command` argv, member Projects, **Save**, **Delete Bot**, **+ New
-  Bot**); persistent `SOUL.md` / `MEMORY.md` editing and raw workspace details
-  remain in the CLI underneath.
+- **Bot page & creation modal:** reached from the rail footer or **New Bot**
+  for choosing an Agent CLI preset and locally discovered Model (or custom
+  model ID), editing `name` and Role & instructions (`SOUL.md`), keeping raw
+  launch `command` argv under **▸ Advanced**, plus member Projects, **Save**,
+  **Delete Bot**, and **+ New Bot**; `MEMORY.md` and workspace internals stay
+  in the CLI underneath.
 - **Needs you:** an amber owner-facing indicator derived live (never stored as
   a stale flag) from three separately named and separately cleared sources:
   **Needs your answer** (`ask`: unresolved `--to @owner` ask), **Blocked

@@ -8,6 +8,31 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-06 — Add local Model picker, Role editing, and smooth real-use Agent loop
+
+Owner testing of the running desktop window surfaced real-use friction in Bot
+setup and Chat control: creating or editing a Bot only exposed raw command argv
+with no local Model picker or Role (`SOUL.md`) field, 1-Bot Projects hid
+**Manage Bots** even when multiple Bots existed, multi-Bot Projects lacked
+1-click target `@Bot` chips and risked quiet notes, **Chat** gave no live
+working indicator before a Bot replied, and offline terminals opened onto a
+blank void.
+
+**Choice:** extend `available_agents` (`app/src/agent_discovery.rs`) to read
+locally installed Agent configs and model caches (`pi`, `codex`, `claude`,
+`agy`), unify Bot creation and editing behind a shared Agent/Model/Role form
+(`app/ui/bot-form.js`) keeping raw command argv under **▸ Advanced**, expose
+**Manage Bots** whenever >1 Bot exists in the workspace, default multi-Bot
+composers to the first Bot with 1-click `@Bot` chips, show a calm inline
+`@Bot is working…` / `Waking @Bot…` status row in Chat, and show a helpful hint
+in unstarted terminal drawers.
+
+**Refused:** hardcoding a remote model catalog or running blocking subprocess
+probes during modal open; discovery uses existing local CLI configs/caches and
+keeps custom model entry available.
+**Reopen** if future Agent CLIs add a fast local `--list-models` cache that
+static config reading misses.
+
 ## 2026-12-06 — Strip desktop UI to minimalist batch-dispatch main loop
 
 Owner review found the desktop still carried too much premature surface chrome

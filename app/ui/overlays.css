@@ -83,10 +83,24 @@
 .preview-lightbox-inner img { display: block; max-width: 100%; max-height: 78vh; border-radius: 7px; }
 
 .bot-page { padding-bottom: 36px; }
-.bot-switcher { display: flex; flex-wrap: wrap; gap: 6px; }
-.bot-section { margin-top: 20px; }
-.bot-form { display: grid; gap: 4px; max-width: 520px; }
-.bot-field { display: block; margin-top: 8px; }
+.bot-tabs-host { margin-top: 14px; }
+.bot-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.bot-tab {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  border: 1px solid var(--border); background: transparent; border-radius: 9px;
+  padding: 6px 11px; cursor: pointer; text-align: left;
+}
+.bot-tab:hover { border-color: var(--border-strong); background: var(--hover); }
+.bot-tab[aria-pressed="true"] { border-color: var(--border-strong); background: var(--active-tint); }
+.bot-tab-name { font-size: 12.5px; font-weight: 500; color: var(--ink); }
+.bot-tab-model { font-size: 11px; color: var(--faint); font-family: var(--font-mono); }
+.bot-section { margin-top: 18px; }
+.bot-editor-form { display: grid; gap: 6px; max-width: 520px; }
+.bot-fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 560px) { .bot-fields-grid { grid-template-columns: 1fr; } }
+.onboarding-card .muted { margin: 2px 0 14px; font-size: 13px; }
+.model-wrap { display: grid; gap: 6px; }
+.bot-field { display: block; margin-top: 6px; }
 .bot-field .field-label { margin-top: 0; }
 .bot-projects-list { border-top: 1px solid var(--border); }
 
@@ -109,7 +123,11 @@
 .drawer-action:hover, .drawer-close:hover { background: var(--hover); color: var(--ink); }
 .drawer-context { padding: 6px 14px; border-bottom: 1px solid var(--border); color: var(--faint); font-size: 11px; font-family: var(--font-mono); }
 .drawer-feedback { padding: 6px 14px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
-.drawer-term { flex: 1; min-height: 0; padding: 8px; background: var(--bg); }
+.drawer-term { position: relative; flex: 1; min-height: 0; padding: 8px; background: var(--bg); }
+.drawer-empty {
+  height: 100%; display: grid; place-items: center; text-align: center;
+  padding: 24px; color: var(--muted); font-size: 13px;
+}
 .drawer-term .xterm, .drawer-term .xterm-viewport { height: 100%; }
 .drawer-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; }
 

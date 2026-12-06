@@ -112,8 +112,16 @@ class TerminalDrawer {
             }
           });
           await this.#pending;
-        } else if (!info.live && this.#terminal) {
-          this.#clearViewer();
+        } else if (!info.live) {
+          if (this.#terminal) this.#clearViewer();
+          if (!this.#termHost.querySelector(".drawer-empty")) {
+            const empty = document.createElement("div");
+            empty.className = "drawer-empty";
+            empty.textContent = target.worker
+              ? "Worker terminal is not running."
+              : "Not running yet. Send a message in Chat to start it, or click Fresh restart.";
+            this.#termHost.replaceChildren(empty);
+          }
         }
       }
     } catch (error) {
@@ -134,6 +142,7 @@ class TerminalDrawer {
     const terminal = new window.Terminal({ theme: theme(), fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12 });
     const fit = new window.FitAddon.FitAddon();
     terminal.loadAddon(fit);
+    this.#termHost.replaceChildren();
     terminal.open(this.#termHost);
     this.#terminal = terminal;
     this.#fitAddon = fit;

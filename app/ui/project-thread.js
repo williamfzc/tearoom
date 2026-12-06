@@ -1,4 +1,4 @@
-// Project Thread: minimal conversation stream with Bots, Asks, Wakes, Task links, and docked composer.
+// Project Thread: clean conversation stream, live Bot working status, Asks, Wakes, and docked composer.
 import { initMentionInput } from "./mention.js";
 import { idempotency, transport } from "./transport.js";
 import { element, icon, initials, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
@@ -116,6 +116,17 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
     if (wake) card.append(wakeCard(project.id, wake, act, onWakeTerminal));
     scroll.append(card);
   }
+
+  for (const session of project.botSessions || []) {
+    if (session.attention) continue;
+    const state = session.status?.state || session.status;
+    if (state !== "working" && !(session.unread > 0)) continue;
+    const row = element("div", "thread-working");
+    const text = state === "working" ? `@${nameOf(session.bot)} is working…` : `Waking @${nameOf(session.bot)}…`;
+    row.append(element("span", "status-dot in-progress"), element("span", "", text));
+    row.append(button("Open terminal", "thread-working-term", () => onTerminal(project.id, session.bot, nameOf(session.bot))));
+    scroll.append(row);
+  }
   host.append(scroll);
 
   const composer = projectComposer(project, members, act);
@@ -194,7 +205,7 @@ function projectComposer(project, members, act) {
   const { id } = project;
   if (!drafts.has(id)) drafts.set(id, { text: "", to: undefined, reply: undefined, key: null });
   const draft = drafts.get(id);
-  const defaultBot = members.length === 1 ? members[0].id : null;
+  const defaultBot = members[0]?.id || null;
   const multiBot = members.length > 1;
   if (draft.to && !members.some((bot) => bot.id === draft.to)) draft.to = undefined;
   const selected = () => (draft.to === undefined ? defaultBot : draft.to);
@@ -206,6 +217,10 @@ function projectComposer(project, members, act) {
   input.placeholder = defaultBot ? `Message @${members[0].name}…` : "Message this Project…";
   input.setAttribute("aria-label", "Project message");
   input.setAttribute("aria-controls", "project-mentions");
+  const resize = () => {
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+  };
   const list = element("ul", "mention-list");
   list.id = "project-mentions";
   list.setAttribute("role", "listbox");
@@ -213,23 +228,28 @@ function projectComposer(project, members, act) {
   const send = element("button", "primary", "Send");
   send.type = "submit";
   send.disabled = !input.value.trim();
-  const putDraft = () => { draft.text = input.value; send.disabled = !draft.text.trim(); };
+  const putDraft = () => { draft.text = input.value; send.disabled = !draft.text.trim(); resize(); };
 
   const row = element("div", "composer-row");
   const recipient = element("div", "project-recipient");
   const showRecipient = () => {
+    const activeId = selected();
+    const activeBot = members.find((member) => member.id === activeId);
+    input.placeholder = activeBot ? `Message @${activeBot.name}…` : "Quiet note (saved without waking)…";
+    send.textContent = activeBot ? "Send" : "Save note";
     recipient.replaceChildren();
-    if (!multiBot && !draft.reply) return;
-    const bot = members.find((member) => member.id === selected());
     if (draft.reply) recipient.append(element("span", "record-meta", "Replying"));
-    if (multiBot && bot) {
-      recipient.append(element("span", "recipient-chip", `@${bot.name}`));
-      const clear = button("×", "icon-button", () => { draft.to = null; draft.reply = undefined; showRecipient(); });
-      clear.setAttribute("aria-label", "Clear recipient");
-      recipient.append(clear);
-    } else if (multiBot) {
-      recipient.append(button("@ Mention Bot", "secondary composer-mention-btn", () => suggestions.open()));
+    if (!multiBot) return;
+    for (const member of members) {
+      const chip = button(`@${member.name}`, "composer-bot-chip", () => {
+        draft.to = activeId === member.id ? null : member.id;
+        showRecipient();
+      });
+      chip.dataset.botId = member.id;
+      chip.setAttribute("aria-pressed", String(activeId === member.id));
+      recipient.append(chip);
     }
+    if (!activeId) recipient.append(element("span", "muted", "Quiet note"));
   };
   const suggestions = initMentionInput({
     input, list,
@@ -246,6 +266,7 @@ function projectComposer(project, members, act) {
   });
   input.addEventListener("input", putDraft);
   showRecipient();
+  queueMicrotask(resize);
   const entry = element("div", "composer-entry");
   entry.append(input, list);
   row.append(recipient, send);

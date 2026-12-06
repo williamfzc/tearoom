@@ -1,106 +1,106 @@
-// Minimal Bot settings page: Bot switcher, + New Bot, Name, Launch command, Delete, and member Projects.
+// Bot settings page: Bot switcher with model summary, Agent/Model/Role editor, Delete, and member Projects.
+import { renderBotForm, summarizeBot } from "./bot-form.js";
 import { transport } from "./transport.js";
-import { element, formatCommandArgv, parseCommandArgv } from "./ui.js";
+import { element } from "./ui.js";
+
+let cachedAgents = null;
 
 function control(text, classes = "secondary") {
   return Object.assign(element("button", classes, text), { type: "button" });
 }
 
-function field(label, input) {
-  const wrap = element("label", "bot-field");
-  wrap.append(element("span", "field-label", label), input);
-  return wrap;
-}
-
-function showNotice(node, text, error = false) {
-  node.textContent = text;
-  node.className = error ? "error" : "muted";
-  node.hidden = !text;
-}
-
-function config(bot, onRefresh) {
-  const box = element("section", "bot-section bot-form");
-  const name = Object.assign(element("input", "text-input"), { name: "name", value: bot.name });
-  const command = Object.assign(element("textarea", "text-area mono-input"), {
-    name: "command", value: formatCommandArgv(bot.command), rows: 3, spellcheck: false,
-  });
-  const status = element("p");
-  status.setAttribute("role", "status");
-  status.hidden = true;
-  const save = control("Save", "primary");
-  const remove = control("Delete Bot", "danger-btn");
-  let armed = false;
-  save.addEventListener("click", async () => {
-    save.disabled = true;
-    armed = false;
-    remove.textContent = "Delete Bot";
-    try {
-      await transport.botUpdate({ bot: bot.id, name: name.value.trim(), command: parseCommandArgv(command.value) });
-      showNotice(status, "Saved.");
-      await onRefresh();
-    } catch (error) {
-      showNotice(status, String(error?.message || error), true);
-    } finally {
-      save.disabled = false;
-    }
-  });
-  remove.addEventListener("click", async () => {
-    if (!armed) { armed = true; remove.textContent = `Confirm delete @${bot.name}`; return; }
-    remove.disabled = true;
-    try {
-      await transport.botDelete({ bot: bot.id, confirm: true });
-      await onRefresh();
-    } catch (error) {
-      showNotice(status, String(error?.message || error), true);
-      armed = false;
-      remove.textContent = "Delete Bot";
-    } finally {
-      remove.disabled = false;
-    }
-  });
-  const actions = element("div", "inline-form");
-  actions.append(save, remove);
-  box.append(field("Display name", name), field("Launch command", command), actions, status);
-  return box;
+function switcherBar(bots, activeId, agents, onSelectBot) {
+  const bar = element("div", "bot-tabs");
+  for (const row of bots) {
+    const btn = control("", "bot-tab");
+    btn.dataset.botId = row.id;
+    btn.setAttribute("aria-pressed", String(row.id === activeId));
+    btn.append(
+      element("span", "bot-tab-name", row.name),
+      element("span", "bot-tab-model", summarizeBot(row, agents)),
+    );
+    btn.addEventListener("click", () => onSelectBot?.(row.id));
+    bar.append(btn);
+  }
+  return bar;
 }
 
 export function renderBotPage(bot, projects, { bots = [], onRefresh, onProject, onSelectBot, onAddBot }) {
   const page = element("section", "f6-canvas bot-page");
-  if (!bot) {
-    const head = element("header", "f6-head");
-    const left = element("div", "f6-head-left");
-    left.append(element("h1", "room-title", "Bots"));
-    const right = element("div", "head-actions");
-    const add = control("+ New Bot", "primary");
-    add.addEventListener("click", () => onAddBot?.());
-    right.append(add);
-    head.append(left, right);
-    const empty = element("div", "empty-panel");
-    empty.append(element("p", "muted", "No bots yet. Create a Bot to connect an Agent CLI."));
-    page.append(head, empty);
-    return page;
-  }
-  const memberProjects = projects.filter((project) => project.bots.some((member) => (member.id || member) === bot.id));
-
   const head = element("header", "f6-head");
   const left = element("div", "f6-head-left");
-  left.append(element("h1", "room-title", bot.name));
+  left.append(element("h1", "room-title", "Bots"));
   const right = element("div", "head-actions");
-  if (bots.length > 1) {
-    const switcher = element("div", "bot-switcher");
-    for (const row of bots) {
-      const pill = control(row.name, "toggle-pill");
-      pill.setAttribute("aria-pressed", String(row.id === bot.id));
-      pill.addEventListener("click", () => onSelectBot?.(row.id));
-      switcher.append(pill);
-    }
-    right.append(switcher);
-  }
-  const add = control("+ New Bot", "secondary");
+  const add = control("+ New Bot", bot ? "secondary" : "primary");
   add.addEventListener("click", () => onAddBot?.());
   right.append(add);
   head.append(left, right);
+  page.append(head);
 
+  if (!bot) {
+    const empty = element("div", "empty-panel");
+    empty.append(element("p", "muted", "No bots yet. Create a Bot to connect an Agent CLI."));
+    page.append(empty);
+    return page;
+  }
+
+  const tabsHost = element("div", "bot-tabs-host");
+  const formHost = element("div", "bot-section bot-form-host");
+  const drawTabs = (agents) => {
+    if (bots.length) tabsHost.replaceChildren(switcherBar(bots, bot.id, agents, onSelectBot));
+  };
+  drawTabs(cachedAgents || []);
+
+  const buildDelete = () => {
+    const remove = control("Delete Bot", "danger-btn");
+    let armed = false;
+    remove.addEventListener("click", async () => {
+      if (!armed) { armed = true; remove.textContent = `Confirm delete @${bot.name}`; return; }
+      remove.disabled = true;
+      try {
+        await transport.botDelete({ bot: bot.id, confirm: true });
+        await onRefresh();
+      } catch (error) {
+        const alert = formHost.querySelector("[role='alert']");
+        if (alert) { alert.className = "error"; alert.textContent = String(error?.message || error); alert.hidden = false; }
+        armed = false;
+        remove.textContent = "Delete Bot";
+      } finally {
+        remove.disabled = false;
+      }
+    });
+    return remove;
+  };
+
+  const drawForm = (agents, soul) => {
+    const { form } = renderBotForm({
+      mode: "edit",
+      bot,
+      agents,
+      initialSoul: soul,
+      submitLabel: "Save",
+      extraActions: [buildDelete()],
+      onSubmit: async ({ name, command, soul: nextSoul }) => {
+        await transport.botUpdate({ bot: bot.id, name, command, soul: nextSoul || undefined });
+        await onRefresh();
+        return "Saved.";
+      },
+    });
+    formHost.replaceChildren(form);
+  };
+
+  drawForm(cachedAgents || [], "");
+  Promise.all([
+    cachedAgents ? Promise.resolve({ agents: cachedAgents }) : transport.agents().catch(() => ({ agents: [] })),
+    transport.botRead({ bot: bot.id, path: "SOUL.md" }).catch(() => ({ content: "" })),
+  ]).then(([agentsRes, soulRes]) => {
+    if (!formHost.isConnected || formHost.contains(document.activeElement)) return;
+    cachedAgents = agentsRes?.agents || [];
+    drawTabs(cachedAgents);
+    drawForm(cachedAgents, soulRes?.content || "");
+  });
+
+  const memberProjects = projects.filter((project) => project.bots.some((member) => (member.id || member) === bot.id));
   const membership = element("section", "bot-section");
   membership.append(element("h2", "section-title", "Projects"));
   if (memberProjects.length) {
@@ -115,6 +115,6 @@ export function renderBotPage(bot, projects, { bots = [], onRefresh, onProject, 
     membership.append(element("p", "muted", "No member Projects."));
   }
 
-  page.append(head, config(bot, onRefresh), membership);
+  page.append(tabsHost, formHost, membership);
   return page;
 }
