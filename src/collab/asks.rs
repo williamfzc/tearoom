@@ -1,4 +1,4 @@
-//! Read projection of open owner asks from a Project's immutable Records.
+//! Read projection of open owner asks from immutable Project or Task Records.
 
 use crate::core::{Record, OWNER_AUTHOR, RUNTIME_AUTHOR};
 use serde_json::{json, Value};
@@ -7,12 +7,28 @@ use serde_json::{json, Value};
 /// owner reply naming it, or by an owner message that names nothing and so
 /// clears the latest one.
 pub fn project_open_asks(records: &[Record]) -> Vec<Value> {
+    open_asks(records)
+}
+
+/// Asks a Task holds open: comment Records addressing `owner`, each cleared by
+/// an owner reply naming it, or by an owner comment that names nothing and so
+/// clears the latest one.
+pub fn task_open_asks(records: &[Record]) -> Vec<Value> {
+    open_asks(records)
+}
+
+fn open_asks(records: &[Record]) -> Vec<Value> {
     let mut open: Vec<Value> = Vec::new();
     for record in records {
         let Ok(value) = serde_json::from_str::<Value>(record.content.get()) else {
             continue;
         };
-        if record.author == RUNTIME_AUTHOR || value.get("wake").is_some() {
+        let kind = value.get("type").and_then(Value::as_str);
+        if record.author == RUNTIME_AUTHOR
+            || value.get("wake").is_some()
+            || matches!(kind, Some("task_status") | Some("wake_event"))
+            || kind.is_some_and(|k| k.starts_with("worker_"))
+        {
             continue;
         }
         if record.author == OWNER_AUTHOR {

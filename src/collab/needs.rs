@@ -141,6 +141,7 @@ mod tests {
             status_note: String::new(),
             waiting_wake_seq: None,
             tags: vec![],
+            assignees: vec![],
             created: String::new(),
             updated: String::new(),
         }

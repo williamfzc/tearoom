@@ -119,6 +119,7 @@ impl Store {
                 Utc::now().to_rfc3339(),
             ],
         )?;
+        super::task_assignees::assign_bot_tx(&tx, &task.id, req.caller_bot_id.as_deref())?;
         let worker = load_worker_tx(&tx, &id)?;
         tx.commit()?;
         Ok(worker)

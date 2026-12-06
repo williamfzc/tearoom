@@ -6,9 +6,8 @@ use super::hc_runtime;
 use crate::collab::dispatch::open_wake_entries;
 use crate::collab::needs::{project_reasons, task_reasons};
 use crate::collab::panel_name;
-use crate::collab::project_open_asks;
 use crate::collab::runtime::{HcRuntime, PanelStatus, Runtime};
-use crate::collab::{join_recipe, task_join_recipe};
+use crate::collab::{join_recipe, project_open_asks, task_join_recipe, task_open_asks};
 use crate::core::{Project, Task, Worker};
 use crate::store::Store;
 use anyhow::Result;
@@ -112,8 +111,15 @@ pub(super) fn project_summary(
         }));
         bot_panels.push((bot.clone(), panel));
     }
+    let mut all_asks = asks.clone();
+    for task in &tasks {
+        for mut ask in task_open_asks(&store.read_task(&task.id, 0, None)?) {
+            ask["task"] = json!(task.id);
+            all_asks.push(ask);
+        }
+    }
     let needs_you = project_reasons(
-        &asks,
+        &all_asks,
         &bot_panels,
         &mailboxes,
         &tasks,
@@ -125,6 +131,7 @@ pub(super) fn project_summary(
         "number": project.number,
         "title": project.title,
         "bots": project.bots,
+        "directBotId": project.direct_bot_id,
         "created": project.created,
         "filesDir": store.project_files_dir(&project.id),
         "recordCount": records.len(),
@@ -150,7 +157,21 @@ pub(super) fn project_row(store: &Store, project: &Project, workers: &[Worker]) 
         .iter()
         .map(|bot| Ok((bot.clone(), panel_name(store.root(), &project.id, bot)?)))
         .collect::<Result<Vec<_>>>()?;
-    let needs = project_reasons(&asks, &bot_panels, &mailboxes, &tasks, workers, unobserved);
+    let mut all_asks = asks;
+    for task in &tasks {
+        for mut ask in task_open_asks(&store.read_task(&task.id, 0, None)?) {
+            ask["task"] = json!(task.id);
+            all_asks.push(ask);
+        }
+    }
+    let needs = project_reasons(
+        &all_asks,
+        &bot_panels,
+        &mailboxes,
+        &tasks,
+        workers,
+        unobserved,
+    );
     let mut row = serde_json::to_value(project)?;
     row["openTasks"] = open_task_counts(&tasks);
     row["needsYou"] = json!(needs.len() as u64);
@@ -169,12 +190,15 @@ fn unobserved(_panel: &str) -> Option<&'static str> {
 
 pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Value> {
     let workers = store.list_workers(Some(&task.id))?;
-    let asks = project_open_asks(&store.read_project(&task.project_id, 0, None)?);
+    let mut asks = project_open_asks(&store.read_project(&task.project_id, 0, None)?);
+    let task_asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
+    asks.extend(task_asks.iter().cloned());
     live.require_observed(&workers)?;
     let needs = task_reasons(&asks, &workers, live.panel_state());
     let mut value = serde_json::to_value(task)?;
     value["filesDir"] = json!(store.task_files_dir(&task.id));
     value["workers"] = serde_json::to_value(&workers)?;
+    value["openAsks"] = json!(task_asks);
     value["needs_you"] = json!(needs);
     value["joinRecipe"] = json!(task_join_recipe(store.root(), task.number, &task.id));
     Ok(value)

@@ -17,9 +17,10 @@ executable/hand-run proof in [../evaluations.md](../evaluations.md).
 
 The main Rust crate and [desktop app](../reference/app.md) use the Format-6
 Bot, Project, Task, and Worker contracts. The desktop uses the same Store and
-CLI and provides the Project, Task, and terminal layers. It is one work window:
-the rail expands Projects into Tasks, the Thread is the Project canvas, and the
-Task Side Peek orders decisions and deliverables before execution detail.
+CLI and presents decoupled Projects (pure Task boards in the upper rail), Bots
+Direct Chat (lower rail + decoupled Settings modal), and a Task Side Peek with
+Completion criteria, inline `Status`/`Assignees`/`Workers` controls, Decision
+cards, and a unified chronological Timeline.
 
 | Boundary | Automated proof | Remaining acceptance |
 |---|---|---|
@@ -34,9 +35,6 @@ Automated checks and historical Format-5 evidence are indexed in
 
 ## Known open gaps
 
-- The Task Side Peek does not show a Project ask that mentions the Task: owner
-  asks remain in the Thread until an ask↔Task link exists. The Task card's
-  subtitle therefore reports the Task's own `Needs you` reasons and status.
 - The pinned hc send guard accepts `idle`, so a CLI that stays in `done`
   requires manual intervention or a verified readiness adapter for another
   automated knock. See [Agent integration](../reference/agent-integration.md).

@@ -3,7 +3,7 @@ use super::Store;
 use crate::core::{generate_id, valid_bot_name, valid_id, Bot};
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use std::fs;
 use std::path::PathBuf;
 
@@ -26,7 +26,10 @@ impl Store {
             "INSERT INTO bots(id,name,command_json,created) VALUES(?1,?2,?3,?4)",
             params![id, name, serde_json::to_string(command)?, created],
         )?;
+        let direct_id = ensure_direct_project_tx(&tx, &id, name)?;
         tx.commit()?;
+        drop(conn);
+        self.ensure_project_files_dir(&direct_id)?;
         let home = self.bot_home_dir(&id);
         fs::create_dir_all(home.join("memory"))?;
         Ok(Bot {
@@ -61,6 +64,10 @@ impl Store {
             "UPDATE bots SET name=?1,command_json=?2 WHERE id=?3",
             params![bot.name, serde_json::to_string(&bot.command)?, bot.id],
         )?;
+        tx.execute(
+            "UPDATE projects SET title=?1 WHERE direct_bot_id=?2",
+            params![bot.name, bot.id],
+        )?;
         tx.commit()?;
         Ok(bot)
     }
@@ -69,7 +76,9 @@ impl Store {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let bot = resolve_bot_tx(&tx, bot_ref)?;
         let members: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM project_bots WHERE bot_id=?1",
+            "SELECT COUNT(*) FROM project_bots pb
+             JOIN projects p ON p.id=pb.project_id
+             WHERE pb.bot_id=?1 AND p.direct_bot_id IS NULL",
             [&bot.id],
             |r| r.get(0),
         )?;
@@ -81,7 +90,9 @@ impl Store {
             )
         }
         let unread: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM bot_inbox WHERE bot_id=?1 AND acked_at IS NULL",
+            "SELECT COUNT(*) FROM bot_inbox bi
+             JOIN projects p ON p.id=bi.project_id
+             WHERE bi.bot_id=?1 AND bi.acked_at IS NULL AND p.direct_bot_id IS NULL",
             [&bot.id],
             |r| r.get(0),
         )?;
@@ -94,8 +105,25 @@ impl Store {
         if !confirm && self.bot_home_dir(&bot.id).exists() {
             bail!("bot {:?} has a home; repeat with --confirm", bot.name)
         }
+        let direct_id: Option<String> = tx
+            .query_row(
+                "SELECT id FROM projects WHERE direct_bot_id=?1",
+                [&bot.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(ref did) = direct_id {
+            tx.execute("DELETE FROM projects WHERE id=?1", [did])?;
+        }
         tx.execute("DELETE FROM bots WHERE id=?1", [&bot.id])?;
         tx.commit()?;
+        drop(conn);
+        if let Some(did) = direct_id {
+            let direct_dir = self.root().join("projects").join(did);
+            if direct_dir.exists() {
+                fs::remove_dir_all(direct_dir)?;
+            }
+        }
         let home = self.bot_home_dir(&bot.id);
         if home.exists() {
             fs::remove_dir_all(home)?;
@@ -198,4 +226,50 @@ fn id_or_name_taken(conn: &rusqlite::Connection, id: &str) -> Result<bool> {
         [id],
         |r| r.get::<_, i64>(0),
     )? != 0)
+}
+
+/// Ensure a Bot's implicit single-Bot direct Project exists inside `tx`.
+pub(super) fn ensure_direct_project_tx(
+    tx: &Transaction<'_>,
+    bot_id: &str,
+    bot_name: &str,
+) -> Result<String> {
+    if let Some(existing) = tx
+        .query_row(
+            "SELECT id FROM projects WHERE direct_bot_id=?1",
+            [bot_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(existing);
+    }
+    let mut id = generate_id(bot_name, "direct");
+    while !valid_id(&id)
+        || tx.query_row("SELECT COUNT(*) FROM projects WHERE id=?1", [&id], |r| {
+            r.get::<_, i64>(0)
+        })? != 0
+    {
+        id = generate_id(bot_name, "direct");
+    }
+    tx.execute(
+        "INSERT INTO counters(name,value) VALUES('direct_project_number',-1)
+         ON CONFLICT(name) DO UPDATE SET value=value-1",
+        [],
+    )?;
+    let number: i64 = tx.query_row(
+        "SELECT value FROM counters WHERE name='direct_project_number'",
+        [],
+        |r| r.get(0),
+    )?;
+    let created = Utc::now().to_rfc3339();
+    tx.execute(
+        "INSERT INTO projects(id,number,title,created,direct_bot_id) VALUES(?1,?2,?3,?4,?5)",
+        params![id, number, bot_name, created, bot_id],
+    )?;
+    tx.execute(
+        "INSERT INTO project_bots(project_id,bot_id,position) VALUES(?1,?2,0)",
+        params![id, bot_id],
+    )?;
+    Ok(id)
 }

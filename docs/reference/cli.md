@@ -28,7 +28,7 @@ tearoom bot delete --bot <bot> [--confirm]
 tearoom bot list
 tearoom bot show --bot <bot>
 
-tearoom project create --title <title> --bot <bot,...>
+tearoom project create --title <title> [--bot <bot,...>]
 tearoom project update --project <project> [--title <new-title>] [--add-bot <bot,...>] [--remove-bot <bot,...>]
 tearoom project list [--bot <bot>]
 tearoom project show --project <project> [--observe]
@@ -40,13 +40,13 @@ tearoom project read --project <project> [--after e<seq>] [--tail <n>]
 tearoom project inbox --project <project> [--bot <bot>] [--all]
 tearoom project inbox ack --project <project> [--bot <bot>] --up-to <inbox-seq>
 
-tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...]
-tearoom task update --task <task> [--title <new-title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...]
+tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...] [--assign <bot>...]
+tearoom task update --task <task> [--title <new-title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...]
 tearoom task status --task <task> --set <todo|in_progress|waiting|delivered|canceled|reopened> --text <reason> [--as <author>] [--idempotency-key <key>]
 tearoom task list [--project <project>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
 tearoom task show --task <task> [--observe]
 tearoom task delete --task <task> [--confirm]
-tearoom task note --task <task> --text <text> [--as <author>] [--reply-to <seq>] [--idempotency-key <key>]
+tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>...] [--quiet] [--reply-to <seq>] [--idempotency-key <key>]
 tearoom task read --task <task> [--after e<seq>] [--tail <n>]
 
 tearoom worker spawn --task <task> (--agent <preset> | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
@@ -69,33 +69,34 @@ tearoom --version
 ## Bots
 
 - `bot create` inserts the Bot (`id`, unique `name`, non-empty `command` argv)
-  into `tearoom.sqlite`, initializes the Format-6 workspace on first write
-  without creating hidden default Projects, and populates `bots/<id>/`
-  (`SOUL.md`, `MEMORY.md`, `memory/`, and generated `AGENTS.md` / `CLAUDE.md`).
-  `id` is `<slug>-<8hex>`; `owner`, `tearoom`, and `all` are reserved.
+  into `tearoom.sqlite`, initializes the Format-6 workspace on first write,
+  creates the Bot's single implicit direct Project (`direct_bot_id`, hidden from
+  `project list`), and populates `bots/<id>/` (`SOUL.md`, `MEMORY.md`,
+  `memory/`, and generated `AGENTS.md` / `CLAUDE.md`). `id` is `<slug>-<8hex>`;
+  `owner`, `tearoom`, and `all` are reserved.
 - `bot update --bot <bot>` resolves by `id` then `name`. Edits `--name`,
   `--command` (with repeatable `--arg`), and `--soul`, regenerating cwd guides
   without overwriting `MEMORY.md`. Command edits affect newly started sessions
   only.
-- `bot delete --bot <bot>` refuses while any Project still lists the Bot or
-  unresolved deliveries remain; requires `--confirm` and never alters historical
-  Records.
+- `bot delete --bot <bot>` refuses while any user Project (`direct_bot_id IS
+  NULL`) still lists the Bot or unresolved deliveries remain; requires
+  `--confirm`, cascades its implicit direct Project, and never alters historical
+  Records on user Projects.
 - `bot list` (JSONL) and `bot show --bot <bot>` (JSON) return `id`, `name`,
-  `command`, `home`, `purpose` (first paragraph of `SOUL.md`), and member
-  Projects.
+  `command`, `home`, `purpose` (first paragraph of `SOUL.md`), `directProjectId`,
+  and `created`.
 
 ## Projects
 
-- `project create --title <t> --bot <bot,...>` creates a top-level Project with
-  immutable `id`, monotonic `#number`, editable `title`, at least one existing
-  Bot, and `projects/<id>/files/`. A 1-Bot Project serves direct chat; a
-  multi-Bot Project serves group collaboration. Creates no hidden Tasks and
-  wakes nobody.
+- `project create --title <t> [--bot <bot,...>]` creates a top-level user
+  Project with immutable `id`, monotonic `#number`, editable `title`, optional
+  Bot roster (allowing pure Task Projects with zero explicit Bot members), and
+  `projects/<id>/files/`. Creates no hidden Tasks and wakes nobody.
 - `project update` edits `--title` and Bot membership (`--add-bot`,
-  `--remove-bot`; removing the final Bot or a non-member Bot is refused).
-- `project list [--bot <bot>]` prints JSONL Projects with `id`, `number`,
-  `title`, `bots`, open task counts, and `needs_you` counts. The reasons are
-  the three defined in
+  `--remove-bot`; removing the final Bot of a direct Project is refused).
+- `project list [--bot <bot>]` prints JSONL user Projects (`direct_bot_id IS
+  NULL`) with `id`, `number`, `title`, `bots`, open task counts, and `needs_you`
+  counts. The reasons are the three defined in
   [product.md](../product.md#desktop-workspace) (`ask`, `blocked`,
   `attention`); listing derives them from Store rows only and never needs `hc`.
 - `project show --project <p> [--observe]` prints Project metadata, member
@@ -140,11 +141,12 @@ tearoom --version
 
 ## Tasks
 
-- `task create --project <p> --title <t> [--description <d>] [--tag <tag>...]`
+- `task create --project <p> --title <t> [--description <d>] [--tag <tag>...] [--assign <bot>...]`
   creates a Task in status `todo` with monotonic `#number`, normalized tags,
+  assigned Bots (auto-assigning the creating Bot when `--assign` is omitted),
   and `tasks/<id>/files/`. Wakes nobody.
-- `task update --task <t>` edits `--title`, `--description`, and tags
-  (`--add-tag`, `--remove-tag`).
+- `task update --task <t>` edits `--title`, `--description`, tags (`--add-tag`,
+  `--remove-tag`), and assignees (`--assign`, `--unassign`).
 - `task status --task <t> --set <status> --text <reason>` runs through the
   Store's Task transition guard, atomically updating `tasks.status`,
   `status_note`, and `waiting_wake_seq` and appending a `task_status` Record to
@@ -155,16 +157,20 @@ tearoom --version
   one-shot wake. Non-blank `--text` is required for `waiting`, `delivered`,
   `canceled`, and reopening a closed Task.
 - `task list [--project <p>] [--status ...] [--tag ...] [--query <text>]`
-  prints matching Tasks as JSONL, with live Worker summary and `needs_you`
-  reasons.
+  prints matching Tasks as JSONL, with `assignees`, live Worker summary, and
+  `needs_you` reasons.
 - `task show --task <t> [--observe]` prints Task metadata, `status`,
-  `status_note`, `tags`, `filesDir`, `workers[]`, `joinRecipe` (the same
-  workspace exports as the Project recipe, then `tearoom task show --task
-  '#<number>'`), and live `needs_you` reasons (`ask`, `blocked`, `attention` —
-  the three sources defined in
+  `status_note`, `tags`, `assignees`, `openAsks`, `filesDir`, `workers[]`,
+  `joinRecipe` (the same workspace exports as the Project recipe, then `tearoom
+  task show --task '#<number>'`), and live `needs_you` reasons (`ask`, `blocked`,
+  `attention` — the three sources defined in
   [product.md](../product.md#desktop-workspace)).
-- `task note` appends a plain or reply Record to `task_records` (refused for
-  `TEAROOM_WORKER` targeting any Task other than `TEAROOM_TASK`).
+- `task note` appends a comment, structured ask (`--to @owner [--ask-option
+  ...]`), or reply (`--reply-to <seq>`) Record to `task_records` (refused for
+  `TEAROOM_WORKER` targeting any Task other than `TEAROOM_TASK`). Unless
+  `--quiet` is passed, non-Worker notes notify every Bot in `task.assignees`
+  plus explicit `--to @bot` targets (excluding `author`) on their direct session
+  inbox and activate the local service on demand.
 - `task read --task <t> [--after e<seq>] [--tail <n>]` prints JSONL Task
   Records purely without saving any cursor.
 - `task delete --task <t> [--confirm]` deletes the Task, its `task_records`,

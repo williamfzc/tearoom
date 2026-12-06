@@ -46,11 +46,14 @@ durable workspace under `TEAROOM_SERVICE_DIR` (`XDG_STATE_HOME` derived).
 `foreign_keys = ON`, `busy_timeout = 5000`, `synchronous = NORMAL`, and
 `PRAGMA user_version = 6`.
 
-- **Open and init gate:** `Store::open` refuses missing workspaces (exit 4);
-  `bot create` initializes the workspace on first write (`0700` on Unix). Any
-  retired format — Format-5 `tearoom.sqlite` (`user_version = 5`), Format-4
-  `store.json`, legacy SQLite 2/3, or unknown versions — is refused with exit
-  4 and zero in-place migration.
+- **Open and init gate:** `Store::open` refuses missing workspaces (exit 4)
+  and applies idempotent additive Format-6 schema extensions (`projects.direct_bot_id`,
+  `task_assignees`, and missing implicit direct Projects for existing Bots)
+  without changing `PRAGMA user_version = 6`; `bot create` initializes the
+  workspace on first write (`0700` on Unix). Any retired format — Format-5
+  `tearoom.sqlite` (`user_version = 5`), Format-4 `store.json`, legacy SQLite
+  2/3, or unknown versions — is refused with exit 4 and zero in-place
+  migration.
 - **IDs & names:** `Bot.id`, `Project.id`, and `Task.id` are immutable
   `<ascii-slug>-<8hex>` tokens; `Worker.id` is `w-<8hex>`. `owner`, `tearoom`,
   and `all` are reserved. `Bot.name` is unique and disjoint from all `bots.id`.
@@ -69,10 +72,11 @@ CREATE TABLE counters (
 );
 
 CREATE TABLE projects (
-    id      TEXT    PRIMARY KEY,
-    number  INTEGER NOT NULL UNIQUE, -- workspace-monotonic (#1, #2, ...)
-    title   TEXT    NOT NULL,
-    created TEXT    NOT NULL
+    id            TEXT    PRIMARY KEY,
+    number        INTEGER NOT NULL UNIQUE, -- workspace-monotonic (#1, #2, ...)
+    title         TEXT    NOT NULL,
+    direct_bot_id TEXT    NULL UNIQUE REFERENCES bots(id) ON DELETE CASCADE,
+    created       TEXT    NOT NULL
 );
 
 CREATE TABLE project_bots (
@@ -97,6 +101,14 @@ CREATE TABLE tasks (
     updated          TEXT    NOT NULL
 );
 CREATE INDEX idx_tasks_project_status ON tasks(project_id, status);
+
+CREATE TABLE task_assignees (
+    task_id  TEXT    NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    bot_id   TEXT    NOT NULL REFERENCES bots(id)  ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (task_id, bot_id)
+);
+CREATE INDEX idx_task_assignees_bot ON task_assignees(bot_id);
 
 CREATE TABLE task_tags (
     task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -230,9 +242,11 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
 
 | Stream | Kind | Exact JSON shape |
 |---|---|---|
+| `bot_inbox` `source_key` / `ref_id` | Task comment wakeup | `source_key = 'task_note:<task>:<seq>'`, `kind = 'message'`, `ref_id = 'task:<task>:<seq>'` (on each notified Bot's direct Project mailbox) |
 | Project / Task | Plain note | `"<text>"` |
 | Project | Addressed message | `{"text":"...","mentions":["<bot-id>\|owner"],"reply_to":42}` |
-| Project | Structured ask | `{"text":"<question>","mentions":["owner"],"ask":{"options":["<opt1>","<opt2>"]}}` |
+| Project / Task | Structured ask | `{"text":"<question>","mentions":["owner"],"ask":{"options":["<opt1>","<opt2>"]}}` |
+| Task | Comment / reply | `{"text":"...","mentions":["<bot-id>"],"reply_to":5}` |
 | Project | Standing wake | `{"text":"...","wake":{"to":["<bot-id>"],"task":"<task-id>",...}}` |
 | Project | Wake firing (`tearoom`) | `{"type":"wake_event","source_seq":12,"mentions":["<bot-id>"],"text":"...","wake_event":{"ending":"fired",...}}` |
 | Task | Status transition | `{"type":"task_status","from":"todo","to":"in_progress","text":"..."}` |

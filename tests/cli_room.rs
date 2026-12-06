@@ -1749,3 +1749,205 @@ fn task_join_recipe_reaches_the_workspace_from_a_scrubbed_shell() {
         "the recipe must reach the sandbox workspace",
     );
 }
+
+#[test]
+fn direct_projects_and_zero_bot_projects_stay_decoupled() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bot_a = ok(
+        root,
+        &["bot", "create", "--name", "alpha", "--command", "/bin/true"],
+    );
+    let direct_id = bot_a["directProjectId"].as_str().unwrap().to_owned();
+    assert!(!direct_id.is_empty());
+
+    let proj = ok(root, &["project", "create", "--title", "Solo"]);
+    assert_eq!(proj["number"], 1);
+    assert_eq!(proj["bots"], serde_json::json!([]));
+
+    let list_out = run(root, &["project", "list"]);
+    assert!(list_out.status.success());
+    let listed: Vec<Value> = String::from_utf8_lossy(&list_out.stdout)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["id"], proj["id"]);
+    assert_eq!(
+        ok(root, &["project", "show", "--project", "#1"])["id"],
+        proj["id"]
+    );
+    assert_eq!(
+        ok(root, &["project", "show", "--project", &direct_id])["directBotId"],
+        bot_a["id"]
+    );
+
+    ok(
+        root,
+        &[
+            "bot",
+            "delete",
+            "--bot",
+            bot_a["id"].as_str().unwrap(),
+            "--confirm",
+        ],
+    );
+    assert!(
+        run(root, &["project", "show", "--project", &direct_id])
+            .status
+            .code()
+            == Some(1)
+    );
+}
+
+#[test]
+fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let lead = ok(
+        root,
+        &[
+            "bot",
+            "create",
+            "--name",
+            "leader",
+            "--command",
+            "/bin/true",
+        ],
+    );
+    let lead_id = lead["id"].as_str().unwrap().to_owned();
+    let lead_direct = lead["directProjectId"].as_str().unwrap().to_owned();
+    let rev = ok(
+        root,
+        &[
+            "bot",
+            "create",
+            "--name",
+            "reviewer",
+            "--command",
+            "/bin/true",
+        ],
+    );
+    let rev_id = rev["id"].as_str().unwrap().to_owned();
+    let rev_direct = rev["directProjectId"].as_str().unwrap().to_owned();
+
+    let proj = ok(root, &["project", "create", "--title", "Board"]);
+    let task = ok(
+        root,
+        &[
+            "task",
+            "create",
+            "--project",
+            proj["id"].as_str().unwrap(),
+            "--title",
+            "Ship auth",
+            "--assign",
+            &lead_id,
+        ],
+    );
+    let task_id = task["id"].as_str().unwrap().to_owned();
+    assert_eq!(task["assignees"], serde_json::json!([lead_id]));
+
+    let updated = ok(
+        root,
+        &["task", "update", "--task", &task_id, "--assign", &rev_id],
+    );
+    assert_eq!(updated["assignees"], serde_json::json!([lead_id, rev_id]));
+
+    // Bot asks owner a question on the Task (`--to @owner` skips waking bots).
+    let ask_rec = ok(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task_id,
+            "--as",
+            &lead_id,
+            "--text",
+            "Merge PR now?",
+            "--ask-option",
+            "Merge",
+            "--ask-option",
+            "Wait",
+        ],
+    );
+    let ask_seq = ask_rec["seq"].as_u64().unwrap();
+    let shown = ok(root, &["task", "show", "--task", &task_id]);
+    assert_eq!(shown["openAsks"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["needs_you"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ok(root, &["project", "show", "--project", "#1"])["needs_you"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Owner comment via Store delivers to both assignees' direct inboxes without needing live hc.
+    let store = tearoom::store::Store::open(root.join("workspace")).unwrap();
+    let reply_body = serde_json::json!({"text": "Go ahead", "reply_to": ask_seq}).to_string();
+    let comment_rec = store
+        .append_task_comment(
+            &task_id,
+            tearoom::core::AppendRequest {
+                author: "owner",
+                content: &reply_body,
+                idempotency_key: "",
+                allow_runtime_author: false,
+            },
+            &[lead_id.clone(), rev_id.clone()],
+        )
+        .unwrap();
+    assert_eq!(
+        ok(root, &["task", "show", "--task", &task_id])["openAsks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let lead_mail = store.inbox(&lead_direct, &lead_id, false).unwrap();
+    let rev_mail = store.inbox(&rev_direct, &rev_id, false).unwrap();
+    assert_eq!(lead_mail.len(), 1);
+    assert_eq!(rev_mail.len(), 1);
+    assert_eq!(
+        lead_mail[0].source_key,
+        format!("task_note:{task_id}:{}", comment_rec.seq)
+    );
+    assert_eq!(
+        lead_mail[0].ref_id,
+        format!("task:{task_id}:{}", comment_rec.seq)
+    );
+
+    // Quiet CLI comment never enqueues direct inbox items.
+    ok(
+        root,
+        &[
+            "task", "note", "--task", &task_id, "--text", "silent", "--quiet",
+        ],
+    );
+    assert_eq!(store.inbox(&lead_direct, &lead_id, false).unwrap().len(), 1);
+
+    // Worker spawn auto-assigns caller Bot.
+    let unassign = ok(
+        root,
+        &["task", "update", "--task", &task_id, "--unassign", &rev_id],
+    );
+    assert_eq!(unassign["assignees"], serde_json::json!([lead_id]));
+    store
+        .spawn_worker(&tearoom::store::workers::WorkerSpawn {
+            task: task_id.clone(),
+            caller_project_id: Some(rev_direct),
+            caller_bot_id: Some(rev_id.clone()),
+            command: vec!["/bin/true".into()],
+            cwd: "/tmp".into(),
+            prompt: "audit".into(),
+            idempotency_key: "w1".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        store.resolve_task(&task_id).unwrap().assignees,
+        vec![lead_id, rev_id]
+    );
+}

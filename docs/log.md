@@ -8,6 +8,31 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-06 — Decouple Bot direct chat from Projects and add Task assignees
+
+Owner review of the live desktop window and comparison with Orca surfaced two
+structural noise sources: (1) Projects exposed Bot badges and a redundant
+`Chat` tab even though direct conversation belongs to the Bot itself (with
+cross-project dispatch), and Bot pages showed Project membership lists; and (2)
+the Task Side Peek felt sparse while lacking a clear wake target for Task
+comments.
+
+**Choice:** keep the four-entity model (`Bot`, `Project`, `Task`, `Worker`) and
+preserve implicit routing beneath the UI: give every Bot an implicit direct
+Project (`projects.direct_bot_id`, hidden from user Project listings) so clicking
+a Bot in the rail opens its direct cross-project Chat (with `Settings` in a
+decoupled modal) and clicking a Project opens pure grouped Tasks (zero Bot
+badges, zero Chat tab). Add GitHub-Issue-style `task_assignees` (`Task.assignees`,
+auto-assigned when a Bot creates a Task or spawns a Worker) so `task note`
+wakes all assigned Bots plus any explicit `@mention` on their direct sessions,
+alongside Task-scoped `--to @owner` decision cards and a unified chronological
+Timeline inside Task Side Peek.
+
+**Refused:** adding a fifth top-level entity for Bot chats or forcing users to
+explicitly `@`-mention a Bot on every Task comment.
+**Reopen** if real-Agent workflows need explicit multi-Bot Project chatrooms
+surfaced directly inside the desktop window alongside Bot direct chat.
+
 ## 2026-12-06 — Add local Model picker, Role editing, and smooth real-use Agent loop
 
 Owner testing of the running desktop window surfaced real-use friction in Bot

@@ -49,33 +49,39 @@ Each Bot owns `bots/<id>/`
   by Tearoom so Agents load `SOUL.md`, `MEMORY.md`, and Tearoom CLI rules
   natively. Tearoom replaces generated files on update without touching
   `SOUL.md` or `MEMORY.md`.
-- **Working directory:** every `(Project, Bot)` `hc` session runs in
-  `bots/<id>/`. Changing `command` affects newly started sessions only.
+- **Working directory & direct chat:** every `hc` session started for a Bot
+  runs in `bots/<id>/`. Changing `command` affects newly started sessions
+  only. Each Bot also owns one implicit direct Project (`direct_bot_id =
+  <bot-id>`, hidden from user Project listings) hosting the owner's direct
+  cross-project command conversation with that Bot.
 
 ## Project
 
-A Project is a top-level conversation space between the owner and one or more
-Bots, and the container for its Tasks. There is no separate `Direct Room`: a
-1-Bot Project is a direct chat, and a multi-Bot Project is a group.
+A Project is a top-level container for related **Tasks** (and, when accessed
+directly via the CLI or Bot membership, an optional conversation stream). In the
+desktop face, user Projects (`direct_bot_id IS NULL`) present as pure Task
+workspaces decoupled from Bots; direct owner ↔ Bot chat lives on each Bot's
+implicit direct Project (`direct_bot_id = <bot-id>`).
 
 | Field | Rule |
 |---|---|
 | `id` | Required, immutable identifier (`projects/<id>/files/`; `<slug>-<8hex>`). |
 | `number` | Required, unique, immutable workspace-monotonic positive integer (`#1`, `#2`, ..., never reused on delete) for short CLI references. |
 | `title` | Required, editable human label (`project update --title`). Changing `title` never breaks references. |
-| `bots` | Required non-empty ordered list of existing Bot `id`s. Routing data only, never admission. Removing the final Bot is refused. |
+| `bots` | Ordered list of existing Bot `id`s (optional for pure Task Projects; at least `[bot_id]` on direct or collaborative Projects). Removing the final Bot from a direct Project is refused. |
+| `direct_bot_id` | Optional immutable `bot_id` for a Bot's single implicit direct-chat Project (omitted / `NULL` for user Projects; hidden from user Project listings). |
 | `created` | Creation timestamp assigned by the Store. |
 
 Rules for Projects:
 
-- **One `hc` session per `(Project, Bot)`.** The same Bot participating in two
-  Projects gets two isolated `hc` sessions and two conversations sharing one
-  Bot home (`bots/<id>/`).
+- **One `hc` session per `(Project, Bot)`.** A Bot owns one persistent direct
+  session via its implicit `direct_bot_id` Project (and one isolated session per
+  explicit Project it belongs to), all sharing `bots/<id>/`.
 - **Addressing:** recipients are always resolved into explicit `mentions` on
-  write. In a 1-Bot Project, owner messages resolve to that sole Bot by default
-  (shown visibly in the UI composer; pass `--quiet` for an unaddressed note).
-  In a multi-Bot Project, only explicitly `--to @name` addressed Bots receive
-  inbox entries. Names inside plain text stay text.
+  write. In a 1-Bot or direct Project, owner messages resolve to that Bot by
+  default (pass `--quiet` for an unaddressed note). In a multi-Bot Project,
+  only explicitly `--to @name` addressed Bots receive inbox entries. Names
+  inside plain text stay text.
 - **Shared files:** each Project owns `projects/<id>/files/` for project-level
   reference docs, specs, and shared context (`TEAROOM_PROJECT_FILES`).
 - **Open asks & wakes:** a Project Record addressing `owner` is an ask (optionally
@@ -98,14 +104,24 @@ work item, not a chatroom of persistent Bot panels.
 | `tags` | Optional set of normalized lowercase tags (`^[a-z0-9][a-z0-9:_-]{0,31}$`, e.g., `p0`, `bug`, `area:ui`). Mutable metadata, never a fifth entity. |
 | `status` | Explicit durable lifecycle state: `todo`, `in_progress`, `waiting`, `delivered`, or `canceled`. Stored on `tasks` and updated atomically with an immutable `task_status` audit Record in `task_records`. |
 | `status_note` | Concise note accompanying the current status. See the [CLI transition rules](../reference/cli.md#tasks) for when a reason is required. |
+| `assignees` | Ordered list of assigned Bot `id`s (like GitHub Issue assignees), persisted in `task_assignees`. Auto-assigned when a Bot creates a Task or spawns a Worker on it; editable via `task create/update --assign`. |
 | `waiting_wake_seq` | Optional Project wake Record `seq` bound to this Task while `status = 'waiting'`. At most one status-driving blocking Wake binds a Task at a time, preventing stale or replaced Wakes from prematurely resuming it. |
 | `created` / `updated` | Timestamps maintained by the Store. |
 
 Rules for Tasks:
 
-- **No Bot roster and no `(Task, Bot)` panels.** Bots inspect and mutate Tasks
-  through the CLI from their Project sessions; concrete execution happens
-  through **Workers** bound to the Task.
+- **No `(Task, Bot)` panels.** Tasks never host persistent Bot terminals;
+  concrete execution happens through **Workers** bound to the Task, while
+  assigned Bots coordinate from their direct sessions.
+- **Assignees and comment wakeups:** commenting via `task note` without
+  `--quiet` resolves recipients as the union of `task.assignees` and any
+  explicit `--to @bot` mentions (excluding the author). Each notified Bot
+  receives an unread `bot_inbox` item on its implicit direct session (`source_key
+  = task_note:<task>:<seq>`) and the local service wakes it automatically.
+- **Task-scoped asks:** a Bot calling `task note --to @owner` (optionally with
+  `--ask-option`) writes a Task-scoped ask Record raising `Needs you` (`ask`) on
+  the Task (and rolling up to its parent Project count) until cleared by an
+  owner `task note --reply-to` reply.
 - **Explicit status with atomic audit:**
   - Newly created Tasks start in `todo` (waking nobody).
   - Spawning a Worker on a `todo` Task transitions `tasks.status` to
@@ -220,8 +236,8 @@ Environment defaults:
 | Identical retry with same key | Returns original record; different content with same key conflicts |
 | Unknown or spoofed `author` | Append refused; nothing written |
 | Worker writes to another Task or a Project | Refused on write; a Worker is bound strictly to its own `task_id` |
-| Removing a Project's last Bot | Refused; add a replacement first |
-| Owner posts in a 1-Bot Project without `--to` | Resolved into explicit `mentions: [<bot_id>]` on write (unless `--quiet`) so adding a second Bot later never mutates semantics |
+| Task `task note` without `--quiet` | Appends a Task Record and wakes every Bot in `task.assignees` plus explicit `--to @bot` mentions (excluding author) on its direct session |
+| Task Record addresses `--to @owner` | Starts no session; raises Task-scoped `Needs you` (`ask`) until cleared by an owner reply |
 | Owner or Bot posts in a multi-Bot Project without `--to` | Stored quietly with empty `mentions`; wakes nobody (`@name` in plain text stays text) |
 | Record addresses `--to @owner` | Starts no service or Bot session; raises `Needs you` (`ask`) until cleared by an owner reply |
 | `worker spawn` on a `todo` Task | Transitions `tasks.status` to `in_progress` and logs `task_status` atomically |

@@ -18,6 +18,8 @@ pub struct Project {
     pub number: u64,
     pub title: String,
     pub bots: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_bot_id: Option<String>,
     pub created: String,
 }
 
@@ -66,6 +68,7 @@ pub struct Task {
     pub status_note: String,
     pub waiting_wake_seq: Option<u64>,
     pub tags: Vec<String>,
+    pub assignees: Vec<String>,
     pub created: String,
     pub updated: String,
 }

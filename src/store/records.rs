@@ -3,6 +3,8 @@
 //! inbox rows for the Bots it addresses, the Task-side of a wake — so an event
 //! and its notification can never land apart. Reads are pure and bounded by
 //! the caller.
+use super::bots::{ensure_direct_project_tx, resolve_bot_tx};
+use super::inbox::{enqueue_tx, Source};
 use super::projects::resolve_project_tx;
 use super::record_effects::{apply_wake_effects, apply_wake_firing, enqueue_mentions};
 use super::streams::{append_tx, used_key_tx, Stream};
@@ -51,11 +53,56 @@ impl Store {
     }
 
     pub fn append_task(&self, task_ref: &str, req: AppendRequest<'_>) -> Result<Record> {
+        self.append_task_comment(task_ref, req, &[])
+    }
+
+    /// Append a Task Record and atomically notify assigned/mentioned Bots on
+    /// their implicit direct Project mailboxes.
+    pub fn append_task_comment(
+        &self,
+        task_ref: &str,
+        req: AppendRequest<'_>,
+        notify_bots: &[String],
+    ) -> Result<Record> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let task = resolve_task_tx(&tx, task_ref)?;
-        let record = append_tx(&tx, Stream::Task, &task.id, req)?.record;
+        let appended = append_tx(&tx, Stream::Task, &task.id, req)?;
+        let mut direct_dirs = Vec::new();
+        if appended.fresh && !notify_bots.is_empty() {
+            let value: Value = serde_json::from_str(appended.record.content.get())?;
+            let text = value
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let summary = if text.is_empty() {
+                format!("#{} {}", task.number, task.title)
+            } else {
+                format!("#{} {}: {text}", task.number, task.title)
+            };
+            let source = Source::TaskComment {
+                task: &task.id,
+                seq: appended.record.seq,
+            };
+            let mut seen = Vec::new();
+            for bot_ref in notify_bots {
+                let bot = resolve_bot_tx(&tx, bot_ref)?;
+                if seen.contains(&bot.id) {
+                    continue;
+                }
+                seen.push(bot.id.clone());
+                let direct_id = ensure_direct_project_tx(&tx, &bot.id, &bot.name)?;
+                enqueue_tx(&tx, &direct_id, &bot.id, source, &summary)?;
+                direct_dirs.push(direct_id);
+            }
+        }
+        let record = appended.record;
         tx.commit()?;
+        drop(conn);
+        for direct_id in direct_dirs {
+            self.ensure_project_files_dir(&direct_id)?;
+        }
         Ok(record)
     }
 }

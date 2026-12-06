@@ -18,78 +18,61 @@ iOS/LAN phone face remains deferred ([lan-face.md](lan-face.md)).
 
 ## Desktop behavior
 
-The desktop is one minimalist work window built around the batch-dispatch main
-loop: **Project (Tasks | Chat) → Task Side Peek → Terminal (Bot or Worker)**,
-with CLI/admin mechanics kept beneath the interface:
+The desktop is one minimalist work window that decouples **Projects** (pure
+Task workspaces) from **Bots** (direct conversational command centers):
 
 - **Direct empty entry:** launching with zero Bots or zero Projects enters
-  the workspace immediately (no forced setup screen). The empty home canvas and
-  the empty **Bots** view invite **New Bot** / **New Project** on demand via
-  modal overlays, and attempting **New Project** with zero Bots cleanly prompts
-  for **New Bot**.
-- **Layer 0 (Project canvas):** a single-row Project header carries the
-  inline-editable title, a **Tasks | Chat** switcher, quiet Bot terminal
-  triggers (`dot + name`), and a `⋯` menu. Zero-task Projects open into
-  **Chat** (clean chronological owner ↔ Bot stream with Markdown, structured
-  asks, active Wake bar, slim inline `#number` Task links, and a docked
-  `Enter`-to-send composer). Projects with Tasks open on the hairline-grouped
-  **Tasks** overview (`Needs you`, `In progress`, `Waiting`, `To do`, `Done`
-  collapsed by default when active tasks exist with `Show N more`, `Canceled`
-  collapsed).
-- **Layer 1 (Task Side Peek):** selecting a Task slides out a focused **Task
-  Side Peek** from the right (`Esc`/`×` dismisses and restores focus). It
-  shows `#number`, title/description (+ on-demand **Edit** / **Delete Task** in
-  `⋯`), a live `Needs you` strip (`ask`, `blocked` with **Open terminal**,
-  `attention`), a flat 2-row metadata list (**Status** + **Source** `Main chat`
-  back-link), an **Outcome** section rendered only when `status_note`, a Worker
-  report, or deliverable files exist, and the direct **Workers** list (elapsed
-  duration, `>_` terminal attach, **Stop**, blocked banner, diagnostic tail).
-- **Layer 2 (Terminal Split View):** selecting a Bot trigger in the Project
-  header, a Worker's `>_`, or a running Wake opens its live `hc` terminal
-  (`tearoom::hc::attach`) beside the main canvas at desktop widths (overlay on
-  narrow windows, with macOS titlebar clearance) with **Full screen** / **Split
-  view**, **Fresh restart** (Bots) or **Stop** (Workers), and `Esc`/`×` detach
+  the workspace immediately (no forced setup screen). Empty home, **New
+  Project**, and **New Bot** modals create Projects and Bots independently in
+  any order.
+- **Layer 0 (Project Task Board or Bot Direct Chat):**
+  - Selecting a **Project** renders a pure single-row header (inline-editable
+    title, `+ New task`, `⋯` menu — zero `Chat` tabs and zero Bot badges) above
+    hairline-grouped Tasks (`Needs you`, `In progress`, `Waiting`, `To do`,
+    `Done` collapsed by default when active tasks exist with `Show N more`,
+    `Canceled` collapsed).
+  - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
+    implicit direct Project (`direct_bot_id`): a clean single-row header (Bot
+    name, `Agent · Model`, live status dot, `>_ Terminal`, `Settings`), clean
+    owner ↔ Bot Markdown stream with clickable cross-project `#number` Task
+    cards, inline `is working…` status, and a docked `Enter`-to-send composer.
+- **Layer 1 (High-Signal Task Side Peek):** selecting a Task from a Project
+  board or a `#number` chip in Bot Direct Chat slides out a focused **Task Side
+  Peek** (`Esc`/`×` dismisses and restores focus). It holds `#number` + `⋯`
+  (**Edit**, **Delete Task**) + `×`, title + **Completion criteria**
+  (`description`), a live `Needs you` terminal banner when `blocked` /
+  `attention`, a compact single-row **Status + Assignees + Workers** bar
+  (inline `Status` select, clickable `@assignee` pills + `+` assign toggle,
+  and expandable `Workers` controls with `>_` attach / `Stop` / diagnostic
+  tail), an embedded **Decision card** for open Task-scoped asks (`ask.options`,
+  `Skip` / `Send`), a unified chronological **Timeline** (Worker runs,
+  deliverables with inline previews, status transitions, Bot reports, owner
+  comments), and a docked bottom **Comment** composer (`Comment · wakes @…`
+  with `@Bot` autocomplete) that wakes all `assignees` plus any explicit `@Bot`.
+- **Layer 2 (Terminal Split View):** clicking `>_ Terminal` in Bot Direct Chat
+  or on an active Worker attaches its live `hc` terminal beside the main canvas
+  (`tearoom::hc::attach`; overlay on narrow windows with macOS titlebar
+  clearance), showing an empty hint when unstarted and detaching on `Esc`/`×`
   without stopping running processes.
 - **Seamless macOS window chrome:** Tauri overlay titlebar
   (`titleBarStyle: "Overlay"`, `hiddenTitle: true`).
 
 ### Navigation & views
 
-- **Navigation rail:** a flat **Projects** list (`No projects` when empty,
-  amber count only when a Project has `Needs you` items, `+` beside the heading)
-  and a single **Bots** footer entry (amber dot only when a Bot needs runtime
-  attention). No search bar, nested Task tree, or duplicate Bot list appears in
-  the rail.
-- **Project header:** inline-editable title (no `#number` prefix), **Tasks |
-  Chat** switcher, per-Bot terminal trigger buttons, and a `⋯` menu holding
-  **New task**, Bot terminal entries, **Manage Bots** (when workspace has >1
-  Bot), and **Delete Project**.
-- **Chat (Thread):** chronological author-named Markdown cards (headings,
-  lists/checklists, bold, links, code) without per-message avatars, sequence
-  numbers, or Plan badges; live inline `@Bot is working…` / `Waking @Bot…`
-  status row when a Bot session is active; structured `--to @owner` ask cards
-  (equal-weight choices and receipt); minimal active Wake bars (**Cancel** +
-  `>_` if running); Bot runtime attention banners (**Open terminal**, **Fresh
-  restart**, **Retry knock**); and an auto-growing bottom composer (`Enter`
-  sends, `Shift+Enter` newline; multi-Bot Projects default to the first Bot and
-  expose 1-click `@Bot` target chips plus `@` autocomplete).
-- **Tasks overview:** hairline-separated collapsible groups (`Needs you`,
-  `In progress`, `Waiting`, `To do`, `Done`, `Canceled`) with no filter toolbar
-  or `#tags`. Each row shows status dot/glyph, `#number` + title (+ optional
-  `status_note`), and one right-aligned signal (amber `Needs you` label,
-  `${n} running`, or relative time).
-- **Bot page & creation modal:** reached from the rail footer or **New Bot**;
-  exposes locally detected Agent presets (`Antigravity CLI`, `Codex`, `Claude
-  Code`, `Pi`), a live **Model** picker populated from local Agent configs and
-  model caches (plus `Agent default` and `Custom model…`), editable `name`,
-  and Role & instructions (`SOUL.md`), keeping raw launch `command` argv under
-  **▸ Advanced**. Edit mode includes a Bot switcher showing each Bot's active
-  Agent/model summary, **Save**, **Delete Bot**, and member Projects list.
-  Memory/advanced workspace files remain accessible via the CLI beneath the UI.
-- **Needs you (live-derived):** amber indicator naming `ask`, `blocked`, and
-  `attention` separately — an `unconfirmed`/`lost` Worker awaiting review is
-  `attention`; settling one leaves any others flagged until resolved. The
-  definitions live in [product.md](../product.md#desktop-workspace).
+- **Navigation rail:** split cleanly into two independent lists — **Projects**
+  above (`+`, title + amber `Needs you` count) and **Bots** below (`+`, status
+  dot + Bot name + active model caption). Implicit direct-chat Projects never
+  appear under **Projects**.
+- **Bot Settings & Creation modal:** **+ New Bot** or **Settings** on a Bot's
+  Direct Chat opens a clean modal with locally detected Agent presets
+  (`Antigravity CLI`, `Codex`, `Claude Code`, `Pi`), live **Model** picker
+  (`Agent default` / discovered local models / `Custom model…`), editable
+  `name`, Role & instructions (`SOUL.md`), raw launch `command` argv under
+  **▸ Advanced**, **Save** / **Create Bot**, and **Delete Bot** — with zero
+  Project membership UI.
+- **Needs you (live-derived):** amber indicator naming `ask` (Project or Task
+  decision asks), `blocked`, and `attention` separately. The definitions live in
+  [product.md](../product.md#desktop-workspace).
 
 ## Desktop IPC contract
 
@@ -98,15 +81,18 @@ all invariant-bearing mutations invoke the `tearoom` CLI via
 `app/src/cli_runner.rs` using idempotency keys on retries and surfacing CLI
 refusals verbatim.
 
-- **Reads:** `workspace_snapshot` (bots, projects, indexed tasks with live
-  `needsYou` reasons and active Worker counts, workspace tags),
-  `available_agents` (probed local CLI presets, `baseCommand`, and discovered
-  `models`), `project_detail` / `project_records`, `task_detail` /
-  `task_records`, `worker_list`, `panel_info`.
+- **Reads:** `workspace_snapshot` (bots with `directProjectId`, user Projects,
+  indexed tasks with `assignees`, `openAsks`, live `needsYou` reasons and
+  active Worker counts, workspace tags), `available_agents` (probed local CLI
+  presets, `baseCommand`, and discovered `models`), `project_detail` /
+  `project_records`, `task_detail` / `task_records`, `worker_list`,
+  `panel_info`.
 - **CLI-backed mutations:** `bot_create`, `bot_update`, `bot_delete`,
-  `project_create`, `project_update`, `project_delete`, `project_restart`,
-  `project_send`, `task_create`, `task_update`, `task_status`, `task_note`,
-  `task_delete`, `worker_spawn`, `worker_stop`, `reset_knock`, `wake_cancel`.
+  `project_create` (optional `bots`), `project_update`, `project_delete`,
+  `project_restart`, `project_send`, `task_create` (optional `assign_bots`),
+  `task_update` (`assign_bots` / `unassign_bots`), `task_status`, `task_note`
+  (`to` / `reply_to` / `quiet`), `task_delete`, `worker_spawn`, `worker_stop`,
+  `reset_knock`, `wake_cancel`.
 - **Scoped files & terminal drawer:** `bot_files_list`, `bot_file_read`,
   `bot_file_write` (`bots/<id>/` containment; generated guides read-only),
   `project_files_open`, `task_files_open`, `task_file_preview`

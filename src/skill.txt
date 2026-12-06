@@ -28,7 +28,11 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   wakes exactly that Bot; `--to @owner` raises Needs you without waking a Bot.
 
 3. Tasks and Workers
-- Create work with `tearoom task create --project <project> --title "..."`.
+- Each Bot has a durable direct mailbox (`directProjectId`); when you receive
+  an inbox item referencing `task:<task_id>:<seq>`, inspect with
+  `tearoom task show/read --task <task_id>` and reply with
+  `tearoom task note --task <task_id> --text "..." [--to @owner [--ask-option "..."]]`.
+- Create work with `tearoom task create --project <project> --title "..." [--assign <bot>...]`.
 - Update status only with a reason: `tearoom task status --task <task> --set
   <todo|in_progress|waiting|delivered|canceled|reopened> --text "..."`.
 - Delegate one-shot stateless execution:

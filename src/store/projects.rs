@@ -9,16 +9,13 @@ use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use std::fs;
 
 /// The `projects` columns in the order `read_project` reads them.
-const COLUMNS: &str = "id,number,title,created";
+const COLUMNS: &str = "id,number,title,created,direct_bot_id";
 
 impl Store {
     pub fn create_project(&self, title: &str, bots: &[String]) -> Result<Project> {
         let title = title.trim();
         if title.is_empty() {
             bail!("project title is required");
-        }
-        if bots.is_empty() {
-            bail!("a Project must have at least one Bot");
         }
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -57,8 +54,20 @@ impl Store {
             number,
             title: title.to_owned(),
             bots: members,
+            direct_bot_id: None,
             created,
         })
+    }
+
+    pub fn bot_direct_project(&self, bot_id: &str) -> Result<Option<String>> {
+        self.conn()?
+            .query_row(
+                "SELECT id FROM projects WHERE direct_bot_id=?1",
+                [bot_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     pub fn get_project(&self, project_id: &str) -> Result<Option<Project>> {
@@ -85,8 +94,9 @@ impl Store {
         let conn = self.conn()?;
         let mut statement = conn.prepare(&format!(
             "SELECT {COLUMNS} FROM projects
-             WHERE (?1 IS NULL OR EXISTS(
-                 SELECT 1 FROM project_bots WHERE project_id=projects.id AND bot_id=?1))
+             WHERE direct_bot_id IS NULL
+               AND (?1 IS NULL OR EXISTS(
+                   SELECT 1 FROM project_bots WHERE project_id=projects.id AND bot_id=?1))
              ORDER BY number"
         ))?;
         let projects = statement
@@ -102,8 +112,8 @@ impl Store {
             .collect()
     }
 
-    /// Edit the title and the membership. The last Bot stays: a Project
-    /// without one has no conversation to hold.
+    /// Edit the title and optional Bot membership. Direct Projects keep their
+    /// sole Bot; user Projects may stay empty.
     pub fn update_project(
         &self,
         project_ref: &str,
@@ -147,8 +157,8 @@ impl Store {
                 [&project.id],
                 |r| r.get(0),
             )?;
-            if left <= 1 {
-                bail!("a Project must keep at least one Bot");
+            if left <= 1 && project.direct_bot_id.is_some() {
+                bail!("a Bot's direct chat must keep its Bot");
             }
             tx.execute(
                 "DELETE FROM project_bots WHERE project_id=?1 AND bot_id=?2",
@@ -166,6 +176,9 @@ impl Store {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let project = resolve_project_tx(&tx, project_ref)?;
+        if project.direct_bot_id.is_some() {
+            bail!("cannot delete a Bot's direct chat directly; delete the Bot instead");
+        }
         let mut statement = tx.prepare("SELECT id FROM tasks WHERE project_id=?1")?;
         let tasks = statement
             .query_map([&project.id], |r| r.get::<_, String>(0))?
@@ -195,7 +208,10 @@ pub(crate) fn resolve_project_tx(conn: &rusqlite::Connection, reference: &str) -
     let key = reference.trim().trim_start_matches('#');
     let by_key = || {
         conn.query_row(
-            &format!("SELECT {COLUMNS} FROM projects WHERE id=?1 OR CAST(number AS TEXT)=?1"),
+            &format!(
+                "SELECT {COLUMNS} FROM projects
+                 WHERE id=?1 OR (number > 0 AND CAST(number AS TEXT)=?1)"
+            ),
             [key],
             read_project,
         )
@@ -204,7 +220,7 @@ pub(crate) fn resolve_project_tx(conn: &rusqlite::Connection, reference: &str) -
         Some(project) => project,
         None => {
             let titles: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM projects WHERE title=?1",
+                "SELECT COUNT(*) FROM projects WHERE title=?1 AND direct_bot_id IS NULL",
                 [reference.trim()],
                 |r| r.get(0),
             )?;
@@ -215,7 +231,7 @@ pub(crate) fn resolve_project_tx(conn: &rusqlite::Connection, reference: &str) -
                 );
             }
             conn.query_row(
-                &format!("SELECT {COLUMNS} FROM projects WHERE title=?1"),
+                &format!("SELECT {COLUMNS} FROM projects WHERE title=?1 AND direct_bot_id IS NULL"),
                 [reference.trim()],
                 read_project,
             )
@@ -246,11 +262,13 @@ fn with_members(conn: &rusqlite::Connection, mut project: Project) -> Result<Pro
 }
 
 fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
+    let number = u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0);
     Ok(Project {
         id: row.get(0)?,
-        number: row.get::<_, i64>(1)? as u64,
+        number,
         title: row.get(2)?,
         bots: Vec::new(),
+        direct_bot_id: row.get(4)?,
         created: row.get(3)?,
     })
 }

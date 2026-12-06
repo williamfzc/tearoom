@@ -6,11 +6,11 @@
 **Stop pasting context between agent chats: a team of Bots, Project conversations, Task boards, disposable Workers over `herdr core`, and durable history that survives sessions.**
 
 Tearoom is a local workspace where you set up a team of **Bots** — each with a
-name, persistent home (`SOUL.md`, `MEMORY.md`, `memory/`), and editable
-`herdr core` launch command — talk with them inside **Projects** (a 1-Bot
-Project is a direct chat; a multi-Bot Project is a group), organize concrete
-deliverables as **Tasks**, and let Bots instantiate task-bound **Workers** that
-run in isolated `herdr core` sessions and call back when each turn ends.
+name, persistent home (`SOUL.md`, `MEMORY.md`, `memory/`), implicit **Direct Chat**
+stream, and editable `herdr core` launch command — organize deliverables as
+**Tasks** inside **Projects**, comment on Tasks to wake assigned Bots, and let
+Bots instantiate task-bound **Workers** that run in isolated `herdr core`
+sessions and call back when each turn ends.
 
 > **Cutover notice:** On 2026-12-05, the docs cut over cleanly to the Format-6
 > **Bot, Project, Task, and Worker** model ([product.md](docs/product.md),
@@ -50,17 +50,17 @@ cargo install --path . --locked
 
 - **Bots** are long-lived collaborators with persistent Markdown homes under
   `~/.tearoom/bots/<id>/` (`SOUL.md`, `MEMORY.md`, `memory/`, and generated
-  `AGENTS.md` / `CLAUDE.md`). A Bot operates across the workspace through the
-  `tearoom` CLI.
-- **Projects** hold the conversation between the owner and one or more Bots
-  (a 1-Bot Project is a direct chat; a multi-Bot Project wakes whichever Bot is
-  explicitly `@`-addressed) and group child **Tasks**. Within a Project, each
-  Bot has at most one `herdr core` session, woken by an aggregated push-hook
-  doorbell when its `bot_inbox` has unread items.
-- **Tasks** are work items with a title, description, tags, explicit status
-  (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`), a `files/`
-  directory for evidence, and an append-only audit Record stream. Tasks never
-  hold persistent Bot conversation panels.
+  `AGENTS.md` / `CLAUDE.md`) plus an implicit single-Bot **Direct Chat**
+  (`direct_bot_id`). A Bot operates across the workspace through the `tearoom` CLI.
+- **Projects** are pure **Task** workspaces (zero explicit Bots required on
+  creation; optional CLI Bot rosters still supported) holding indexed Tasks
+  and shared deliverables under `projects/<id>/files/`.
+- **Tasks** are work items with a title, completion criteria, tags, GitHub-Issue-style
+  `assignees`, explicit status (`todo`, `in_progress`, `waiting`, `delivered`,
+  `canceled`), Task-scoped owner Decision asks, a `files/` directory, and an
+  append-only Timeline Record stream whose comments wake all `assignees` plus
+  `@`-mentioned Bots on their direct mailboxes. Tasks never hold persistent Bot
+  conversation panels.
 - **Workers** are temporary, one-shot execution instances
   (`Agent CLI + Prompt + cwd`) bound to one **Task** and running in their own
   `herdr core` session without touching any Bot's `MEMORY.md`. Each run writes

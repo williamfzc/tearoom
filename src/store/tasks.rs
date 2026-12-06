@@ -1,6 +1,7 @@
 //! Task lifecycle: indexed work items with tags and a per-Task artifact
 //! directory. Status itself changes only through `task_status.rs`.
 use super::projects::{next_counter, resolve_project_tx};
+use super::task_assignees::assignees;
 use super::Store;
 use crate::core::{generate_id, normalize_tag, valid_id, Task, TaskStatus};
 use anyhow::{bail, Context, Result};
@@ -244,6 +245,7 @@ fn title_counts(conn: &rusqlite::Connection, table: &str, title: &str) -> Result
 
 fn with_tags(conn: &rusqlite::Connection, mut task: Task) -> Result<Task> {
     task.tags = tags(conn, &task.id)?;
+    task.assignees = assignees(conn, &task.id)?;
     Ok(task)
 }
 
@@ -260,6 +262,7 @@ fn read_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         status_note: row.get(6)?,
         waiting_wake_seq: row.get::<_, Option<i64>>(7)?.map(|seq| seq as u64),
         tags: Vec::new(),
+        assignees: Vec::new(),
         created: row.get(8)?,
         updated: row.get(9)?,
     })

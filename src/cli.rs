@@ -5,6 +5,7 @@ mod bots;
 mod project_write;
 mod projects;
 mod service;
+mod task_write;
 mod tasks;
 mod views;
 mod workers;

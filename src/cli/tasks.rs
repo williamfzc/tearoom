@@ -1,12 +1,10 @@
 //! Format-6 Task commands: indexed work items, status transitions, and Records.
 use super::views::{task_row, task_summary, Live, OpenAsks};
-use super::{
-    author, open_store, parse, parse_seq, parse_tail, print_json, refuse_worker, require,
-    worker_identity,
-};
-use crate::core::{AppendRequest, TaskStatus, WorkerState};
+use super::{author, open_store, parse, print_json, refuse_worker, require};
+use crate::collab::task_open_asks;
+use crate::core::{TaskStatus, OWNER_AUTHOR};
 use anyhow::{bail, Result};
-use serde_json::{json, Map};
+use serde_json::json;
 
 pub(super) fn task_command(args: &[String]) -> Result<()> {
     let Some((action, rest)) = args.split_first() else {
@@ -19,38 +17,59 @@ pub(super) fn task_command(args: &[String]) -> Result<()> {
         "list" => list(rest),
         "show" => show(rest),
         "delete" => delete(rest),
-        "note" => note(rest),
+        "note" => super::task_write::note(rest),
         "read" => read(rest),
         _ => bail!("unknown task command {action:?}"),
     }
 }
 
 fn create(raw: &[String]) -> Result<()> {
-    let a = parse(raw, &["project", "title", "description", "tag"], &[])?;
-    if a.help("Usage: tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...]") {
+    let a = parse(
+        raw,
+        &["project", "title", "description", "tag", "assign", "as"],
+        &[],
+    )?;
+    if a.help("Usage: tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...] [--assign <bot>...] [--as <author>]") {
         return Ok(());
     }
     a.no_positional()?;
     refuse_worker("create Tasks")?;
     require(a.get("project"), "--project")?;
     require(a.get("title"), "--title")?;
+    let store = open_store()?;
     let tags = a.repeated.get("tag").cloned().unwrap_or_default();
-    let task = open_store()?.create_task(
+    let mut assign = a.repeated.get("assign").cloned().unwrap_or_default();
+    let actor = author(&store, a.values.get("as").map(String::as_str))?;
+    if actor != OWNER_AUTHOR && !assign.contains(&actor) {
+        assign.push(actor);
+    }
+    let mut task = store.create_task(
         a.get("project"),
         a.get("title"),
         a.get("description"),
         &tags,
     )?;
+    if !assign.is_empty() {
+        task = store.update_task_assignees(&task.id, &assign, &[])?;
+    }
     print_json(&task)
 }
 
 fn update(raw: &[String]) -> Result<()> {
     let a = parse(
         raw,
-        &["task", "title", "description", "add-tag", "remove-tag"],
+        &[
+            "task",
+            "title",
+            "description",
+            "add-tag",
+            "remove-tag",
+            "assign",
+            "unassign",
+        ],
         &[],
     )?;
-    if a.help("Usage: tearoom task update --task <task> [--title <title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...]") {
+    if a.help("Usage: tearoom task update --task <task> [--title <title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -72,7 +91,12 @@ fn update(raw: &[String]) -> Result<()> {
     }
     let add = a.repeated.get("add-tag").cloned().unwrap_or_default();
     let remove = a.repeated.get("remove-tag").cloned().unwrap_or_default();
-    print_json(&store.update_task_tags(&task.id, &add, &remove)?)
+    if !add.is_empty() || !remove.is_empty() {
+        store.update_task_tags(&task.id, &add, &remove)?;
+    }
+    let assign = a.repeated.get("assign").cloned().unwrap_or_default();
+    let unassign = a.repeated.get("unassign").cloned().unwrap_or_default();
+    print_json(&store.update_task_assignees(&task.id, &assign, &unassign)?)
 }
 
 fn status(raw: &[String]) -> Result<()> {
@@ -130,7 +154,9 @@ fn list(raw: &[String]) -> Result<()> {
             .filter(|w| w.task_id == task.id)
             .cloned()
             .collect();
-        let row = task_row(&task, asks.for_project(&task.project_id), &task_workers)?;
+        let mut combined_asks = asks.for_project(&task.project_id).to_vec();
+        combined_asks.extend(task_open_asks(&store.read_task(&task.id, 0, None)?));
+        let row = task_row(&task, &combined_asks, &task_workers)?;
         let needs = row["needsYou"]
             .as_array()
             .is_some_and(|items| !items.is_empty());
@@ -185,59 +211,6 @@ fn delete(raw: &[String]) -> Result<()> {
     print_json(&json!({"id": task.id, "deleted": true}))
 }
 
-fn note(raw: &[String]) -> Result<()> {
-    let a = parse(
-        raw,
-        &["task", "text", "as", "reply-to", "idempotency-key"],
-        &[],
-    )?;
-    if a.help("Usage: tearoom task note --task <task> --text <text> [--as <author>] [--reply-to <seq>] [--idempotency-key <key>]") {
-        return Ok(());
-    }
-    a.no_positional()?;
-    require(a.get("task"), "--task")?;
-    require(a.get("text"), "--text")?;
-    let store = open_store()?;
-    let task = store.resolve_task(a.get("task"))?;
-    let actor = if let Some((wid, bound_task)) = worker_identity() {
-        if a.values.contains_key("as") {
-            bail!("a Worker may not pass --as");
-        }
-        if bound_task != task.id {
-            bail!("Worker {wid} may only write to its bound Task {bound_task}");
-        }
-        let worker = store
-            .get_worker(&wid)?
-            .ok_or_else(|| anyhow::anyhow!("unknown Worker {wid:?}"))?;
-        if worker.state != WorkerState::Running {
-            bail!(
-                "Worker {wid} is {} and may no longer write",
-                worker.state.as_str()
-            );
-        }
-        wid
-    } else {
-        author(&store, a.values.get("as").map(String::as_str))?
-    };
-    let mut obj = Map::new();
-    obj.insert("text".into(), json!(a.get("text")));
-    if !a.get("reply-to").is_empty() {
-        let seq = parse_seq(a.get("reply-to"))?;
-        if seq == 0 {
-            bail!("--reply-to must name a positive sequence");
-        }
-        obj.insert("reply_to".into(), json!(seq));
-    }
-    let content = serde_json::Value::Object(obj).to_string();
-    let req = AppendRequest {
-        author: &actor,
-        content: &content,
-        idempotency_key: a.get("idempotency-key"),
-        allow_runtime_author: false,
-    };
-    print_json(&store.append_task(&task.id, req)?)
-}
-
 fn read(raw: &[String]) -> Result<()> {
     let a = parse(raw, &["task", "after", "tail"], &[])?;
     if a.help("Usage: tearoom task read --task <task> [--after e<seq>] [--tail <n>]") {
@@ -245,8 +218,8 @@ fn read(raw: &[String]) -> Result<()> {
     }
     a.no_positional()?;
     require(a.get("task"), "--task")?;
-    let after = parse_seq(a.get("after"))?;
-    let tail = parse_tail(a.get("tail"))?;
+    let after = super::parse_seq(a.get("after"))?;
+    let tail = super::parse_tail(a.get("tail"))?;
     for row in open_store()?.read_task(a.get("task"), after, tail)? {
         print_json(&row)?;
     }

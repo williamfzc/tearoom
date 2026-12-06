@@ -5,7 +5,9 @@ CREATE TABLE bots (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
   command_json TEXT NOT NULL, created TEXT NOT NULL);
 CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 CREATE TABLE projects (id TEXT PRIMARY KEY, number INTEGER NOT NULL UNIQUE,
-  title TEXT NOT NULL, created TEXT NOT NULL);
+  title TEXT NOT NULL, direct_bot_id TEXT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  created TEXT NOT NULL);
+CREATE UNIQUE INDEX idx_projects_direct_bot ON projects(direct_bot_id) WHERE direct_bot_id IS NOT NULL;
 CREATE TABLE project_bots (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE RESTRICT, position INTEGER NOT NULL,
   PRIMARY KEY (project_id, bot_id));
@@ -20,6 +22,10 @@ CREATE INDEX idx_tasks_project_status ON tasks(project_id, status);
 CREATE TABLE task_tags (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   tag TEXT NOT NULL, PRIMARY KEY(task_id, tag));
 CREATE INDEX idx_task_tags_tag ON task_tags(tag);
+CREATE TABLE task_assignees (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, created TEXT NOT NULL,
+  PRIMARY KEY(task_id, bot_id));
+CREATE INDEX idx_task_assignees_bot ON task_assignees(bot_id);
 CREATE TABLE project_records (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, content TEXT NOT NULL,
   PRIMARY KEY(project_id, seq));

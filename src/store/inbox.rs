@@ -28,9 +28,12 @@ pub struct InboxItem {
 
 /// What put an item in a mailbox. Its `source_key` is unique per event, so a
 /// replayed or retried event never lands twice for the same recipient.
+#[derive(Clone, Copy)]
 pub(crate) enum Source<'a> {
     /// A Project Record that addresses the Bot.
     Message { project: &'a str, seq: u64 },
+    /// A Task comment that wakes assigned or `@`-mentioned Bots.
+    TaskComment { task: &'a str, seq: u64 },
     /// A Worker settling for the Bot that spawned it.
     Worker(&'a str),
     /// One occurrence of a Wake firing.
@@ -44,7 +47,7 @@ pub(crate) enum Source<'a> {
 impl Source<'_> {
     fn kind(&self) -> &'static str {
         match self {
-            Self::Message { .. } => "message",
+            Self::Message { .. } | Self::TaskComment { .. } => "message",
             Self::Worker(_) => "worker_done",
             Self::Wake { .. } => "wake",
         }
@@ -52,6 +55,7 @@ impl Source<'_> {
     fn key(&self) -> String {
         match self {
             Self::Message { project, seq } => format!("msg:{project}:{seq}"),
+            Self::TaskComment { task, seq } => format!("task_note:{task}:{seq}"),
             Self::Worker(id) => format!("worker:{id}"),
             Self::Wake {
                 project,
@@ -63,6 +67,7 @@ impl Source<'_> {
     fn reference(&self) -> String {
         match self {
             Self::Message { seq, .. } | Self::Wake { wake_seq: seq, .. } => seq.to_string(),
+            Self::TaskComment { task, seq } => format!("task:{task}:{seq}"),
             Self::Worker(id) => (*id).to_owned(),
         }
     }

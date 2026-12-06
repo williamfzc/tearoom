@@ -24,14 +24,14 @@ pub(super) fn project_command(args: &[String]) -> Result<()> {
 
 fn create(raw: &[String]) -> Result<()> {
     let a = parse(raw, &["title", "bot"], &[])?;
-    if a.help("Usage: tearoom project create --title <title> --bot <bot,...>") {
+    if a.help("Usage: tearoom project create --title <title> [--bot <bot,...>]") {
         return Ok(());
     }
     a.no_positional()?;
     refuse_worker("create Projects")?;
     let bots = split_refs(a.get("bot"));
-    if a.get("title").trim().is_empty() || bots.is_empty() {
-        bail!("--title and --bot are required")
+    if a.get("title").trim().is_empty() {
+        bail!("--title is required")
     }
     print_json(&open_store()?.create_project(a.get("title"), &bots)?)
 }

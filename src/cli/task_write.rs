@@ -1,0 +1,149 @@
+//! The Task comment write path. `task note` builds a structured comment
+//! Record, resolves `@`-mentions and owner ask options, and wakes assigned or
+//! mentioned Bots through their implicit direct Project mailboxes.
+use super::{
+    author, open_store, parse, parse_seq, print_json, require, split_refs, worker_identity,
+};
+use crate::core::{AppendRequest, WorkerState, OWNER_AUTHOR};
+use crate::store::Store;
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::{json, Map};
+
+pub(super) fn note(raw: &[String]) -> Result<()> {
+    let a = parse(
+        raw,
+        &[
+            "task",
+            "text",
+            "as",
+            "to",
+            "reply-to",
+            "ask-option",
+            "idempotency-key",
+        ],
+        &["quiet"],
+    )?;
+    if a.help(
+        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--reply-to <seq>] [--ask-option <label>...] [--idempotency-key <key>]",
+    ) {
+        return Ok(());
+    }
+    a.no_positional()?;
+    require(a.get("task"), "--task")?;
+    require(a.get("text"), "--text")?;
+    let store = open_store()?;
+    let task = store.resolve_task(a.get("task"))?;
+    let is_worker;
+    let actor = if let Some((wid, bound_task)) = worker_identity() {
+        if a.values.contains_key("as") {
+            bail!("a Worker may not pass --as");
+        }
+        for flag in ["to", "quiet", "ask-option"] {
+            if a.values.contains_key(flag)
+                || a.switches.contains(flag)
+                || a.repeated.contains_key(flag)
+            {
+                bail!("a Worker may not pass --{flag}");
+            }
+        }
+        if bound_task != task.id {
+            bail!("Worker {wid} may only write to its bound Task {bound_task}");
+        }
+        let worker = store
+            .get_worker(&wid)?
+            .ok_or_else(|| anyhow!("unknown Worker {wid:?}"))?;
+        if worker.state != WorkerState::Running {
+            bail!(
+                "Worker {wid} is {} and may no longer write",
+                worker.state.as_str()
+            );
+        }
+        is_worker = true;
+        wid
+    } else {
+        is_worker = false;
+        author(&store, a.values.get("as").map(String::as_str))?
+    };
+
+    let mut obj = Map::new();
+    obj.insert("text".into(), json!(a.get("text")));
+    if !a.get("reply-to").is_empty() {
+        let seq = parse_seq(a.get("reply-to"))?;
+        if seq == 0 {
+            bail!("--reply-to must name a positive sequence");
+        }
+        obj.insert("reply_to".into(), json!(seq));
+    }
+
+    let mentions = resolve_mentions(
+        &store,
+        split_refs(a.get("to")),
+        a.repeated.get("ask-option"),
+    )?;
+    if let Some(options) = a.repeated.get("ask-option").filter(|o| !o.is_empty()) {
+        for opt in options {
+            if opt.trim().is_empty() {
+                bail!("--ask-option cannot be empty");
+            }
+        }
+        obj.insert("ask".into(), json!({"options": options}));
+    }
+    if !mentions.is_empty() {
+        obj.insert("mentions".into(), json!(mentions));
+    }
+
+    let has_bot_mentions = mentions.iter().any(|recipient| recipient != OWNER_AUTHOR);
+    let only_owner_targeted = !mentions.is_empty() && !has_bot_mentions;
+    let notify = if is_worker || a.switches.contains("quiet") || only_owner_targeted {
+        Vec::new()
+    } else {
+        let mut targets = task.assignees.clone();
+        for recipient in &mentions {
+            if recipient != OWNER_AUTHOR && !targets.contains(recipient) {
+                targets.push(recipient.clone());
+            }
+        }
+        targets.retain(|id| id != &actor);
+        targets
+    };
+
+    let content = serde_json::Value::Object(obj).to_string();
+    let req = AppendRequest {
+        author: &actor,
+        content: &content,
+        idempotency_key: a.get("idempotency-key"),
+        allow_runtime_author: false,
+    };
+    let record = store.append_task_comment(&task.id, req, &notify)?;
+    if !notify.is_empty() {
+        super::service::activate(store.root()).with_context(|| {
+            format!(
+                "Record e{} is saved but the local service did not start",
+                record.seq
+            )
+        })?;
+    }
+    print_json(&record)
+}
+
+fn resolve_mentions(
+    store: &Store,
+    refs: Vec<String>,
+    ask_options: Option<&Vec<String>>,
+) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for reference in refs {
+        let target = if reference.trim().eq_ignore_ascii_case(OWNER_AUTHOR) {
+            OWNER_AUTHOR.to_owned()
+        } else {
+            store.resolve_bot(&reference)?.id
+        };
+        if !out.contains(&target) {
+            out.push(target);
+        }
+    }
+    if ask_options.is_some_and(|opts| !opts.is_empty()) && !out.iter().any(|m| m == OWNER_AUTHOR) {
+        out.push(OWNER_AUTHOR.to_owned());
+    }
+    Ok(out)
+}

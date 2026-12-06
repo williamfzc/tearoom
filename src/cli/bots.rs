@@ -44,7 +44,8 @@ fn create_bot(args: &[String]) -> Result<()> {
     let bot = store.create_bot(name, &command)?;
     let soul = args.values.get("soul").map(String::as_str);
     let home = ensure_bot_home(store.root(), &bot, soul)?;
-    print_json(&bot_json(&bot, &home))
+    let direct = store.bot_direct_project(&bot.id)?;
+    print_json(&bot_json(&bot, &home, direct.as_deref()))
 }
 
 fn update_bot(args: &[String]) -> Result<()> {
@@ -86,7 +87,8 @@ fn update_bot(args: &[String]) -> Result<()> {
             bot.name, bot.id
         );
     }
-    print_json(&bot_json(&bot, &home))
+    let direct = store.bot_direct_project(&bot.id)?;
+    print_json(&bot_json(&bot, &home, direct.as_deref()))
 }
 
 fn delete_bot(args: &[String]) -> Result<()> {
@@ -113,7 +115,8 @@ fn list_bots(args: &[String]) -> Result<()> {
     let store = open_store()?;
     for bot in store.list_bots()? {
         let home = store.bot_home_dir(&bot.id);
-        print_json(&bot_json(&bot, &home))?;
+        let direct = store.bot_direct_project(&bot.id)?;
+        print_json(&bot_json(&bot, &home, direct.as_deref()))?;
     }
     Ok(())
 }
@@ -131,16 +134,18 @@ fn show_bot(args: &[String]) -> Result<()> {
     let store = open_store()?;
     let bot = store.resolve_bot(bot_ref)?;
     let home = store.bot_home_dir(&bot.id);
-    print_json(&bot_json(&bot, &home))
+    let direct = store.bot_direct_project(&bot.id)?;
+    print_json(&bot_json(&bot, &home, direct.as_deref()))
 }
 
-fn bot_json(bot: &Bot, home: &std::path::Path) -> serde_json::Value {
+fn bot_json(bot: &Bot, home: &std::path::Path, direct: Option<&str>) -> serde_json::Value {
     json!({
         "id": bot.id,
         "name": bot.name,
         "command": bot.command,
         "home": home.display().to_string(),
         "purpose": extract_purpose(home),
+        "directProjectId": direct,
         "created": bot.created,
     })
 }

@@ -82,25 +82,24 @@ by the task.
 ## Everyday use
 
 **Create Bots and Projects on demand.** The desktop opens directly into an
-empty workspace rather than forcing a first-run gate; the owner creates a Bot
-and a Project from the home view, rail, or footer **Bots** entry whenever ready,
-with locally detected Agent CLIs prefilled in the Bot modal. Nothing is saved
-until confirmed.
+empty workspace rather than forcing a first-run gate; the owner creates Bots
+and Projects from the home view or left rail whenever ready, with locally
+detected Agent CLIs and models prefilled in the Bot modal. Projects and Bots stay
+decoupled in the interface — a Project needs no explicit Bot list up front.
 
-**Talk in Projects; delegate through Tasks and Workers.** The owner talks to a
-Bot (or `@`-addresses a specific Bot in a multi-Bot Project) inside a Project's
-thread. That Bot uses the `tearoom` CLI to create or update Tasks, spawn one or
-more Workers bound to those Tasks, and end its turn. When Workers settle,
-Tearoom records their callbacks in the spawning `(Project, Bot)` inbox and
-knocks once on its `hc` session with a lightweight push hook. The Bot reads all
-unread updates via `tearoom project inbox`, handles them (spawning a fix or
-independent review Worker if needed), explicitly acknowledges the batch, marks
-the Task `delivered`, and reports back to the owner.
+**Direct Bots; track work in Projects and Tasks.** The owner talks directly with
+any **Bot** in that Bot's conversation view to dispatch work across Projects.
+That Bot uses the `tearoom` CLI to create or update **Tasks** inside a
+**Project**, automatically becoming an assignee on Tasks it creates or spawns
+**Workers** for, and ends its turn. When Workers settle, Tearoom wakes the
+calling Bot with a push hook. On any **Task**, the owner sees a unified
+progress timeline, answers embedded decision asks, or posts a comment that wakes
+the Task's assigned Bots (`assignees`) plus any `@`-mentioned Bot.
 
-**Pick work back up.** Reopening any Project or Task shows its durable
-conversation, Task status, deliverables, and Worker history. Even after idle
-release, restart, or swapping an Agent CLI, a fresh Bot session resumes from
-Project history, active Tasks, and the latest `## Plan` Record.
+**Pick work back up.** Reopening any Project, Task, or Bot shows durable state,
+deliverables, Task timelines, and Bot memory. Even after idle release, restart,
+or swapping an Agent CLI or model, a fresh Bot session resumes from conversation
+history and active Tasks.
 
 ## Bots
 
@@ -136,46 +135,31 @@ A Bot is defined by its immutable `id`, editable `name`, standing instructions
 
 This section defines the design target (see [app.md](reference/app.md) and
 [implementation status](architecture/status.md#format-6-cutover)). Tearoom is
-one restrained work window focused on commanding Agents for batch dispatch:
-system typography, hairline separators, monochrome hierarchy, amber reserved for
-`Needs you`, and CLI/admin mechanics kept beneath the UI.
+one restrained work window that decouples **Projects** (pure Task progress)
+from **Bots** (direct chat and cross-project dispatch), with `Needs you`
+reserved in amber and CLI/admin mechanics kept beneath the UI.
 
 - **Start directly in the workspace.** With zero Bots or zero Projects, the
   desktop enters an empty workspace inviting **New Bot** or **New Project**
-  without a blocking setup gate. Zero-task Projects land in **Chat** with the
-  composer focused; Projects with Tasks open on the **Tasks** overview.
-- **Place actions where their effect lands.** Add a Project beside the Projects
-  heading, manage Bots from the quiet rail footer, keep the Project header to a
-  single row (**Tasks | Chat**, quiet Bot terminal trigger, `⋯` menu), and keep
-  the Chat composer docked at the bottom with `Enter` to send.
-- **Keep decisions with their context.** Put answer choices beside the question
-  with equal visual weight. Put Worker `>_` terminal and **Stop** controls beside
-  each Worker row. Dismissing a peek restores focus to the Task row or chat
-  chip that opened it.
-- **Progressive Side Peek:** a flat **Projects** rail + footer **Bots** on the
-  left, **Project (Tasks | Chat)** in the center (**Layer 0**), a focused **Task
-  Side Peek** on the right (**Layer 1** — **Status** + **Source** `Main chat`
-  back-link, conditional **Outcome** omitted when empty, and direct **Workers**
-  list), and a Split View **Terminal** (**Layer 2**, `Esc` detaches without
+  without a blocking setup gate.
+- **Keep Projects and Bots decoupled on the surface.** The left rail holds two
+  clean lists: **Projects** above (`+`) and **Bots** below (`+`, showing Bot
+  name and model). Selecting a Project opens its pure Task Board with no Chat
+  tab and no Bot badges in the header. Selecting a Bot opens direct Chat with
+  that Bot and a decoupled **Settings** modal (Agent, Model, Role — zero
+  Project lists).
+- **High-signal Task Side Peek & assignee wakeups:** selecting a Task from any
+  Project board or Bot chat chip slides open a focused **Task Side Peek**
+  (**Layer 1**) showing title + completion criteria, a compact single-row
+  **Status + Assignees + Workers** strip (`>_` expands live Worker controls),
+  any embedded **Decision card** (`ask.options`), a unified chronological
+  **Timeline** (Worker runs, deliverables, Bot reasoning, owner comments), and
+  a docked bottom comment box (`Comment · wakes @assignee…`) that wakes all
+  assigned Bots (plus any explicit `@Bot`). Dismissing a peek restores focus
+  to the Task row or chat chip that opened it.
+- **Terminal Split View (Layer 2):** selecting `>_ Terminal` on a Bot or Worker
+  attaches its live `hc` terminal beside the workspace (`Esc` detaches without
   stopping running processes).
-- **Project view (Layer 0):** a single-row header (**Tasks | Chat**). **Tasks**
-  uses hairline collapsible status groups (`Needs you`, `In progress`,
-  `Waiting`, `To do`, `Done` collapsed by default when active tasks exist with
-  `Show N more`, `Canceled` collapsed) with no filter bar or `#tags`. **Chat**
-  shows a clean Markdown message stream without avatars, sequence numbers, or
-  Plan badges, plus inline `#number` Task chips, structured asks, active Wake
-  bars, and Bot attention banners.
-- **Task view (Layer 1 Side Peek):** `#number` header (`⋯` with **Edit** /
-  **Delete Task**, `×`), title/description hero, live `Needs you` strip,
-  **Status** + **Source** (`Main chat` jump) rows, conditional **Outcome**
-  (`status_note`, latest Worker report, deliverable previews), and direct
-  **Workers** rows (duration, `>_`, **Stop**, diagnostic tail).
-- **Bot page & creation modal:** reached from the rail footer or **New Bot**
-  for choosing an Agent CLI preset and locally discovered Model (or custom
-  model ID), editing `name` and Role & instructions (`SOUL.md`), keeping raw
-  launch `command` argv under **▸ Advanced**, plus member Projects, **Save**,
-  **Delete Bot**, and **+ New Bot**; `MEMORY.md` and workspace internals stay
-  in the CLI underneath.
 - **Needs you:** an amber owner-facing indicator derived live (never stored as
   a stale flag) from three separately named and separately cleared sources:
   **Needs your answer** (`ask`: unresolved `--to @owner` ask), **Blocked
@@ -202,8 +186,10 @@ bookkeeping — never peer entities.
   persistent Bot sessions.
 - **One `hc` session per `Worker`, bound to one `Task`.** A Worker never writes
   to another Task and never shares or mutates any Bot's `MEMORY.md`.
-- **Every Project is staffed.** A Project holds at least one Bot from creation
-  onward; removing its final Bot is refused.
+- **Decoupled Projects and implicit Bot direct chats.** User Projects
+  (`direct_bot_id IS NULL`) are pure Task workspaces that require zero Bot
+  members; each Bot owns one implicit direct Project (`direct_bot_id`) that
+  keeps its sole Bot.
 - **Explicit Task status with atomic audit.** Every change to `tasks.status`
   commits together with an immutable `task_status` Record in one SQLite
   transaction, so fast indexed status queries and full audit history never
@@ -234,12 +220,13 @@ Full delivery mechanics live in
   `project inbox` is strictly read-only; the Bot explicitly acknowledges
   handled items via `project inbox ack --up-to <inbox_seq>`. *PTY writes prove
   handoff, not consumption.*
-- **Explicit `@Bot` addressing in Projects:** only explicitly addressed Bots
-  (`mentions` persisted at write time) are added to `bot_inbox`. In a 1-Bot
-  Project, the desktop composer and CLI visibly resolve the default recipient
-  to that sole Bot on write (unless `--quiet` is passed) so adding a second Bot
-  never silently alters past semantics. Explicit `--to @owner` starts no Bot
-  session and raises `Needs you` (`ask`).
+- **Explicit `@Bot` addressing and Task comment wakeups:** only explicitly
+  addressed Bots (`mentions` persisted at write time) enter `bot_inbox` on
+  shared Projects. On a Task, unflagged comments wake every Bot in
+  `Task.assignees` plus any explicitly `@`-mentioned Bot (excluding the
+  author), delivering `task_note:<task>:<seq>` pointers into their direct
+  Project mailboxes. Explicit `--to @owner` starts no Bot session and raises
+  `Needs you` (`ask`).
 - **Workers pull Task context:** the launch prompt supplies the Task address
   and the assignment for that run. The Worker reads the brief, relevant Records,
   and files through the CLI. A successful read only proves retrieval. If a
