@@ -5,7 +5,7 @@ use super::Store;
 use crate::core::{generate_id, normalize_tag, valid_id, Task, TaskStatus};
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, params_from_iter, OptionalExtension, Transaction, TransactionBehavior};
 
 /// The `tasks` columns in the order `read_task` reads them.
 const COLUMNS: &str =
@@ -81,16 +81,20 @@ impl Store {
             .transpose()?
             .map(|project| project.id);
         let conn = self.conn()?;
+        let (predicate, values) = match (project.as_deref(), status.map(TaskStatus::as_str)) {
+            (Some(project), Some(status)) => (
+                " WHERE project_id=?1 AND status=?2",
+                [Some(project), Some(status)],
+            ),
+            (Some(project), None) => (" WHERE project_id=?1", [Some(project), None]),
+            (None, Some(status)) => (" WHERE status=?1", [Some(status), None]),
+            (None, None) => ("", [None, None]),
+        };
         let mut statement = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM tasks
-             WHERE (?1 IS NULL OR project_id=?1) AND (?2 IS NULL OR status=?2)
-             ORDER BY number"
+            "SELECT {COLUMNS} FROM tasks{predicate} ORDER BY number"
         ))?;
         let tasks = statement
-            .query_map(
-                params![project, status.map(|status| status.as_str())],
-                read_task,
-            )?
+            .query_map(params_from_iter(values.into_iter().flatten()), read_task)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(statement);
         tasks
