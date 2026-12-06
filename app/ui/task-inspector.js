@@ -25,7 +25,7 @@ function field(tag, name, label, value = "") {
 }
 
 export function renderTaskInspector(task, options) {
-  const { bots = [], records = [], workers = [], onClose, onTerminal, onDelete, onRefresh, onError } = options;
+  const { projectTitle, bots = [], records = [], workers = [], onClose, onTerminal, onDelete, onRefresh, onError } = options;
   const host = element("div", "peek-panel");
   if (!task?.id) return host;
 
@@ -38,6 +38,7 @@ export function renderTaskInspector(task, options) {
   const scroll = element("div", "peek-scroll");
   const bar = element("header", "peek-bar");
   const left = element("div", "peek-bar-left");
+  if (projectTitle) left.append(element("span", "peek-project", projectTitle));
   left.append(element("span", "f6-number", `#${task.number || ""}`));
 
   const right = element("div", "head-actions");
@@ -49,7 +50,9 @@ export function renderTaskInspector(task, options) {
   scroll.append(bar);
 
   const hero = element("div", "peek-hero");
-  hero.append(element("h1", "peek-title", task.title));
+  const title = element("h1", "peek-title", task.title);
+  title.id = "peek-title";
+  hero.append(title);
   if (editOpen.has(task.id)) hero.append(editForm(task, mutate));
   if (task.description) {
     const criteria = element("section", "criteria-box");
@@ -148,17 +151,68 @@ function statusControl(task, mutate) {
     status.append(new Option(label, value));
   }
   status.value = task.status;
-  const statusKeys = new Map();
+  let retry;
+  const saveStatus = async (set, text) => {
+    if (retry?.set !== set || retry.text !== text) retry = { set, text, key: idempotency("task-status") };
+    status.disabled = true;
+    const saved = await mutate(() => transport.taskStatus({ task: task.id, set, text, idempotencyKey: retry.key }));
+    if (saved) retry = null;
+    status.disabled = false;
+    return saved;
+  };
   status.addEventListener("change", async () => {
     const set = status.value;
-    if (!statusKeys.has(set)) statusKeys.set(set, idempotency("task-status"));
-    status.disabled = true;
-    if (!await mutate(() => transport.taskStatus({
-      task: task.id, set, text: `Set to ${taskStatusLabels[set]}`, idempotencyKey: statusKeys.get(set),
-    }))) status.value = task.status;
-    status.disabled = false;
+    status.parentElement.querySelector(".task-status-form")?.remove();
+    if (["waiting", "delivered", "canceled", "reopened"].includes(set) ||
+        (set === "in_progress" && ["delivered", "canceled"].includes(task.status))) {
+      status.value = task.status;
+      const form = statusReasonForm(set, saveStatus, () => status.focus());
+      status.parentElement.append(form);
+      form.elements.status_reason.focus();
+    } else if (!await saveStatus(set, "")) status.value = task.status;
   });
   return status;
+}
+
+function statusReasonForm(set, saveStatus, restoreFocus) {
+  const label = {
+    waiting: "Mark as waiting", delivered: "Mark delivered", canceled: "Cancel Task",
+    reopened: "Reopen Task", in_progress: "Reopen Task",
+  }[set];
+  const form = element("form", "task-status-form");
+  const reason = field("input", "status_reason", set === "delivered" ? "What was delivered?" : "Reason for changing status");
+  reason.className = "text-input";
+  reason.required = true;
+  const submit = element("button", "primary", label);
+  submit.disabled = true;
+  reason.addEventListener("input", () => { submit.disabled = !reason.value.trim(); });
+  const cancel = button("Cancel", "secondary", () => { form.remove(); restoreFocus(); });
+  const actions = element("div", "inline-form");
+  actions.append(submit, cancel);
+  if (["delivered", "canceled"].includes(set)) {
+    const impact = element("p", "muted", "Closing this Task stops any active Workers.");
+    impact.id = "task-status-impact";
+    reason.setAttribute("aria-describedby", impact.id);
+    form.append(impact);
+  }
+  form.append(reason, actions);
+  form.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    if (!cancel.disabled) { form.remove(); restoreFocus(); }
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = reason.value.trim();
+    if (!text || submit.disabled) return;
+    submit.disabled = true;
+    reason.readOnly = true;
+    cancel.disabled = true;
+    reason.focus({ preventScroll: true });
+    if (await saveStatus(set, text)) form.remove();
+    else reason.readOnly = cancel.disabled = submit.disabled = false;
+  });
+  return form;
 }
 
 function renderWorkerAttentionStrip(host, task, onTerminal) {

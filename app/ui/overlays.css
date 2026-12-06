@@ -7,7 +7,9 @@
   position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 16px 0 8px; background: var(--sheet-bg);
 }
-.peek-bar-left { display: flex; align-items: center; gap: 8px; }
+.peek-bar-left { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.peek-project { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peek-bar-left .f6-number { flex: none; }
 .status-select {
   appearance: none; border: 0; border-radius: 6px; padding: 3px 20px 3px 8px;
   background-color: var(--surface-subtle); color: var(--ink); font-size: 12.5px; font-weight: 500; cursor: pointer;
@@ -28,6 +30,8 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
   padding: 8px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
 }
+.task-status-form { width: 100%; display: grid; gap: 8px; padding-top: 4px; }
+.task-status-form p { margin: 0; font-size: 12px; }
 .assignee-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; flex: 1; min-width: 0; }
 .assignee-pill {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
@@ -180,6 +184,7 @@
   .app { --rail-width: 196px; }
   .f6-canvas { padding: 0 16px 28px; }
   .side-peek { position: absolute; inset: 0; width: 100%; }
+  .format-view:has(+ .side-peek:not([hidden])) { visibility: hidden; }
   .drawer { width: 100%; border-left: 0; }
   .drawer-head { padding-top: 34px; }
 }

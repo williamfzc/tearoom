@@ -39,16 +39,19 @@ Task workspaces) from **Bots** (direct conversational command centers):
 - **Layer 1 (High-Signal Task Side Peek):** selecting a Task from a Project
   board or a `#number` chip in Bot Direct Chat slides out a focused **Task Side
   Peek** (`Esc`/`×` dismisses and restores focus). It holds `#number` + `⋯`
-  (**Edit**, **Delete Task**) + `×`, title + **Completion criteria**
+  (**Edit**, **Delete Task**) + `×`, the owning Project, title + **Completion criteria**
   (`description`), a live `Needs you` terminal banner when `blocked` /
   `attention`, a compact single-row **Status + Assignees + Workers** bar
   (inline `Status` select, clickable `@assignee` pills + `+` assign toggle,
   and expandable `Workers` controls with `>_` attach / `Stop` / diagnostic
-  tail), an embedded **Decision card** for open Task-scoped asks (`ask.options`,
-  `Skip` / `Send`), a unified chronological **Timeline** (Worker runs,
-  deliverables with inline previews, status transitions, Bot reports, owner
-  comments), and a docked bottom **Comment** composer (`Comment · wakes @…`
-  with `@Bot` autocomplete) that wakes all `assignees` plus any explicit `@Bot`.
+  tail), an embedded **Decision card** for open Task-scoped asks (an explicit
+  choice or written reply before sending), a unified chronological **Timeline** (Worker runs,
+  deliverables with inline previews toggled from their file row, status transitions, Bot reports, owner
+  comments), and a docked **Comment** composer with `@Bot` autocomplete and a
+  live recipient summary. A comment wakes the assignees plus Bots mentioned in
+  the submitted comment. Status transitions that require a reason prompt for
+  one in the pane. Delivering or canceling explains the effect on active
+  Workers before applying the change.
 - **Layer 2 (Terminal Split View):** clicking `>_ Terminal` in Bot Direct Chat
   or on an active Worker attaches its live `hc` terminal beside the main canvas
   (`tearoom::hc::attach`; overlay on narrow windows with macOS titlebar
@@ -61,11 +64,16 @@ Task workspaces) from **Bots** (direct conversational command centers):
 
 - **Navigation rail:** split cleanly into two independent lists — **Projects**
   above (`+`, title + amber `Needs you` count) and **Bots** below (`+`, status
-  dot + Bot name + active model caption). Implicit direct-chat Projects never
+  dot with a text label, Bot name, active model caption, and pending direct-chat
+  question count when a reply is needed). Implicit direct-chat Projects never
   appear under **Projects**.
+- **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
+  macOS). **Appearance** applies System, Light, or Dark to the workspace and
+  terminal and remembers the selection locally. The page shows the active
+  workspace path and lets the owner copy it.
 - **Bot Settings & Creation modal:** **+ New Bot** or **Settings** on a Bot's
-  Direct Chat opens a clean modal with locally detected Agent presets
-  (`Antigravity CLI`, `Codex`, `Claude Code`, `Pi`), live **Model** picker
+  Direct Chat opens a modal with an **Agent** picker grouped by installation
+  status and a live **Model** picker
   (`Agent default` / discovered local models / `Custom model…`), editable
   `name`, Role & instructions (`SOUL.md`), raw launch `command` argv under
   **▸ Advanced**, **Save** / **Create Bot**, and **Delete Bot** — with zero

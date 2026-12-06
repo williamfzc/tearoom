@@ -60,19 +60,20 @@ export function renderBotForm({
 }) {
   const parsed = mode === "edit" && bot ? parseBotCommand(bot.command, agents) : null;
   const preferred = mode === "create"
-    ? (agents.find((a) => a.installed && a.configured) || agents.find((a) => a.installed) || agents[0])
+    ? (agents.find((a) => a.installed && a.configured) || agents.find((a) => a.installed))
     : agents.find((a) => a.id === parsed?.agentId);
 
   let selectedId = preferred?.id || null;
   let nameTouched = mode === "edit";
   let soulTouched = mode === "edit";
-  let cmdCustom = mode === "edit" && !selectedId;
 
   const form = document.createElement("form");
   form.className = "bot-editor-form";
   form.autocomplete = "off";
 
-  const presets = element("div", "preset-grid");
+  const agentSelect = Object.assign(document.createElement("select"), {
+    className: "text-input", name: "bot_agent",
+  });
   const nameInput = Object.assign(document.createElement("input"), {
     className: "text-input", name: "bot_name", required: true,
     autocomplete: "off", spellcheck: false, placeholder: "e.g. builder",
@@ -109,10 +110,16 @@ export function renderBotForm({
     const fallback = parsed?.argv || (selectedId ? [selectedId] : []);
     const nextArgv = buildBotCommand(agent, activeModelValue(), fallback);
     if (nextArgv.length) cmdInput.value = formatCommandArgv(nextArgv);
-    cmdCustom = false;
   };
 
   const populateModels = (agent, chosenModel) => {
+    modelSelect.disabled = !agent;
+    if (!agent) {
+      modelSelect.replaceChildren(new Option("From launch command", ""));
+      customModelInput.hidden = true;
+      customModelInput.value = "";
+      return;
+    }
     const list = [...(agent?.models || [])];
     if (agent?.detectedModel && !list.includes(agent.detectedModel)) list.unshift(agent.detectedModel);
     modelSelect.replaceChildren();
@@ -132,40 +139,37 @@ export function renderBotForm({
       customModelInput.hidden = false;
       customModelInput.value = chosenModel;
     } else {
-      modelSelect.value = list[0] || "";
+      modelSelect.value = "";
       customModelInput.hidden = true;
       customModelInput.value = "";
     }
   };
 
-  const selectAgent = (agent, keepCustomModel = null) => {
+  const selectAgent = (agent) => {
     selectedId = agent.id;
-    for (const btn of presets.children) {
-      btn.setAttribute("aria-pressed", String(btn.dataset.agentId === selectedId));
-    }
     if (mode === "create" && (!nameTouched || !nameInput.value.trim())) nameInput.value = agent.id;
     if (mode === "create" && !soulTouched) {
       soulInput.value = `# ${agent.id}\n\nGeneral-purpose collaborator powered by ${agent.name}.`;
     }
-    const initialModel = keepCustomModel !== null ? keepCustomModel : (agent.detectedModel || agent.models?.[0] || "");
-    populateModels(agent, initialModel);
-    if (keepCustomModel === null) syncCommandFromFields();
+    populateModels(agent, agent.detectedModel || agent.models?.[0] || "");
+    syncCommandFromFields();
   };
 
-  for (const agent of agents) {
-    const btn = element("button", "preset-card");
-    btn.type = "button";
-    btn.dataset.agentId = agent.id;
-    btn.setAttribute("aria-pressed", String(agent.id === selectedId));
-    const meta = element("span", "preset-card-meta");
-    meta.append(
-      element("span", agent.installed ? "status-dot delivered" : "status-dot"),
-      document.createTextNode(agent.installed ? "Installed" : "Not found"),
-    );
-    btn.append(element("span", "preset-card-title", agent.name), meta);
-    btn.addEventListener("click", () => selectAgent(agent, null));
-    presets.append(btn);
-  }
+  const populateAgents = () => {
+    agentSelect.replaceChildren();
+    for (const [installed, label] of [[true, "Installed"], [false, "Not installed"]]) {
+      const choices = agents.filter((agent) => Boolean(agent.installed) === installed);
+      if (!choices.length) continue;
+      const group = document.createElement("optgroup");
+      group.label = label;
+      for (const agent of choices) group.append(new Option(agent.name || agent.id, agent.id));
+      agentSelect.append(group);
+    }
+    agentSelect.append(new Option("Custom command", ""));
+    agentSelect.value = selectedId || "";
+  };
+
+  populateAgents();
 
   if (preferred) {
     populateModels(preferred, mode === "edit" ? (parsed?.model || "") : (preferred.detectedModel || preferred.models?.[0] || ""));
@@ -182,16 +186,38 @@ export function renderBotForm({
     else syncCommandFromFields();
   });
   customModelInput.addEventListener("input", syncCommandFromFields);
-  cmdInput.addEventListener("input", () => { cmdCustom = true; });
 
   const fieldsRow = element("div", "bot-fields-grid");
   const modelWrap = element("div", "model-wrap");
   modelWrap.append(modelSelect, customModelInput);
-  fieldsRow.append(field("Display name", nameInput), field("Model", modelWrap));
+  const agentField = field("Agent", agentSelect);
+  const agentAvailability = element("span", "helper-text");
+  agentAvailability.id = "bot-agent-availability";
+  agentAvailability.setAttribute("role", "status");
+  agentSelect.setAttribute("aria-describedby", agentAvailability.id);
+  agentField.append(agentAvailability);
+  const showAvailability = (agent) => {
+    agentAvailability.textContent = agent && !agent.installed ? "Not installed on this computer." : "";
+    agentAvailability.hidden = !agentAvailability.textContent;
+  };
+  showAvailability(preferred);
+  fieldsRow.append(agentField, field("Model", modelWrap));
 
   const advanced = element("details", "onboarding-advanced");
-  advanced.open = cmdCustom || (mode === "create" && !agents.some((a) => a.installed));
+  advanced.open = !preferred;
   advanced.append(element("summary", "", "Advanced"), field("Launch command", cmdInput));
+
+  agentSelect.addEventListener("change", () => {
+    const agent = agents.find((candidate) => candidate.id === agentSelect.value);
+    showAvailability(agent);
+    if (agent) {
+      selectAgent(agent);
+      return;
+    }
+    selectedId = null;
+    populateModels(null, "");
+    advanced.open = true;
+  });
 
   const errEl = element("p", "error");
   errEl.setAttribute("role", "alert");
@@ -208,8 +234,7 @@ export function renderBotForm({
     actions.append(cancel);
   }
 
-  if (agents.length) form.append(presets);
-  form.append(fieldsRow, field("Role & instructions", soulInput), advanced, errEl, actions);
+  form.append(fieldsRow, field("Display name", nameInput), field("Role & instructions", soulInput), advanced, errEl, actions);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

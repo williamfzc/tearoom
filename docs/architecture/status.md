@@ -47,7 +47,7 @@ Automated checks and historical Format-5 evidence are indexed in
   live Bot, Worker, and Wake terminal fixtures against embedded hc.
 - One renderer behavior lags the product: a Task's title, description, and
   tags are edited through one form rather than in place.
-- Each desktop poll serializes the open Project's Records twice and reads every
-  Project's Records to derive asks, so its cost grows with Record count.
+- The desktop polls full Record histories to derive open asks, including the
+  direct-chat ask counts in the Bot rail. Poll cost grows with Record count.
   `task list --project` can use the Project and status index. A workspace-wide
   status filter still scans Tasks. Reopen on a visibly slow workspace.

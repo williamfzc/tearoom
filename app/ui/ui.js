@@ -6,9 +6,23 @@ export function element(tag, className, text) {
   return node;
 }
 
+export function botStatusDot(bot) {
+  const state = bot?.status?.state || bot?.status;
+  const [style, label] = {
+    working: ["working", "Working"], blocked: ["needs", "Blocked terminal"], error: ["needs", "Terminal error"],
+    idle: ["ready", "Ready"], done: ["ready", "Done"],
+  }[state] || ["off", "No live status"];
+  const dot = element("span", `bot-dot ${style}`);
+  dot.title = label;
+  dot.setAttribute("role", "img");
+  dot.setAttribute("aria-label", label);
+  return dot;
+}
+
 // A small consistent line-icon set: 24px grid, 1.8px strokes, currentColor.
 export function icon(name, size = 16) {
   const shapes = {
+    settings: [["path", { d: "M4 7h8m4 0h4M4 17h4m4 0h8" }], ["circle", { cx: 14, cy: 7, r: 2 }], ["circle", { cx: 10, cy: 17, r: 2 }]],
     chevron: [["path", { d: "m9 6 6 6-6 6" }]],
     alert: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M12 8v5M12 16h.01" }]],
     more: [["circle", { cx: 5, cy: 12, r: 1.5 }], ["circle", { cx: 12, cy: 12, r: 1.5 }], ["circle", { cx: 19, cy: 12, r: 1.5 }]],

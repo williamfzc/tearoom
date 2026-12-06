@@ -179,6 +179,7 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
             "name":"Builder", "command":["/bin/false"], "soul":"# Builder\n\nReview changes."
         }),
     );
+    let direct = bot["directProjectId"].as_str().unwrap();
     let bot = identifier(&bot);
     assert!(ok("bot_files_list", json!({"bot":bot}))["files"]
         .as_array()
@@ -243,6 +244,31 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
     );
     sandbox.assert_service_absent();
     assert!(!sandbox.socket.exists());
+
+    let direct_ask = sandbox.cli(&[
+        "project",
+        "send",
+        "--project",
+        direct,
+        "--as",
+        bot,
+        "--json",
+        r#"{"text":"Is the handoff ready?","mentions":["owner"]}"#,
+    ]);
+    assert!(direct_ask.status.success(), "{:?}", direct_ask);
+    let direct_ask: Value = serde_json::from_slice(&direct_ask.stdout).unwrap();
+    assert_eq!(
+        ok("workspace_snapshot", json!({}))["bots"][0]["openAskCount"],
+        1
+    );
+    ok(
+        "project_send",
+        json!({"project":direct,"text":"Ready","replyTo":direct_ask["seq"],"quiet":true}),
+    );
+    assert_eq!(
+        ok("workspace_snapshot", json!({}))["bots"][0]["openAskCount"],
+        0
+    );
 
     let addressed =
         json!({"project":project,"text":"Please review the report","idempotencyKey":"send-once"});

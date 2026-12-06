@@ -1,12 +1,12 @@
 // Terminal Side Peek for a Project Bot, Task Worker, or Wake command.
+import { onAppearanceChange, resolvedAppearance } from "./appearance.js";
 import { createChannel, transport } from "./transport.js";
 import { restoreDrawerWidth, wireDrawerResize } from "./drawer-resize.js";
 
 const encoder = new TextEncoder();
-const scheme = window.matchMedia("(prefers-color-scheme: light)");
 const DARK = { background: "#111110", foreground: "#F2F0EA", cursor: "#F2F0EA" };
 const LIGHT = { background: "#FAF9F5", foreground: "#141413", cursor: "#141413" };
-const theme = () => scheme.matches ? LIGHT : DARK;
+const theme = () => resolvedAppearance() === "light" ? LIGHT : DARK;
 const encode = (text) => btoa(Array.from(encoder.encode(text), (byte) => String.fromCharCode(byte)).join(""));
 const decode = (text) => Uint8Array.from(atob(text), (ch) => ch.charCodeAt(0));
 const element = (name) => document.getElementById(`drawer${name ? `-${name}` : ""}`);
@@ -43,7 +43,7 @@ class TerminalDrawer {
     });
     window.addEventListener("resize", () => this.#fit());
     document.addEventListener("visibilitychange", () => this.#fit());
-    scheme.addEventListener("change", () => { if (this.#terminal) this.#terminal.options.theme = theme(); });
+    onAppearanceChange(() => { if (this.#terminal) this.#terminal.options.theme = theme(); });
     const resize = element("resize");
     if (resize) wireDrawerResize(this.#drawer, resize, () => this.#fit());
   }

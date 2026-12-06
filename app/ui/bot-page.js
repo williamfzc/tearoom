@@ -2,7 +2,7 @@
 import { renderBotForm, summarizeBot } from "./bot-form.js";
 import { renderProjectThread } from "./project-thread.js";
 import { transport } from "./transport.js";
-import { element } from "./ui.js";
+import { botStatusDot, element } from "./ui.js";
 
 let cachedAgents = null;
 
@@ -11,14 +11,6 @@ function button(text, classes = "secondary", action = null) {
   btn.type = "button";
   if (action) btn.addEventListener("click", action);
   return btn;
-}
-
-function dotClass(bot) {
-  const state = bot?.status?.state || bot?.status;
-  if (state === "working") return "working";
-  if (["blocked", "error"].includes(state)) return "needs";
-  if (state === "idle" || state === "done") return "ready";
-  return "off";
 }
 
 export function renderBotPage(bot, directProject, options) {
@@ -45,7 +37,7 @@ export function renderBotPage(bot, directProject, options) {
   const head = element("header", "f6-head");
   const left = element("div", "f6-head-left");
   left.append(
-    element("span", `bot-dot ${dotClass(bot)}`),
+    botStatusDot(bot),
     element("h1", "room-title", bot.name),
     element("span", "bot-model-badge", summarizeBot(bot, cachedAgents || agents)),
   );
@@ -92,6 +84,7 @@ export async function renderBotSettingsModal(container, bot, { onSaved, onDelete
   const scroll = element("div", "view-scroll");
   scroll.append(card);
   container.replaceChildren(scroll);
+  close.focus();
 
   const buildDelete = () => {
     const remove = button("Delete Bot", "danger-btn");

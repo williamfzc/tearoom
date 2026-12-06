@@ -1,14 +1,6 @@
-// Workspace rail: top Projects list and lower decoupled Bots list with model summary.
+// Workspace navigation for Projects, Bots, and Settings.
 import { summarizeBot } from "./bot-form.js";
-import { element } from "./ui.js";
-
-function botDotClass(bot) {
-  const state = bot?.status?.state || bot?.status;
-  if (state === "working") return "working";
-  if (["blocked", "error"].includes(state)) return "needs";
-  if (state === "idle" || state === "done") return "ready";
-  return "off";
-}
+import { botStatusDot, element, icon, needsYouLabel } from "./ui.js";
 
 function openCount(project) {
   const c = project?.counts || {};
@@ -19,6 +11,10 @@ export function renderRail(data, route, _peekId, options) {
   const { onNavigate, agents = [] } = options;
   const projectsHost = document.getElementById("rail-projects");
   const botsHost = document.getElementById("rail-bots");
+  const settings = document.getElementById("workspace-settings-button");
+  if (!settings.firstElementChild) settings.prepend(icon("settings", 15));
+  if (route?.kind === "settings") settings.setAttribute("aria-current", "page");
+  else settings.removeAttribute("aria-current");
   const activeProject = route?.kind === "project" ? route.id : null;
   const activeBot = route?.kind === "bot" ? route.id : null;
 
@@ -54,7 +50,10 @@ export function renderRail(data, route, _peekId, options) {
         element("span", "rail-bot-name", bot.name),
         element("span", "rail-bot-model", summarizeBot(bot, agents)),
       );
-      item.append(element("span", `bot-dot ${botDotClass(bot)}`), meta);
+      if (bot.openAskCount > 0) {
+        meta.append(element("span", "rail-bot-ask", `${needsYouLabel("ask")} (${bot.openAskCount})`));
+      }
+      item.append(botStatusDot(bot), meta);
       item.addEventListener("click", () => onNavigate("bot", bot.id));
       return item;
     });

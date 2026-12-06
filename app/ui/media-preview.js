@@ -20,7 +20,7 @@ export function findMentionedFiles(text, taskFiles) {
   return hits;
 }
 
-export function renderPreviewTrigger(taskId, file, { inline = false, slot: externalSlot = null } = {}) {
+export function renderPreviewTrigger(taskId, file) {
   const btn = element("button", "file-chip preview-chip");
   btn.type = "button";
   btn.title = `Preview ${file}`;
@@ -31,61 +31,48 @@ export function renderPreviewTrigger(taskId, file, { inline = false, slot: exter
   left.style.gap = "7px";
   left.append(element("span", "mono", file));
   const hint = element("span", "preview-chip-hint", "Preview");
-  btn.append(left);
-  if (!externalSlot) btn.append(hint);
-  const slot = externalSlot || element("div", "preview-slot");
-  if (!externalSlot) slot.hidden = true;
+  btn.append(left, hint);
+  const slot = element("div", "preview-slot");
+  slot.hidden = true;
 
   let revision = 0;
   const previewKey = `${taskId}:${file}`;
-  const isActive = () => !slot.hidden && slot.dataset.activeFile === file;
   const closeSlot = () => {
     revision += 1;
-    if (!externalSlot) expandedPreviews.delete(previewKey);
+    expandedPreviews.delete(previewKey);
     slot.hidden = true;
-    delete slot.dataset.activeFile;
     btn.setAttribute("aria-expanded", "false");
     hint.textContent = "Preview";
   };
   const loadAndShow = async () => {
     const request = ++revision;
-    if (!externalSlot) expandedPreviews.add(previewKey);
+    expandedPreviews.add(previewKey);
     slot.hidden = false;
-    slot.dataset.activeFile = file;
     btn.setAttribute("aria-expanded", "true");
     hint.textContent = "Hide";
     slot.replaceChildren(element("span", "muted", "Loading preview…"));
     try {
       const data = await transport.taskPreview({ task: taskId, file });
-      if (request !== revision || slot.dataset.activeFile !== file) return;
-      slot.replaceChildren(buildPreviewCard(data, closeSlot));
+      if (request !== revision) return;
+      slot.replaceChildren(buildPreviewCard(data));
     } catch (err) {
-      if (request !== revision || slot.dataset.activeFile !== file) return;
+      if (request !== revision) return;
       slot.replaceChildren(element("p", "error", String(err?.message || err)));
     }
   };
 
   btn.addEventListener("click", () => {
-    if (isActive()) closeSlot();
-    else loadAndShow();
+    if (slot.hidden) loadAndShow();
+    else closeSlot();
   });
-  if (inline || (!externalSlot && expandedPreviews.has(previewKey))) loadAndShow();
-  if (externalSlot) return btn;
+  if (expandedPreviews.has(previewKey)) loadAndShow();
   const wrap = element("div", "preview-item");
   wrap.append(btn, slot);
   return wrap;
 }
 
-function buildPreviewCard(data, onClose) {
+function buildPreviewCard(data) {
   const card = element("div", "preview-card");
-  const bar = element("div", "preview-bar");
-  bar.append(element("span", "mono", data.file || ""));
-  const close = element("button", "reply-jump", "Hide");
-  close.type = "button";
-  close.addEventListener("click", onClose);
-  bar.append(close);
-  card.append(bar);
-
   if (data.kind === "image" && data.dataUrl) {
     const img = document.createElement("img");
     img.className = "preview-image";

@@ -1,10 +1,9 @@
 // Task Side Peek interactive stream: Decision cards, unified Timeline, and Comment composer.
-import { initMentionInput } from "./mention.js";
+import { initMentionInput, mentionedNames } from "./mention.js";
 import { idempotency, transport } from "./transport.js";
 import { element, formatRelativeTime, renderRichText, taskStatusLabels } from "./ui.js";
 
 const drafts = new Map();
-const skippedAsks = new Set();
 
 function botName(bots, id) {
   if (id === "owner") return "You";
@@ -20,7 +19,7 @@ function actorLabel(bots, author) {
 
 export function renderTaskDecisions(task, bots, mutate) {
   const wrap = element("div", "task-decisions");
-  const asks = (task.openAsks || []).filter((a) => !skippedAsks.has(`${task.id}:${a.seq}`));
+  const asks = task.openAsks || [];
   if (!asks.length) return null;
 
   for (const ask of asks) {
@@ -40,8 +39,10 @@ export function renderTaskDecisions(task, bots, mutate) {
       card.append(q);
     }
 
-    const opts = Array.isArray(ask.options) ? ask.options : [];
-    let selected = typeof opts[0] === "string" ? opts[0] : (opts[0]?.label || opts[0]?.text || "");
+    const opts = (Array.isArray(ask.options) ? ask.options : [])
+      .map((opt) => typeof opt === "string" ? opt : (opt?.label || opt?.text || ""))
+      .filter(Boolean);
+    let selected = "";
     const form = element("form", "decision-form");
     const list = element("div", "decision-options");
     const custom = element("input", "text-input decision-other");
@@ -49,14 +50,12 @@ export function renderTaskDecisions(task, bots, mutate) {
     custom.setAttribute("aria-label", "Custom decision reply");
     custom.hidden = opts.length > 0;
 
-    for (const [idx, opt] of opts.entries()) {
-      const labelText = typeof opt === "string" ? opt : (opt?.label || opt?.text || "");
-      if (!labelText) continue;
+    for (const labelText of opts) {
       const row = element("label", "decision-option");
       const radio = Object.assign(document.createElement("input"), {
-        type: "radio", name: `ask-${ask.seq}`, value: labelText, checked: idx === 0,
+        type: "radio", name: `ask-${ask.seq}`, value: labelText,
       });
-      radio.addEventListener("change", () => { selected = labelText; custom.hidden = true; });
+      radio.addEventListener("change", () => { selected = labelText; custom.hidden = true; updateSendState(); });
       row.append(radio, element("span", "", labelText));
       list.append(row);
     }
@@ -65,26 +64,32 @@ export function renderTaskDecisions(task, bots, mutate) {
       const radio = Object.assign(document.createElement("input"), {
         type: "radio", name: `ask-${ask.seq}`, value: "__other__",
       });
-      radio.addEventListener("change", () => { selected = "__other__"; custom.hidden = false; custom.focus(); });
+      radio.addEventListener("change", () => { selected = "__other__"; custom.hidden = false; custom.focus(); updateSendState(); });
       row.append(radio, element("span", "", "Other…"));
       list.append(row);
     }
 
     const actions = element("div", "decision-actions");
-    const skip = Object.assign(element("button", "secondary", "Skip"), { type: "button" });
-    skip.addEventListener("click", () => { skippedAsks.add(`${task.id}:${ask.seq}`); card.remove(); });
-    const send = Object.assign(element("button", "primary", "Send"), { type: "submit" });
-    actions.append(skip, send);
+    const send = Object.assign(element("button", "primary", "Send reply"), { type: "submit", disabled: true });
+    const replyKey = idempotency(`ask-${ask.seq}`);
+    const updateSendState = () => {
+      const text = selected === "__other__" || !opts.length ? custom.value.trim() : selected;
+      send.disabled = !text;
+    };
+    custom.addEventListener("input", updateSendState);
+    actions.append(send);
     form.append(list, custom, actions);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const text = selected === "__other__" || !opts.length ? custom.value.trim() : selected;
       if (!text) return;
       send.disabled = true;
-      await mutate(() => transport.taskNote({
-        task: task.id, text, replyTo: ask.seq, idempotencyKey: idempotency(`ask-${ask.seq}`),
+      const asker = bots.find((bot) => bot.id === ask.author || bot.name === ask.author);
+      const ok = await mutate(() => transport.taskNote({
+        task: task.id, text, to: asker ? [asker.id] : undefined,
+        replyTo: ask.seq, idempotencyKey: replyKey,
       }));
-      send.disabled = false;
+      if (!ok) updateSendState();
     });
     card.append(form);
     wrap.append(card);
@@ -96,7 +101,7 @@ export function renderTaskTimeline(_task, records = [], workers = [], bots = [])
   const section = element("section", "timeline-section");
   section.append(element("h2", "section-title", "Timeline"));
   if (!records.length) {
-    section.append(element("p", "muted timeline-empty", "No activity yet. Add a comment below to wake assignees."));
+    section.append(element("p", "muted timeline-empty", "No activity yet."));
     return section;
   }
 
@@ -107,8 +112,8 @@ export function renderTaskTimeline(_task, records = [], workers = [], bots = [])
     const kind = c?.type;
     if (kind === "task_status") {
       const row = element("div", "timeline-event");
-      const label = taskStatusLabels[c.status] || c.status || "updated";
-      const reason = c.note ? ` · ${c.note}` : "";
+      const label = taskStatusLabels[c.to] || c.to || "updated";
+      const reason = c.text ? ` · ${c.text}` : "";
       row.append(
         element("span", "timeline-dot"),
         element("span", "timeline-event-text", `${actorLabel(bots, rec.author)} moved to ${label}${reason}`),
@@ -157,9 +162,8 @@ export function renderTaskTimeline(_task, records = [], workers = [], bots = [])
 }
 
 export function renderTaskComposerBar(task, bots, mutate) {
-  if (!drafts.has(task.id)) drafts.set(task.id, { text: "", extraTo: new Set(), key: null });
+  if (!drafts.has(task.id)) drafts.set(task.id, { text: "", key: null });
   const draft = drafts.get(task.id);
-  const assignees = (task.assignees || []).map((id) => `@${botName(bots, id)}`);
 
   const dock = element("div", "task-composer-dock");
   const form = element("form", "task-comment-form");
@@ -169,29 +173,48 @@ export function renderTaskComposerBar(task, bots, mutate) {
   input.rows = 1;
   input.value = draft.text;
   input.setAttribute("aria-label", "Task comment");
-  input.placeholder = assignees.length
-    ? `Comment · wakes ${assignees.join(", ")}…`
-    : "Comment · @mention a Bot to wake…";
+  input.placeholder = "Write a comment…";
 
   const list = element("ul", "mention-list");
+  list.id = `task-mentions-${task.id}`;
   list.setAttribute("role", "listbox");
   list.hidden = true;
+  input.setAttribute("aria-controls", list.id);
   const resize = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 120)}px`; };
+  const explicitRecipients = () => {
+    const names = mentionedNames(input.value);
+    return bots.filter((bot) => names.has(bot.name)).map((bot) => bot.id);
+  };
+  const hint = element("span", "task-comment-hint");
+  hint.id = `task-comment-hint-${task.id}`;
+  input.setAttribute("aria-describedby", hint.id);
+  const updateHint = () => {
+    const ids = [...(task.assignees || [])];
+    for (const id of explicitRecipients()) if (!ids.includes(id)) ids.push(id);
+    const names = ids.map((id) => `@${botName(bots, id)}`);
+    const text = names.length ? `Wakes ${names.join(", ")}` : (bots.length ? "Type @ to wake a Bot" : "");
+    if (hint.textContent !== text) hint.textContent = text;
+  };
+  updateHint();
 
-  const send = Object.assign(element("button", "primary", "Send"), { type: "submit", disabled: !input.value.trim() });
+  const send = Object.assign(element("button", "primary", "Send comment"), { type: "submit", disabled: !input.value.trim() });
   const suggestions = initMentionInput({
     input, list,
     candidates: () => bots.map((b) => ({ name: b.name, purpose: b.purpose || "" })),
     onChoose(name) {
-      const target = bots.find((b) => b.name === name);
-      if (target) draft.extraTo.add(target.id);
       input.setRangeText(`@${name} `, input.selectionStart, input.selectionEnd, "end");
       draft.text = input.value;
       send.disabled = !draft.text.trim();
+      updateHint();
       resize();
     },
   });
-  input.addEventListener("input", () => { draft.text = input.value; send.disabled = !draft.text.trim(); resize(); });
+  input.addEventListener("input", () => {
+    draft.text = input.value;
+    send.disabled = !draft.text.trim();
+    updateHint();
+    resize();
+  });
   input.addEventListener("keydown", (event) => {
     if (suggestions.keydown(event)) { event.stopPropagation(); return; }
     if (event.isComposing || event.keyCode === 229) return;
@@ -200,33 +223,28 @@ export function renderTaskComposerBar(task, bots, mutate) {
 
   entry.append(input, list);
   const row = element("div", "task-comment-row");
-  row.append(
-    element("span", "task-comment-hint", assignees.length ? `Wakes ${assignees.join(", ")}` : "Type @ to wake a Bot"),
-    send,
-  );
+  row.append(hint, send);
   form.append(entry, row);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = input.value.trim();
     if (!text || send.disabled) return;
-    const mentionedIds = [...draft.extraTo];
-    for (const b of bots) {
-      if (new RegExp(`(?:^|\\s)@${b.name.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}(?=\\b|\\s|$)`).test(text)
-        && !mentionedIds.includes(b.id)) mentionedIds.push(b.id);
-    }
-    if (!draft.key || draft.sig !== text) { draft.sig = text; draft.key = idempotency("task-note"); }
+    const targets = explicitRecipients();
+    const signature = JSON.stringify([text, targets]);
+    if (!draft.key || draft.sig !== signature) { draft.sig = signature; draft.key = idempotency("task-note"); }
     const key = draft.key;
     send.disabled = true;
-    const ok = await mutate(() => transport.taskNote({
-      task: task.id, text, to: mentionedIds.length ? mentionedIds : undefined, idempotencyKey: key,
-    }));
-    if (ok) {
-      Object.assign(draft, { text: "", extraTo: new Set(), key: null, sig: "" });
-      input.value = "";
-      resize();
-    } else {
-      send.disabled = false;
-    }
+    input.readOnly = true;
+    input.focus({ preventScroll: true });
+    await mutate(async () => {
+      await transport.taskNote({ task: task.id, text, to: targets.length ? targets : undefined, idempotencyKey: key });
+      if (draft.key === key && draft.text.trim() === text) Object.assign(draft, { text: "", key: null, sig: "" });
+    });
+    input.readOnly = false;
+    input.value = draft.text;
+    send.disabled = !input.value.trim();
+    updateHint();
+    resize();
   });
   queueMicrotask(resize);
   dock.append(form);

@@ -92,7 +92,7 @@ async function runScenario(name, body, options = {}) {
       bots: state.bots.map((b) => {
         const key = `${b.directProjectId}:${b.id}`;
         const panel = state.panels.get(key);
-        return { ...b, status: panel ? { state: panel.state } : null, activeCount: state.workers.filter((w) => w.callerBotId === b.id && w.state === "running").length };
+        return { ...b, status: panel ? { state: panel.state } : null, openAskCount: project(b.directProjectId)?.openAsks.length || 0, activeCount: state.workers.filter((w) => w.callerBotId === b.id && w.state === "running").length };
       }),
       projects: state.projects.filter((p) => !p.directBotId).map((p) => { syncProject(p); return { ...p, tasks: projectTasks(p.id).map((t) => ({ ...t })), bots: [...p.bots] }; }),
     });
@@ -167,10 +167,23 @@ async function runScenario(name, body, options = {}) {
           await new Promise((r) => setTimeout(r, stall.ms));
           throw new Error(stall.message);
         }
-        if (command === "available_agents") return { agents: [
-          { id: "pi", name: "Pi", installed: true, configured: true, detectedModel: "GLM-5.3-Flash", models: ["GLM-5.3-Flash", "GLM-5.3"], baseCommand: ["pi"], command: ["pi", "--model", "GLM-5.3-Flash"] },
-          { id: "codex", name: "Codex", installed: true, configured: true, detectedModel: "gpt-6.2-sol", models: ["gpt-6.2-sol", "gpt-6-luna"], baseCommand: ["codex", "--no-daemon"], command: ["codex", "--no-daemon", "--model", "gpt-6.2-sol"] },
-        ] };
+        if (command === "available_agents") {
+          const fixture = (id, name, installed, configured, model, baseCommand = [id]) => ({
+            id, name, installed, configured, detectedModel: model,
+            models: [model, `${id}-fast`], baseCommand,
+            command: [...baseCommand, "--model", model],
+          });
+          const installed = [
+            { ...fixture("pi", "Pi", true, true, "GLM-5.3-Flash", ["pi"]), models: ["GLM-5.3-Flash", "GLM-5.3"] },
+            { ...fixture("codex", "Codex", true, true, "gpt-6.2-sol", ["codex", "--no-daemon"]), models: ["gpt-6.2-sol", "gpt-6-luna"] },
+            ...Array.from({ length: 8 }, (_, i) => fixture(`installed-${i + 1}`, `Installed Agent ${i + 1}`, true, false, `installed-${i + 1}-model`)),
+          ];
+          const notInstalled = [
+            ...Array.from({ length: 29 }, (_, i) => fixture(`unavailable-${i + 1}`, `Unavailable Agent ${i + 1}`, false, false, `unavailable-${i + 1}-model`)),
+            fixture("late-agent", "Late Agent", false, false, "late-model", ["late-agent", "--profile", "safe"]),
+          ];
+          return { agents: [...installed, ...notInstalled] };
+        }
         if (command === "workspace_snapshot") return snapshot();
         if (command === "bot_create") {
           state.initialized = true;
@@ -245,9 +258,10 @@ async function runScenario(name, body, options = {}) {
         }
         if (command === "task_status") {
           const item = task(args.task);
+          const from = item.status;
           item.status = args.set === "reopened" ? "in_progress" : args.set;
           item.statusNote = args.text || ""; item.status_note = item.statusNote; item.updated = now();
-          addRecord("task", item.id, args.as || "owner", { type: "task_status", status: item.status, note: item.statusNote });
+          addRecord("task", item.id, args.as || "owner", { type: "task_status", from, to: item.status, text: item.statusNote });
           syncProject(project(item.projectId));
           return item;
         }
@@ -353,7 +367,7 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
     && (await page.locator("#rail-bots .rail-bot-item").textContent()).includes("GLM-5.3")
     && (await page.locator("#workspace-view").textContent()).includes("Settings"));
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Settings", exact: true }).click();
   await page.waitForSelector("#modal-host:not([hidden]) .bot-settings-modal");
   check("Bot Settings modal omits Project membership list",
     (await page.locator("#modal-host .bot-projects-list").count()) === 0);
@@ -378,6 +392,10 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   check("clicking #N Task card inside Bot Direct Chat opens Task Side Peek cleanly",
     (await page.locator("#side-peek .peek-title").textContent()).includes("Ship decoupled UI"));
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-bot-chat-dark.png" });
+  await page.evaluate((id) => window.__MOCK__.ask(id, "Is the task ready?", ["Yes"]), directId);
+  const askBadge = page.locator("#rail-bots .rail-bot-ask");
+  await askBadge.waitFor();
+  check("Bot rail names unanswered Direct Chat questions", (await askBadge.textContent()).includes("Needs your answer (1)"));
 });
 
 await runScenario("Task assignees + Decision card + Unified Timeline + Comment composer", async (page) => {
@@ -391,6 +409,11 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
   const revId = await page.evaluate(() => window.__STATE__.bots[1].id);
   const piId = await page.evaluate(() => window.__STATE__.bots[0].id);
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Close Task");
+  check("Task Side Peek owns its Project title and focuses Close Task",
+    (await page.locator("#side-peek .peek-project").textContent()) === "Harness Core"
+    && (await page.locator("#side-peek .peek-title").textContent()) === "WAL crash-recovery soak test"
+    && await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Close Task"));
 
   // Assign both Bots via inline '+' popover
   await page.locator("#side-peek .assignee-picker > summary").click();
@@ -400,7 +423,7 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "@reviewer" }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 2);
   check("Task meta strip adds Assignee pills and updates Comment wake hint",
-    (await page.locator("#side-peek textarea[name='task_comment']").getAttribute("placeholder")).includes("@pi, @reviewer"));
+    (await page.locator("#side-peek .task-comment-hint").textContent()).includes("@pi, @reviewer"));
 
   // Seed a Task-scoped Decision + Worker run + status change, then answer Decision card.
   const askSeq = await page.evaluate(async ([tid, pId]) => {
@@ -419,19 +442,95 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
     && (await page.locator("#side-peek .decision-card").textContent()).includes("Approve merging PR #159")
     && (await page.locator("#side-peek .timeline-list").textContent()).includes("Verified 500 appends cleanly"));
 
-  await page.locator("#side-peek .decision-card .decision-actions button[type='submit']").click();
+  check("Task status Timeline reads the real to/text Record shape",
+    await page.evaluate(() => {
+      const record = window.__STATE__.taskRecords.get(`task:${window.__STATE__.tasks[0].id}`)?.find((entry) => entry.content?.type === "task_status");
+      return record?.content?.type === "task_status"
+        && record.content.from === "in_progress"
+        && record.content.to === "waiting"
+        && record.content.text === "Waiting on release decision"
+        && !Object.hasOwn(record.content, "status")
+        && !Object.hasOwn(record.content, "note");
+    })
+    && (await page.locator("#side-peek .timeline-list").textContent()).includes("Waiting on release decision"));
+
+  const firstDecision = page.locator(`#side-peek .decision-card[data-ask-seq="${askSeq}"]`);
+  check("a fresh Decision has no selected option and cannot be sent",
+    await firstDecision.locator("input:checked").count() === 0
+    && await firstDecision.getByRole("button", { name: "Send reply" }).isDisabled());
+  await firstDecision.locator("input[type='radio'][value='Wait']").check();
+  await firstDecision.locator("button[type='submit']").click();
   await page.waitForFunction(([tid, seq]) => window.__STATE__.calls.some((c) => c.cmd === "task_note" && c.args.task === tid && c.args.replyTo === seq), [taskId, askSeq]);
+  check("answering a Decision card sends the explicitly selected option",
+    await page.evaluate(([tid, seq]) => [...window.__STATE__.calls].reverse().find((c) => c.cmd === "task_note" && c.args.task === tid && c.args.replyTo === seq)?.args.text === "Wait", [taskId, askSeq]));
   await page.waitForFunction(() => document.querySelector("#side-peek .decision-card") === null);
   check("answering inline Decision card sends replyTo task_note and clears ask", true);
+
+  await page.getByRole("button", { name: "Unassign @reviewer" }).click();
+  await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 1);
+  const freeAskSeq = await page.evaluate(([tid, author]) => window.__MOCK__.taskAsk(tid, "Add any release caveat", ["Merge & Release", "Wait"], author), [taskId, revId]);
+  await page.waitForSelector(`#side-peek .decision-card[data-ask-seq="${freeAskSeq}"]`);
+  const freeDecision = page.locator(`#side-peek .decision-card[data-ask-seq="${freeAskSeq}"]`);
+  await freeDecision.locator("input[type='radio'][value='__other__']").check();
+  await freeDecision.locator("input[aria-label='Custom decision reply']").fill("Need a canary before release");
+  await freeDecision.locator("button[type='submit']").click();
+  await page.waitForFunction(([tid, seq]) => window.__STATE__.calls.some((c) => c.cmd === "task_note" && c.args.task === tid && c.args.replyTo === seq), [taskId, freeAskSeq]);
+  check("answering Other sends the free reply to the asking Bot even if unassigned",
+    await page.evaluate(([tid, seq, author]) => {
+      const call = window.__STATE__.calls.findLast((c) => c.cmd === "task_note" && c.args.task === tid && c.args.replyTo === seq);
+      return call?.args.text === "Need a canary before release" && call.args.to?.includes(author);
+    }, [taskId, freeAskSeq, revId]));
+  await page.waitForFunction(() => document.querySelector("#side-peek .decision-card") === null);
 
   // Comment composer @mention autocomplete
   const commentBox = page.locator("#side-peek textarea[name='task_comment']");
   await commentBox.fill("Please double-check @rev");
   await commentBox.press("ArrowDown");
   await commentBox.press("Enter");
+  const wakeHint = page.locator("#side-peek .task-comment-hint");
+  check("the comment shows its full wake route before sending", (await wakeHint.textContent()).includes("@pi, @reviewer"));
+  await commentBox.fill("Please double-check");
+  check("removing the mention updates the visible wake route", (await wakeHint.textContent()) === "Wakes @pi");
   await commentBox.press("Enter");
-  await page.waitForFunction((rid) => window.__STATE__.calls.some((c) => c.cmd === "task_note" && c.args.text?.includes("@reviewer") && c.args.to?.includes(rid)), revId);
-  check("Task Comment composer supports @mention autocomplete and wakes recipients", true);
+  await page.waitForFunction((tid) => window.__STATE__.calls.some((c) => c.cmd === "task_note" && c.args.task === tid && c.args.text === "Please double-check"), taskId);
+  check("removing an autocomplete mention removes that Bot from the wake route",
+    await page.evaluate(([tid, rid]) => {
+      const call = [...window.__STATE__.calls].reverse().find((c) => c.cmd === "task_note" && c.args.task === tid && c.args.text === "Please double-check");
+      return !call?.args.to?.includes(rid);
+    }, [taskId, revId]));
+
+  const commentBoxAgain = page.locator("#side-peek textarea[name='task_comment']");
+  await commentBoxAgain.fill("请核对@rev");
+  await commentBoxAgain.press("ArrowDown");
+  await commentBoxAgain.press("Enter");
+  await commentBoxAgain.press("Enter");
+  await page.waitForFunction(([tid, rid]) => window.__STATE__.calls.some((c) => c.cmd === "task_note" && c.args.task === tid && c.args.text?.includes("@reviewer") && c.args.to?.includes(rid)), [taskId, revId]);
+  check("Task Comment autocomplete wakes recipients after CJK text without a space", true);
+  await page.waitForFunction(() => {
+    const input = document.querySelector("#side-peek textarea[name='task_comment']");
+    return input?.value === "" && document.activeElement === input;
+  });
+  check("a sent Task comment clears the composer and keeps typing focus", true);
+
+  const status = page.locator("#side-peek select[name='status']");
+  const statusCalls = await page.evaluate(() => window.__STATE__.calls.filter((c) => c.cmd === "task_status").length);
+  await status.selectOption("delivered");
+  await page.waitForSelector("#side-peek input[name='status_reason']");
+  check("choosing Delivered requires an explicit reason before writing status",
+    await page.evaluate((count) => window.__STATE__.calls.filter((c) => c.cmd === "task_status").length === count, statusCalls)
+    && await page.getByRole("button", { name: "Mark delivered" }).isDisabled());
+  check("closing a Task explains what happens to Workers", await page.getByText("Closing this Task stops any active Workers.").isVisible());
+  const reason = page.locator("#side-peek input[name='status_reason']");
+  await reason.press("Escape");
+  check("Escape closes the status form and keeps the Task pane open",
+    await reason.count() === 0 && await status.evaluate((node) => node === document.activeElement));
+  await status.selectOption("delivered");
+  await reason.waitFor();
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-delivery-dark.png" });
+  await reason.fill("Verified the release candidate.");
+  await page.getByRole("button", { name: "Mark delivered", exact: true }).click();
+  await page.waitForFunction((tid) => window.__STATE__.calls.some((c) => c.cmd === "task_status" && c.args.task === tid && c.args.set === "delivered"), taskId);
+  check("Delivered confirmation writes only after the reason is submitted", true);
 
   // Expand collapsible Workers drawer & open Split View terminal
   await page.locator("#side-peek .workers-toggle-pill").click();
@@ -452,6 +551,12 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
   await page.evaluate((t) => window.__MOCK__.noteTask(t, "poll check"), taskId);
   await page.waitForTimeout(3300);
   check("deliverable preview stays open across 3-second poll", await page.locator("#side-peek iframe.preview-html-frame").isVisible());
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-deliverable-light.png" });
+  const hidePreview = page.getByRole("button", { name: /walkthrough\.html Hide/ });
+  check("the deliverable uses one expanded preview control", await hidePreview.count() === 1
+    && await page.getByRole("button", { name: "Hide", exact: true }).count() === 0);
+  await hidePreview.press("Enter");
+  check("the file button collapses its preview from the keyboard", !await page.locator("#side-peek iframe.preview-html-frame").isVisible());
 
   await page.locator("#rail-bots .rail-bot-item").first().click();
   await page.waitForSelector("#workspace-view .bot-direct-page");
@@ -461,6 +566,96 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
   check("Bot terminal opens in true Split View beside Direct Chat", rects.main.width > 360 && rects.drawer.width > 300 && rects.main.right <= rects.drawer.left + 1);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-light.png" });
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
+
+await runScenario("Agent picker + workspace Settings at the minimum desktop width", async (page) => {
+  await openWorkspace(page);
+  await page.locator("#add-bot-btn").click();
+  await page.waitForSelector("#modal-host:not([hidden]) .onboarding-card");
+
+  const agentSelect = page.locator("#modal-host select[name='bot_agent']");
+  await agentSelect.waitFor();
+  const groups = await agentSelect.locator("optgroup").evaluateAll((nodes) => nodes.map((node) => node.label));
+  check("Agent picker groups the long list as Installed and Not installed",
+    groups.includes("Installed") && groups.includes("Not installed")
+    && await agentSelect.locator("option").count() >= 40);
+  check("Agent picker defaults to the configured Agent",
+    await agentSelect.inputValue() === "pi");
+
+  await agentSelect.focus();
+  await agentSelect.press("l");
+  await page.waitForFunction(() => document.querySelector("select[name='bot_agent']")?.value === "late-agent");
+  const modelSelect = page.locator("#modal-host select[name='bot_model']");
+  check("Agent picker reaches the late Agent from the keyboard and selects its own model",
+    await modelSelect.inputValue() === "late-model");
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-agent-picker.png" });
+  await page.getByRole("button", { name: "Create Bot", exact: true }).click();
+  await page.waitForSelector("#modal-host", { state: "hidden" });
+  await page.waitForSelector("#workspace-view .bot-direct-page");
+  check("saving the late Agent preserves its base argv and model",
+    await page.evaluate(() => JSON.stringify(window.__STATE__.bots[0].command)
+      === JSON.stringify(["late-agent", "--profile", "safe", "--model", "late-model"])),
+  );
+
+  await page.locator("#workspace-settings-button").click();
+  await page.waitForSelector("#workspace-view .workspace-settings h1");
+  check("global Settings is reachable from the workspace rail",
+    await page.locator("#workspace-view .workspace-settings h1").textContent() === "Settings");
+  const appearance = page.locator("#workspace-view .workspace-settings select[name='appearance']");
+  check("Settings exposes System, Light, and Dark appearance choices",
+    await appearance.locator("option").evaluateAll((nodes) => nodes.map((node) => node.value).sort().join(",")
+      === "dark,light,system"));
+  const workspacePath = page.locator("#workspace-view .workspace-settings input[name='workspace_path']");
+  check("Settings makes the workspace path discoverable and copyable",
+    await workspacePath.inputValue() === "/tmp/tearoom-format6"
+    && await workspacePath.isEditable() === false
+    && await page.getByRole("button", { name: "Copy path", exact: true }).count() === 1);
+  await page.getByRole("button", { name: "Copy path", exact: true }).click();
+  check("Copy path copies the visible workspace path",
+    await page.evaluate(async () => (await navigator.clipboard.readText()) === "/tmp/tearoom-format6"));
+
+  const initialBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+  await appearance.selectOption("light");
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
+  const lightBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+  await appearance.selectOption("dark");
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
+  const darkBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+  await appearance.selectOption("system");
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
+  const systemBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+  check("Settings applies Light, Dark, and System to the document theme",
+    lightBg !== darkBg && darkBg === initialBg && systemBg === darkBg);
+
+  await appearance.selectOption("light");
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-workspace-settings.png" });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector("#app:not([hidden])");
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
+  check("Settings preference persists across a full reload",
+    await page.evaluate(() => document.documentElement.dataset.appearance) === "light");
+  await page.keyboard.press("Control+,");
+  await page.waitForSelector("#workspace-view .workspace-settings select[name='appearance']");
+  check("reopened Settings reflects the persisted appearance choice",
+    await page.locator("#workspace-view .workspace-settings select[name='appearance']").inputValue() === "light");
+}, { viewport: { width: 760, height: 620 }, colorScheme: "dark", reducedMotion: true });
+
+await runScenario("Task keyboard focus at the minimum desktop width", async (page) => {
+  await openWorkspace(page);
+  await createZeroBotProject(page, "Design Review");
+  await createTask(page, "Review the desktop handoff", "Verify the pending decision and the final deliverable.");
+  const row = page.getByRole("button", { name: /Review the desktop handoff/ });
+  await page.getByRole("button", { name: "Close Task" }).press("Escape");
+  await row.press("Enter");
+  const close = page.getByRole("dialog", { name: "Review the desktop handoff" }).getByRole("button", { name: "Close Task" });
+  await close.waitFor();
+  check("narrow Task opens with keyboard focus and hides the covered board",
+    await close.evaluate((node) => node === document.activeElement) && !await row.isVisible());
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-task-narrow.png" });
+  await page.keyboard.press("Escape");
+  await row.waitFor();
+  check("Escape returns keyboard focus to the originating Task row", await row.evaluate((node) => node === document.activeElement));
+}, { viewport: { width: 760, height: 620 }, colorScheme: "light", reducedMotion: true });
 
 server.close();
 if (failures.length) { console.error(`\nFailed ${failures.length} scenario(s):\n${failures.join("\n")}`); process.exit(1); }

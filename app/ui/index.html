@@ -33,13 +33,16 @@
         <div class="rail-group-head"><span class="rail-section">Bots</span><button id="add-bot-btn" class="rail-add" type="button" aria-label="New Bot" title="New Bot">+</button></div>
         <div id="rail-bots" class="rail-list"></div>
       </section>
+      <footer class="rail-footer">
+        <button id="workspace-settings-button" class="rail-item" type="button">Settings</button>
+      </footer>
     </aside>
 
     <main id="main" class="conversation">
       <p id="workspace-notice" class="error workspace-notice" role="alert" hidden></p>
       <div class="workspace-stage">
         <section id="workspace-view" class="format-view" hidden></section>
-        <aside id="side-peek" class="side-peek" aria-label="Task side peek" hidden></aside>
+        <aside id="side-peek" class="side-peek" role="dialog" aria-labelledby="peek-title" hidden></aside>
       </div>
     </main>
 
@@ -50,7 +53,7 @@
     </aside>
   </div>
 
-  <div id="modal-host" class="modal-host" hidden></div>
+  <div id="modal-host" class="modal-host" role="dialog" aria-modal="true" tabindex="-1" hidden></div>
 
   <script src="vendor/xterm.min.js"></script>
   <script src="vendor/addon-fit.min.js"></script>

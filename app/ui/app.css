@@ -2,7 +2,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 :root {
-  color-scheme: dark light;
+  color-scheme: dark;
   --bg: #0F0F0E;
   --rail-bg: #141413;
   --surface: #1A1A18;
@@ -14,7 +14,7 @@
   --border-strong: rgba(250, 249, 245, 0.16);
   --ink: #F2F0EA;
   --muted: #A5A29A;
-  --faint: #6F6C64;
+  --faint: #969289;
   --btn-primary-bg: #F2F0EA;
   --btn-primary-hover: #FFFFFF;
   --btn-primary-ink: #141312;
@@ -30,33 +30,32 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #FAF9F6;
-    --rail-bg: #F3F1EC;
-    --surface: #FFFFFF;
-    --sheet-bg: #FFFFFF;
-    --surface-subtle: #F4F2EC;
-    --hover: #ECE9E1;
-    --active-tint: #E6E2D7;
-    --border: rgba(26, 24, 20, 0.08);
-    --border-strong: rgba(26, 24, 20, 0.16);
-    --ink: #1B1A17;
-    --muted: #5F5D57;
-    --faint: #918E86;
-    --btn-primary-bg: #1B1A17;
-    --btn-primary-hover: #33322E;
-    --btn-primary-ink: #FAF9F5;
-    --accent: #C6613F;
-    --accent-soft: rgba(198, 97, 63, 0.10);
-    --warn: #9A5B08;
-    --warn-bg: rgba(180, 83, 9, 0.08);
-    --ok: #1F7A46;
-    --danger: #B4211A;
-    --danger-bg: rgba(180, 33, 26, 0.08);
-    --shadow-md: 0 10px 26px rgba(26, 24, 20, 0.08);
-    --shadow-sheet: -14px 0 32px rgba(26, 24, 20, 0.06);
-  }
+:root[data-appearance="light"] {
+  color-scheme: light;
+  --bg: #FAF9F6;
+  --rail-bg: #F3F1EC;
+  --surface: #FFFFFF;
+  --sheet-bg: #FFFFFF;
+  --surface-subtle: #F4F2EC;
+  --hover: #ECE9E1;
+  --active-tint: #E6E2D7;
+  --border: rgba(26, 24, 20, 0.08);
+  --border-strong: rgba(26, 24, 20, 0.16);
+  --ink: #1B1A17;
+  --muted: #5F5D57;
+  --faint: #625F57;
+  --btn-primary-bg: #1B1A17;
+  --btn-primary-hover: #33322E;
+  --btn-primary-ink: #FAF9F5;
+  --accent: #C6613F;
+  --accent-soft: rgba(198, 97, 63, 0.10);
+  --warn: #9A5B08;
+  --warn-bg: rgba(180, 83, 9, 0.08);
+  --ok: #1F7A46;
+  --danger: #B4211A;
+  --danger-bg: rgba(180, 33, 26, 0.08);
+  --shadow-md: 0 10px 26px rgba(26, 24, 20, 0.08);
+  --shadow-sheet: -14px 0 32px rgba(26, 24, 20, 0.06);
 }
 
 html, body { height: 100%; }
@@ -136,6 +135,9 @@ svg { flex: none; }
 .rail-bot-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .rail-bot-name { font-size: 13px; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-bot-model { font-size: 11px; color: var(--faint); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-bot-ask { font-size: 11px; color: var(--warn); }
+
+.rail-footer { flex: none; padding: 8px 10px 10px; border-top: 1px solid var(--border); }
 
 .gate { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); }
 .gate-card {
@@ -152,16 +154,6 @@ svg { flex: none; }
 .text-input:hover, .text-area:hover { border-color: var(--muted); }
 .text-area { min-height: 82px; resize: vertical; line-height: 1.5; }
 .text-area.mono-input { min-height: 54px; font-family: var(--font-mono); font-size: 12.5px; }
-.preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 4px 0 10px; }
-.preset-card {
-  text-align: left; border: 1px solid var(--border); background: var(--surface-subtle);
-  border-radius: 10px; padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-.preset-card:hover { background: var(--hover); }
-.preset-card[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
-.preset-card-title { font-size: 13px; font-weight: 500; color: var(--ink); }
-.preset-card-meta { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
 .onboarding-advanced { margin-top: 12px; }
 .onboarding-advanced summary { cursor: pointer; color: var(--faint); font-size: 12px; }
 .onboarding-actions { margin-top: 18px; }

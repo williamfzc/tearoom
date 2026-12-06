@@ -75,11 +75,15 @@ pub(crate) fn snapshot_json() -> Result<Value> {
                 .filter(|w| w.caller_bot_id.as_deref() == Some(b.id.as_str()) && w.state.active())
                 .count();
             let direct_id = store.bot_direct_project(&b.id).ok().flatten();
+            let open_ask_count = match direct_id.as_deref() {
+                Some(id) => project_open_asks(&store.read_project(id, 0, None)?).len(),
+                None => 0,
+            };
             let status = direct_id
                 .as_deref()
                 .and_then(|did| panel_name(store.root(), did, &b.id).ok())
                 .and_then(|panel| states.get(&panel).cloned());
-            json!({
+            Ok(json!({
                 "id": b.id,
                 "name": b.name,
                 "command": b.command,
@@ -87,10 +91,11 @@ pub(crate) fn snapshot_json() -> Result<Value> {
                 "projectCount": members,
                 "activeCount": active,
                 "directProjectId": direct_id,
+                "openAskCount": open_ask_count,
                 "status": status,
-            })
+            }))
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>>>()?;
     let project_json = projects
         .iter()
         .map(|p| project_card(&store, p, &tasks, &workers, &states))

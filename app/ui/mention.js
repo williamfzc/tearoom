@@ -1,9 +1,15 @@
-// Shared @mention machinery for the text inputs that address Bots — the
-// Project composer and the new-task composer. Owns the trigger regex, candidate
-// filtering, keyboard navigation, and the IME guard; each surface supplies
-// its candidates ({name, note}) and what choosing one does.
+// Bot mention syntax, autocomplete, and keyboard handling for composers.
 
 import { element } from "./ui.js";
+
+const mentionStart = String.raw`(?:^|[\s\p{Script=Han}\p{P}\p{S}])[@＠]`;
+const botName = String.raw`[\p{L}\p{Nd}][\p{L}\p{Nd}_-]*`;
+const mentionAtCaret = new RegExp(`${mentionStart}(${botName}|)$`, "u");
+const fullMention = new RegExp(`${mentionStart}(${botName})`, "gu");
+
+export function mentionedNames(text) {
+  return new Set(Array.from(text.matchAll(fullMention), (match) => match[1]));
+}
 
 export function initMentionInput({ input, list, candidates, onChoose }) {
   let mention = null;
@@ -41,9 +47,7 @@ export function initMentionInput({ input, list, candidates, onChoose }) {
   };
   const update = () => {
     const caret = input.selectionStart;
-    const match = input.value.slice(0, caret).match(
-      /(?:^|[\s\p{Script=Han}，。；：、！？])[@＠]([\p{L}\p{Nd}][\p{L}\p{Nd}_-]*|)$/u,
-    );
+    const match = input.value.slice(0, caret).match(mentionAtCaret);
     if (composing || document.activeElement !== input || (!openedFromButton && (!match || caret !== input.selectionEnd))) {
       close();
       return;

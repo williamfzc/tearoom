@@ -1,14 +1,14 @@
 // Desktop coordinator for decoupled Projects, Bots Direct Chat, Task Side Peek, and terminal drawer.
 import { transport } from "./transport.js";
 import { createTerminalDrawer } from "./terminal.js";
-import { renderBotOnboarding } from "./onboarding.js";
+import { renderBotOnboarding, renderEmptyHome } from "./onboarding.js";
 import { renderBotPage, renderBotSettingsModal } from "./bot-page.js";
 import { renderProjectComposer } from "./project-composer.js";
 import { renderProjectWorkspace } from "./project-workspace.js";
 import { renderTaskComposer } from "./task-composer.js";
 import { renderTaskInspector } from "./task-inspector.js";
 import { renderRail } from "./rail.js";
-import { element } from "./ui.js";
+import { renderWorkspaceSettings } from "./workspace-settings.js";
 
 const byId = (id) => document.getElementById(id);
 const app = byId("app");
@@ -17,7 +17,7 @@ const peek = byId("side-peek");
 const modalHost = byId("modal-host");
 const drawer = createTerminalDrawer();
 
-let data, route, peekId, modal, projectRead, taskRead, currentViewKey, currentPeekKey;
+let data, route, peekId, modal, modalFocus, projectRead, taskRead, currentViewKey, currentPeekKey;
 let request = 0, polling = false, mutationError = "", lastScrollKey = "", agents = [];
 
 const project = (id) => data?.projects.find((row) => row.id === id);
@@ -32,10 +32,6 @@ function reportMutation(error) {
   notice.hidden = !mutationError;
 }
 
-function clearMutationNotice() {
-  if (mutationError) reportMutation(null);
-}
-
 function showError(error) {
   const bootError = byId("boot-error");
   byId("boot-error-text").textContent = String(error?.message || error);
@@ -48,13 +44,17 @@ function closeModal() {
   modal = null;
   modalHost.hidden = true;
   modalHost.replaceChildren();
+  app.inert = false;
+  modalFocus?.focus();
+  modalFocus = null;
 }
 
 function navigate(kind, id) {
-  if (route?.kind !== kind || route.id !== id) { drawer.close(); peekId = null; clearMutationNotice(); }
+  if (route?.kind !== kind || route.id !== id) { drawer.close(); peekId = null; reportMutation(null); }
   closeModal();
   route = { kind, id };
   render(true);
+  if (kind === "settings") { view.querySelector("h1")?.focus(); return; }
   return refresh(true).then(() => { if (kind === "bot") focusComposer(); });
 }
 
@@ -64,11 +64,10 @@ function focusComposer() {
 }
 
 function openTask(id) {
-  const row = task(id);
-  if (!row) return;
+  if (!task(id)) return;
   closeModal();
   peekId = id;
-  clearMutationNotice();
+  reportMutation(null);
   render(true);
   return refresh(true);
 }
@@ -76,14 +75,22 @@ function openTask(id) {
 function closeTask() {
   const id = peekId;
   peekId = null;
-  clearMutationNotice();
+  reportMutation(null);
   render(true);
   queueMicrotask(() => (id && view.querySelector(`[data-task-id="${id}"]`))?.focus());
 }
 
-function openCreate(kind, projectId) {
+function showModal(kind, label) {
   modal = kind;
+  modalFocus = document.activeElement;
+  app.inert = true;
+  modalHost.setAttribute("aria-label", label);
   modalHost.hidden = false;
+  modalHost.focus();
+}
+
+function openCreate(kind, projectId) {
+  showModal(kind, `New ${kind}`);
   const dismiss = () => closeModal();
   if (kind === "bot") {
     renderBotOnboarding(modalHost, {
@@ -112,8 +119,7 @@ function openCreate(kind, projectId) {
 }
 
 function openBotSettings(target) {
-  modal = "bot-settings";
-  modalHost.hidden = false;
+  showModal("bot-settings", `${target.name} Settings`);
   renderBotSettingsModal(modalHost, target, {
     onCancel: closeModal,
     onSaved: async () => { closeModal(); await refresh(true); },
@@ -121,23 +127,11 @@ function openBotSettings(target) {
   });
 }
 
-function renderEmptyHome() {
-  const page = element("section", "f6-canvas home-empty");
-  const btn = (label, cls, kind) => Object.assign(element("button", cls, label), { type: "button", onclick: () => openCreate(kind) });
-  const actions = element("div", "inline-form");
-  actions.append(btn("New Project", "primary", "project"), btn("New Bot", "secondary", "bot"));
-  page.append(
-    element("h1", "room-title", "Tearoom"),
-    element("p", "muted", "Create a Project for Tasks or a Bot to start directing work."),
-    actions,
-  );
-  return page;
-}
-
 function inspector(id) {
   const saved = taskRead?.id === id ? taskRead : null;
   const item = saved?.detail || task(id);
   return renderTaskInspector(item, {
+    projectTitle: project(item?.project_id ?? item?.projectId)?.title,
     bots: data?.bots || [],
     records: saved?.records,
     workers: saved?.workers,
@@ -161,13 +155,14 @@ function render(force = false) {
   const selected = kind === "project" ? project(id) : kind === "bot" ? bot(id) : null;
   const targetProjectId = kind === "project" ? id : selected?.directProjectId;
   const relevant = projectRead?.id === targetProjectId ? projectRead : null;
-  const key = JSON.stringify([route, selected, relevant, peekId, data.bots, data.projects.length]);
+  const key = kind === "settings" ? `settings:${data.home}` :
+    JSON.stringify([route, selected, relevant, peekId, data.bots, data.projects.length]);
   if ((key !== currentViewKey || force) && (force || !interactive(view))) {
     currentViewKey = key;
     const prevScroller = view.querySelector("[data-thread-scroll]");
     const prevScrollTop = prevScroller?.scrollTop || 0;
     const nearBottom = prevScroller ? prevScroller.scrollHeight - prevScroller.scrollTop - prevScroller.clientHeight < 120 : true;
-    const content = kind === "bot"
+    const content = kind === "settings" ? renderWorkspaceSettings(data.home) : kind === "bot"
       ? renderBotPage(selected, relevant?.detail, {
         records: relevant?.records || [], tasks: allTasks(), agents,
         onTask: openTask,
@@ -179,7 +174,7 @@ function render(force = false) {
         onError: reportMutation,
       })
       : kind === "home" || !selected
-        ? renderEmptyHome()
+        ? renderEmptyHome(openCreate)
         : renderProjectWorkspace(selected, {
           bots: data.bots || [], activeTaskId: peekId, tasks: selected.tasks || [],
           onTask: openTask, onCreateTask: () => openCreate("task", id),
@@ -205,20 +200,27 @@ function syncThreadScroll(scroller, id, count, prevScrollTop, nearBottom) {
 
 function renderPeek(force) {
   peek.hidden = !peekId;
-  if (peek.hidden) { currentPeekKey = null; peek.replaceChildren(); return; }
+  if (peek.hidden) { currentPeekKey = null; delete peek.dataset.taskId; peek.replaceChildren(); return; }
   const relevantPeek = taskRead?.id === peekId ? taskRead : task(peekId);
   const keyPeek = JSON.stringify([peekId, relevantPeek, data?.bots]);
   if ((keyPeek !== currentPeekKey || force) && (force || !interactive(peek))) {
     currentPeekKey = keyPeek;
     const body = peek.querySelector(".peek-scroll") || peek.firstElementChild;
     const scroll = body?.scrollTop || 0;
+    const close = '[aria-label="Close Task"]', active = document.activeElement;
+    const nextControl = { task_comment: '[name="task_comment"]', status_reason: '[name="status"]' };
+    const focus = peek.dataset.taskId !== peekId || !peek.querySelector(close) || peek.querySelector(close) === active
+      ? close : (peek.contains(active) ? nextControl[active.name] : null);
     peek.replaceChildren(inspector(peekId));
+    peek.dataset.taskId = peekId;
     const nextBody = peek.querySelector(".peek-scroll") || peek.firstElementChild;
     if (nextBody) nextBody.scrollTop = scroll;
+    if (focus && !modal && !drawer.open) peek.querySelector(focus)?.focus({ preventScroll: true });
   }
 }
 
 function selectSurvivingRoute() {
+  if (route?.kind === "settings") return;
   if (route?.kind === "bot") {
     if (!bot(route.id)) route = data.bots[0] ? { kind: "bot", id: data.bots[0].id } : { kind: "home", id: null };
     return;
@@ -268,10 +270,14 @@ async function refresh(force = false) {
 
 byId("add-project-btn").addEventListener("click", () => openCreate("project"));
 byId("add-bot-btn").addEventListener("click", () => openCreate("bot"));
+byId("workspace-settings-button").addEventListener("click", () => navigate("settings", null));
 modalHost.addEventListener("click", (e) => { if (e.target === modalHost) closeModal(); });
 window.addEventListener("keydown", (event) => {
   if (event.defaultPrevented) return;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && data?.projects.length) {
+  if (!modal && (event.metaKey || event.ctrlKey) && event.key === "," && data) {
+    event.preventDefault();
+    navigate("settings", null);
+  } else if (!modal && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && data?.projects.length) {
     event.preventDefault();
     openCreate("task", route?.kind === "project" ? route.id : data.projects[0].id);
   } else if (event.key === "Escape") {
