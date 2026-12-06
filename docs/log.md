@@ -8,6 +8,36 @@ timestamp: 2026-09-10
 
 # Change log
 
+## 2026-12-06 — Strip desktop UI to minimalist batch-dispatch main loop
+
+Owner review found the desktop still carried too much premature surface chrome
+— search/filter bars, stacked cards, avatars, sequence badges, Activity logs,
+Task note docks, inline Bot file editors, and a forced first-run Bot gate —
+that got in the way of the primary batch-dispatch loop (**Chat** to direct the
+lead Bot, **Tasks** to scan progress, and **Task Side Peek + Terminal** to
+inspect outcomes or intervene). CLI and backend capabilities remain beneath the
+interface.
+
+**Choice:** remove forced onboarding so the desktop launches directly into an
+empty Project/Bot home inviting on-demand **New Bot** and **New Project**; slim
+the rail to flat **Projects** + footer **Bots**; compress the Project header to
+one row (`Tasks | Chat`, quiet Bot terminal trigger, `⋯` menu); replace
+filtered/tagged card stacks on **Tasks** with flat hairline status groups
+(`Done` collapsed by default when active tasks exist); strip **Chat** down to
+author name + Markdown + slim inline Task links + asks + active Wake bar +
+composer; strip **Task Side Peek** to **Status** + **Source** (`Main chat`
+jump), conditional **Outcome** (omitted when empty), and direct **Workers**
+controls (duration, `>_`, **Stop**, diagnostic tail); and narrow the **Bots**
+page to Bot switcher, **+ New Bot**, name, command, **Save**, **Delete Bot**,
+and member Projects.
+
+**Refused:** adding onboarding wizards or exposing low-frequency CLI admin
+panels (`Copy CLI link`, `Open files`, `Bot files`, manual `Spawn worker`,
+`Activity` audit log, `task_note` dock) on primary desktop surfaces before real
+batch-dispatch usage demands them.
+**Reopen** any hidden surface individually only when real Agent batch-dispatch
+workflows hit a concrete missing action in the desktop window.
+
 ## 2026-12-06 — Attention-first Tasks overview, calm rail, and 3-zone Task Side Peek
 
 Benchmarking against Codex Desktop, Cursor Agents, Conductor, and Linear plus

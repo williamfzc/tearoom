@@ -81,13 +81,11 @@ by the task.
 
 ## Everyday use
 
-**Set up Bots first.** Before creating Projects, the owner creates at least one
-Bot. On first launch the desktop shows one setup step prefilled from locally
-detected Agents; a single explicit confirmation creates that Bot and the first
-Project together and lands in the Project Thread with the composer ready for the
-first request. That Project is the direct chat with the Bot; no Bot or Project
-is saved before the confirmation, and creating a later Bot creates no hidden
-Project.
+**Create Bots and Projects on demand.** The desktop opens directly into an
+empty workspace rather than forcing a first-run gate; the owner creates a Bot
+and a Project from the home view, rail, or footer **Bots** entry whenever ready,
+with locally detected Agent CLIs prefilled in the Bot modal. Nothing is saved
+until confirmed.
 
 **Talk in Projects; delegate through Tasks and Workers.** The owner talks to a
 Bot (or `@`-addresses a specific Bot in a multi-Bot Project) inside a Project's
@@ -138,60 +136,44 @@ A Bot is defined by its immutable `id`, editable `name`, standing instructions
 
 This section defines the design target (see [app.md](reference/app.md) and
 [implementation status](architecture/status.md#format-6-cutover)). Tearoom is
-one work window that starts with the conversation: a 1-Bot Project is the direct
-chat with that Bot, and the owner can type as soon as setup confirms. Three
-details keep that flow legible: use system typography with warm neutral surfaces
-and fine separators; reserve amber for `Needs you` and pair it with a readable
-label; keep one primary action per surface and put management behind a menu.
+one restrained work window focused on commanding Agents for batch dispatch:
+system typography, hairline separators, monochrome hierarchy, amber reserved for
+`Needs you`, and CLI/admin mechanics kept beneath the UI.
 
-- **Start in the conversation.** First-run setup is one screen; one explicit
-  confirmation saves the Bot and its first Project, lands in the Thread, and
-  focuses the composer. A Project with one Bot names that Bot in its header and
-  says **Direct chat**; an empty Thread states who the conversation is with.
+- **Start directly in the workspace.** With zero Bots or zero Projects, the
+  desktop enters an empty workspace inviting **New Bot** or **New Project**
+  without a blocking setup gate. Zero-task Projects land in **Chat** with the
+  composer focused; Projects with Tasks open on the **Tasks** overview.
 - **Place actions where their effect lands.** Add a Project beside the Projects
-  heading and add a Task from its Task board or the Project menu. Group Project
-  management in the header menu. Keep the composer recipient and **Send** in one
-  docked row, with **Send** the filled action when the draft can be sent.
+  heading, manage Bots from the quiet rail footer, keep the Project header to a
+  single row (**Tasks | Chat**, quiet Bot terminal trigger, `⋯` menu), and keep
+  the Chat composer docked at the bottom with `Enter` to send.
 - **Keep decisions with their context.** Put answer choices beside the question
-  with equal visual weight. Put Worker controls beside the Worker. Keep close and
-  expand at the edge of the peek header, and group **Workers** and **Activity**
-  behind clean bottom tabs. Dismissing a peek restores focus to the Task row,
-  chat chip, or triage item that opened it and preserves the reader's place.
-- **Progressive Side Peek (three-layer drill-down):** the workspace stays one
-  work window. The left rail stays calm macro navigation (`Needs you`,
-  **Projects**, **Bots**), the center is the active Project with a first-class
-  **Tasks | Chat** switcher (**Layer 0**), selecting a Task slides a floating
-  **Task Side Peek** out from the right (**Layer 1**, `⤢` promotes to full
-  screen; `Esc`/`×` dismisses), and clicking a Bot avatar or Worker opens its
-  live **Terminal Side Peek** (**Layer 2**, `Esc` detaches without stopping the
-  process). There is no permanent second sidebar and no step-by-step tutorial
-  prose.
-- **Navigation rail:** global search (`Cmd/Ctrl+K`, revealing matching Tasks
-  under their Projects), a live **Needs you** triage section at the top when any
-  Project or Task needs attention, a flat **Projects** list with its add action
-  beside the heading, and a quiet **Bots** group (name, attention dot,
-  configuration).
-- **Project view (Layer 0):** a first-class **Tasks | Chat** segmented switcher
-  in the Project header. Projects with Tasks open on the card-grouped **Tasks**
-  overview (`Needs you`, `In progress`, `Waiting` with `status_note`, `To do`,
-  `Delivered` with `Show N more`, `Canceled`, plus `All`/`Active`/`Needs
-  you`/`Delivered` filters, search, relative timestamps, and **New task**);
-  zero-task Projects open directly into **Chat**. In **Chat**, each Record
-  carries its author's avatar and name, structured owner asks, `## Plan`
-  records, Wake cards, and slim inline Task chips (`#number`), with a flush
-  bottom composer (`Enter` sends, `Shift+Enter` newline).
-- **Task view (Layer 1 Side Peek or full screen):** ordered around three calm
-  zones — a single-line header (`#number`, `1 of N` prev/next stepping, `⤢`,
-  `⋯` menu with **Edit details** / **Open Task files** / **Copy CLI link** /
-  **Delete Task**, `×`) + title/description hero; a live `Needs you` strip +
-  2-row **Status** and **Chat** source back-link card + focused **Outcome**
-  (`status_note`, latest Worker report, deliverable previews); and bottom
-  **Workers** (Agent provenance, duration, spawn, stop, terminal attach,
-  diagnostic tail) and **Activity** tabs with a docked bottom note composer.
-- **Bot page:** Bot configuration and persistent files (`name`, `command` argv,
-  `SOUL.md`, `MEMORY.md`, `memory/`), member Projects, and active attention
-  summary. No duplicate standalone Chat view is needed because a 1-Bot Project
-  serves direct chat natively.
+  with equal visual weight. Put Worker `>_` terminal and **Stop** controls beside
+  each Worker row. Dismissing a peek restores focus to the Task row or chat
+  chip that opened it.
+- **Progressive Side Peek:** a flat **Projects** rail + footer **Bots** on the
+  left, **Project (Tasks | Chat)** in the center (**Layer 0**), a focused **Task
+  Side Peek** on the right (**Layer 1** — **Status** + **Source** `Main chat`
+  back-link, conditional **Outcome** omitted when empty, and direct **Workers**
+  list), and a Split View **Terminal** (**Layer 2**, `Esc` detaches without
+  stopping running processes).
+- **Project view (Layer 0):** a single-row header (**Tasks | Chat**). **Tasks**
+  uses hairline collapsible status groups (`Needs you`, `In progress`,
+  `Waiting`, `To do`, `Done` collapsed by default when active tasks exist with
+  `Show N more`, `Canceled` collapsed) with no filter bar or `#tags`. **Chat**
+  shows a clean Markdown message stream without avatars, sequence numbers, or
+  Plan badges, plus inline `#number` Task chips, structured asks, active Wake
+  bars, and Bot attention banners.
+- **Task view (Layer 1 Side Peek):** `#number` header (`⋯` with **Edit** /
+  **Delete Task**, `×`), title/description hero, live `Needs you` strip,
+  **Status** + **Source** (`Main chat` jump) rows, conditional **Outcome**
+  (`status_note`, latest Worker report, deliverable previews), and direct
+  **Workers** rows (duration, `>_`, **Stop**, diagnostic tail).
+- **Bot page:** reached from the rail footer for minimal Bot administration
+  (`name`, `command` argv, member Projects, **Save**, **Delete Bot**, **+ New
+  Bot**); persistent `SOUL.md` / `MEMORY.md` editing and raw workspace details
+  remain in the CLI underneath.
 - **Needs you:** an amber owner-facing indicator derived live (never stored as
   a stale flag) from three separately named and separately cleared sources:
   **Needs your answer** (`ask`: unresolved `--to @owner` ask), **Blocked

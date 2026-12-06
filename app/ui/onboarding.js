@@ -1,9 +1,8 @@
-// First-run and "+ New Bot" creation, prefilled from locally detected Agents.
-// The first run confirms one Bot together with its first Project.
+// "+ New Bot" creation modal, prefilled from locally detected Agents.
 import { transport } from "./transport.js";
 import { element, formatCommandArgv, parseCommandArgv } from "./ui.js";
 
-export async function renderBotOnboarding(container, { firstRun = false, cancelable = false, onCreated, onCancel }) {
+export async function renderBotOnboarding(container, { onCreated, onCancel }) {
   let agents = [];
   try {
     const res = await transport.agents();
@@ -12,12 +11,8 @@ export async function renderBotOnboarding(container, { firstRun = false, cancela
     agents = [];
   }
 
-  const card = element("div", firstRun ? "gate-card onboarding-card" : "panel-box onboarding-card");
-  const heading = element("h1", firstRun ? "hero-title" : "room-title", firstRun ? "Set up your first Bot" : "Create a Bot");
-  const subtitle = element("p", "muted", firstRun
-    ? "Pick the Agent this Bot runs. You can start chatting with it right away."
-    : "Pick the Agent this Bot runs.");
-  card.append(heading, subtitle);
+  const card = element("div", "panel-box onboarding-card");
+  card.append(element("h1", "room-title", "Create a Bot"), element("p", "muted", "Pick the Agent this Bot runs."));
 
   const presets = element("div", "preset-grid");
   const selection = element("p", "onboarding-selection");
@@ -75,10 +70,10 @@ export async function renderBotOnboarding(container, { firstRun = false, cancela
   form.autocomplete = "off";
   form.append(presets, selection, advanced, errEl);
   const actions = element("div", "inline-form onboarding-actions");
-  const submit = element("button", "primary", firstRun ? "Create Bot and start chatting" : "Create Bot");
+  const submit = element("button", "primary", "Create Bot");
   submit.type = "submit";
   actions.append(submit);
-  if (cancelable && onCancel) {
+  if (onCancel) {
     const cancel = element("button", "secondary", "Cancel");
     cancel.type = "button";
     cancel.addEventListener("click", onCancel);
@@ -86,7 +81,6 @@ export async function renderBotOnboarding(container, { firstRun = false, cancela
   }
   form.append(actions);
 
-  let createdBot = null;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     errEl.hidden = true;
@@ -94,20 +88,13 @@ export async function renderBotOnboarding(container, { firstRun = false, cancela
     const label = submit.textContent;
     submit.textContent = "Creating…";
     try {
-      if (!createdBot) {
-        const command = parseCommandArgv(cmdInput.value);
-        createdBot = await transport.botCreate({
-          name: nameInput.value.trim() || selectedId,
-          command,
-          soul: soulInput.value.trim() || null,
-        });
-      }
-      if (firstRun) {
-        const project = await transport.projectCreate({ title: "New Project", bots: [createdBot.id] });
-        await onCreated?.(project.id, createdBot);
-      } else {
-        await onCreated?.(createdBot);
-      }
+      const command = parseCommandArgv(cmdInput.value);
+      const createdBot = await transport.botCreate({
+        name: nameInput.value.trim() || selectedId,
+        command,
+        soul: soulInput.value.trim() || null,
+      });
+      await onCreated?.(createdBot);
     } catch (err) {
       errEl.textContent = String(err?.message || err);
       errEl.hidden = false;
@@ -118,19 +105,14 @@ export async function renderBotOnboarding(container, { firstRun = false, cancela
   });
 
   card.append(form);
-  if (cancelable) {
-    const scroll = element("div", "view-scroll");
-    scroll.append(card);
-    container.replaceChildren(scroll);
-  } else {
-    container.replaceChildren(card);
-  }
-  if (!firstRun && advanced.open) nameInput.focus();
+  const scroll = element("div", "view-scroll");
+  scroll.append(card);
+  container.replaceChildren(scroll);
+  if (advanced.open) nameInput.focus();
 }
 
-function field(title, control, help) {
+function field(title, control) {
   const wrap = document.createElement("label");
   wrap.append(element("span", "field-label", title), control);
-  if (help) wrap.append(element("p", "helper-text", help));
   return wrap;
 }

@@ -9,18 +9,9 @@ export function element(tag, className, text) {
 // A small consistent line-icon set: 24px grid, 1.8px strokes, currentColor.
 export function icon(name, size = 16) {
   const shapes = {
-    search: [["circle", { cx: 11, cy: 11, r: 7 }], ["path", { d: "M16.5 16.5 21 21" }]],
-    folder: [["path", { d: "M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z" }]],
-    list: [["path", { d: "M8 6h13M8 12h13M8 18h13" }], ["path", { d: "M3.5 6h.01M3.5 12h.01M3.5 18h.01" }]],
     chevron: [["path", { d: "m9 6 6 6-6 6" }]],
-    file: [["path", { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" }], ["path", { d: "M14 3v5h5" }]],
-    plus: [["path", { d: "M12 5v14M5 12h14" }]],
-    message: [["path", { d: "M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }]],
-    terminal: [["path", { d: "m4 17 5-5-5-5" }], ["path", { d: "M12 19h8" }]],
-    person: [["circle", { cx: 12, cy: 8, r: 4 }], ["path", { d: "M4 21a8 8 0 0 1 16 0" }]],
     alert: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M12 8v5M12 16h.01" }]],
     more: [["circle", { cx: 5, cy: 12, r: 1.5 }], ["circle", { cx: 12, cy: 12, r: 1.5 }], ["circle", { cx: 19, cy: 12, r: 1.5 }]],
-    check: [["path", { d: "M5 13l4 4L19 7" }]],
     progress: [["path", { d: "M12 3a9 9 0 1 1-6.36 2.64" }]],
     waiting: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M8 12h8" }]],
     done: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M8.5 12.5l2.2 2.2L15.5 9.8" }]],
@@ -41,14 +32,6 @@ export function icon(name, size = 16) {
     svg.append(node);
   }
   return svg;
-}
-
-// An inspector disclosure whose summary carries the noun and its count.
-export function fold(title, count, open = false) {
-  const details = element("details", "inspector-fold");
-  details.open = open;
-  details.append(element("summary", "", `${title}${count ? ` ${count}` : ""}`));
-  return details;
 }
 
 export function initials(name) {
@@ -251,12 +234,4 @@ function appendLines(parent, text) {
     if (index) parent.append(document.createElement("br"));
     parent.append(document.createTextNode(line));
   });
-}
-
-export async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); }
-  catch {
-    const area = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
-    area.style.cssText = "position:fixed;opacity:0"; document.body.append(area); area.select(); document.execCommand("copy"); area.remove();
-  }
 }

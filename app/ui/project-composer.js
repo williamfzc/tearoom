@@ -2,10 +2,27 @@
 import { transport } from "./transport.js";
 import { element } from "./ui.js";
 
-export function renderProjectComposer(container, snapshot, { onCancel, onCreated }) {
+export function renderProjectComposer(container, snapshot, { onCancel, onCreated, onNeedBot }) {
   const form = element("form", "modal-form");
   form.id = "project-composer";
   form.append(element("h2", "", "New Project"));
+
+  if (!snapshot?.bots?.length) {
+    form.append(element("p", "muted", "Create a Bot first to start a Project."));
+    const createBot = element("button", "primary", "New Bot");
+    createBot.type = "button";
+    createBot.addEventListener("click", () => onNeedBot?.());
+    const cancel = element("button", "secondary", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", onCancel);
+    const actions = element("div", "inline-form");
+    actions.append(createBot, cancel);
+    form.append(actions);
+    container.replaceChildren(form);
+    createBot.focus();
+    return;
+  }
+
   const title = element("input", "text-input");
   title.name = "title";
   title.required = true;

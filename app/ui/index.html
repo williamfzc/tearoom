@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Tearoom desktop face: one work window over the Format-6 Bot, Project, Task, and Worker model. -->
+<!-- Tearoom desktop face: minimalist work window over the Format-6 Bot, Project, Task, and Worker model. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -18,28 +18,20 @@
     </div>
   </div>
 
-  <section id="onboarding" class="gate" aria-label="Set up your first Bot" hidden></section>
-
   <div id="app" class="app desktop-face" hidden>
     <aside class="rail" aria-label="Workspace navigation">
       <header class="rail-head" data-tauri-drag-region>
         <span class="rail-brand">Tearoom</span>
       </header>
-      <div class="rail-search-wrap"><span class="rail-search-icon" aria-hidden="true"></span><input id="rail-search" class="rail-search" type="search" placeholder="Search" aria-label="Search workspace" autocomplete="off"></div>
       <div id="rail-scroll" class="rail-scroll">
-        <section id="rail-needs-group" class="rail-group rail-group-needs" aria-label="Needs you" hidden>
-          <div class="rail-group-head"><span class="rail-section rail-section-warn">Needs you</span><span id="rail-needs-count" class="rail-count-warn"></span></div>
-          <div id="rail-needs" class="rail-list"></div>
-        </section>
         <section class="rail-group" aria-label="Projects">
           <div class="rail-group-head"><span class="rail-section">Projects</span><button id="add-project-btn" class="rail-add" type="button" aria-label="New Project" title="New Project">+</button></div>
           <div id="rail-projects" class="rail-list"></div>
         </section>
-        <section class="rail-group rail-group-bots" aria-label="Bots">
-          <div class="rail-group-head"><span class="rail-section">Bots</span><button id="add-bot-btn" class="rail-add" type="button" aria-label="New Bot" title="New Bot">+</button></div>
-          <div id="rail-bots" class="rail-list"></div>
-        </section>
       </div>
+      <footer class="rail-foot">
+        <button id="rail-bots-btn" class="rail-foot-btn" type="button">Bots</button>
+      </footer>
     </aside>
 
     <main id="main" class="conversation">

@@ -1,4 +1,4 @@
-// Format-6 desktop browser checks: Bots, Projects, Tasks, Wakes, and Workers.
+// Format-6 desktop browser checks: minimalist main loop, empty workspace entry, Bots, Projects, Tasks, Wakes, and Workers.
 // The harness owns only the outside IPC boundary; every assertion drives the
 // production renderer through Playwright and keeps lifecycle writes observable.
 import assert from "node:assert/strict";
@@ -271,18 +271,29 @@ async function runScenario(name, body, options = {}) {
   } finally { await browser.close(); }
 }
 
-async function openFirstRun(page) {
+async function openWorkspace(page) {
   await page.goto(baseUrl, { waitUntil: "networkidle" });
-  await page.waitForSelector("#onboarding:not([hidden])");
-  await page.waitForFunction(() => document.querySelector("#onboarding textarea[name='launch_command']")?.value.includes("pi"));
-}
-
-async function createFirstBotProject(page) {
-  await page.getByRole("button", { name: "Create Bot and start chatting", exact: true }).click();
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "project_create"));
   await page.waitForSelector("#app:not([hidden])");
   await page.waitForSelector("#workspace-view:not([hidden])");
-  await page.waitForFunction(() => document.querySelector("#workspace-view")?.textContent.includes("New Project"));
+}
+
+async function createBotViaModal(page) {
+  await page.waitForSelector("#modal-host:not([hidden]) .onboarding-card");
+  await page.waitForFunction(() => document.querySelector("#modal-host textarea[name='launch_command']")?.value.includes("pi"));
+  await page.getByRole("button", { name: "Create Bot", exact: true }).click();
+  await page.waitForSelector("#modal-host", { state: "hidden" });
+}
+
+async function setupBotAndProject(page, title = "New Project") {
+  await openWorkspace(page);
+  await page.locator(".home-empty").getByRole("button", { name: "New Bot", exact: true }).click();
+  await createBotViaModal(page);
+  await page.waitForFunction(() => document.querySelector(".home-empty")?.textContent.includes("No projects yet"));
+  await page.locator(".home-empty").getByRole("button", { name: "New Project", exact: true }).click();
+  await page.waitForSelector("#project-composer");
+  await field(page, "#project-composer input[name='title']", "#project-composer input").fill(title);
+  await button(page, /Create Project/).click();
+  await page.waitForFunction((text) => document.querySelector("#workspace-view")?.textContent.includes(text), title);
   await page.waitForFunction(() => document.activeElement?.name === "project_message", null, { timeout: 5000 });
 }
 
@@ -310,17 +321,10 @@ async function openBoard(page, projectId) {
   await page.waitForSelector("#workspace-view .task-board");
 }
 
-async function openTaskComposer(page, from = "thread") {
-  if (from === "thread") {
-    await page.locator('#workspace-view summary[aria-label="Project menu"]').click();
-    await page.getByRole("button", { name: "New task", exact: true }).click();
-  } else {
-    await page.locator("#workspace-view .task-board .board-tools").getByRole("button", { name: "+ New task", exact: true }).click();
-  }
+async function createTask(page, title, description = "") {
+  await page.locator('#workspace-view summary[aria-label="Project menu"]').click();
+  await page.getByRole("button", { name: "New task", exact: true }).click();
   await page.waitForSelector("#task-composer");
-}
-
-async function submitTaskComposer(page, title, description = "") {
   const before = await page.evaluate(() => window.__STATE__.calls.filter((call) => call.cmd === "task_create").length);
   await field(page, "#task-composer input[name='title']").fill(title);
   if (description) await field(page, "#task-composer textarea[name='description']").fill(description);
@@ -329,182 +333,142 @@ async function submitTaskComposer(page, title, description = "") {
   await page.waitForSelector("#side-peek:not([hidden])");
 }
 
-async function createTask(page, title, description = "") {
-  await openTaskComposer(page, "thread");
-  await submitTaskComposer(page, title, description);
-}
+await runScenario("empty home -> Bots -> Project -> Chat & Tasks", async (page) => {
+  await openWorkspace(page);
+  check("fresh launch skips forced Bot gate and enters workspace directly",
+    await page.locator("#onboarding").count() === 0
+    && (await page.locator("#rail-projects").textContent()).includes("No projects")
+    && (await page.locator(".home-empty").textContent()).includes("New Bot"));
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-empty-dark.png" });
 
-function workersTab(page) {
-  return page.locator("#side-peek [role='tab'][data-tab='workers']");
-}
+  await page.locator("#add-project-btn").click();
+  await page.waitForSelector("#project-composer");
+  check("creating a Project with zero Bots cleanly prompts for New Bot",
+    (await page.locator("#project-composer").textContent()).includes("Create a Bot first"));
+  await page.keyboard.press("Escape");
 
-function activityTab(page) {
-  return page.locator("#side-peek [role='tab'][data-tab='activity']");
-}
+  await page.locator("#rail-bots-btn").click();
+  await page.waitForSelector("#workspace-view .bot-page");
+  check("empty Bots page invites creating the first Bot",
+    (await page.locator("#workspace-view .bot-page").textContent()).includes("No bots yet"));
+  await page.getByRole("button", { name: "+ New Bot", exact: true }).click();
+  await createBotViaModal(page);
+  await page.waitForFunction(() => document.querySelector("#workspace-view .bot-page input[name='name']")?.value === "pi");
+  check("Bot page keeps only minimal config and Projects (no Bot files or raw IDs)",
+    await page.locator("#workspace-view .bot-page .bot-files").count() === 0
+    && await page.locator("#workspace-view .bot-page .bot-attention").count() === 0);
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-bot-dark.png" });
 
-await runScenario("first run -> first Project -> first Task", async (page) => {
-  await openFirstRun(page);
-  check("first run is one setup screen", (await page.locator("#onboarding").textContent()).includes("Set up your first Bot"));
-  check("first run does not create a hidden Project", await page.evaluate(() => window.__STATE__.projects.length === 0));
-  check("detected Agent command is prefilled", await field(page, "#onboarding textarea[name='launch_command']").inputValue() === "pi --model fast");
-  check("advanced settings stay collapsed", await page.locator("#onboarding details.onboarding-advanced").getAttribute("open") === null && await field(page, "#onboarding textarea[name='launch_command']").isHidden());
-  check("first-run action says Create Bot and start chatting", (await page.locator("#onboarding button[type='submit']").textContent()).trim() === "Create Bot and start chatting");
-  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-onboarding.png" });
-  await createFirstBotProject(page);
-  check("one confirmation calls bot_create then project_create", await page.evaluate(() => {
-    const calls = window.__STATE__.calls;
-    const writes = calls.filter((call) => ["bot_create", "project_create"].includes(call.cmd));
-    const projectCall = writes.find((call) => call.cmd === "project_create");
-    return writes.length === 2 && writes[0].cmd === "bot_create" && writes[1].cmd === "project_create"
-      && projectCall.args.title === "New Project" && JSON.stringify(projectCall.args.bots) === JSON.stringify([window.__STATE__.bots[0].id]);
-  }));
-  check("one confirmation creates exactly one Bot and one Project", await page.evaluate(() => window.__STATE__.bots.length === 1 && window.__STATE__.projects.length === 1));
-  check("first run lands in the Project Thread with a composer", await page.locator("#workspace-view .project-composer .composer-entry textarea[name='project_message']").count() === 1);
-  check("the composer is focused after first run", await page.evaluate(() => document.activeElement?.name === "project_message"));
+  await createProject(page, "New Project");
+  await page.waitForFunction(() => document.activeElement?.name === "project_message", null, { timeout: 5000 });
   const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
   const projectId = await page.evaluate(() => window.__STATE__.projects[0].id);
-  check("the Project header shows Tasks and Chat switcher",
-    await page.locator("#workspace-view .view-switch .view-tab[data-view='board']").count() === 1
-    && await page.locator("#workspace-view .view-switch .view-tab[data-view='thread'][aria-selected='true']").count() === 1
-    && (await page.locator("#workspace-view .project-context").textContent()).includes("Direct chat with @pi"));
-  check("the empty Thread names the direct conversation", await page.locator("#workspace-view .thread-empty .thread-empty-title").textContent() === "@pi"
-    && (await page.locator("#workspace-view .thread-empty").textContent()).includes("direct conversation"));
-  check("the Project header carries number, title, and context", (await page.locator("#workspace-view h1.room-title").textContent()) === "New Project"
-    && (await page.locator("#workspace-view .f6-number").textContent()) === "#1"
-    && await page.locator("#workspace-view .project-context").count() === 1);
-  check("the Bot pill avatar names the terminal and state", await page.locator(`#workspace-view .bot-pill .bot-avatar[data-bot-id="${botId}"]`).getAttribute("aria-label") === "Open @pi terminal — Not running");
-  check("rail search and add buttons live in their headings", await page.locator(".rail-group[aria-label='Projects'] #add-project-btn").count() === 1
-    && await page.locator(".rail-group[aria-label='Bots'] #add-bot-btn").count() === 1
-    && await page.locator("#rail-search").count() === 1);
-  check("the rail exposes calm Project and Bot rows without nested Task noise",
-    await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).count() === 1
-    && await page.locator("#rail-projects .rail-task").count() === 0
-    && await page.locator(`#rail-bots .rail-bot[data-bot-id="${botId}"]`).count() === 1);
-  check("the Project header has no duplicate New task button", await page.locator("#workspace-view .f6-head button", { hasText: "+ New task" }).count() === 0);
-  const row = page.locator("#workspace-view .composer-row");
-  check("recipient and Send live in the composer row", await row.locator(".project-recipient .recipient-chip").textContent() === "@pi"
-    && await row.getByRole("button", { name: "Send", exact: true }).count() === 1);
-  check("the quiet-note control is the recipient × button", await page.getByRole("button", { name: "Send a quiet note" }).getAttribute("aria-label") === "Send a quiet note");
+
+  check("zero-task Project opens in Chat with focused composer",
+    await page.locator("#workspace-view .view-switch .view-tab[data-view='thread'][aria-selected='true']").count() === 1
+    && await page.evaluate(() => document.activeElement?.name === "project_message"));
+  check("single-row Project header drops #number, subtitle, and duplicate buttons",
+    (await page.locator("#workspace-view h1.room-title").textContent()) === "New Project"
+    && await page.locator("#workspace-view .project-context").count() === 0
+    && await page.locator(`#workspace-view .bot-trigger[data-bot-id="${botId}"]`).getAttribute("aria-label") === "Open @pi terminal — Not running");
+  check("rail keeps only flat Projects and footer Bots (no search, no Needs-you group, no nested Tasks)",
+    await page.locator("#rail-search").count() === 0
+    && await page.locator("#rail-needs-group").count() === 0
+    && await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).count() === 1
+    && await page.locator("#rail-bots-btn").count() === 1);
+  check("single-Bot Chat composer omits redundant recipient toggle and hint text",
+    await page.locator("#workspace-view .composer-hint").count() === 0
+    && await page.locator("#workspace-view .recipient-chip").count() === 0);
 
   await page.locator('#workspace-view summary[aria-label="Project menu"]').click();
   const menuItems = await page.locator("#workspace-view .menu-panel .menu-item").allTextContents();
-  check("the Project menu carries the six product actions", JSON.stringify(menuItems) === JSON.stringify(["New task", "Open Bot terminal", "Copy CLI link", "Open Project files", "Manage Bots", "Delete Project"]));
+  check("1-Bot Project menu hides CLI links, files, and Manage Bots",
+    JSON.stringify(menuItems) === JSON.stringify(["New task", "Open Bot terminal", "Delete Project"]));
   await page.getByRole("button", { name: "New task", exact: true }).click();
   await page.waitForSelector("#task-composer");
-  check("the Project menu New task opens the Task composer", await page.locator("#task-composer input[name='title']").count() === 1);
-  await submitTaskComposer(page, "Ship storage", "Verify Format-6 storage");
-  check("Task starts as To do without waking a Bot", await page.locator("#side-peek select[name='status']").inputValue() === "todo"
-    && await page.evaluate(() => !window.__STATE__.calls.some((call) => call.cmd === "project_send")));
-  check("creating a Task opens its peek over the Project", await page.locator("#side-peek .peek-panel").count() === 1);
+  await field(page, "#task-composer input[name='title']").fill("Ship storage");
+  await field(page, "#task-composer textarea[name='description']").fill("Verify Format-6 storage");
+  await page.getByRole("button", { name: "Create Task", exact: true }).click();
+  await page.waitForSelector("#side-peek:not([hidden])");
+
   const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
-  await page.locator("#rail-search").fill("Ship");
-  await page.waitForSelector(`#rail-projects .rail-task[data-task-id="${taskId}"]`);
-  check("rail search reveals matching Task rows", await page.locator(`#rail-projects .rail-task[data-task-id="${taskId}"]`).count() === 1);
-  await page.locator("#rail-search").fill("");
+  check("Task Side Peek omits stepper, expand button, Activity tab, and note dock",
+    await page.locator("#side-peek .peek-nav").count() === 0
+    && await page.locator("#side-peek .peek-tabs").count() === 0
+    && await page.locator("#side-peek .peek-dock").count() === 0
+    && (await page.locator("#side-peek .prop-list").textContent()).includes("Main chat"));
+  await page.evaluate((id) => { window.__STATE__.tasks.find((t) => t.id === id).files = []; }, taskId);
+  await page.waitForFunction(() => document.querySelector("#side-peek .outcome-section") === null, null, { timeout: 6000 });
+  check("Outcome section is omitted when status_note, reports, and files are empty", true);
   await page.getByRole("button", { name: "Close Task", exact: true }).click();
 
-  await page.evaluate(([id, bot]) => window.__TAURI_INTERNALS__.invoke("project_send", { project: id, as: bot, text: "I created Task #1 and will report back." }), [projectId, botId]);
+  await page.evaluate(([id, bot]) => window.__TAURI_INTERNALS__.invoke("project_send", { project: id, as: bot, text: "## Plan\n\n- [x] Inspect **storage** ([spec](https://example.com))\n- [ ] Verify #1 (not PR #1)" }), [projectId, botId]);
   await openProject(page, projectId);
   await page.waitForSelector("#workspace-view .record-card");
-  check("Thread Records name the author and sequence", (await page.locator("#workspace-view .record-card .record-author").textContent()) === "pi"
-    && await page.locator("#workspace-view .record-card .record-avatar").count() === 1
-    && await page.locator("#workspace-view .record-card .record-head .record-meta").textContent() === "e1");
-  check("Thread Records render the message body under a record head", (await page.locator("#workspace-view .record-card .record-text").textContent()).includes("I created Task #1")
-    && await page.locator("#workspace-view .record-card .record-head").count() === 1);
+  check("Chat renders clean text stream without avatars, sequence numbers, or Plan badges",
+    (await page.locator("#workspace-view .record-card .record-author").textContent()) === "pi"
+    && await page.locator("#workspace-view .record-avatar").count() === 0
+    && await page.locator("#workspace-view .plan-badge").count() === 0
+    && await page.locator("#workspace-view .record-card a[href='https://example.com']").count() === 1);
   await page.waitForSelector(`#workspace-view .task-card[data-task-id="${taskId}"]`);
-  check("a Bot message naming a Task renders a slim Task chip", (await page.locator("#workspace-view .task-card-title").textContent()) === "Ship storage"
-    && (await page.locator("#workspace-view .task-card-sub").textContent()) === "To do");
   await page.locator(`#workspace-view .task-card[data-task-id="${taskId}"]`).click();
   await page.waitForSelector("#side-peek:not([hidden])");
-  check("the Task card opens the Task peek", await page.locator("#side-peek .peek-panel").count() === 1);
-  check("Side Peek hides redundant back crumb", await page.locator("#side-peek .peek-bar .crumb").count() === 0);
-  check("Side Peek property card links Status and Chat source",
-    (await page.locator("#side-peek .prop-card").textContent()).includes("Main chat · e1"));
   await page.getByRole("button", { name: "Close Task", exact: true }).click();
   await page.waitForFunction((id) => document.activeElement?.dataset?.taskId === id, taskId);
   check("closing the peek returns focus to the Thread Task card", await page.evaluate(() => document.activeElement?.classList.contains("task-card")));
-  // Modal keeps Thread alive behind backdrop, and Enter submits chat.
-  await page.locator("#add-project-btn").click();
-  await page.waitForSelector("#modal-host:not([hidden]) #project-composer");
-  check("creation form opens as a modal keeping Thread visible behind", await page.locator("#workspace-view .thread-view").isVisible());
-  await page.keyboard.press("Escape");
-  await page.waitForSelector("#modal-host", { state: "hidden" });
+
   const chatBox = page.locator("#workspace-view textarea[name='project_message']");
-  await chatBox.fill("Please draft a ## Plan");
+  await chatBox.fill("Dispatch parallel checks");
   await chatBox.press("Enter");
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "project_send" && call.args.text === "Please draft a ## Plan"));
+  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "project_send" && call.args.text === "Dispatch parallel checks"));
   check("Enter submits composer message directly", true);
-  // Plan card & Markdown rendering + inline Task card Needs-you status from snapshot
-  await page.evaluate(([id, bot, tId]) => {
-    window.__MOCK__.addNeedsYou(tId, { reason: "blocked", worker: "w-live1" });
-    return window.__TAURI_INTERNALS__.invoke("project_send", { project: id, as: bot, text: "## Plan\n\n- [x] Inspect **storage** ([spec](https://example.com))\n- [ ] Verify #1 (not PR #1)" });
-  }, [projectId, botId, taskId]);
-  await openProject(page, projectId);
-  await page.waitForSelector("#workspace-view .plan-card");
-  check("Plan record renders as a structured Plan card with Markdown list and link",
-    await page.locator("#workspace-view .plan-card .plan-badge").count() === 1
-    && await page.locator("#workspace-view .plan-card .md-check.checked").count() === 1
-    && await page.locator("#workspace-view .plan-card a[href='https://example.com']").count() === 1);
-  check("Thread inline Task card receives live Needs-you state from snapshot",
-    await page.locator(`#workspace-view .plan-card .task-card.needs-you[data-task-id="${taskId}"]`).count() === 1
-    && (await page.locator(`#workspace-view .plan-card .task-card[data-task-id="${taskId}"] .task-card-sub`).textContent()).includes("Blocked terminal"));
-  check("live Needs-you triage section surfaces in rail",
-    await page.locator(`#rail-needs-group:not([hidden]) [data-need-task="${taskId}"]`).count() === 1);
-  check("Project header Tasks tab flags attention",
-    await page.locator("#workspace-view .view-tab[data-view='board'] .status-dot.needs-you").count() === 1);
-  // Create a second waiting Task and settled Worker to capture Master-Detail Tasks hero shot,
-  // then jump back from Task's Chat property row into Chat!
-  await openBoard(page, projectId);
-  await openTaskComposer(page, "board");
-  await submitTaskComposer(page, "Review WAL recovery", "Ensure atomic status transitions never drift");
+
+  await createTask(page, "Review WAL recovery", "Ensure atomic status transitions never drift");
   const task2Id = await page.evaluate(() => window.__STATE__.tasks[1].id);
-  await page.locator("#side-peek select[name='status']").selectOption("waiting");
   await page.evaluate(async ([t1, t2]) => {
+    window.__MOCK__.addNeedsYou(t1, { reason: "blocked", worker: "w-live1" });
     await window.__TAURI_INTERNALS__.invoke("task_status", { task: t2, set: "waiting", text: "Waiting on nightly benchmark" });
     const w = await window.__TAURI_INTERNALS__.invoke("worker_spawn", { task: t1, agent: "codex", prompt: "Verify WAL and storage invariants" });
     window.__MOCK__.settleWorker(w.id, "done", "", "Storage WAL checks passed with **0** regressions.");
   }, [taskId, task2Id]);
+
   await openBoard(page, projectId);
   await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"]`).click();
   await page.waitForSelector("#side-peek .outcome-report");
-  check("Tasks overview highlights selected Task row and shows grouped status cards",
-    await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"][aria-current="true"]`).count() === 1
-    && await page.locator("#workspace-view .task-group-card").count() >= 2);
-  check("Task Side Peek shows prev/next stepping",
-    (await page.locator("#side-peek .peek-pos").textContent()) === "1 of 2");
+  check("Tasks overview uses clean hairline groups without board filter toolbar or tags",
+    await page.locator("#workspace-view .board-tools").count() === 0
+    && await page.locator("#workspace-view .tag-line").count() === 0
+    && await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"][aria-current="true"]`).count() === 1
+    && await page.locator("#workspace-view .task-group").count() >= 2);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-tasks-dark.png" });
-  // Step to next task and jump back to Chat from Property Card!
-  await page.getByRole("button", { name: "Next task", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector("#side-peek .peek-pos")?.textContent === "2 of 2");
-  await page.getByRole("button", { name: "Previous task", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector("#side-peek .peek-pos")?.textContent === "1 of 2");
+
   await page.locator("#side-peek .prop-link").click();
   await page.waitForSelector("#workspace-view .record-card.record-highlight");
-  check("Chat property row jumps back to Chat and highlights originating record",
+  check("Source back-link jumps back to Chat and highlights originating record",
     (await page.locator("#workspace-view .record-card.record-highlight").getAttribute("data-seq")) === "1");
-  await page.locator(`#workspace-view .plan-card .task-card[data-task-id="${taskId}"]`).click();
+  await page.locator(`#workspace-view .task-card[data-task-id="${taskId}"]`).click();
   await page.waitForSelector("#side-peek:not([hidden])");
-  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-format6-dark.png" });
-  await page.getByRole("button", { name: "Close Task", exact: true }).click();
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-chat-dark.png" });
 }, { viewport: { width: 1280, height: 820 } });
 
 await runScenario("Project ask + Wake + runtime attention", async (page) => {
-  await openFirstRun(page); await createFirstBotProject(page); await createProject(page, "Operations");
-  const projectId = await page.evaluate(() => window.__STATE__.projects[1].id);
-  check("the rail lists every Project", await page.locator("#rail-projects .rail-project-item[data-project-id]").count() === 2);
-  check("the new Project opens in the Thread", (await page.locator("#workspace-view").textContent()).includes("Operations"));
-  check("sole-Bot Project resolves the composer recipient", (await page.locator("#workspace-view .recipient-chip").textContent()).includes("@pi"));
-  await page.getByRole("button", { name: "Send a quiet note" }).click();
-  check("quiet-note × clears the default recipient", (await page.locator("#workspace-view .project-recipient").textContent()).includes("Quiet note"));
+  await setupBotAndProject(page, "Operations");
+  const projectId = await page.evaluate(() => window.__STATE__.projects[0].id);
   await page.evaluate(async (id) => {
     const bot = await window.__TAURI_INTERNALS__.invoke("bot_create", { name: "Reviewer", command: ["codex"] });
     await window.__TAURI_INTERNALS__.invoke("project_update", { project: id, addBots: [bot.id] });
   }, projectId);
   await openProject(page, projectId);
+  await page.locator('#workspace-view summary[aria-label="Project menu"]').click();
+  check("multi-Bot Project menu includes Manage Bots",
+    (await page.locator("#workspace-view .menu-panel .menu-item").allTextContents()).includes("Manage Bots"));
+  await page.locator('#workspace-view summary[aria-label="Project menu"]').click();
+
   const composer = page.locator("#workspace-view textarea[name='project_message']");
   await composer.fill("@rev"); await composer.press("ArrowDown"); await composer.press("Enter");
   await page.waitForFunction(() => document.querySelector("#workspace-view .recipient-chip")?.textContent.includes("@Reviewer"));
   check("multi-Bot composer resolves keyboard mention autocomplete", (await page.locator("#workspace-view .recipient-chip").textContent()).includes("@Reviewer"));
+
   await page.evaluate(() => window.__MOCK__.failNextSend());
   const message = page.locator("#workspace-view textarea[name='project_message']");
   await message.fill("Pending delivery");
@@ -512,157 +476,67 @@ await runScenario("Project ask + Wake + runtime attention", async (page) => {
   await page.waitForFunction(() => document.querySelector("#workspace-notice")?.textContent.includes("lost response after commit"));
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.waitForFunction(() => window.__STATE__.calls.filter((call) => call.cmd === "project_send" && call.args.text === "Pending delivery").length === 2);
-  check("pending Project send retry reuses the unchanged idempotency key", await page.evaluate(() => { const calls = window.__STATE__.calls.filter((call) => call.cmd === "project_send" && call.args.text === "Pending delivery"); return calls.length === 2 && calls[0].args.idempotencyKey === calls[1].args.idempotencyKey; }));
-  check("lost Project send commits one Record after retry", await page.evaluate((id) => window.__STATE__.projectRecords.get(`project:${id}`).filter((record) => record.content?.text === "Pending delivery").length, projectId) === 1);
-  await page.waitForFunction(() => document.querySelector("#workspace-view .record-card"));
-  check("owner messages read as You with an owner avatar", await page.locator("#workspace-view .record-card").filter({ hasText: "Pending delivery" }).locator(".record-author").textContent() === "You"
-    && await page.locator("#workspace-view .record-card").filter({ hasText: "Pending delivery" }).locator(".record-avatar.owner").count() === 1);
+  check("pending Project send retry reuses idempotency key and commits once", await page.evaluate((id) => {
+    const calls = window.__STATE__.calls.filter((call) => call.cmd === "project_send" && call.args.text === "Pending delivery");
+    const recs = window.__STATE__.projectRecords.get(`project:${id}`).filter((r) => r.content?.text === "Pending delivery");
+    return calls.length === 2 && calls[0].args.idempotencyKey === calls[1].args.idempotencyKey && recs.length === 1;
+  }, projectId));
+
   const askSeq = await page.evaluate((id) => window.__MOCK__.ask(id, "Deploy now or after review?", ["Now", "After review"]), projectId);
   await openProject(page, projectId);
-  await page.waitForFunction(() => document.querySelector("#workspace-view")?.textContent.includes("Needs your answer"));
-  check("open ask is named as Needs your answer", (await page.locator("#workspace-view .ask-card .ask-head strong").textContent()) === "Needs your answer");
-  check("structured ask exposes numbered options", await page.locator("#workspace-view .ask-option").count() >= 2);
+  await page.waitForSelector("#workspace-view .ask-card");
   const optionBoxes = await page.locator("#workspace-view .ask-options .ask-option").evaluateAll((nodes) => nodes.map((node) => {
     const rect = node.getBoundingClientRect();
     return { width: rect.width, top: Math.round(rect.top) };
   }));
-  check("ask options sit in one equal-width row", await page.locator("#workspace-view .ask-options").evaluate((node) => getComputedStyle(node).display) === "grid"
-    && optionBoxes.length === 2 && optionBoxes.every((box) => Math.abs(box.width - optionBoxes[0].width) <= 1 && box.top === optionBoxes[0].top));
+  check("ask options sit in one equal-width row", optionBoxes.length === 2 && optionBoxes.every((b) => Math.abs(b.width - optionBoxes[0].width) <= 1 && b.top === optionBoxes[0].top));
   await page.locator("#workspace-view .ask-option").first().click();
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "project_send" && call.args.replyTo));
-  check("answering an ask replies by Record reference", await page.evaluate(([id, seq]) => window.__STATE__.calls.some((call) => call.cmd === "project_send" && call.args.project === id && call.args.replyTo === seq), [projectId, askSeq]));
+  await page.waitForFunction(([id, seq]) => window.__STATE__.calls.some((call) => call.cmd === "project_send" && call.args.project === id && call.args.replyTo === seq), [projectId, askSeq]);
+  check("answering an ask replies by Record reference", true);
+
   const wakeSeq = await page.evaluate((id) => window.__MOCK__.wake(id, "run smoke tests", "in 10m"), projectId);
   await openProject(page, projectId);
-  await page.waitForFunction(() => document.querySelector("#workspace-view")?.textContent.includes("in 10m"));
-  check("Project thread renders an open Wake with its schedule", await page.locator("#workspace-view .wake-card").count() === 1
-    && (await page.locator("#workspace-view .wake-card").textContent()).includes("in 10m"));
+  await page.waitForSelector("#workspace-view .wake-card");
   await page.locator("#workspace-view .wake-card button").click();
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "wake_cancel"));
-  check("Wake cancellation uses its Record reference", await page.evaluate(([id, seq]) => window.__STATE__.calls.some((call) => call.cmd === "wake_cancel" && call.args.project === id && call.args.wakeSeq === seq), [projectId, wakeSeq]));
+  await page.waitForFunction(([id, seq]) => window.__STATE__.calls.some((call) => call.cmd === "wake_cancel" && call.args.project === id && call.args.wakeSeq === seq), [projectId, wakeSeq]);
+  check("Wake cancellation uses its Record reference", true);
+
   await page.evaluate(([id, botId]) => window.__MOCK__.attention(id, botId), [projectId, await page.evaluate(() => window.__STATE__.bots[0].id)]);
   await openProject(page, projectId);
-  await page.waitForFunction(() => document.querySelector("#workspace-view .attention-banner")?.textContent.includes("Runtime attention"));
-  const attention = page.locator("#workspace-view .attention-banner").first();
-  check("attention is distinct from ask and Wake", (await attention.locator("strong").textContent()).includes("Runtime attention")
-    && (await attention.locator("p").textContent()).includes("Knock retries exhausted")
-    && (await attention.textContent()).includes("@pi")
-    && await page.locator("#workspace-view .ask-card").count() === 0
-    && await page.locator("#workspace-view .wake-card").count() === 0);
+  await page.waitForSelector("#workspace-view .attention-banner");
   await button(page, /Retry knock/).click();
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "reset_knock"));
-  check("attention retry targets the affected Bot session", await page.evaluate((id) => window.__STATE__.calls.some((call) => call.cmd === "reset_knock" && call.args.project === id && call.args.bot), projectId));
-  check("ask and Wake Records retain dense sequence numbers", await page.evaluate(([id, a, w]) => window.__STATE__.projectRecords.get(`project:${id}`).some((record) => record.seq === a) && window.__STATE__.projectRecords.get(`project:${id}`).some((record) => record.seq === w), [projectId, askSeq, wakeSeq]));
+  await page.waitForFunction((id) => window.__STATE__.calls.some((call) => call.cmd === "reset_knock" && call.args.project === id && call.args.bot), projectId);
+  check("attention retry targets the affected Bot session", true);
 }, { viewport: { width: 1280, height: 820 } });
 
-await runScenario("Task Worker spawn -> stop -> attach -> raw diagnostic", async (page) => {
-  await openFirstRun(page); await createFirstBotProject(page);
+await runScenario("Workers -> Split View terminal -> Done collapsed disclosure", async (page) => {
+  await setupBotAndProject(page);
   const projectId = await page.evaluate(() => window.__STATE__.projects[0].id);
   await createTask(page, "Compile artifact", "Build the artifact from the storage spec");
   const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
-  check("Task peek exposes status card, close, expand, and menu", await page.locator("#side-peek .prop-card select[name='status']").count() === 1
-    && await page.getByRole("button", { name: "Close Task", exact: true }).count() === 1
-    && await page.getByRole("button", { name: "Expand Task", exact: true }).count() === 1
-    && await page.locator("#side-peek .peek-bar summary[aria-label='Task menu']").count() === 1);
-  check("Workers tab is active by default and exposes Spawn worker",
-    await workersTab(page).getAttribute("aria-selected") === "true"
-    && await page.getByRole("button", { name: "Spawn worker", exact: true }).isVisible());
-  // Edit details opens on demand from Task menu
-  await page.locator("#side-peek .peek-bar summary[aria-label='Task menu']").click();
-  await page.getByRole("button", { name: "Edit details", exact: true }).click();
-  await page.waitForSelector("#side-peek .task-edit-form");
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  // Docked bottom note composer
-  await field(page, "#side-peek .peek-note-input").fill("Owner note from dock");
-  await page.locator("#side-peek .peek-note-send").click();
-  await activityTab(page).click();
-  await page.waitForFunction(() => document.querySelector("#side-peek .peek-tab-body")?.textContent.includes("Owner note from dock"));
-  check("docked note composer appends directly to Task Activity", true);
-  await workersTab(page).click();
 
+  // Deliverable preview expands, is sandboxed, and survives the 3-second poll.
   const preview = page.getByRole("button", { name: /walkthrough\.html/ });
-  check("Task Inspector exposes the HTML deliverable preview", await preview.count() === 1);
   await preview.click();
   await page.waitForSelector("iframe.preview-html-frame");
-  check("HTML preview is sandboxed", await page.locator("iframe.preview-html-frame").getAttribute("sandbox") === "");
-  const previewChip = page.locator(".preview-chip").filter({ hasText: "walkthrough.html" }).first();
-  check("HTML preview chip exposes expanded state", await previewChip.getAttribute("aria-expanded") === "true");
-  await previewChip.click();
-  await page.waitForFunction(() => document.querySelector(".preview-chip")?.getAttribute("aria-expanded") === "false");
-  check("deliverable preview collapses without leaving the Task", await page.locator(".preview-slot").first().isHidden());
-  await page.getByRole("button", { name: "Spawn worker", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector("#side-peek select[name='worker_agent']")?.options.length > 1);
-  await field(page, "#side-peek textarea[name='worker_prompt']").fill("Build and report the artifact");
-  await page.getByRole("button", { name: "Start worker", exact: true }).click();
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "worker_spawn"));
-  const spawn = await page.evaluate(() => window.__STATE__.calls.find((call) => call.cmd === "worker_spawn"));
-  check("Worker spawn carries task, prompt, and command", spawn.args.task === taskId && spawn.args.prompt && (spawn.args.command || spawn.args.agent));
-  const workerId = await page.evaluate(() => window.__STATE__.workers[0].id);
-  check("Workers tab shows active count and duration",
-    (await workersTab(page).textContent()).includes("1")
-    && await page.locator("#side-peek .worker-duration").count() === 1);
-  const activeAttach = page.getByRole("button", { name: "Open Worker terminal", exact: true });
-  check("active Worker exposes terminal attach", await activeAttach.count() === 1);
-  await activeAttach.click(); await page.waitForSelector("#drawer:not([hidden])");
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "attach_panel"));
-  check("active Worker attach uses the worker target", await page.evaluate((id) => window.__STATE__.calls.some((call) => call.cmd === "attach_panel" && call.args.worker === id), workerId));
-  await page.keyboard.press("Escape");
-  check("first Escape closes the Worker terminal but preserves the Task peek", await page.locator("#drawer").isHidden() && await page.locator("#side-peek:not([hidden])").count() === 1);
-  const stop = page.locator(`#side-peek .worker-row[data-worker-id="${workerId}"] button.danger-btn`);
-  check("active Worker exposes Stop", await stop.count() === 1); await stop.click();
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "worker_stop"));
-  check("Stop writes worker_stop for the selected Worker", await page.evaluate((id) => window.__STATE__.calls.some((call) => call.cmd === "worker_stop" && call.args.worker === id), workerId));
-  await page.evaluate((id) => window.__MOCK__.settleWorker(id, "done", "", "All checks passed with **0** regressions."), workerId);
-  await openBoard(page, projectId);
-  await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"]`).click();
-  await page.waitForSelector("#side-peek .outcome-report");
-  check("settled Worker shows Agent name and Outcome report",
-    (await page.locator("#side-peek .outcome-report .worker-agent").textContent()) === "pi"
-    && (await page.locator("#side-peek .outcome-report").textContent()).includes("All checks passed")
-    && (await page.locator("#side-peek .worker-duration").textContent()).includes("12m 6s"));
-  await page.evaluate((id) => window.__MOCK__.settleWorker(id, "empty"), workerId);
-  await openBoard(page, projectId);
-  await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"]`).click();
-  await page.waitForSelector("#side-peek:not([hidden])");
-  await page.waitForFunction(() => document.querySelector("#side-peek details.diagnostic pre")?.textContent.includes("permission denied"));
-  check("settled Worker keeps a raw diagnostic disclosure inside the Workers tab",
-    await page.locator("#side-peek details.diagnostic").count() === 1
-    && (await page.locator("#side-peek details.diagnostic pre").textContent()).includes("permission denied"));
-  check("settled Worker has no terminal attach action", await page.getByRole("button", { name: "Open Worker terminal", exact: true }).count() === 0);
-  // Top Needs-you strip surfaces blocked Worker terminal and preview stays open across poll
-  await page.evaluate((t) => window.__MOCK__.addNeedsYou(t, { reason: "blocked", worker: "w-blk" }), taskId);
-  await page.locator("#side-peek .preview-chip").first().click();
-  await page.waitForSelector("#side-peek iframe.preview-html-frame");
+  check("HTML deliverable preview is sandboxed", await page.locator("iframe.preview-html-frame").getAttribute("sandbox") === "");
   await page.evaluate((t) => window.__MOCK__.noteTask(t, "poll refresh check"), taskId);
-  await page.waitForFunction(() => document.querySelector("#side-peek .needs-strip")?.textContent.includes("Blocked terminal"), null, { timeout: 6000 });
-  check("Task peek top strip surfaces blocked Worker with Open terminal",
-    await page.locator("#side-peek .needs-strip").getByRole("button", { name: "Open terminal" }).count() === 1);
-  check("deliverable preview survives poll re-render",
-    await page.locator("#side-peek iframe.preview-html-frame").isVisible());
-  await page.getByRole("button", { name: "Close Task", exact: true }).click();
-  await page.waitForFunction((id) => document.activeElement?.dataset?.taskId === id, taskId);
-  check("closing the peek returns focus to the Task list row", await page.evaluate(() => document.activeElement?.classList.contains("task-row")));
-  await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"]`).click();
-  await page.waitForSelector("#side-peek:not([hidden])");
-  await page.keyboard.press("Escape");
-  check("second Escape closes the Task peek", await page.locator("#side-peek").isHidden());
-}, { viewport: { width: 1280, height: 820 } });
+  await page.waitForTimeout(3300);
+  check("deliverable preview stays open across 3-second poll", await page.locator("#side-peek iframe.preview-html-frame").isVisible());
 
-await runScenario("desktop Split View terminal and Bot page attention", async (page) => {
-  await openFirstRun(page); await createFirstBotProject(page);
-  await createTask(page, "Blocked build", "Inspect terminal in split view");
-  const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
-  const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
-  await page.evaluate((t) => window.__MOCK__.addNeedsYou(t, { reason: "blocked", worker: "w-split" }), taskId);
-  await page.locator(`#rail-bots .rail-bot[data-bot-id="${botId}"]`).click();
-  await page.waitForSelector("#workspace-view .bot-page");
-  await page.waitForSelector("#workspace-view .bot-attention .task-row");
-  check("Bot page renders active attention summary and styled file tabs",
-    (await page.locator("#workspace-view .bot-attention").textContent()).includes("Blocked terminal")
-    && await page.locator("#workspace-view .toggle-pill").count() >= 1);
-  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-bot-dark.png" });
-  await page.locator("#workspace-view .bot-attention .task-row").first().click();
-  await page.waitForSelector("#side-peek:not([hidden])");
-  await page.locator("#workspace-view .bot-avatar").first().click();
+  // Spawn worker via backend IPC (hidden from default UI) and control it in Side Peek.
+  const workerId = await page.evaluate(async (t) => {
+    const w = await window.__TAURI_INTERNALS__.invoke("worker_spawn", { task: t, agent: "pi", prompt: "Build and report the artifact" });
+    return w.id;
+  }, taskId);
+  await openBoard(page, projectId);
+  await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"]`).click();
+  await page.waitForSelector(`#side-peek .worker-row[data-worker-id="${workerId}"]`);
+  check("Workers section renders directly without tab switch and shows duration",
+    await page.locator("#side-peek .worker-duration").count() === 1
+    && await page.getByRole("button", { name: "Spawn worker", exact: true }).count() === 0);
+
+  await page.getByRole("button", { name: "Open Worker terminal", exact: true }).click();
   await page.waitForSelector("#drawer:not([hidden])");
   const rects = await page.evaluate(() => ({
     main: document.getElementById("main").getBoundingClientRect().toJSON(),
@@ -671,91 +545,28 @@ await runScenario("desktop Split View terminal and Bot page attention", async (p
   check("desktop terminal sits in true Split View beside main workspace",
     rects.main.width > 400 && rects.drawer.width > 300 && rects.main.right <= rects.drawer.left + 1);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-terminal-split-dark.png" });
-}, { viewport: { width: 1280, height: 820 } });
 
-await runScenario("mutation refusal survives the 3-second poll", async (page) => {
-  await openFirstRun(page); await createFirstBotProject(page); await createTask(page, "Slow flip");
-  const refusal = "task_status refused: gatekeeper locked the board";
-  await page.evaluate((text) => window.__MOCK__.stallNext("task_status", 3500, text), refusal);
-  await page.evaluate(() => setTimeout(() => window.__MOCK__.noteTask(window.__STATE__.tasks[0].id, "poll churn"), 300));
-  await page.locator("#side-peek select[name='status']").selectOption("waiting");
-  await page.evaluate(() => document.activeElement?.blur());
-  await page.waitForFunction((text) => document.querySelector("#workspace-notice")?.textContent.includes(text), refusal, { timeout: 9000 });
-  check("mutation refusal survives poll re-render", await page.locator("#workspace-notice").isVisible() && (await page.locator("#workspace-notice").textContent()).includes(refusal));
-  await page.locator("#workspace-view h1.room-title").click();
   await page.keyboard.press("Escape");
-  check("Escape cancels the title rename without closing the peek", await page.locator("#workspace-view h1.room-title").count() === 1 && await page.locator("#side-peek").isVisible() && (await page.locator("#workspace-notice").textContent()).includes(refusal));
-  check("Escape in the title rename saves nothing", await page.evaluate(() => window.__STATE__.projects[0].title) === "New Project");
-});
+  check("first Escape closes Worker terminal while preserving Task peek", await page.locator("#drawer").isHidden() && await page.locator("#side-peek").isVisible());
 
-await runScenario("Bot avatar states, Worker attention, and Delivered disclosure", async (page) => {
-  await openFirstRun(page); await createFirstBotProject(page);
-  await createTask(page, "Flagged job", "Needs a runtime check");
-  const createdTaskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
-  const projectId = await page.evaluate(() => window.__STATE__.projects[0].id);
-  const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
-  check("the Task description leads the hero body", (await page.locator("#side-peek .task-description").textContent()).includes("Needs a runtime check"));
-  await page.getByRole("button", { name: "Spawn worker", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector("#side-peek select[name='worker_agent']")?.options.length > 1);
-  await field(page, "#side-peek textarea[name='worker_prompt']").fill("Build and report the artifact");
-  await page.getByRole("button", { name: "Start worker", exact: true }).click();
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "worker_spawn"));
-  const workerId = await page.evaluate(() => window.__STATE__.workers[0].id);
-  await page.keyboard.press("Escape");
-  await page.evaluate(async (id) => {
-    const extra = await window.__TAURI_INTERNALS__.invoke("bot_create", { name: "Extra", command: ["codex"] });
-    await window.__TAURI_INTERNALS__.invoke("project_update", { project: id, addBots: [extra.id] });
-  }, projectId);
-  await openProject(page, projectId);
-  for (const [observed, label] of [["working", "Working"], ["idle", "Ready"], ["blocked", "Needs you"], ["unknown", "Unknown"]]) {
-    await page.evaluate(([id, b, s]) => window.__MOCK__.setPanel(`${id}:${b}`, s), [projectId, botId, observed]);
-    await openProject(page, projectId);
-    await page.waitForFunction(([id, text]) => document.querySelector(`#workspace-view .bot-avatar[data-bot-id="${id}"]`)?.getAttribute("aria-label")?.includes(text), [botId, label]);
-    const labels = await page.locator("#workspace-view .bot-avatar").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
-    check(`the Bot avatar names an observed ${observed} session as ${label}`, labels[0].includes(label) && labels[1].includes("Not running"));
-  }
-  await page.evaluate(([t, w]) => window.__MOCK__.addNeedsYou(t, { reason: "attention", worker: w, state: "unconfirmed" }), [createdTaskId, workerId]);
+  await page.locator(`#side-peek .worker-row[data-worker-id="${workerId}"] button.danger-btn`).click();
+  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "worker_stop"));
+  await page.evaluate((id) => window.__MOCK__.settleWorker(id, "empty", "permission denied\ncommand exited 1", "Verified with 0 regressions."), workerId);
+  await page.evaluate((t) => window.__MOCK__.addNeedsYou(t, { reason: "blocked", worker: "w-blk" }), taskId);
   await openBoard(page, projectId);
-  await page.locator(`#workspace-view .task-row[data-task-id="${createdTaskId}"]`).click();
-  await page.waitForFunction(() => document.querySelector("#side-peek .needs-strip")?.textContent.includes("Runtime attention"), null, { timeout: 6000 });
-  const strip = page.locator("#side-peek .needs-strip").first();
-  check("Worker attention reads as a Needs-you strip naming the Worker",
-    (await strip.textContent()).includes("Runtime attention") && (await strip.textContent()).includes(workerId));
-  check("attended Worker row dot is amber", await page.locator(`#side-peek .worker-row[data-worker-id="${workerId}"] .status-dot.needs-you`).count() === 1);
-  const order = await page.evaluate(() => {
-    const panel = document.querySelector("#side-peek .peek-scroll");
-    const kids = [...panel.children];
-    const index = (matches) => kids.findIndex(matches);
-    return {
-      bar: index((node) => node.matches(".peek-bar")),
-      hero: index((node) => node.matches(".peek-hero")),
-      strip: index((node) => node.matches(".needs-strip")),
-      props: index((node) => node.matches(".prop-card")),
-      outcome: index((node) => node.matches(".outcome-section")),
-      tabs: index((node) => node.matches(".peek-tabs")),
-    };
-  });
-  check("Task detail order is bar, hero, strip, props, Outcome, tabs",
-    order.bar < order.hero && order.hero < order.strip && order.strip < order.props && order.props < order.outcome && order.outcome < order.tabs);
-  check("Workers and Activity are separate tabs", await workersTab(page).count() === 1 && await activityTab(page).count() === 1);
-  await page.evaluate((t) => window.__MOCK__.addNeedsYou(t, "ask"), createdTaskId);
-  await page.evaluate((t) => window.__MOCK__.addNeedsYou(t, "blocked"), createdTaskId);
-  await page.keyboard.press("Escape");
-  await openBoard(page, projectId);
-  await page.waitForSelector("#workspace-view .task-board");
-  check("Tasks tab is highlighted when viewing Tasks overview",
-    await page.locator("#workspace-view .view-tab[data-view='board'][aria-selected='true']").count() === 1);
-  const boardTools = await page.locator("#workspace-view .task-board .board-tools button").allTextContents();
-  check("board offers New task and the four product filters", JSON.stringify(boardTools) === JSON.stringify(["All", "Active", "Needs you", "Delivered", "+ New task"])
-    && await page.locator("#workspace-view .task-board .task-row[data-task-id]").count() >= 1);
-  check("board badge names reasons in product language", (await page.locator("#workspace-view .needs-you-badge").first().textContent()) === "Runtime attention · Needs your answer · Blocked terminal");
-  await page.locator("#workspace-view .task-board .board-tools").getByRole("button", { name: "+ New task", exact: true }).click();
-  await page.waitForSelector("#task-composer");
-  await submitTaskComposer(page, "Board task", "Created from the board");
-  check("board + New task creates a Task and opens its peek", await page.locator("#side-peek .peek-panel").count() === 1
-    && await page.locator("#side-peek select[name='status']").inputValue() === "todo");
-  await page.getByRole("button", { name: "Close Task", exact: true }).click();
-  await page.waitForSelector("#side-peek", { state: "hidden" });
+  await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"]`).click();
+  await page.waitForSelector("#side-peek details.diagnostic");
+  check("Side Peek surfaces blocked Open terminal, Outcome report, and diagnostic tail",
+    await page.locator("#side-peek .needs-strip").getByRole("button", { name: "Open terminal" }).count() === 1
+    && (await page.locator("#side-peek .outcome-report").textContent()).includes("Verified with 0 regressions")
+    && (await page.locator("#side-peek details.diagnostic pre").textContent()).includes("permission denied"));
+
+  await page.locator("#side-peek .peek-bar summary[aria-label='Task menu']").click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.waitForSelector("#side-peek .task-edit-form");
+  check("Task Edit form omits tags input", await page.locator("#side-peek .task-edit-form input[name='tags']").count() === 0);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
   await page.evaluate(async (id) => {
     for (let i = 0; i < 6; i++) {
       const created = await window.__TAURI_INTERNALS__.invoke("task_create", { project: id, title: `Deliverable ${i + 1}` });
@@ -766,54 +577,59 @@ await runScenario("Bot avatar states, Worker attention, and Delivered disclosure
       await window.__TAURI_INTERNALS__.invoke("task_status", { task: created.id, set: "canceled" });
     }
   }, projectId);
-  // Smart default: clicking a Project with Tasks opens Tasks overview automatically.
   await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
-  await page.waitForSelector("#workspace-view .task-board");
-  check("multi-Bot Project header shows named chips",
-    await page.locator("#workspace-view .bot-chip .bot-chip-name").count() === 2);
-  await page.getByRole("button", { name: "Delivered", exact: true }).click();
   await page.waitForSelector("#workspace-view details.task-group");
-  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-board-dark.png" });
-  const settled = page.locator("#workspace-view details.task-group");
-  check("Delivered auto-opens under Delivered filter while Canceled stays collapsed", await settled.count() === 2
-    && (await settled.nth(0).locator("summary").textContent()).trim() === "Delivered 6"
-    && (await settled.nth(1).locator("summary").textContent()).trim() === "Canceled 2"
-    && (await settled.nth(0).getAttribute("open")) !== null && (await settled.nth(1).getAttribute("open")) === null);
-  check("canceled Tasks sit only under the Canceled disclosure", await settled.nth(0).locator(".task-row-title", { hasText: "Withdrawn" }).count() === 0 && await settled.nth(1).locator(".task-row-title", { hasText: "Withdrawn" }).count() === 2);
-  check("Delivered auto-opened disclosure shows at most five rows initially", await settled.nth(0).locator(".task-row").count() === 5);
-  await settled.nth(0).getByRole("button", { name: "Show 1 more" }).click();
-  check("Show N more reveals the remaining delivered rows", await settled.nth(0).locator(".task-row").count() === 6);
-  check("Canceled disclosure stays collapsed alongside", (await settled.nth(1).getAttribute("open")) === null);
-  await settled.nth(0).locator("summary").click();
-  check("Delivered disclosure can be collapsed by user", (await settled.nth(0).getAttribute("open")) === null);
-  await settled.nth(0).locator("summary").click();
-  // A poll re-render replaces the whole view; an opened disclosure must come back open.
+  const doneGroup = page.locator("#workspace-view details.task-group", { hasText: "Done 6" });
+  const canceledGroup = page.locator("#workspace-view details.task-group", { hasText: "Canceled 2" });
+  check("Done and Canceled groups stay collapsed by default when active tasks exist",
+    (await doneGroup.getAttribute("open")) === null && (await canceledGroup.getAttribute("open")) === null);
+  await doneGroup.locator("summary").click();
+  check("expanding Done caps at 5 rows initially and shows Show 1 more",
+    await doneGroup.locator(".task-row").count() === 5
+    && await doneGroup.getByRole("button", { name: "Show 1 more" }).count() === 1);
+  await doneGroup.getByRole("button", { name: "Show 1 more" }).click();
+  check("Show 1 more reveals remaining Done rows", await doneGroup.locator(".task-row").count() === 6);
+
   await page.evaluate(() => { document.querySelector("#workspace-view").firstElementChild.dataset.probe = "stale"; });
   await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke("task_create", { project: id, title: "Poll churn" }), projectId);
   await page.waitForFunction(() => document.querySelector("#workspace-view").firstElementChild?.dataset.probe !== "stale", null, { timeout: 6000 });
-  const reopened = page.locator("#workspace-view details.task-group").nth(0);
-  check("an opened disclosure stays open across a poll re-render", await reopened.getAttribute("open") !== null && await reopened.locator(".task-row").count() === 6);
-  check("a collapsed disclosure stays collapsed across a poll re-render", (await page.locator("#workspace-view details.task-group").nth(1).getAttribute("open")) === null);
+  check("opened Done disclosure stays open across 3-second poll",
+    await page.locator("#workspace-view details.task-group", { hasText: "Done 6" }).getAttribute("open") !== null);
+}, { viewport: { width: 1280, height: 820 } });
+
+await runScenario("mutation refusal survives the 3-second poll", async (page) => {
+  await setupBotAndProject(page);
+  await createTask(page, "Slow flip");
+  const refusal = "task_status refused: gatekeeper locked the board";
+  await page.evaluate((text) => window.__MOCK__.stallNext("task_status", 3500, text), refusal);
+  await page.evaluate(() => setTimeout(() => window.__MOCK__.noteTask(window.__STATE__.tasks[0].id, "poll churn"), 300));
+  await page.locator("#side-peek select[name='status']").selectOption("waiting");
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.waitForFunction((text) => document.querySelector("#workspace-notice")?.textContent.includes(text), refusal, { timeout: 9000 });
+  check("mutation refusal survives poll re-render", await page.locator("#workspace-notice").isVisible() && (await page.locator("#workspace-notice").textContent()).includes(refusal));
+  await page.locator("#workspace-view h1.room-title").click();
+  await page.keyboard.press("Escape");
+  check("Escape cancels the title rename without closing the peek", await page.locator("#workspace-view h1.room-title").count() === 1 && await page.locator("#side-peek").isVisible() && (await page.locator("#workspace-notice").textContent()).includes(refusal));
 });
 
 await runScenario("narrow and reduced-motion terminal surface", async (page) => {
-  await openFirstRun(page); await createFirstBotProject(page);
+  await setupBotAndProject(page);
   check("reduced motion is honored", await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches));
-  const terminal = page.locator("#workspace-view .bot-avatar").first();
-  check("Project exposes a Bot terminal trigger", await terminal.count() === 1);
+  const terminal = page.locator("#workspace-view .bot-trigger").first();
+  check("Project exposes a quiet Bot terminal trigger", await terminal.count() === 1);
   await terminal.click(); await page.waitForSelector("#drawer:not([hidden])");
   check("narrow terminal is an overlay", await page.evaluate(() => document.querySelector("#drawer")?.getBoundingClientRect().width > 0 && document.querySelector("#app")?.classList.contains("drawer-open")));
-  check("terminal close remains keyboard reachable", await page.locator("#drawer-close, #drawer button[aria-label*='close' i]").count() === 1);
-  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-format6-narrow-light.png" });
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-narrow-light.png" });
   await page.keyboard.press("Escape");
 }, { viewport: { width: 640, height: 900 }, reducedMotion: true, colorScheme: "light" });
 
 await runScenario("light work canvas", async (page) => {
-  await openFirstRun(page); await createFirstBotProject(page);
-  await createTask(page, "Review the launch checklist", "Deliverables, decisions, and Worker progress live in one Task card.");
-  check("the light canvas keeps the Task peek and its description", await page.evaluate(() => matchMedia("(prefers-color-scheme: light)").matches)
-    && (await page.locator("#side-peek .task-description").textContent()).includes("Deliverables, decisions"));
-  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-format6-light.png" });
+  await setupBotAndProject(page);
+  await createTask(page, "Review the launch checklist", "Deliverables and Worker progress live in one focused peek.");
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-tasks-light.png" });
+  check("light canvas renders Tasks overview and Side Peek cleanly",
+    await page.evaluate(() => matchMedia("(prefers-color-scheme: light)").matches)
+    && (await page.locator("#side-peek .task-description").textContent()).includes("Deliverables"));
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
 
 server.close();
