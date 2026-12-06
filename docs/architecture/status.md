@@ -40,8 +40,8 @@ Automated checks and historical Format-5 evidence are indexed in
   child process cleanup, and signed/notarized desktop bundles remain open.
 - The Format-6 desktop has not been walked in the native Tauri window: its IPC
   runs in Tauri's test runtime and its renderer in Chromium against controlled
-  IPC. Attaching a running Wake's terminal has no independent test; only Bot
-  and Worker terminals are exercised.
+  IPC. The [IPC suite](../../app/tests/app_commands.rs) attaches and detaches
+  live Bot, Worker, and Wake terminal fixtures against embedded hc.
 - Three renderer behaviors lag the product: a Task's title, description, and
   tags are edited through one form rather than in place; the Thread renders
   paragraphs, fenced code, and inline code only — headings, lists, emphasis,
