@@ -1,17 +1,19 @@
 // Pure Project Task Board: single-row title + Task actions and hairline grouped Tasks.
+import { liveDot, liveElapsed, statePill } from "./live-state.js";
 import { renderProjectWakes } from "./project-wakes.js";
 import { transport } from "./transport.js";
-import { element, formatDuration, formatRelativeTime, icon, needsYouLabel, taskStatusLabels } from "./ui.js";
+import { copyText, element, formatRelativeTime, icon, needsYouLabel, taskStatusLabels } from "./ui.js";
 
 const groupShown = new Map();
 const groupCollapsed = new Set();
 const groupOpen = new Set();
+const boardFilters = new Map();
 const btn = (text, cls, action) => { const b = element("button", cls, text); b.type = "button"; if (action) b.addEventListener("click", action); return b; };
 const needs = (task) => (task.needsYou || []).map((x) => (typeof x === "string" ? x : x.reason)).filter(Boolean);
 const status = (task) => task.status || task.progress || "todo";
 
 export function renderProjectWorkspace(project, options) {
-  const { bots = [], tasks = project?.tasks || [], activeTaskId = null, onTask, onCreateTask, onRefresh, onDelete, onError } = options;
+  const { bots = [], tasks = project?.tasks || [], activeTaskId = null, onTask, onCreateTask, onRefresh, onDelete, onError, onCopyCli } = options;
   const host = element("div", "f6-canvas project-workspace");
   if (!project?.id) return host;
 
@@ -19,12 +21,15 @@ export function renderProjectWorkspace(project, options) {
   head.setAttribute("data-tauri-drag-region", "deep");
   const titleWrap = element("div", "f6-head-left");
   titleWrap.append(headingNode(project, onRefresh, onError));
+  if (project.counts?.activeWorkers > 0) {
+    titleWrap.append(statePill("working", `${project.counts.activeWorkers} running`, { compact: true }));
+  }
   const actions = element("div", "head-actions");
-  actions.append(btn("+ New task", "secondary", () => onCreateTask?.(project.id)), projectMenu(project, onDelete, onError));
+  actions.append(btn("+ New task", "secondary", () => onCreateTask?.(project.id)), projectMenu(project, onDelete, onError, onCopyCli));
   head.append(titleWrap, actions);
   host.append(head);
-  host.append(board(project, tasks, bots, activeTaskId, onTask, onCreateTask));
-  const wakes = renderProjectWakes(project, { onRefresh, onError });
+  host.append(board(project, tasks, bots, activeTaskId, onTask, onCreateTask, onCopyCli));
+  const wakes = renderProjectWakes(project, { bots, onRefresh, onError });
   if (wakes) host.append(wakes);
   return host;
 }
@@ -56,7 +61,7 @@ function headingNode(project, onRefresh, onError) {
   return heading;
 }
 
-function projectMenu(project, onDelete, onError) {
+function projectMenu(project, onDelete, onError, onCopyCli) {
   const menu = element("details", "menu");
   const summary = Object.assign(element("summary", "icon-button"), { title: "Project menu" });
   summary.setAttribute("aria-label", "Project menu");
@@ -64,6 +69,13 @@ function projectMenu(project, onDelete, onError) {
   const panel = element("div", "menu-panel");
   const close = () => { menu.open = false; };
   const item = (label, action, cls = "menu-item") => { const node = btn(label, cls, action); panel.append(node); return node; };
+  item("Copy CLI link", async () => {
+    close();
+    try {
+      const recipe = project.joinRecipe || await onCopyCli?.(project.id);
+      await copyText(recipe);
+    } catch (error) { onError?.(error); }
+  });
   item("Delete Project", async () => {
     close();
     if (!window.confirm(`Delete Project “${project.title}” and its Tasks?`)) return;
@@ -73,10 +85,13 @@ function projectMenu(project, onDelete, onError) {
   return menu;
 }
 
-function board(project, tasks, bots, activeTaskId, onTask, onCreateTask) {
+function board(project, tasks, bots, activeTaskId, onTask, onCreateTask, onCopyCli) {
   const host = element("section", "task-board");
-  const open = (name) => tasks.filter((task) => !needs(task).length && status(task) === name);
-  const needsRows = tasks.filter((t) => needs(t).length);
+  const filter = boardFilters.get(project.id) || { query: "", status: "all", tag: "all", needs: false };
+  if (tasks.length) host.append(filterBar(project, tasks, filter, { bots, activeTaskId, onTask, onCreateTask, onCopyCli }));
+  const visible = tasks.filter((task) => matchesFilter(task, filter));
+  const open = (name) => visible.filter((task) => !needs(task).length && status(task) === name);
+  const needsRows = visible.filter((t) => needs(t).length);
   const inProgressRows = open("in_progress");
   const waitingRows = open("waiting");
   const todoRows = open("todo");
@@ -96,12 +111,81 @@ function board(project, tasks, bots, activeTaskId, onTask, onCreateTask) {
     if (rows.length) host.append(taskGroup(`${project.id}:${key}`, label, rows, bots, activeTaskId, onTask, defaultOpen));
   }
   if (!tasks.length) {
-    const empty = element("div", "empty-panel");
-    empty.append(element("p", "muted", "No tasks yet. Create a task or instruct a Bot from the left rail."));
-    empty.append(btn("+ New task", "primary", () => onCreateTask?.(project.id)));
+    if (!(project.openWakes || []).length) {
+      const empty = element("div", "empty-panel");
+      empty.append(element("p", "muted", bots.length
+        ? "No tasks yet. Create a Task above or instruct a Bot from the left rail."
+        : "No tasks yet. Create a Task above, or add a Bot from the left rail."));
+      host.append(empty);
+    }
+  } else if (!visible.length) {
+    const empty = element("div", "empty-panel task-filter-empty");
+    empty.append(element("p", "muted", "No Tasks match these filters."));
+    empty.append(btn("Clear filters", "secondary", () => {
+      boardFilters.delete(project.id);
+      host.replaceWith(board(project, tasks, bots, activeTaskId, onTask, onCreateTask, onCopyCli));
+    }));
     host.append(empty);
   }
   return host;
+}
+
+function matchesFilter(task, filter) {
+  const query = filter.query.trim().toLowerCase();
+  if (query && ![task.title, task.description, task.statusNote, task.status_note, ...(task.tags || [])]
+    .filter(Boolean).some((value) => String(value).toLowerCase().includes(query))) return false;
+  if (filter.status !== "all" && status(task) !== filter.status) return false;
+  if (filter.tag !== "all" && !(task.tags || []).includes(filter.tag)) return false;
+  if (filter.needs && !needs(task).length) return false;
+  return true;
+}
+
+function filterBar(project, tasks, filter, { bots, activeTaskId, onTask, onCreateTask, onCopyCli }) {
+  const bar = element("form", "task-filters");
+  bar.setAttribute("aria-label", "Filter Tasks");
+  const search = element("input", "text-input");
+  search.type = "search";
+  search.value = filter.query;
+  search.placeholder = "Filter Tasks";
+  search.setAttribute("aria-label", "Filter Tasks");
+  const statusFilter = element("select", "text-input");
+  statusFilter.setAttribute("aria-label", "Status filter");
+  statusFilter.append(new Option("All statuses", "all"));
+  for (const [value, label] of Object.entries(taskStatusLabels)) {
+    if (value !== "reopened") statusFilter.append(new Option(label, value));
+  }
+  statusFilter.value = filter.status;
+  const tagFilter = element("select", "text-input");
+  tagFilter.setAttribute("aria-label", "Tag filter");
+  tagFilter.append(new Option("All tags", "all"));
+  [...new Set(tasks.flatMap((task) => task.tags || []))].sort().forEach((tag) => tagFilter.append(new Option(`#${tag}`, tag)));
+  tagFilter.value = filter.tag;
+  const needsFilter = element("input", "");
+  needsFilter.type = "checkbox";
+  needsFilter.checked = filter.needs;
+  needsFilter.setAttribute("aria-label", "Needs your attention");
+  const needsLabel = element("label", "task-filter-check");
+  needsLabel.append(needsFilter, document.createTextNode("Needs your attention"));
+  const update = () => {
+    const keepSearch = document.activeElement === search;
+    const cursor = search.selectionStart;
+    const boardHost = bar.closest(".task-board");
+    boardFilters.set(project.id, { query: search.value, status: statusFilter.value, tag: tagFilter.value, needs: needsFilter.checked });
+    const nextBoard = board(project, tasks, bots, activeTaskId, onTask, onCreateTask, onCopyCli);
+    boardHost?.replaceWith(nextBoard);
+    const nextSearch = nextBoard.querySelector("input[type='search']");
+    if (nextSearch && keepSearch) {
+      nextSearch.focus();
+      if (cursor != null) nextSearch.setSelectionRange(cursor, cursor);
+    }
+  };
+  bar.addEventListener("submit", (event) => event.preventDefault());
+  search.addEventListener("input", update);
+  statusFilter.addEventListener("change", update);
+  tagFilter.addEventListener("change", update);
+  needsFilter.addEventListener("change", update);
+  bar.append(search, statusFilter, tagFilter, needsLabel);
+  return bar;
 }
 
 function taskGroup(key, label, rows, bots, activeTaskId, onTask, defaultOpen) {
@@ -126,7 +210,8 @@ function taskGroup(key, label, rows, bots, activeTaskId, onTask, defaultOpen) {
 }
 
 function taskGlyph(task, reasons) {
-  if (reasons.length) return element("span", "status-dot needs-you");
+  if (reasons.length) return liveDot("needs", "Needs attention");
+  if (task.workers?.active > 0) return liveDot("working", "Running");
   const s = status(task);
   const map = { in_progress: "progress", waiting: "waiting", delivered: "done" };
   if (map[s]) {
@@ -152,11 +237,14 @@ function rowSignal(task, bots, reasons) {
   }
   if (task.workers?.active > 0) {
     const act = task.latestActivity?.kind === "worker_active" ? task.latestActivity : null;
-    const dur = act?.startedMs ? formatDuration(act.startedMs) : "";
-    const label = act?.agent
-      ? [act.agent, task.workers.active > 1 ? `+${task.workers.active - 1}` : "", dur].filter(Boolean).join(" · ")
-      : `${task.workers.active} running`;
-    return element("span", "task-row-signal", label);
+    const tone = act?.state === "launching" || act?.state === "pending" ? "waking" : "working";
+    const phase = act?.state === "launching" ? "Launching" : act?.state === "pending" ? "Queued" : "Running";
+    const who = [act?.agent, task.workers.active > 1 ? `+${task.workers.active - 1}` : ""].filter(Boolean).join(" ");
+    const pill = element("span", "task-live-pill");
+    pill.append(liveDot(tone), element("span", "", who ? `${phase} · ${who}` : `${task.workers.active} running`));
+    const elapsed = liveElapsed(act?.startedMs);
+    if (elapsed) pill.append(elapsed);
+    return pill;
   }
   const names = (task.assignees || []).slice(0, 2).map((id) => `@${botName(bots, id)}`).join(" ");
   const time = formatRelativeTime(task.updated || task.created);
@@ -168,6 +256,7 @@ function taskRow(task, bots, activeTaskId, onTask) {
   row.dataset.taskId = task.id;
   if (task.id === activeTaskId) row.setAttribute("aria-current", "true");
   const reasons = needs(task);
+  if (!reasons.length && task.workers?.active > 0) row.classList.add("is-live");
   const main = element("span", "task-row-main");
   const titleLine = element("span", "task-row-line");
   titleLine.append(element("span", "task-row-num", `#${task.number || ""}`), element("span", "task-row-title", task.title));

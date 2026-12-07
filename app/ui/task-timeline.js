@@ -98,7 +98,7 @@ export function renderTaskDecisions(task, bots, mutate) {
   return wrap;
 }
 
-export function renderTaskTimeline(_task, records = [], workers = [], bots = [], onTerminal = null, mutate = null) {
+export function renderTaskTimeline(task, records = [], workers = [], bots = [], onTerminal = null, mutate = null) {
   const section = element("section", "timeline-section");
   section.append(element("h2", "section-title", "Timeline"));
   const liveStrip = renderLiveWorkersStrip(workers, onTerminal, mutate);
@@ -109,8 +109,14 @@ export function renderTaskTimeline(_task, records = [], workers = [], bots = [],
 
   const workerById = new Map(workers.map((w) => [w.id, w]));
   const list = element("div", "timeline-list");
+  const openAskSeqs = new Set((task?.openAsks || []).map((ask) => ask.seq));
+  const shownResults = new Map(records
+    .filter(({ content }) => content?.type === "worker_done" && content.result_seq && content.text)
+    .map(({ content }) => [content.result_seq, content.text]));
   let currentDay = "";
   for (const rec of records) {
+    if (openAskSeqs.has(rec.seq)) continue;
+    if (rec.content?.type === "worker_report" && shownResults.get(rec.seq) === rec.content.text) continue;
     const day = dayKey(rec.at);
     if (day && day !== currentDay) {
       currentDay = day;

@@ -364,7 +364,7 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   await createBotViaRail(page, "GLM-5.3");
   check("creating a Bot opens its Direct Chat with model badge and puts it in lower rail",
     (await page.locator("#workspace-view .bot-model-badge").textContent()).includes("Pi · GLM-5.3")
-    && (await page.locator("#rail-bots .rail-bot-item").textContent()).includes("GLM-5.3")
+    && (await page.locator("#rail-bots .rail-bot-item").getAttribute("title")).includes("GLM-5.3")
     && (await page.locator("#workspace-view").textContent()).includes("Settings"));
 
   await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Settings", exact: true }).click();

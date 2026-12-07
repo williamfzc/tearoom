@@ -1,5 +1,6 @@
 // Terminal Side Peek for a Project Bot, Task Worker, or Wake command.
 import { onAppearanceChange, resolvedAppearance } from "./appearance.js";
+import { liveDot } from "./live-state.js";
 import { createChannel, transport } from "./transport.js";
 import { restoreDrawerWidth, wireDrawerResize } from "./drawer-resize.js";
 
@@ -58,12 +59,13 @@ class TerminalDrawer {
     element("title").textContent = label || "Terminal";
     this.#actionButton.hidden = Boolean(target.wake);
     this.#actionButton.textContent = target.worker ? "Stop" : "Fresh restart";
+    this.#actionButton.title = target.worker ? "" : "Replaces this session when there is unread work.";
     this.#actionButton.disabled = false;
     restoreDrawerWidth(this.#drawer);
     this.#drawer.hidden = false;
     document.getElementById("app").classList.add("drawer-open");
     element("close").focus({ preventScroll: true });
-    this.#status("Connecting…");
+    this.#status("Connecting…", "connecting");
     this.#feedback("");
     this.#refresh(this.#generation, target);
   }
@@ -97,6 +99,7 @@ class TerminalDrawer {
         const info = await transport.panelInfo({ ...target, includeContext: true });
         if (generation !== this.#generation) return;
         this.#status(info.live ? info.activity || info.status : "Not running", info.status);
+        this.#actionButton.hidden = Boolean(target.wake || (!info.live && (!info.attention || target.worker)));
         const context = element("location");
         if (context) {
           context.textContent = info.directory || "";
@@ -117,9 +120,9 @@ class TerminalDrawer {
           if (!this.#termHost.querySelector(".drawer-empty")) {
             const empty = document.createElement("div");
             empty.className = "drawer-empty";
-            empty.textContent = target.worker
-              ? "Worker terminal is not running."
-              : "Not running yet. Send a message in Chat to start it, or click Fresh restart.";
+            empty.textContent = target.worker || target.wake
+              ? "This terminal is no longer running."
+              : "A new session starts when there is a message to handle.";
             this.#termHost.replaceChildren(empty);
           }
         }
@@ -217,8 +220,13 @@ class TerminalDrawer {
 
   #status(text, state = "") {
     const node = element("status");
-    node.textContent = text;
+    const tone = {
+      working: "working", blocked: "needs", error: "needs",
+      idle: "ready", done: "ready", connecting: "waking",
+    }[state] || "off";
+    node.className = `drawer-status state-pill is-compact is-${tone}`;
     node.dataset.state = state;
+    node.replaceChildren(liveDot(tone), document.createTextNode(text));
   }
 
   #feedback(text) {

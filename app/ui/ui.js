@@ -6,17 +6,21 @@ export function element(tag, className, text) {
   return node;
 }
 
-export function botStatusDot(bot) {
-  const state = bot?.status?.state || bot?.status;
-  const [style, label] = {
-    working: ["working", "Working"], blocked: ["needs", "Blocked terminal"], error: ["needs", "Terminal error"],
-    idle: ["ready", "Ready"], done: ["ready", "Done"],
-  }[state] || ["off", "No live status"];
-  const dot = element("span", `bot-dot ${style}`);
-  dot.title = label;
-  dot.setAttribute("role", "img");
-  dot.setAttribute("aria-label", label);
-  return dot;
+export async function copyText(text) {
+  const value = String(text || "");
+  if (!value) throw new Error("There is no CLI recipe to copy");
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value);
+    return;
+  }
+  const input = element("textarea", "clipboard-fallback", value);
+  input.setAttribute("readonly", "");
+  input.style.position = "fixed";
+  input.style.opacity = "0";
+  document.body.append(input);
+  input.select();
+  if (!document.execCommand("copy")) throw new Error("Clipboard access is unavailable");
+  input.remove();
 }
 
 // A small consistent line-icon set: 24px grid, 1.8px strokes, currentColor.

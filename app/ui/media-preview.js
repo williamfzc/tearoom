@@ -1,9 +1,13 @@
-// Task deliverable previews for bounded media and sandboxed HTML.
+// Task deliverable previews for bounded media, text/Markdown, and sandboxed HTML.
 import { transport } from "./transport.js";
-import { element } from "./ui.js";
+import { element, renderRichText } from "./ui.js";
 
-const PREVIEW_EXT_RE = /\.(png|jpe?g|gif|webp|svg|html?|mp4|webm)$/i;
+const PREVIEW_EXT_RE = /\.(png|jpe?g|gif|webp|svg|html?|md|markdown|txt|log|json|mp4|webm)$/i;
 const expandedPreviews = new Set();
+
+export function fileName(file) {
+  return typeof file === "string" ? file : (file?.name || file?.path || file?.file || "");
+}
 
 export function isPreviewableFile(name) {
   return PREVIEW_EXT_RE.test(String(name || "").trim());
@@ -14,37 +18,41 @@ export function findMentionedFiles(text, taskFiles) {
   if (!body || !Array.isArray(taskFiles) || !taskFiles.length) return [];
   const hits = [];
   for (const file of taskFiles) {
-    if (isPreviewableFile(file) && body.includes(file)) hits.push(file);
+    const name = fileName(file);
+    if (isPreviewableFile(name) && body.includes(name)) hits.push(name);
     if (hits.length >= 4) break;
   }
   return hits;
 }
 
 export function renderPreviewTrigger(taskId, file) {
+  const name = fileName(file);
+  if (!name) return element("span", "muted", "Unnamed file");
   const btn = element("button", "file-chip preview-chip");
   btn.type = "button";
-  btn.title = `Preview ${file}`;
+  btn.title = isPreviewableFile(name) ? `Preview ${name}` : `Open the files folder for ${name}`;
   btn.setAttribute("aria-expanded", "false");
   const left = element("span", "");
   left.style.display = "inline-flex";
   left.style.alignItems = "center";
   left.style.gap = "7px";
-  left.append(element("span", "mono", file));
-  const hint = element("span", "preview-chip-hint", "Preview");
+  left.append(element("span", "mono", name));
+  const hint = element("span", "preview-chip-hint", isPreviewableFile(name) ? "Preview" : "Open folder");
   btn.append(left, hint);
   const slot = element("div", "preview-slot");
   slot.hidden = true;
 
   let revision = 0;
-  const previewKey = `${taskId}:${file}`;
+  const previewKey = `${taskId}:${name}`;
   const closeSlot = () => {
     revision += 1;
     expandedPreviews.delete(previewKey);
     slot.hidden = true;
     btn.setAttribute("aria-expanded", "false");
-    hint.textContent = "Preview";
+    hint.textContent = isPreviewableFile(name) ? "Preview" : "Open folder";
   };
   const loadAndShow = async () => {
+    if (!isPreviewableFile(name)) return;
     const request = ++revision;
     expandedPreviews.add(previewKey);
     slot.hidden = false;
@@ -52,9 +60,9 @@ export function renderPreviewTrigger(taskId, file) {
     hint.textContent = "Hide";
     slot.replaceChildren(element("span", "muted", "Loading preview…"));
     try {
-      const data = await transport.taskPreview({ task: taskId, file });
+      const data = await transport.taskPreview({ task: taskId, file: name });
       if (request !== revision) return;
-      slot.replaceChildren(buildPreviewCard(data));
+      slot.replaceChildren(buildPreviewCard(data, taskId));
     } catch (err) {
       if (request !== revision) return;
       slot.replaceChildren(element("p", "error", String(err?.message || err)));
@@ -62,6 +70,10 @@ export function renderPreviewTrigger(taskId, file) {
   };
 
   btn.addEventListener("click", () => {
+    if (!isPreviewableFile(name)) {
+      transport.taskFilesOpen({ task: taskId }).catch(() => {});
+      return;
+    }
     if (slot.hidden) loadAndShow();
     else closeSlot();
   });
@@ -71,7 +83,7 @@ export function renderPreviewTrigger(taskId, file) {
   return wrap;
 }
 
-function buildPreviewCard(data) {
+function buildPreviewCard(data, taskId) {
   const card = element("div", "preview-card");
   if (data.kind === "image" && data.dataUrl) {
     const img = document.createElement("img");
@@ -93,8 +105,20 @@ function buildPreviewCard(data) {
     frame.srcdoc = data.html;
     frame.title = data.file || "HTML preview";
     card.append(frame);
+  } else if (data.kind === "text" && typeof data.text === "string") {
+    if (/\.(md|markdown)$/i.test(String(data.file || ""))) {
+      const md = element("div", "preview-markdown");
+      renderRichText(md, data.text);
+      card.append(md);
+    } else {
+      card.append(element("pre", "preview-text", data.text));
+    }
   } else {
     card.append(element("p", "helper-text", data.reason || `Preview unavailable (${data.size ?? 0} bytes).`));
+    const open = element("button", "secondary", "Open files folder");
+    open.type = "button";
+    open.addEventListener("click", () => transport.taskFilesOpen({ task: taskId }).catch(() => {}));
+    card.append(open);
   }
   return card;
 }

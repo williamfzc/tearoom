@@ -8,6 +8,8 @@ import { renderProjectWorkspace } from "./project-workspace.js";
 import { renderTaskComposer } from "./task-composer.js";
 import { renderTaskInspector } from "./task-inspector.js";
 import { renderRail } from "./rail.js";
+import { startLiveClock } from "./live-state.js";
+import { copyText } from "./ui.js";
 import { renderWorkspaceSettings } from "./workspace-settings.js";
 
 const byId = (id) => document.getElementById(id);
@@ -138,6 +140,7 @@ function inspector(id) {
     onClose: closeTask,
     onTerminal: (worker, name) => drawer.show({ worker }, name),
     onDelete: (deletedId) => { if (deletedId) peekId = null; return refresh(true); },
+    onCopyCli: async (target) => copyText(target?.joinRecipe || (await transport.taskDetail({ task: target.id }))?.joinRecipe),
     onRefresh: () => refresh(true),
     onError: reportMutation,
   });
@@ -155,6 +158,9 @@ function render(force = false) {
   const selected = kind === "project" ? project(id) : kind === "bot" ? bot(id) : null;
   const targetProjectId = kind === "project" ? id : selected?.directProjectId;
   const relevant = projectRead?.id === targetProjectId ? projectRead : null;
+  const projectView = kind === "project" && relevant?.detail
+    ? { ...selected, ...relevant.detail, tasks: selected?.tasks || [] }
+    : selected;
   const key = kind === "settings" ? `settings:${data.home}` :
     JSON.stringify([route, selected, relevant, peekId, data.bots, data.projects.length]);
   if ((key !== currentViewKey || force) && (force || !interactive(view))) {
@@ -175,10 +181,11 @@ function render(force = false) {
       })
       : kind === "home" || !selected
         ? renderEmptyHome(openCreate)
-        : renderProjectWorkspace(selected, {
+        : renderProjectWorkspace(projectView, {
           bots: data.bots || [], activeTaskId: peekId, tasks: selected.tasks || [],
           onTask: openTask, onCreateTask: () => openCreate("task", id),
           onRefresh: () => refresh(true), onDelete: () => refresh(true), onError: reportMutation,
+          onCopyCli: async (pid) => (await transport.projectDetail({ project: pid }))?.joinRecipe,
         });
     const scroll = view.scrollTop;
     view.replaceChildren(...(content ? [content] : []));
@@ -247,13 +254,9 @@ async function refresh(force = false) {
     app.hidden = false;
     selectSurvivingRoute();
     if (peekId && !task(peekId)) peekId = null;
-    const activeProjectId = route.kind === "project"
-      ? route.id
-      : route.kind === "bot"
-        ? bot(route.id)?.directProjectId
-        : null;
+    const activeProjectId = route.kind === "project" ? route.id : route.kind === "bot" ? bot(route.id)?.directProjectId : null;
     const [projectResult, taskResult] = await Promise.all([
-      activeProjectId && route.kind === "bot"
+      activeProjectId && (route.kind === "bot" || route.kind === "project")
         ? Promise.all([transport.projectDetail({ project: activeProjectId }), transport.projectRecords({ project: activeProjectId, after: 0 })])
         : null,
       peekId && Promise.all([transport.taskDetail({ task: peekId }), transport.taskRecords({ task: peekId, after: 0 }), transport.workerList({ task: peekId })]),
@@ -288,11 +291,10 @@ window.addEventListener("keydown", (event) => {
 });
 window.addEventListener("error", (event) => showError(event.error || event.message));
 window.addEventListener("unhandledrejection", (event) => showError(event.reason));
+startLiveClock();
 refresh();
 setInterval(async () => {
   if (document.hidden || polling) return;
   polling = true;
-  try { await window.addEventListener("error", (event) => showError(event.error || event.message));
-window.addEventListener("unhandledrejection", (event) => showError(event.reason));
-refresh(); } finally { polling = false; }
+  try { await refresh(); } finally { polling = false; }
 }, 3000);

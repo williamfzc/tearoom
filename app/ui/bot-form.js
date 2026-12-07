@@ -68,7 +68,6 @@ export function renderBotForm({
 
   let selectedId = preferred?.id || null;
   let nameTouched = mode === "edit";
-  let soulTouched = mode === "edit";
 
   const form = document.createElement("form");
   form.className = "bot-editor-form";
@@ -93,9 +92,9 @@ export function renderBotForm({
   customModelInput.setAttribute("aria-label", "Custom model");
 
   const soulInput = Object.assign(document.createElement("textarea"), {
-    className: "text-area", name: "bot_soul", rows: 3,
-    placeholder: "Role and standing instructions (optional)…",
-    value: mode === "edit" ? initialSoul : (preferred ? `# ${preferred.id}\n\nGeneral-purpose collaborator powered by ${preferred.name}.` : ""),
+    className: "text-area", name: "bot_soul", rows: 2,
+    placeholder: "What should this Bot handle?",
+    value: mode === "edit" ? initialSoul : "",
   });
   const cmdInput = Object.assign(document.createElement("textarea"), {
     className: "text-area mono-input", name: "launch_command", required: true, rows: 2,
@@ -154,9 +153,6 @@ export function renderBotForm({
     selectedId = agent.id;
     const defaultName = agent.templateName || agent.id;
     if (mode === "create" && (!nameTouched || !nameInput.value.trim())) nameInput.value = defaultName;
-    if (mode === "create" && !soulTouched) {
-      soulInput.value = `# ${defaultName}\n\nGeneral-purpose collaborator powered by ${agent.name}.`;
-    }
     populateModels(agent, agent.detectedModel || agent.models?.[0] || "");
     syncCommandFromFields();
     readiness.update(agent, mode);
@@ -190,7 +186,6 @@ export function renderBotForm({
   }
 
   nameInput.addEventListener("input", () => { nameTouched = true; });
-  soulInput.addEventListener("input", () => { soulTouched = true; });
   modelSelect.addEventListener("change", () => {
     const custom = modelSelect.value === "__custom__";
     customModelInput.hidden = !custom;
@@ -218,7 +213,7 @@ export function renderBotForm({
 
   const advanced = element("details", "onboarding-advanced");
   advanced.open = !preferred;
-  advanced.append(element("summary", "", "Advanced"), field("Launch command", cmdInput), readiness.probeRow);
+  advanced.append(element("summary", "", "Advanced"), field("Launch command", cmdInput), readiness.hint, readiness.probeRow);
 
   agentSelect.addEventListener("change", () => {
     const agent = agents.find((candidate) => candidate.id === agentSelect.value);
@@ -248,7 +243,12 @@ export function renderBotForm({
     actions.append(cancel);
   }
 
-  form.append(fieldsRow, readiness.wrap, field("Display name", nameInput), field("Role & instructions", soulInput), advanced, errEl, actions);
+  const nameField = field("Name", nameInput);
+  const nameHint = element("span", "helper-text", "Used in @mentions. Start with a letter or number, then use letters, numbers, hyphens or underscores.");
+  nameHint.id = "bot-name-hint";
+  nameInput.setAttribute("aria-describedby", nameHint.id);
+  nameField.append(nameHint);
+  form.append(fieldsRow, nameField, field("Role & instructions (optional)", soulInput), readiness.optRow, advanced, errEl, actions);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

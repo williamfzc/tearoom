@@ -1,8 +1,7 @@
 // Task Workers section: flat status rows with elapsed duration and live terminal/stop controls.
+import { ACTIVE_WORKER_STATES, liveDot, liveElapsed, statePill, workerStateInfo } from "./live-state.js";
 import { transport } from "./transport.js";
 import { agentDisplayName, element, formatDuration } from "./ui.js";
-
-const activeStates = new Set(["pending", "launching", "running"]);
 
 function button(text, className, action) {
   const node = element("button", className, text);
@@ -26,19 +25,22 @@ export function renderWorkersPanel(_task, workers = [], onTerminal, mutate) {
 
   const list = element("div", "worker-list");
   for (const worker of workers) {
-    const active = activeStates.has(worker.state);
+    const active = ACTIVE_WORKER_STATES.has(worker.state);
     const row = element("div", "worker-row");
     row.dataset.workerId = worker.id;
     const state = worker.panelStatus || worker.state;
+    const info = workerStateInfo(worker);
     const agent = agentDisplayName(worker.command);
-    const duration = formatDuration(worker.started_ms ?? worker.startedMs, worker.finished_ms ?? worker.finishedMs);
+    const startedMs = worker.started_ms ?? worker.startedMs;
+    const finishedMs = worker.finished_ms ?? worker.finishedMs;
+    const duration = active ? liveElapsed(startedMs, "worker-duration") : formatDuration(startedMs, finishedMs);
 
-    row.append(element("span", `status-dot ${["blocked", "error"].includes(state) ? "needs-you" : worker.state}`));
+    row.append(liveDot(info.tone, info.label));
     const title = element("span", "worker-summary", workerLabel(worker));
     title.title = worker.id;
     row.append(title);
-    if (duration) row.append(element("span", "worker-duration", duration));
-    row.append(element("span", "muted worker-state", worker.stop_requested ? "Stopping" : worker.state));
+    if (duration) row.append(typeof duration === "string" ? element("span", "worker-duration", duration) : duration);
+    row.append(statePill(info.tone, info.label, { compact: true }));
 
     if (active) {
       const attach = button(">_", "terminal-trigger", () => onTerminal(worker.id, agent ? `${agent} · ${worker.id}` : worker.id));

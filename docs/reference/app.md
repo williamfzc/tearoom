@@ -27,7 +27,9 @@ Task workspaces) from **Bots** (direct conversational command centers):
   any order.
 - **Layer 0 (Project Task Board or Bot Direct Chat):**
   - Selecting a **Project** renders a pure single-row header (inline-editable
-    title, `+ New task`, `⋯` menu — zero `Chat` tabs and zero Bot badges) above
+    title, `+ New task`, `⋯` menu with `Copy CLI link` and `Delete Project` —
+    zero `Chat` tabs and zero Bot badges) above a Task filter bar (search,
+    status, tag, and `Needs your attention` when Tasks exist) and
     hairline-grouped Tasks (`Needs you`, `In progress`, `Waiting`, `To do`,
     `Done` collapsed by default when active tasks exist with `Show N more`,
     `Canceled` collapsed).
@@ -39,19 +41,22 @@ Task workspaces) from **Bots** (direct conversational command centers):
 - **Layer 1 (High-Signal Task Side Peek):** selecting a Task from a Project
   board or a `#number` chip in Bot Direct Chat slides out a focused **Task Side
   Peek** (`Esc`/`×` dismisses and restores focus). It holds `#number` + `⋯`
-  (**Edit**, **Delete Task**) + `×`, the owning Project, title + **Completion criteria**
-  (`description`), a live `Needs you` terminal banner when `blocked` /
-  `attention`, a compact single-row **Status + Assignees + Workers** bar
-  (inline `Status` select, clickable `@assignee` pills + `+` assign toggle,
-  and expandable `Workers` controls with `>_` attach / `Stop` / diagnostic
-  tail), an embedded **Decision card** for open Task-scoped asks (an explicit
-  choice or written reply before sending), a unified chronological **Timeline** (Worker runs,
-  deliverables with inline previews toggled from their file row, status transitions, Bot reports, owner
-  comments), and a docked **Comment** composer with `@Bot` autocomplete and a
-  live recipient summary. A comment wakes the assignees plus Bots mentioned in
-  the submitted comment. Status transitions that require a reason prompt for
-  one in the pane. Delivering or canceling explains the effect on active
-  Workers before applying the change.
+  (**Copy CLI link**, **Edit title & criteria**, **Delete Task**) + `×`, the
+  owning Project, title + **Completion criteria** (`description`), a live
+  `Needs you` terminal banner when `blocked` / `attention`, a compact
+  single-row **Status + Assignees + Workers** bar (inline `Status` select,
+  clickable `@assignee` pills + `+ Assign` toggle, and expandable `Workers`
+  controls with `>_` attach / `Stop` / diagnostic tail), an embedded
+  **Decision card** for open Task-scoped asks (an explicit choice or written
+  reply before sending), **Files** listing regular files in `TEAROOM_TASK_FILES`
+  with inline previews for images, video, sandboxed HTML, and bounded
+  text/Markdown (or `Open folder`), a unified chronological **Timeline** (Worker
+  runs, status transitions, Bot reports, owner comments), and a docked
+  **Comment** composer with `@Bot` autocomplete and a live recipient summary. A
+  comment wakes the assignees plus Bots mentioned in the submitted comment.
+  Status transitions that require a reason prompt for one in the pane.
+  Delivering or canceling explains the effect on active Workers and any linked
+  waiting Wake before applying the change.
 - **Layer 2 (Terminal Split View):** clicking `>_ Terminal` in Bot Direct Chat
   or on an active Worker attaches its live `hc` terminal beside the main canvas
   (`tearoom::hc::attach`; overlay on narrow windows with macOS titlebar
@@ -64,9 +69,9 @@ Task workspaces) from **Bots** (direct conversational command centers):
 
 - **Navigation rail:** split cleanly into two independent lists — **Projects**
   above (`+`, title + amber `Needs you` count) and **Bots** below (`+`, status
-  dot with a text label, Bot name, active model caption, and pending direct-chat
-  question count when a reply is needed). Implicit direct-chat Projects never
-  appear under **Projects**.
+  dot with a text label, Bot name with model/status tooltip, and pending
+  direct-chat question count when a reply is needed). Implicit direct-chat
+  Projects never appear under **Projects**.
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
   macOS). **Appearance** applies System, Light, or Dark to the workspace and
   terminal and remembers the selection locally. The page shows the active
@@ -84,8 +89,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
   (`agent_probe`) under **▸ Advanced**, **Save** / **Create Bot**, and
   **Delete Bot** — with zero Project membership UI.
 - **Wakes view (projection):** a collapsible view over Project Wake Records
-  ([wakes.md](../architecture/wakes.md)) showing scheduled Wakes
-  (`cron`/`every`/`at`/command waits), next run time, last outcome/tail,
+  ([wakes.md](../architecture/wakes.md)) shown when a Project has open Wakes,
+  displaying schedule, `@bot` recipients, next run time, last outcome/tail,
   **Pause / Resume**, **Run now**, and **Cancel** — without adding a fifth
   entity.
 - **Task Side Peek timeline & board live signal:** renders the atomic Task

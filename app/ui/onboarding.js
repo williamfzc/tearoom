@@ -9,8 +9,7 @@ export function renderEmptyHome(openCreate) {
   const actions = element("div", "inline-form");
   actions.append(btn("New Project", "primary", "project"), btn("New Bot", "secondary", "bot"));
   page.append(
-    element("h1", "room-title", "Tearoom"),
-    element("p", "muted", "Create a Project for Tasks or a Bot to start directing work."),
+    element("h1", "room-title", "Start your workspace"),
     actions,
   );
   return page;

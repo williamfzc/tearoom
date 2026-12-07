@@ -57,6 +57,10 @@ pub(crate) fn scoped_dir(store: &Store, directory: &Path) -> Result<PathBuf> {
     Ok(resolved)
 }
 
+/// Return every safe regular file in a Task's files directory.
+///
+/// Preview support is decided by the UI/preview command; enumeration must not
+/// hide a valid non-preview deliverable or follow a symlink out of the folder.
 pub(crate) fn task_preview_files(store: &Store, task: &str) -> Vec<String> {
     let Ok(dir) = scoped_dir(store, &store.task_files_dir(task)) else {
         return Vec::new();
@@ -69,8 +73,6 @@ pub(crate) fn task_preview_files(store: &Store, task: &str) -> Vec<String> {
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            let ext = Path::new(&name).extension()?.to_str()?.to_ascii_lowercase();
-            preview_type(&ext)?;
             Some(name)
         })
         .collect();
@@ -134,6 +136,15 @@ fn preview(task_ref: &str, name: &str) -> Result<Value> {
         let html = String::from_utf8(bytes).context("HTML file must be valid UTF-8")?;
         return Ok(json!({"kind":"html","file":name,"html":html}));
     }
+    if kind == "text" {
+        let Ok(text) = String::from_utf8(bytes) else {
+            return Ok(json!({
+                "kind":"unsupported","file":name,"size":meta.len(),
+                "reason":"File is not valid UTF-8"
+            }));
+        };
+        return Ok(json!({"kind":"text","file":name,"text":text}));
+    }
     Ok(json!({
         "kind":kind,"file":name,"mime":mime,
         "dataUrl":format!("data:{mime};base64,{}", STANDARD.encode(bytes))
@@ -148,6 +159,9 @@ fn preview_type(ext: &str) -> Option<(&'static str, &'static str, u64)> {
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
         "html" | "htm" => return Some(("html", "text/html", 512 * 1024)),
+        "md" | "markdown" | "txt" | "log" | "json" => {
+            return Some(("text", "text/plain", 256 * 1024))
+        }
         "mp4" => return Some(("video", "video/mp4", 12 * 1024 * 1024)),
         "webm" => return Some(("video", "video/webm", 12 * 1024 * 1024)),
         _ => return None,

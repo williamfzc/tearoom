@@ -1,7 +1,7 @@
 //! Format-6 workspace read projection for the desktop navigation rail.
 //! Store rows remain canonical; this module only joins live-derived counts
 //! through the shared `needs` projection.
-use crate::blocked_panels::{panel_error, panel_states};
+use crate::blocked_panels::{panel_activities, panel_error, panel_states};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,6 +61,7 @@ pub(crate) fn snapshot_json() -> Result<Value> {
     let tasks = store.list_tasks(None, None)?;
     let workers = store.list_workers(None)?;
     let states = panel_states();
+    let activities = panel_activities();
     let tags = tasks
         .iter()
         .flat_map(|t| t.tags.iter())
@@ -75,14 +76,19 @@ pub(crate) fn snapshot_json() -> Result<Value> {
                 .filter(|w| w.caller_bot_id.as_deref() == Some(b.id.as_str()) && w.state.active())
                 .count();
             let direct_id = store.bot_direct_project(&b.id).ok().flatten();
+            let mailbox = direct_id
+                .as_deref()
+                .and_then(|did| store.bot_mailboxes(Some(did)).ok())
+                .and_then(|rows| rows.into_iter().find(|row| row.bot_id == b.id));
+            let panel = direct_id
+                .as_deref()
+                .and_then(|did| panel_name(store.root(), did, &b.id).ok());
             let open_ask_count = match direct_id.as_deref() {
                 Some(id) => project_open_asks(&store.read_project(id, 0, None)?).len(),
                 None => 0,
             };
-            let status = direct_id
-                .as_deref()
-                .and_then(|did| panel_name(store.root(), did, &b.id).ok())
-                .and_then(|panel| states.get(&panel).cloned());
+            let status = panel.as_deref().and_then(|p| states.get(p).cloned());
+            let activity = panel.as_deref().and_then(|p| activities.get(p).cloned());
             Ok(json!({
                 "id": b.id,
                 "name": b.name,
@@ -92,13 +98,16 @@ pub(crate) fn snapshot_json() -> Result<Value> {
                 "activeCount": active,
                 "directProjectId": direct_id,
                 "openAskCount": open_ask_count,
+                "unread": mailbox.as_ref().map_or(0, |m| m.unread),
+                "attention": mailbox.as_ref().map_or("", |m| m.attention.as_str()),
                 "status": status,
+                "activity": activity,
             }))
         })
         .collect::<Result<Vec<_>>>()?;
     let project_json = projects
         .iter()
-        .map(|p| project_card(&store, p, &tasks, &workers, &states))
+        .map(|p| project_card(&store, p, &tasks, &workers, &states, &activities))
         .collect::<Result<Vec<_>>>()?;
     let service_err = service_error(store.root());
     Ok(
@@ -134,6 +143,7 @@ fn project_card(
     tasks: &[Task],
     workers: &[Worker],
     states: &BTreeMap<String, String>,
+    activities: &BTreeMap<String, String>,
 ) -> Result<Value> {
     let own = tasks
         .iter()
@@ -146,7 +156,6 @@ fn project_card(
         .iter()
         .map(|bot| Ok((bot.clone(), panel_name(store.root(), &project.id, bot)?)))
         .collect::<Result<Vec<_>>>()?;
-    let activities = crate::blocked_panels::panel_activities();
     let mut all_asks = asks;
     let mut cards = Vec::with_capacity(own.len());
     for task in &own {
@@ -157,16 +166,14 @@ fn project_card(
             all_asks.push(ask);
         }
         cards.push(task_card(
-            store,
-            task,
-            workers,
-            &records,
-            &task_asks,
-            states,
-            &activities,
+            store, task, workers, &records, &task_asks, states, activities,
         ));
     }
     let own_values = own.iter().copied().cloned().collect::<Vec<_>>();
+    let active_workers = workers
+        .iter()
+        .filter(|w| w.state.active() && own.iter().any(|t| t.id == w.task_id))
+        .count();
     let needs = project_reasons(
         &all_asks,
         &bot_panels,
@@ -176,7 +183,7 @@ fn project_card(
         |panel| states.get(panel).map(String::as_str),
     );
     Ok(
-        json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "created": project.created, "filesDir": store.project_files_dir(&project.id), "needsYou": needs, "counts": {"needsYou": needs.len(), "todo": own.iter().filter(|t| t.status.as_str()=="todo").count(), "inProgress": own.iter().filter(|t| t.status.as_str()=="in_progress").count(), "waiting": own.iter().filter(|t| t.status.as_str()=="waiting").count(), "delivered": own.iter().filter(|t| t.status.as_str()=="delivered").count(), "canceled": own.iter().filter(|t| t.status.as_str()=="canceled").count()}, "tasks": cards}),
+        json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "created": project.created, "filesDir": store.project_files_dir(&project.id), "needsYou": needs, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id), "counts": {"needsYou": needs.len(), "activeWorkers": active_workers, "todo": own.iter().filter(|t| t.status.as_str()=="todo").count(), "inProgress": own.iter().filter(|t| t.status.as_str()=="in_progress").count(), "waiting": own.iter().filter(|t| t.status.as_str()=="waiting").count(), "delivered": own.iter().filter(|t| t.status.as_str()=="delivered").count(), "canceled": own.iter().filter(|t| t.status.as_str()=="canceled").count()}, "tasks": cards}),
     )
 }
 
@@ -196,7 +203,7 @@ fn task_card(
         .collect::<Vec<_>>();
     let needs = task_reasons(asks, &own, |panel| states.get(panel).map(String::as_str));
     let latest = latest_task_activity(&own, records, activities);
-    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "latestActivity": latest, "needsYou": needs})
+    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "joinRecipe": tearoom::collab::task_join_recipe(store.root(), task.number, &task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "latestActivity": latest, "needsYou": needs})
 }
 
 fn latest_task_activity(

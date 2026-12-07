@@ -1,4 +1,5 @@
 // Direct Chat thread: conversation stream, live Bot working status, Asks, Wakes, and docked composer.
+import { botLiveState, liveDot } from "./live-state.js";
 import { idempotency, transport } from "./transport.js";
 import { element, formatClockTime, formatFullTime, icon, initials, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
 
@@ -46,13 +47,14 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
     const bot = session.bot;
     const banner = element("div", "attention-banner");
     banner.append(element("strong", "", `Runtime attention · @${nameOf(bot)}`), element("p", "", session.attention));
-    const retry = button("Retry knock", "secondary", () => act(retry, () => transport.resetKnock({ project: project.id, bot })));
+    const retry = button("Retry delivery", session.live ? "secondary" : "primary", () => act(retry, () => transport.resetKnock({ project: project.id, bot })));
     const restart = button("Fresh restart", "secondary", () => {
-      if (window.confirm(`Start a fresh @${nameOf(bot)} session?`)) {
+      if (window.confirm(`Replace @${nameOf(bot)}’s session? It starts again when there is unread work.`)) {
         act(restart, () => transport.projectRestart({ project: project.id, bot, confirm: true }));
       }
     });
-    banner.append(button("Open terminal", "secondary", () => onTerminal(project.id, bot, nameOf(bot))), restart, retry);
+    const actions = [button("Open terminal", session.live ? "primary" : "secondary", () => onTerminal(project.id, bot, nameOf(bot))), restart];
+    banner.append(...(session.live ? [...actions, retry] : [retry, ...actions]));
     host.append(banner);
   }
 
@@ -67,10 +69,13 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
     const body = typeof content === "string" ? content : content?.text;
     const card = element("article", "record-card");
     card.dataset.seq = record.seq;
+    const isPlan = Boolean(body && /^##\s+Plan\b/.test(body.trimStart()));
+    if (isPlan) card.classList.add("is-plan");
     const owner = record.author === "owner";
     const author = owner ? "You" : nameOf(record.author);
     const head = element("div", "record-head");
     head.append(element("span", `record-author${owner ? " is-owner" : ""}`, author));
+    if (isPlan) head.append(element("span", "record-plan-badge", "Plan"));
     const mentions = content?.mentions || [];
     if (multiBot && mentions.length) {
       head.append(element("span", "record-route", mentions.map((id) => `@${nameOf(id)}`).join(" ")));
@@ -112,7 +117,7 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
         box.append(button("Reply", "secondary", () => composer.replyTo(ask)));
       }
       card.append(box);
-    } else if (mentions.includes("owner") && !owner) {
+    } else if (content?.ask && typeof content.ask === "object" && mentions.includes("owner") && !owner) {
       card.append(element("p", "record-meta", "Answered"));
     }
 
@@ -123,16 +128,20 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
 
   for (const session of project.botSessions || []) {
     if (session.attention) continue;
-    const state = session.status?.state || session.status;
-    const blocked = state === "blocked" || state === "error";
-    if (!blocked && state !== "working" && !(session.unread > 0)) continue;
-    const row = element("div", "thread-working");
-    const act = session.activity ? ` · ${session.activity}` : "";
-    const text = blocked
-      ? `@${nameOf(session.bot)} is waiting for input in terminal${act}`
-      : state === "working" ? `@${nameOf(session.bot)} is working${act || "…"}` : `Waking @${nameOf(session.bot)}…`;
-    row.append(element("span", `status-dot ${blocked ? "needs-you" : "in-progress"}`), element("span", "", text));
-    row.append(button("Open terminal", "thread-working-term", () => onTerminal(project.id, session.bot, nameOf(session.bot))));
+    const live = botLiveState({ status: session.status, activity: session.activity, unread: session.unread }, session);
+    if (!live.live) continue;
+    const row = element("div", `live-activity-card thread-working is-${live.tone}`);
+    const label = live.tone === "needs"
+      ? `@${nameOf(session.bot)} is waiting for input`
+      : live.tone === "working" ? `@${nameOf(session.bot)} is working` : `Waking @${nameOf(session.bot)}…`;
+    const main = element("div", "live-activity-main");
+    main.append(element("span", "live-activity-label", label));
+    if (live.detail) main.append(element("span", "live-activity-detail", live.detail));
+    row.append(
+      liveDot(live.tone),
+      main,
+      button("Open terminal", "thread-working-term", () => onTerminal(project.id, session.bot, nameOf(session.bot))),
+    );
     scroll.append(row);
   }
   host.append(scroll);
@@ -149,9 +158,7 @@ function emptyThread(members) {
   const member = members.length === 1 ? members[0] : null;
   box.append(element("span", "thread-empty-avatar", member ? initials(member.name) : "T"));
   box.append(element("h2", "thread-empty-title", member ? `@${member.name}` : "Your team"));
-  box.append(element("p", "muted", member
-    ? `Send a message to start dispatching work with ${member.name}.`
-    : "Send a message to start dispatching work."));
+  box.append(element("p", "muted", "Send a message to start."));
   return box;
 }
 

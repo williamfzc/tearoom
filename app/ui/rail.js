@@ -1,6 +1,7 @@
 // Workspace navigation for Projects, Bots, and Settings.
 import { summarizeBot } from "./bot-form.js";
-import { botStatusDot, element, icon, needsYouLabel } from "./ui.js";
+import { botLiveState, liveDot } from "./live-state.js";
+import { element, icon, needsYouLabel } from "./ui.js";
 
 function openCount(project) {
   const c = project?.counts || {};
@@ -26,18 +27,22 @@ export function renderRail(data, route, _peekId, options) {
     item.append(element("span", "rail-item-title", project.title));
     if (project.counts?.needsYou > 0) {
       item.append(
-        element("span", "status-dot needs-you"),
+        liveDot("needs"),
         element("span", "rail-count-warn", String(project.counts.needsYou)),
       );
+      item.setAttribute("aria-label", `${project.title}, ${project.counts.needsYou} need your attention`);
+    } else if (project.counts?.activeWorkers > 0) {
+      const n = project.counts.activeWorkers;
+      item.append(liveDot("working"), element("span", "rail-count-live", String(n)));
+      item.setAttribute("aria-label", `${project.title}, ${n} worker${n > 1 ? "s" : ""} running`);
     } else if (openCount(project) > 0) {
       item.append(element("span", "rail-count-muted", String(openCount(project))));
+      item.setAttribute("aria-label", `${project.title}, ${openCount(project)} open tasks`);
     }
     item.addEventListener("click", () => onNavigate("project", project.id));
     return item;
   });
-  projectsHost.replaceChildren(
-    ...(projectRows.length ? projectRows : [element("p", "rail-empty", "No projects")]),
-  );
+  projectsHost.replaceChildren(...projectRows);
 
   if (botsHost) {
     const botRows = (data?.bots || []).map((bot) => {
@@ -46,19 +51,19 @@ export function renderRail(data, route, _peekId, options) {
       item.dataset.botId = bot.id;
       if (bot.id === activeBot) item.setAttribute("aria-current", "page");
       const meta = element("span", "rail-bot-meta");
-      meta.append(
-        element("span", "rail-bot-name", bot.name),
-        element("span", "rail-bot-model", summarizeBot(bot, agents)),
-      );
+      const live = botLiveState(bot);
+      item.title = `${summarizeBot(bot, agents)} · ${live.label}`;
+      meta.append(element("span", "rail-bot-name", bot.name));
       if (bot.openAskCount > 0) {
         meta.append(element("span", "rail-bot-ask", `${needsYouLabel("ask")} (${bot.openAskCount})`));
+      } else if (live.live) {
+        const text = live.detail ? `${live.label} · ${live.detail}` : live.label;
+        meta.append(element("span", `rail-bot-status is-${live.tone}`, text));
       }
-      item.append(botStatusDot(bot), meta);
+      item.append(liveDot(live.tone, live.label), meta);
       item.addEventListener("click", () => onNavigate("bot", bot.id));
       return item;
     });
-    botsHost.replaceChildren(
-      ...(botRows.length ? botRows : [element("p", "rail-empty", "No bots yet")]),
-    );
+    botsHost.replaceChildren(...botRows);
   }
 }

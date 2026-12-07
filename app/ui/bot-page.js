@@ -1,8 +1,9 @@
 // Bot Direct Chat workspace and decoupled Bot Settings modal (Agent, Model, Role, Delete).
 import { renderBotForm, summarizeBot } from "./bot-form.js";
+import { botLiveState, statePill } from "./live-state.js";
 import { renderProjectThread } from "./project-thread.js";
 import { transport } from "./transport.js";
-import { botStatusDot, element } from "./ui.js";
+import { element } from "./ui.js";
 
 let cachedAgents = null;
 
@@ -38,9 +39,10 @@ export function renderBotPage(bot, directProject, options) {
   const head = element("header", "f6-head");
   head.setAttribute("data-tauri-drag-region", "deep");
   const left = element("div", "f6-head-left");
+  const live = botLiveState(bot, directProject?.botSessions?.[0]);
   left.append(
-    botStatusDot(bot),
     element("h1", "room-title", bot.name),
+    statePill(live.tone, live.label, { title: live.detail || live.label }),
     element("span", "bot-model-badge", summarizeBot(bot, cachedAgents || agents)),
   );
   const actions = element("div", "head-actions");

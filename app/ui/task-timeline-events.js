@@ -1,12 +1,12 @@
 // Causal Task timeline event renderers: day-grouped HH:MM audit stream with
 // exact woke badges, collapsible Worker prompts, and live running Worker cards.
+import { ACTIVE_WORKER_STATES, liveElapsed, statePill, workerStateInfo } from "./live-state.js";
 import { transport } from "./transport.js";
 import {
   agentDisplayName, element, formatClockTime, formatDayLabel, formatDuration,
   formatFullTime, renderRichText, taskStatusLabels,
 } from "./ui.js";
 
-const activeStates = new Set(["pending", "launching", "running"]);
 const botName = (bots, id) => bots.find((b) => b.id === id)?.name || id;
 const actorLabel = (bots, author) => {
   if (author === "owner") return "You";
@@ -25,6 +25,10 @@ const wokeBadge = (bots, ids) => {
   return element("span", "timeline-woke", `→ Woke ${names}`);
 };
 const agentOf = (cmd, worker) => agentDisplayName(cmd || worker?.command) || "worker";
+const reviewLabel = (text) => {
+  const match = String(text || "").trim().match(/^(pass|fail|approved|rejected)(?=\s*[:—-]|\s*$)/i);
+  return match ? match[1].toUpperCase() : "";
+};
 
 function compactEvent(rec, dotClass, text, extraNodes = []) {
   const row = element("div", "timeline-event");
@@ -98,7 +102,9 @@ function renderWorkerDone(rec, c, bots, workerById) {
   const head = element("div", "timeline-head");
   head.append(
     element("span", "timeline-author", `${agent} (${c.worker_id || "worker"})`),
-    element("span", `timeline-outcome is-${ending}`, ending),
+    element("span", `timeline-outcome is-${ending}`, {
+      done: "Completed", failed: "Failed", canceled: "Canceled", lost: "Needs review",
+    }[ending] || ending),
   );
   if (typeof c.duration_ms === "number") head.append(element("span", "timeline-meta-chip", formatDuration(0, c.duration_ms)));
   if (c.exit_code != null) head.append(element("span", "timeline-meta-chip", `exit ${c.exit_code}`));
@@ -109,9 +115,12 @@ function renderWorkerDone(rec, c, bots, workerById) {
   item.append(head);
   const text = c.text || "";
   if (text) {
+    const verdict = reviewLabel(text);
+    const result = element("div", "timeline-result-label", verdict ? "Verdict" : "Worker result");
+    if (verdict) result.append(element("span", `timeline-verdict is-${verdict.toLowerCase()}`, verdict));
     const body = element("div", "timeline-body");
     renderRichText(body, text);
-    item.append(body);
+    item.append(result, body);
   } else if (c.diagnostic_tail || w?.diagnostic_tail || w?.error) {
     const tail = c.diagnostic_tail || w?.diagnostic_tail || w?.error;
     const raw = element("details", "diagnostic");
@@ -171,20 +180,21 @@ export function renderRecordNode(rec, bots, workerById) {
 }
 
 export function renderLiveWorkersStrip(workers, onTerminal, mutate) {
-  const live = workers.filter((w) => activeStates.has(w.state));
+  const live = workers.filter((w) => ACTIVE_WORKER_STATES.has(w.state));
   if (!live.length) return null;
-  const box = element("div", "timeline-live");
+  const anyNeeds = live.some((w) => ["blocked", "error"].includes(w.panelStatus));
+  const box = element("div", `live-activity-card timeline-live ${anyNeeds ? "is-needs" : "is-working"}`);
   for (const w of live) {
     const row = element("div", "timeline-live-row");
+    const info = workerStateInfo(w);
     const agent = agentOf(w.command, w);
-    const act = w.panelActivity || firstLine(w.prompt) || w.state;
-    const dur = formatDuration(w.started_ms ?? w.startedMs);
-    const bad = ["blocked", "error"].includes(w.panelStatus);
+    const act = w.panelActivity || firstLine(w.prompt) || "";
+    const elapsed = liveElapsed(w.started_ms ?? w.startedMs, "timeline-time");
     row.append(
-      element("span", `status-dot ${bad ? "needs-you" : "running"}`),
-      element("span", "timeline-live-text", `${agent} · ${act}`),
+      statePill(info.tone, info.label, { compact: true }),
+      element("span", "timeline-live-text", act ? `${agent} · ${act}` : agent),
     );
-    if (dur) row.append(element("span", "timeline-time", dur));
+    if (elapsed) row.append(elapsed);
     if (onTerminal) {
       const btn = element("button", "terminal-trigger", ">_");
       btn.type = "button";

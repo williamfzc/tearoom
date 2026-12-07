@@ -1,6 +1,6 @@
 // Lightweight Wakes projection over Project Wake Records (cron/every/at/command waits).
 import { transport } from "./transport.js";
-import { element, formatRelativeTime } from "./ui.js";
+import { element } from "./ui.js";
 
 const btn = (text, cls, action) => {
   const b = element("button", cls, text);
@@ -18,9 +18,21 @@ function scheduleLabel(schedule) {
   return "command wait";
 }
 
-export function renderProjectWakes(project, { onRefresh, onError }) {
+function nextRunLabel(nextRun) {
+  if (!nextRun) return "";
+  const timestamp = Date.parse(nextRun);
+  if (Number.isNaN(timestamp)) return `next ${nextRun}`;
+  const seconds = Math.max(0, Math.round((timestamp - Date.now()) / 1000));
+  if (seconds < 60) return `next in ${seconds}s`;
+  if (seconds < 3600) return `next in ${Math.ceil(seconds / 60)}m`;
+  if (seconds < 86400) return `next in ${Math.ceil(seconds / 3600)}h`;
+  return `next ${new Date(timestamp).toLocaleString()}`;
+}
+
+export function renderProjectWakes(project, { bots = [], onRefresh, onError }) {
   const wakes = project?.openWakes || [];
   if (!wakes.length) return null;
+  const botName = (id) => bots.find((b) => b.id === id)?.name || id;
   const details = element("details", "task-group wake-group");
   details.open = true;
   details.append(element("summary", "group-title", `Wakes ${wakes.length}`));
@@ -33,10 +45,12 @@ export function renderProjectWakes(project, { onRefresh, onError }) {
       element("span", "task-row-num", `e${wake.seq}`),
       element("span", "task-row-title", wake.text || "Scheduled wake"),
     );
+    const toNames = (wake.to || []).map((id) => `@${botName(id)}`).join(" ");
     const meta = [
       scheduleLabel(wake.schedule),
+      toNames || null,
       wake.worker ? `worker (${wake.worker.notify || "on_failure"})` : "bot knock",
-      wake.paused ? "paused" : wake.nextRun ? `next ${formatRelativeTime(wake.nextRun)}` : null,
+      wake.paused ? "paused" : nextRunLabel(wake.nextRun),
       wake.lastOutcome?.ending ? `last ${wake.lastOutcome.ending}` : null,
     ].filter(Boolean).join(" · ");
     main.append(head, element("span", "task-row-note", meta));

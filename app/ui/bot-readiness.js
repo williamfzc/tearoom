@@ -19,7 +19,6 @@ export function templateNameFor(agent, argv = []) {
 }
 
 export function createReadinessControls(cmdInput) {
-  const wrap = element("div", "bot-readiness");
   const hint = element("span", "helper-text");
   hint.hidden = true;
 
@@ -62,8 +61,6 @@ export function createReadinessControls(cmdInput) {
     }
   });
 
-  wrap.append(hint, optRow);
-
   const update = (agent, mode) => {
     probeOut.textContent = "";
     const tier = agent?.readiness || (agent ? "" : "quiet_opt_in");
@@ -74,7 +71,8 @@ export function createReadinessControls(cmdInput) {
     optRow.hidden = !needsOptIn;
     if (needsOptIn) {
       const name = templateNameFor(agent, safeArgv(cmdInput.value));
-      optLabel.textContent = `Save hc quiet template (~/.config/herdr-core/templates/${name}.md)`;
+      optLabel.textContent = "Let Tearoom deliver messages when this Agent is quiet";
+      optLabel.title = `Saves ~/.config/herdr-core/templates/${name}.md`;
       optBox.checked = Boolean(agent && tier === "quiet_opt_in");
     } else {
       optBox.checked = false;
@@ -94,7 +92,7 @@ export function createReadinessControls(cmdInput) {
     return [name];
   };
 
-  return { wrap, probeRow, update, prepareSubmitCommand };
+  return { hint, optRow, probeRow, update, prepareSubmitCommand };
 }
 
 function safeArgv(raw) {

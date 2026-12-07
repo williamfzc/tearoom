@@ -242,6 +242,10 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
         .unwrap()
         .iter()
         .any(|row| row["id"] == project));
+    let initial_snap = ok("workspace_snapshot", json!({}));
+    assert_eq!(initial_snap["bots"][0]["unread"], 0);
+    assert_eq!(initial_snap["bots"][0]["attention"], "");
+    assert_eq!(initial_snap["projects"][0]["counts"]["activeWorkers"], 0);
     assert!(
         ok("project_detail", json!({"project":project}))["joinRecipe"]
             .as_str()
@@ -255,6 +259,22 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
     sandbox.assert_service_absent();
     assert!(!sandbox.socket.exists());
 
+    let direct_update = sandbox.cli(&[
+        "project",
+        "send",
+        "--project",
+        direct,
+        "--as",
+        bot,
+        "--json",
+        r#"{"text":"Progress update only","mentions":["owner"]}"#,
+    ]);
+    assert!(direct_update.status.success(), "{:?}", direct_update);
+    assert_eq!(
+        ok("workspace_snapshot", json!({}))["bots"][0]["openAskCount"],
+        0
+    );
+
     let direct_ask = sandbox.cli(&[
         "project",
         "send",
@@ -263,7 +283,7 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
         "--as",
         bot,
         "--json",
-        r#"{"text":"Is the handoff ready?","mentions":["owner"]}"#,
+        r#"{"text":"Is the handoff ready?","mentions":["owner"],"ask":{}}"#,
     ]);
     assert!(direct_ask.status.success(), "{:?}", direct_ask);
     let direct_ask: Value = serde_json::from_slice(&direct_ask.stdout).unwrap();
@@ -378,6 +398,10 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
     let worker = ok("worker_spawn", launch.clone());
     let worker = identifier(&worker);
     assert_eq!(ok("worker_spawn", launch)["id"], worker);
+    assert_eq!(
+        ok("workspace_snapshot", json!({}))["projects"][0]["counts"]["activeWorkers"],
+        1
+    );
     let workers = ok("worker_list", json!({"task":task}));
     assert_eq!(workers["workers"][0]["id"], worker);
     assert_eq!(ok("panel_info", json!({"worker":worker}))["live"], false);
@@ -484,12 +508,29 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
     let files = store.task_files_dir(task);
     std::fs::write(files.join("walkthrough.html"), "<h1>Verified</h1>").unwrap();
     std::fs::write(files.join("clip.webm"), b"media").unwrap();
+    std::fs::write(files.join("checklist.md"), "# Checklist\n\n- Owner ready").unwrap();
+    std::fs::write(files.join("notes.txt"), b"read me").unwrap();
+    std::fs::write(files.join("archive.bin"), [0_u8, 159, 146, 150]).unwrap();
     assert_eq!(
         ok(
             "task_file_preview",
             json!({"task":task,"file":"walkthrough.html"})
         )["html"],
         "<h1>Verified</h1>"
+    );
+    assert_eq!(
+        ok(
+            "task_file_preview",
+            json!({"task":task,"file":"checklist.md"})
+        ),
+        json!({"kind":"text","file":"checklist.md","text":"# Checklist\n\n- Owner ready"})
+    );
+    assert_eq!(
+        ok(
+            "task_file_preview",
+            json!({"task":task,"file":"archive.bin"})
+        )["kind"],
+        "unsupported"
     );
     assert!(
         ok("task_file_preview", json!({"task":task,"file":"clip.webm"}))["dataUrl"]
@@ -500,7 +541,13 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
     std::os::unix::fs::symlink(files.join("walkthrough.html"), files.join("alias.html")).unwrap();
     assert_eq!(
         ok("task_detail", json!({"task":task}))["files"],
-        json!(["clip.webm", "walkthrough.html"])
+        json!([
+            "archive.bin",
+            "checklist.md",
+            "clip.webm",
+            "notes.txt",
+            "walkthrough.html"
+        ])
     );
     for file in ["../walkthrough.html", "alias.html"] {
         assert!(invoke("task_file_preview", json!({"task":task,"file":file})).is_err());
