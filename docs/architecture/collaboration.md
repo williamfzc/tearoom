@@ -3,7 +3,7 @@ type: architecture
 title: Project Bot sessions and mailbox push-hook delivery
 description: Per-(Project, Bot) herdr core sessions, read-only bot_inbox with explicit ack, aggregated doorbell push hooks, the Plan Record, idle release, and local service.
 tags: [architecture, collaboration, hc, inbox, hooks]
-timestamp: 2026-12-05
+timestamp: 2026-12-07
 ---
 
 # Project Bot sessions and mailbox push-hook delivery
@@ -19,9 +19,12 @@ and implementation gaps in [status.md](status.md#format-6-cutover).
 Every Bot process Tearoom starts runs in its home directory (`bots/<id>/`),
 receiving `TEAROOM_ACTOR=<bot-id>`, `TEAROOM_PROJECT=<project-id>`,
 `TEAROOM_PROJECT_FILES=<workspace>/projects/<project-id>/files`, and
-`TEAROOM_HOME=<root>` (when non-default) via `/usr/bin/env`, executing the
-exact `command` argv stored in `tearoom.sqlite` verbatim with `hc` labels
-`tearoom.workspace`, `tearoom.project`, and `tearoom.bot`.
+`TEAROOM_HOME=<root>` (when non-default) through `herdr core`'s `terminal.run`
+`env` map (never wrapping `argv[0]` in `/usr/bin/env`, so `herdr core` can
+resolve native `~/.config/herdr-core/templates/<name>.md` templates directly
+when a Bot's `command` names one), executing the exact `command` argv stored in
+`tearoom.sqlite` verbatim with `hc` labels `tearoom.workspace`,
+`tearoom.project`, and `tearoom.bot`.
 
 - **Project-scoped conversation isolation:** each `(Project, Bot)` pair maps to
   at most one live `hc` session and one Agent conversation. The same Bot in two
@@ -94,11 +97,21 @@ knocks**:
    - Re-sending a doorbell hook never duplicates Tearoom mutations as long as
      Bots use `--idempotency-key` on `worker spawn` / `project send`; PTY
      cannot guarantee exactly-once external side effects.
-5. **Readiness gate & `done` race note:** Tearoom never blindly types into an
-   unready or `blocked` terminal. Auto-waking is supported only for tested
-   interactive presets that reliably emit OSC 7501 readiness (or an atomic
-   `hc` guard covering both `idle` and `done`; non-OSC interactive CLIs require
-   manual terminal interaction rather than guessing readiness from silence).
+5. **Readiness gate, `done` state, and `hc` template fallback:** Tearoom never
+   blindly types into a `working` or `blocked` terminal.
+   - **OSC 7501 CLIs (preferred):** both `idle` and `done` are valid
+     ready-for-knock states. When `hc` observes `idle`, Tearoom sends with `hc`'s
+     atomic `if: "idle"` guard; when an OSC 7501 CLI settles in `done` after a
+     turn (for example Antigravity CLI `agy`), Tearoom sends using an
+     `idle`/`done` guard (or an unguarded `hc` `terminal.send` that still
+     enforces `hc`'s built-in `blocked` refusal and human-draft wait, relying on
+     doorbell idempotency and `started` verification).
+   - **Non-OSC interactive CLIs (explicit opt-in fallback):** a Bot whose
+     `command` references an `hc` template configured with `ready: quiet` (and
+     optional `submit` / `stop` / `paste_gap_ms`) may receive doorbell knocks
+     without OSC 7501; Tearoom labels this degraded (no `blocked` dialog
+     detection) and never guesses readiness from silence on unconfigured CLIs.
+     See [agent-integration.md](../reference/agent-integration.md#onboarding-custom-models-and-unsupported-clis).
 
 ## Trust framing
 
@@ -149,6 +162,38 @@ Durable multi-step continuity lives in an ordinary unaddressed Project Record:
   constraints by `seq`; (3) open batch items by Task/Worker/Wake ID; (4) next
   step and continue condition (preventing early integration or duplicate
   `worker spawn`).
+
+## Durable Task event log and causal audit
+
+Every Task owns an append-only `task_records` stream (`Format-6`, zero side
+tables). Every state mutation and Bot wake commits its event Record inside the
+same SQLite `BEGIN IMMEDIATE` transaction as the mutation or `bot_inbox`
+enqueue, so the timeline is a truthful causal ledger of **who created/edited
+what, who finished what, and who was woken next**:
+
+- **`task_created` (`e1`):** committed when a Task is created, recording
+  `author`, `title`, `description`, `tags`, and initial `assignees`.
+- **`task_updated`:** committed when `task update` changes title, description,
+  tags, or Bot assignees (`assigned` / `unassigned`), recording `author` and
+  only the fields that actually changed.
+- **`task_status`:** committed on every status transition (`from`, `to`, `text`,
+  `trigger`: `manual | worker_spawn | wake_registered | wake_fired |
+  wake_canceled`), carrying `wake_seq` / `wake_occurrence` and any `woke` Bots
+  when driven by a linked Wake, plus `stopped_workers` / `canceled_wake` when
+  closing a Task cleans up live work.
+- **`worker_spawn` / `worker_started` / `worker_report` / `worker_stop_requested`
+  / `worker_done`:** full one-shot execution chain on the Task stream — who
+  spawned which `command` (including `wake_seq` / `wake_occurrence` when spawned
+  by a Wake), when the slot was claimed and started (`queue_wait_ms`,
+  idempotent `worker-start:<id>`), explicit reports, who requested a stop and
+  why, and final settlement (`ending`, `command`, `exit_code`, `signal`,
+  `duration_ms`, `caller_bot_id`, **`woke`** listing the actual Bot enqueued
+  to `bot_inbox`, and `notify_policy` / `notify_suppressed` when intentionally
+  quiet).
+- **Task comments (`task note`):** record `woke: [bot_id, ...]` matching the
+  exact Bots atomically enqueued into `bot_inbox` in that transaction (empty
+  when `--quiet` or `--to @owner` only), alongside `mentions`, `reply_to`, and
+  `ask`.
 
 ## Local collaboration service
 

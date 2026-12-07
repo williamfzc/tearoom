@@ -3,7 +3,7 @@ type: product
 title: Product definition
 description: Authoritative definition of Tearoom's Bots, Projects, Tasks, Workers, Record logs, push-hook delivery, and completion standard.
 tags: [product, scope, authority]
-timestamp: 2026-12-06
+timestamp: 2026-12-07
 ---
 
 # Product definition
@@ -250,10 +250,13 @@ Full delivery mechanics live in
   fresh process that resumes from Project history, active Tasks, and the latest
   `## Plan` Record
   ([collaboration.md](architecture/collaboration.md#the-plan-record)).
-- **Wakes (timers & long commands):** a Bot may park on a command or time via a
-  standing **wake** Record without holding its `hc` session open; when the
-  wake fires, Tearoom pushes a hook into the `(Project, Bot)` session and
-  resumes any linked `waiting` Task ([wakes.md](architecture/wakes.md)).
+- **Wakes (timers, `cron`, & long commands):** a Project or Bot may park on a
+  command, one-shot time, interval, or IANA-timezone `cron` schedule via a
+  standing **wake** Record without holding any `hc` session open; when the wake
+  fires (and passes any zero-LLM `run` precheck), Tearoom either pushes a hook
+  into the `(Project, Bot)` session or spawns an isolated one-shot Worker with
+  quiet-by-default routine notification (`notify: on_failure`) and resumes any
+  linked `waiting` Task ([wakes.md](architecture/wakes.md)).
 - **Independent review:** an executor cannot certify independent review; a Bot
   spawns a second Worker backed by a distinct Agent CLI on the same Task to
   evaluate shared evidence in `tasks/<id>/files/` and record a verdict.
@@ -271,7 +274,7 @@ Task, and Worker** core:
   achievable in the desktop has first-class CLI support, expressed in the idiom
   natural to its audience.
 - **Single contract:** the CLI exposes `bot`, `project`, `task`, `worker`,
-  `service`, `hc`, and `skill` ([cli.md](reference/cli.md));
+  `wake`, `agent`, `service`, `hc`, and `skill` ([cli.md](reference/cli.md));
   [app.md](reference/app.md) owns the desktop interface.
 - **Agents choose how to work:** Bots use CLI reads and writes to coordinate,
   diagnose failures, and decide when to ask for help. Tearoom owns durable

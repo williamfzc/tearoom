@@ -3,7 +3,7 @@ type: architecture
 title: Workers
 description: Task-bound one-shot execution instances over herdr core — instantiation, instance-bound settlement, diagnostic tail, inbox callbacks, and crash recovery.
 tags: [architecture, worker, execution, hc, orchestration]
-timestamp: 2026-12-05
+timestamp: 2026-12-07
 ---
 
 # Workers
@@ -41,8 +41,22 @@ an instance created from a class — bound strictly to one **Task**:
 A Bot (from a Project session) or the owner instantiates a Worker via:
 
 ```text
-tearoom worker spawn --task <task> (--agent <preset> | --command <prog> [--arg ...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
+tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
 ```
+
+- **Preset & model passthrough:** `--agent <preset>` resolves locally detected
+  presets (`claude`, `codex`, `agy`, `pi`, `opencode`) and optional `--model
+  <model>` appends the CLI's native model flag verbatim so callers do not hand-
+  assemble raw argv just to switch models.
+- **Launch-with-prompt mode for non-OSC CLIs:** when `--command` (or its
+  `--arg` list) contains the literal `{prompt}` placeholder, Tearoom substitutes
+  the compiled Worker execution envelope directly into `argv` at launch time
+  instead of waiting for OSC 7501 `idle` and pasting via `terminal.send`. The
+  Worker transitions straight to `running` on spawn and settles strictly on
+  process exit (or explicit `worker stop`) using `worker report` and exit code.
+  This is the zero-adapter path for non-interactive CLIs (`opencode run`,
+  `claude -p`, `trae`, `freebuff`, custom model scripts); see
+  [agent-integration.md](../reference/agent-integration.md#onboarding-custom-models-and-unsupported-clis).
 
 - **Caller binding:** when invoked inside a Bot's `(Project, Bot)` session
   (`TEAROOM_PROJECT` + `TEAROOM_ACTOR` set), `caller` is recorded automatically
@@ -130,10 +144,11 @@ source:
   optionally captures a bounded diagnostic tail labeled `diagnostic_tail`
   (source + truncation flag) for human/Bot inspection — never promoted into
   `result_seq` or formal acceptance evidence.
-- **Presets without reliable OSC 7501 status:** presets that do not emit
-  reliable OSC lifecycle signals either run in launch-with-prompt mode settled
-  strictly on process exit, or require explicit `worker stop`; silence is never
-  guessed as completion.
+- **Presets without reliable OSC 7501 status:** CLIs that do not emit reliable
+  OSC 7501 lifecycle signals run in launch-with-prompt mode (`{prompt}` in
+  `argv`), settling strictly on process exit (or explicit `worker stop`).
+  Interactive CLIs without OSC 7501 and without `{prompt}` are never guessed as
+  complete from silence.
 - **Single-transaction settlement:** freezing `result_seq`, appending the
   `tearoom`-authored `worker_done` Record (idempotency key `worker:<wid>`),
   updating `workers.state`, and inserting the callback item into `bot_inbox`

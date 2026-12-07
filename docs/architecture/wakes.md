@@ -1,16 +1,19 @@
 ---
 type: architecture
 title: Wakes
-description: Standing Wake Records that let a Bot park on a command or a time and be woken in its Project session with the result, modeled on Orca's Automations.
+description: Standing Wake Records for command waits, clocks, cron schedules, Bot knocks, and isolated one-shot Worker routines without adding a fifth entity.
 tags: [architecture, wakes, waiting, scheduling, automation]
-timestamp: 2026-12-05
+timestamp: 2026-12-07
 ---
 
 # Wakes
 
-Wakes let a Bot park on a long-running command or the clock without holding its
-`(Project, Bot)` `hc` session open. The scheduler consumes Project Records, binds optional Task waits, and
-inserts firing notifications into the recipient's durable inbox.
+Wakes let a Project schedule work on a long-running command, a one-shot time, an
+interval, or a `cron` calendar schedule without holding any `(Project, Bot)` `hc`
+session open. The scheduler consumes Project Records, binds optional Task waits,
+and on fire either knocks a Bot's durable inbox or spawns an isolated one-shot
+Worker. Wakes extend Projects, Tasks, and Workers as Records and triggers — they
+do not add a fifth entity.
 
 ## Why wakes exist
 
@@ -21,68 +24,104 @@ a time tomorrow morning, or a periodic check script — holding a live Bot
 session open wastes resources and caps long-horizon plans.
 
 Abstracted to the system itself, Tearoom watches only **a command's exit** or
-**the clock**; an outside system reaches Tearoom through an ordinary addressed
-`tearoom project send --to @bot --idempotency-key <key>`. A **wake** is one
-standing Project Record stating *when* to act, *which command to run first* if
-any, *which `(Project, Bot)` session to wake*, and optionally *which `task_id`
-is waiting on it*.
+**the clock** (including IANA-timezone `cron` schedules); an outside system
+reaches Tearoom through an ordinary addressed `tearoom project send --to @bot
+--idempotency-key <key>`. A **wake** is one standing Project Record stating
+*when* to act, *which command precheck to run first* if any, *what action to
+take* (knock a `(Project, Bot)` session or spawn an isolated one-shot Worker),
+and optionally *which `task_id` is waiting on it*.
 
 ## The rule
 
 A **wake** is a Record in a Project's stream carrying a `wake` clause (and no
-`mentions`, so saving it wakes nobody). Each time it fires, the service appends
-one `tearoom`-authored `wake_event` Record and enqueues it for the target
-`(Project, Bot)` session's [inbox](collaboration.md#mailbox-bot_inbox-and-doorbell-hooks).
+`mentions`, so saving it wakes nobody), created via `tearoom wake create` or
+`tearoom project send --json`. Each time it fires, the service appends one
+`tearoom`-authored `wake_event` Record and executes its configured target:
+
+1. **Bot session knock (`to`):** enqueues the firing into each target
+   `(Project, Bot)` session's
+   [inbox](collaboration.md#mailbox-bot_inbox-and-doorbell-hooks) (best for
+   resuming an ongoing Plan or Task wait).
+2. **Isolated one-shot Worker (`worker`):** spawns a fresh one-shot
+   [Worker](workers.md) on the target Task (or an auto-created Project Task for
+   that routine/run) without waking or polluting any Bot's main conversation
+   session — Tearoom's equivalent of Orca's `runsIn: new`.
 
 ```json
-{"text": "CI finished",
- "wake": {"to": ["@self"], "task": "task-9f8e7d6c",
-          "every": 600, "until": "2026-12-05T18:00:00+08:00",
-          "once": true,
-          "run": {"command": ["scripts/ci-status.sh"]}, "when": "success"}}
+{"text": "Nightly local disk cleanup",
+ "wake": {"cron": "0 1 * * *", "tz": "Asia/Shanghai",
+          "run": {"command": ["scripts/disk-precheck.sh"], "timeout_secs": 120},
+          "when": "failure",
+          "worker": {"agent": "claude", "model": "claude-deepseek-v4-1-flash",
+                     "prompt": "Clean safe caches and report freed space.",
+                     "notify": "on_failure"}}}
 ```
 
 | Field | Meaning |
 |---|---|
-| `to` | Target Bots on the Project (`@name` or `@self`, resolved to Bot IDs on write and filtered against Project membership on fire; `@owner` refused). Required. |
-| `text` | Human-readable wait description shown while open and carried into the firing hook. |
-| `task` | Optional `task_id` in the same Project. On a one-shot wait (`now` + `run`, `at`/`in`, or `every` + `run` + `once`), registering the wake runs through the Store's Task transition guard: refuses if the Task is closed or already bound to another blocking wake, sets `tasks.waiting_wake_seq = wake_seq` and `tasks.status = 'waiting'` (`status_note = text`) atomically. Firing, canceling, or replacing checks `tasks.waiting_wake_seq == wake_seq` so a late or replaced wake never prematurely resumes a newer wait. |
-| `at`, `in`, `every` | Trigger: `at` or `in` alone is one-shot; `every` alone recurs from one interval after creation; `at` + `every` recurs anchored at `at`; `in` never combines with `every`. |
-| `run` | Optional command argv (no shell), `cwd` (default `tasks/<task_id>/files/` if `task` set, else `projects/<project_id>/files/`), `timeout_secs` (60 for recurring checks, none for waits). |
-| `when` | With `every` and `run`: `success` (default) or `failure` — exit condition that lets an occurrence fire. |
-| `once` | With `every` and `run`: close the wake after its first firing (turns a recurring check into a wait). |
+| `to` | Target Bots on the Project (`@name` or `@self`, resolved to Bot IDs on write and filtered against Project membership on fire; `@owner` refused). Required unless `worker` is set; may be paired with `worker` to name who receives callbacks when `notify` triggers. |
+| `worker` | Optional isolated one-shot Worker spec (`agent` + optional `model`, or `command` argv including `{prompt}` for non-OSC CLIs; `prompt`; optional `cwd`; optional `notify`: `always`, `on_failure`, or `never`). Default `notify` is `on_failure` for recurring routines (silent on clean completion, matching `NO_REPLY` restraint) and `always` for one-shots. |
+| `text` | Human-readable wait or schedule description shown while open and carried into the firing hook or auto-created Task title. |
+| `task` | Optional `task_id` in the same Project. On a one-shot wait (`now` + `run`, `at`/`in`, or `every`/`cron` + `run` + `once`), registering the wake runs through the Store's Task transition guard: refuses if the Task is closed or already bound to another blocking wake, sets `tasks.waiting_wake_seq = wake_seq` and `tasks.status = 'waiting'` (`status_note = text`) atomically. Firing, canceling, or replacing checks `tasks.waiting_wake_seq == wake_seq` so a late or replaced wake never prematurely resumes a newer wait. For recurring `worker` wakes with no fixed `task`, each firing creates or reuses a tagged Task in the Project so artifacts and audit stay inspectable. |
+| `at`, `in`, `every`, `cron`, `tz` | Trigger: `at` or `in` alone is one-shot; `every` alone recurs from one interval after creation; `at` + `every` recurs anchored at `at`; `cron` is a standard 5-field POSIX expression evaluated in `tz` (IANA timezone, defaulting to the host local timezone; DST-safe calendar arithmetic). `in` never combines with `every` or `cron`, and `cron` never combines with `every`. |
+| `run` | Optional zero-LLM precheck or wait command argv (no shell), `cwd` (default `tasks/<task_id>/files/` if `task` set, else `projects/<project_id>/files/`), `timeout_secs` (`120` default for recurring checks, none for one-shot waits). |
+| `when` | With recurring `every`/`cron` and `run`: `success` (default) or `failure` — exit condition required before firing `to` or spawning `worker`. Non-matching runs log no noisy chat event and wake zero LLM turns. |
+| `once` | With recurring `every`/`cron` and `run`: close the wake after its first firing (turns a recurring check into a wait). |
 | `until` | Optional RFC 3339 deadline with explicit offset; no occurrence is attempted past `until`. |
 
 Validation runs before storage (exit 1 on refusal): rejects mixed payloads
-(`wake` with `mentions`, `ask`, or reserved event `type`), invalid triggers or
-calendar overflow, `until` earlier than first occurrence, `once` without `run`,
-unmatched `task`, or exceeding 16 open wakes per Project. Editing a wake is a
-single atomic replacement Record carrying `reply_to` naming the open wake,
+(`wake` with `mentions`, `ask`, or reserved event `type`), invalid triggers,
+invalid `cron` or unknown `tz`, calendar overflow, `until` earlier than first
+occurrence, `once` without `run`, missing both `to` and `worker`, unmatched
+`task`, or exceeding 32 open wakes per Project. Editing a wake is a single
+atomic replacement Record carrying `reply_to` naming the open wake,
 `"cancel": true`, and the new `wake` clause.
+
+## Control Records (`pause`, `resume`, `trigger`, `cancel`)
+
+All wake lifecycle controls are append-only Project Records referencing the
+wake's `seq` (`reply_to`), never a side JSON file:
+
+- **Pause / resume:** `{"reply_to": <seq>, "wake_control": "pause"}` suspends
+  clock/precheck evaluation without losing schedule state;
+  `{"reply_to": <seq>, "wake_control": "resume"}` resumes from the next future
+  occurrence (never replaying missed occurrences while paused).
+- **Manual run (`trigger`):** `{"reply_to": <seq>, "wake_control": "trigger"}`
+  fires one immediate ad-hoc occurrence (running `run` if present, then `to` or
+  `worker`) without shifting the regular schedule.
+- **Cancel:** `{"reply_to": <seq>, "cancel": true}` closes the wake permanently
+  and kills any in-flight wake command terminal.
 
 ## When a wake fires
 
 | Trigger | Without `run` | With `run` |
 |---|---|---|
 | none (now) | Refused: nothing to wait for. | Run command once; fire with its outcome. |
-| `at <time>` or `in <seconds>` | Deliver `text` once at that time. | At that time, run command and fire once with its outcome. |
-| `every <seconds>` (alone or anchored at `at`) | Deliver `text` on every occurrence. | Run command on every occurrence; fire only when exit matches `when`. |
+| `at <time>` or `in <seconds>` | Execute target (`to` or `worker`) once at that time. | At that time, run command and fire once with its outcome. |
+| `every <seconds>` (alone or anchored at `at`) or `cron` (+ `tz`) | Execute target on every occurrence. | Run precheck command on every occurrence; execute target only when exit matches `when`. |
 
 ## Firings, time rules, and commands
 
-- **Firing Record & inbox:** authored only by `tearoom` (`type: "wake_event"`,
-  idempotency key `wake:<project>:<wake_seq>:<occurrence>`), carrying
-  `ending` (`fired`, `deadline`, `missed`, or `failed`), `scheduled_for`,
-  `exit_code`, `signal`, `duration_ms`, and the last 20 lines of output
-  (`tail`). In the same SQLite transaction, inserts one unread item into
-  `bot_inbox` (`source_key = wake:<project>:<wake_seq>:<occurrence>`) for each
-  eligible target Bot still on the Project and — if `tasks.waiting_wake_seq ==
-  wake_seq` — clears `waiting_wake_seq` and transitions `tasks.status` back to
-  `in_progress`.
-- **Time rules:** `every >= 60s`, `in >= 1s`, explicit RFC 3339 offsets; at
-  most one late occurrence caught up after downtime; 12-hour grace window
-  (one-shots past grace fire `missed`, routines skip); overlapping due
-  occurrences skip while a command is still running.
+- **Firing Record, inbox & Worker dispatch:** authored only by `tearoom`
+  (`type: "wake_event"`, idempotency key `wake:<project>:<wake_seq>:<occurrence>`),
+  carrying `ending` (`fired`, `deadline`, `missed`, or `failed`),
+  `scheduled_for`, `exit_code`, `signal`, `duration_ms`, and the last 20 lines
+  of output (`tail`). In the same SQLite transaction:
+  - If `worker` is set, Tearoom inserts the one-shot Worker row (idempotency key
+    `wake-worker:<project>:<wake_seq>:<occurrence>`) so settlement follows the
+    standard [Worker](workers.md) lifecycle and honors `notify` (`always`,
+    `on_failure`, or `never`) before enqueueing into `bot_inbox` or raising
+    `Needs you`.
+  - Otherwise, Tearoom inserts one unread item into `bot_inbox`
+    (`source_key = wake:<project>:<wake_seq>:<occurrence>`) for each eligible
+    target Bot still on the Project.
+  - If `tasks.waiting_wake_seq == wake_seq`, Tearoom clears `waiting_wake_seq`
+    and transitions `tasks.status` back to `in_progress`.
+- **Time rules:** `every >= 60s`, `in >= 1s`, valid 5-field `cron` + IANA `tz`,
+  explicit RFC 3339 offsets on `at`/`until`; at most one late occurrence caught
+  up after downtime; 12-hour grace window (one-shots past grace fire `missed`,
+  routines skip); overlapping due occurrences skip while a command or prior
+  occurrence Worker is still running.
 - **Commands:** each command runs in a dedicated `hc` terminal (`no_parent`)
   carrying `tearoom.workspace` and `tearoom.wake.*` labels (deliberately
   separate from Bot session labels so a Bot session can idle-release while the
@@ -131,10 +170,15 @@ single atomic replacement Record carrying `reply_to` naming the open wake,
 
 ## Refused here, with reopening conditions
 
-- **Cron expressions, RRULE, presets, and local time zones.** Anchored
-  intervals cover hourly/daily work; reopen on weekday/month needs.
+- **A fifth top-level `Automation` entity or side ledgers (`wakes.json`).**
+  Every wake and control action (`pause`, `resume`, `trigger`, `cancel`) stays a
+  visible Project Record projected by `tearoom wake` and the desktop Wakes view.
+- **Full RFC 5545 RRULEs or implicit wake chaining.** Standard 5-field `cron` +
+  IANA `tz` plus `at`/`in`/`every` covers daily, weekday, weekly, and monthly
+  schedules without RRULE parser complexity; firings never implicitly register
+  another wake. Reopen RRULE only if a real schedule cannot be expressed with
+  5-field `cron`.
 - **Event bus, HTTP listener, or external connectors.** External events enter
   via blocking command exits or `tearoom project send`.
-- **Default expiry or pause flags.** Cancel and rewrite instead.
-- **Side ledgers (`wakes.json`) and implicit wake chaining.** Every wake is a
-  visible Record; firings never implicitly register another wake.
+- **Default expiry on routines.** Cancel, pause, or set an explicit `until`
+  instead.

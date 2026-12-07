@@ -3,10 +3,80 @@ type: log
 title: Change log
 description: Dated record of product decisions and structural changes, newest first.
 tags: [log, history]
-timestamp: 2026-09-10
+timestamp: 2026-12-07
 ---
 
 # Change log
+
+## 2026-12-07 — Durable causal Task event log and timeline visibility
+
+Comparing Tearoom's Task timeline against Orca's `item_events` exposed missing
+durable audit links: `create_task`, `update_task_*`, `stop_worker`, and Worker
+start transitions wrote no Records; `task_note`, `worker_done`, and Wake-driven
+`task_status` transitions enqueued `bot_inbox` rows without recording which
+Bots were actually woken (`woke`); and the desktop timeline hid `from → to`,
+read `worker_done.state` instead of `ending`, and collapsed timestamps to coarse
+relative buckets (`1d`).
+
+**Choice:** commit every Task lifecycle and wake event atomically inside the
+existing Format-6 `task_records` stream (`task_created`, `task_updated`,
+enriched `task_status`, `worker_spawn`, `worker_started`,
+`worker_stop_requested`, `worker_done`, and `task_note` with exact `woke`
+recipients) and surface day-grouped `HH:MM` timelines, collapsible Worker
+briefs, causal `woke` badges, live running Worker cards, and board-level latest
+activity ([collaboration.md](architecture/collaboration.md#durable-task-event-log-and-causal-audit)).
+
+**Refused:** adding a separate activity-log table or side JSONL stream, or
+writing noisy periodic knock-retry ticks into `task_records`.
+**Reopen** a cross-Task Project-wide timeline view only if per-Task timelines
+plus board-level latest activity prove insufficient during daily multi-Task use.
+
+## 2026-12-07 — Align `herdr-core` compatibility, custom CLI onboarding, and Wake routines
+
+Comparing Tearoom against real daily multi-Agent workflows in Orca (`opencode`
+lead Bots, `agy` supervisory Bots, high-volume Claude Workers with per-run
+`--model` overrides, and daily/periodic cron routines with `runsIn: new`
+isolation) alongside a source audit of embedded `herdr-core` surfaced two
+avoidable blockers:
+
+1. **Unused `herdr-core` compatibility & rigid CLI onboarding:** Tearoom locked
+   automated knocks to `if: "idle"` (blocking OSC 7501 CLIs like `agy` that rest
+   in `done`), wrapped Bot `argv[0]` in `/usr/bin/env` (bypassing `hc`'s native
+   `~/.config/herdr-core/templates/*.md` `ready: quiet`/`submit`/`paste_gap_ms`
+   support), left non-OSC launch-with-prompt Worker exit settlement
+   unimplemented, omitted `opencode` discovery/plugin support, and lacked
+   `worker spawn --model` passthrough and a CLI readiness probe.
+2. **Underpowered Wakes for daily routines:** requiring hand-crafted
+   `project send --json` payloads with raw second intervals, waking only shared
+   `(Project, Bot)` sessions (polluting main threads and spending LLM turns on
+   healthy no-op runs), and lacking `pause`/`resume`/`trigger` controls made
+   daily routines far weaker than Orca Automations.
+
+**Choice:**
+- Align directly with `herdr-core` and define three official CLI onboarding
+  tiers ([agent-integration.md](reference/agent-integration.md#onboarding-custom-models-and-unsupported-clis)):
+  (1) native/plugin OSC 7501 supporting both `idle` and `done` knocks (adding
+  `opencode` discovery + `skill --opencode-plugin` / `--osc-adapter` and
+  `agent probe`); (2) zero-adapter `{prompt}` launch-with-prompt exit-settled
+  Workers plus `worker spawn --model` passthrough; (3) opt-in `hc` template
+  (`ready: quiet`) support for non-OSC interactive Bots by removing Bot
+  `/usr/bin/env` wrapping.
+- Upgrade Wakes without adding a fifth entity
+  ([wakes.md](architecture/wakes.md), [cli.md](reference/cli.md#wakes)): add
+  5-field `cron` + IANA `tz`, add an isolated one-shot `worker` target with
+  quiet-by-default `notify` (`on_failure`), add Record-backed
+  `pause`/`resume`/`trigger` controls, expose first-class `tearoom wake` CLI
+  commands, and add a desktop Wakes projection view.
+- Record all newly aligned items as open implementation gaps in
+  [status.md](architecture/status.md#known-open-gaps) before code changes begin.
+
+**Refused:** adding a fifth `Automation` entity or side JSON ledger,
+screen-scraping terminal output to guess Agent state, building an external
+event bus or webhook listener, and multi-machine remote execution (explicitly
+deferred for now).
+**Reopen** multi-machine remote execution when single-machine Bot/Worker/Wake
+workflows are proven end to end; reopen full RFC 5545 RRULEs only if 5-field
+`cron` + `tz` cannot express a recurring schedule.
 
 ## 2026-12-06 — Decouple Bot direct chat from Projects and add Task assignees
 

@@ -1,9 +1,9 @@
 ---
 type: reference
 title: Agent integration guide
-description: Operator setup for Agent CLIs over embedded herdr core for Bot and Worker sessions, OSC 7501 readiness, and review independence limits.
+description: Operator setup for Agent CLIs over embedded herdr core, OSC 7501 readiness, three-tier onboarding for custom models and unsupported CLIs, and review independence limits.
 tags: [reference, agents, integration, cli, hc]
-timestamp: 2026-12-05
+timestamp: 2026-12-07
 ---
 
 # Agent integration guide
@@ -66,8 +66,45 @@ question/permission/sign-in event and its `agent_error` handler does not fire.
 
 ### Antigravity CLI
 
-Antigravity CLI 1.5.20 (`agy`) natively emits OSC 7501 (`app=antigravity`,
+Antigravity CLI 1.5.20+ (`agy`) natively emits OSC 7501 (`app=antigravity`,
 including folder-trust `blocked` and turn `done`) without a status extension.
+Because `agy` rests in `done` rather than `idle` after a turn, multi-turn Bot
+knocks rely on the `done`-state readiness contract in
+[collaboration.md](../architecture/collaboration.md#mailbox-bot_inbox-and-doorbell-hooks)
+(implementation status tracked in [status.md](../architecture/status.md#known-open-gaps)).
+
+### OpenCode
+
+OpenCode (`opencode`) supports two clean paths:
+
+- **Interactive Bot & Worker sessions (OSC 7501 plugin):** Tearoom discovers
+  installed models from `~/.config/opencode/opencode.json` (and `opencode
+  models`) and ships a minimal JS plugin (`tearoom skill --opencode-plugin`)
+  that listens to OpenCode's `session.status`, `permission.asked`, and
+  `question.asked` hooks and emits OSC 7501 (`idle`, `working`, `blocked`).
+  Note that legacy `herdr` plugins (`HERDR_SOCKET_PATH` / `HERDR_PANE_ID`) do
+  not speak to embedded `herdr-core`.
+- **Zero-adapter one-shot Workers:** pass `--command opencode --arg run --arg
+  "{prompt}"` (plus `--arg -m --arg <provider/model>` when overriding models) to
+  use launch-with-prompt exit settlement with no plugin required.
+
+## Onboarding custom models and unsupported CLIs
+
+`herdr-core` deliberately stores program-reported status (OSC 7501) and never
+scrapes screen text to guess Agent brands. Tearoom aligns directly with
+`herdr-core` and exposes three official onboarding tiers for custom models or
+unlisted CLIs:
+
+| Tier | Best for | Setup | Guarantees |
+|---|---|---|---|
+| **1. OSC 7501 (native or hook plugin)** | Long-lived Bots and interactive Workers (`claude`, `codex`, `agy`, `pi`, `opencode`, or any hookable custom CLI) | Native OSC 7501, a bundled plugin (`tearoom skill --pi-extension` / `--opencode-plugin`), or a ~30-line hook following `tearoom skill --osc-adapter` | Full readiness (`idle` / `done`), `blocked`/`error` surfacing to `Needs you`, clean turn settlement |
+| **2. Launch-with-prompt one-shot Worker (`{prompt}`)** | Custom model wrappers, internal CLIs (`trae`, `freebuff`), `opencode run`, `claude -p`, `codex exec`, or scripts | `tearoom worker spawn --task <t> --command <prog> --arg ... --arg "{prompt}" --prompt "..."` | Zero OSC adapter needed; settles strictly on process exit + `worker report` |
+| **3. `herdr-core` Template (`ready: quiet`)** | Interactive third-party CLIs that have no hook/plugin API | Save `~/.config/herdr-core/templates/<name>.md` with `command:`, `ready: quiet`, and optional `submit:` / `stop:` / `paste_gap_ms:`, then set Bot `command` to `["<name>"]` | Reuses `hc`'s native template delivery; explicitly degraded (no `blocked` dialog detection) |
+
+Verify any custom or newly updated CLI before assigning production work with
+`tearoom agent probe --command <prog> [--arg ...]`, which launches an isolated
+`hc` terminal and reports whether OSC 7501 arrived, whether turn end rests in
+`idle` or `done`, and whether a second knock is accepted.
 
 ## Startup and observed readiness
 
@@ -77,10 +114,12 @@ ship with Tearoom releases), authenticate each Agent CLI, and clear one-time
 folder-trust, update, or sign-in prompts. A terminal blocked on a startup
 dialog is not ready and surfaces as `Needs you` (`blocked`).
 
-Automated PTY input uses hc's atomic `idle` guard. An Agent that remains in
-`done` or never reports readiness requires manual input or an integration
-that reliably reports `idle` when the input box is ready. The bundled Pi
-extension reports `idle` on turn end for this reason.
+Automated PTY input aligns with `herdr-core` readiness: OSC 7501 `idle` uses
+`hc`'s atomic `if: "idle"` guard, OSC 7501 `done` follows the `done`-state knock
+rule in [collaboration.md](../architecture/collaboration.md#mailbox-bot_inbox-and-doorbell-hooks),
+and non-OSC interactive CLIs opt in explicitly through an `hc` template
+(`ready: quiet`). Unconfigured CLIs that never report readiness are never guessed
+as ready from silence.
 
 Smoke-test a new Bot in a 1-Bot Project: send a short message, verify `hc`
 reports readiness, accepts the doorbell hook, runs `project inbox`, responds

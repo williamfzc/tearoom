@@ -3,7 +3,7 @@ type: reference
 title: App contract
 description: Authoritative contract for the optional Tauri desktop window under the Format-6 Bot, Project, Task, and Worker model.
 tags: [reference, app, desktop, contract]
-timestamp: 2026-12-06
+timestamp: 2026-12-07
 ---
 
 # App contract
@@ -72,12 +72,30 @@ Task workspaces) from **Bots** (direct conversational command centers):
   terminal and remembers the selection locally. The page shows the active
   workspace path and lets the owner copy it.
 - **Bot Settings & Creation modal:** **+ New Bot** or **Settings** on a Bot's
-  Direct Chat opens a modal with an **Agent** picker grouped by installation
-  status and a live **Model** picker
-  (`Agent default` / discovered local models / `Custom model…`), editable
-  `name`, Role & instructions (`SOUL.md`), raw launch `command` argv under
-  **▸ Advanced**, **Save** / **Create Bot**, and **Delete Bot** — with zero
-  Project membership UI.
+  Direct Chat opens a modal with an **Agent** picker aligned with `herdr-core`
+  — grouped into **Installed**, **herdr-core Templates**
+  (`~/.config/herdr-core/templates/*.md`), **Not installed** (full coding-CLI
+  roster including `agy`, `claude`, `codex`, `pi`, `opencode`, `gemini`,
+  `cursor`, `trae`, `omp`, `amp`, `goose`, `copilot`, `kimi`, `kiro`, `crush`,
+  `grok`, `qoder`, `aider`), and **Custom command** — plus a live **Model**
+  picker, inline readiness tier hint, one-click `hc` quiet template creation
+  (`hc_template_save`) for non-OSC CLIs, editable `name`, Role & instructions
+  (`SOUL.md`), raw launch `command` argv + live **Test readiness**
+  (`agent_probe`) under **▸ Advanced**, **Save** / **Create Bot**, and
+  **Delete Bot** — with zero Project membership UI.
+- **Wakes view (projection):** a collapsible view over Project Wake Records
+  ([wakes.md](../architecture/wakes.md)) showing scheduled Wakes
+  (`cron`/`every`/`at`/command waits), next run time, last outcome/tail,
+  **Pause / Resume**, **Run now**, and **Cancel** — without adding a fifth
+  entity.
+- **Task Side Peek timeline & board live signal:** renders the atomic Task
+  event log ([collaboration.md](../architecture/collaboration.md#durable-task-event-log-and-causal-audit))
+  grouped by day with exact local `HH:MM` timestamps, showing creation, edits,
+  `from → to` transitions, collapsible Worker launch prompts, settlement
+  outcomes with duration/exit codes and who was woken (`woke`), plus a live
+  footer card for currently running Workers (elapsed time, OSC 7501 activity,
+  terminal/stop controls). Project Task rows surface the latest live Worker
+  activity or most recent timeline update directly on the board.
 - **Needs you (live-derived):** amber indicator naming `ask` (Project or Task
   decision asks), `blocked`, and `attention` separately. The definitions live in
   [product.md](../product.md#desktop-workspace).
@@ -92,7 +110,8 @@ refusals verbatim.
 - **Reads:** `workspace_snapshot` (bots with `directProjectId`, user Projects,
   indexed tasks with `assignees`, `openAsks`, live `needsYou` reasons and
   active Worker counts, workspace tags), `available_agents` (probed local CLI
-  presets, `baseCommand`, and discovered `models`), `project_detail` /
+  catalog, `herdr-core` templates, readiness tiers, `baseCommand`, and
+  discovered `models`), `agent_probe`, `hc_template_save`, `project_detail` /
   `project_records`, `task_detail` / `task_records`, `worker_list`,
   `panel_info`.
 - **CLI-backed mutations:** `bot_create`, `bot_update`, `bot_delete`,
@@ -100,7 +119,7 @@ refusals verbatim.
   `project_restart`, `project_send`, `task_create` (optional `assign_bots`),
   `task_update` (`assign_bots` / `unassign_bots`), `task_status`, `task_note`
   (`to` / `reply_to` / `quiet`), `task_delete`, `worker_spawn`, `worker_stop`,
-  `reset_knock`, `wake_cancel`.
+  `reset_knock`, `wake_pause`, `wake_resume`, `wake_trigger`, `wake_cancel`.
 - **Scoped files & terminal drawer:** `bot_files_list`, `bot_file_read`,
   `bot_file_write` (`bots/<id>/` containment; generated guides read-only),
   `project_files_open`, `task_files_open`, `task_file_preview`

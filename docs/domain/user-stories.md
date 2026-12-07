@@ -3,7 +3,7 @@ type: domain
 title: Collaboration journeys
 description: The ten user-facing journeys (S1–S10) and acceptance criteria for Bots, Projects, Tasks, Workers, push-hook delivery, Wakes, and Plan takeover.
 tags: [user-stories, collaboration, acceptance]
-timestamp: 2026-12-05
+timestamp: 2026-12-07
 ---
 
 # Collaboration journeys
@@ -204,30 +204,34 @@ clean, triage only real exceptions, and bound live terminal processes.
   `tags`, and `query` reads directly from indexed `tasks` rows without
   replaying full Record histories.
 
-## S9: Wait without holding a Bot session, then resume
+## S9: Wait or run recurring routines without holding a Bot session
 
 **When** a Bot's next step depends on a long-running command, a scheduled time,
-or an external event, **it can** register a standing **Wake** Record, let its
-`(Project, Bot)` session go idle, and be woken with the outcome when the wake
-fires ([wakes.md](../architecture/wakes.md)).
+or a recurring `cron` routine, **it or the owner can** register a standing
+**Wake** Record, let `(Project, Bot)` sessions go idle, and either wake the Bot
+with the outcome or run an isolated one-shot Worker with quiet-by-default
+notification ([wakes.md](../architecture/wakes.md)).
 
 **Accept when:**
 
-- **Hand over a command or time:** the Bot writes a wake Record (command wait,
-  one-shot `at`/`in`, or recurring `every` with optional `run` + `when` gate
-  and `once` / `until`) and ends its turn. If linked to an `in_progress` Task,
-  a one-shot wait atomically sets `tasks.status = waiting` with `status_note`.
-- **Wake with the result:** the command runs in its own wake `hc` terminal,
-  independent of any Bot's Project session, while the Bot session releases on
-  idle. When it finishes
-  (or the clock hits), Tearoom writes exactly one `tearoom`-authored
-  `wake_event` Record (exit code/signal/duration/20-line tail, or `deadline` /
-  `missed` / `failed`), restores any linked `waiting` Task to `in_progress`,
-  and pushes a wake hook to the target `(Project, Bot)` session.
-- **Owner control & clean teardown:** open wakes are visible and explicitly
-  cancelable (`--reply-to <seq> --cancel`); closing a linked Task closes its
-  one-shot waits; service restart reconciles all `wake_runs` rows and leaves no
-  orphan terminal behind.
+- **Hand over a command, clock, or `cron` routine:** the Bot or owner creates a
+  wake (`tearoom wake create` or `--json` Record) with a command wait, one-shot
+  `at`/`in`, `every`, or 5-field `cron` + IANA `tz`, optional zero-LLM `run` +
+  `when` precheck, and either `--to @bot` or an isolated `--worker-*` target. If
+  linked to an `in_progress` Task, a one-shot wait atomically sets
+  `tasks.status = waiting` with `status_note`.
+- **Wake with the result or run isolated & quiet:** precheck commands run in a
+  dedicated wake `hc` terminal independent of Bot sessions while Bot sessions
+  release on idle; non-matching prechecks wake zero LLM turns. When a wake
+  fires, Tearoom writes one `tearoom`-authored `wake_event` Record, restores any
+  linked `waiting` Task to `in_progress`, and either knocks the target
+  `(Project, Bot)` session or spawns an isolated one-shot Worker honoring
+  `notify` (`on_failure` stays quiet on clean routines; failures surface cleanly).
+- **Owner control & clean teardown:** open wakes are visible (`tearoom wake
+  list` and the desktop Wakes view) and explicitly pauseable, resumable,
+  triggerable on demand, or cancelable via append-only control Records; closing
+  a linked Task closes its one-shot waits; service restart reconciles all
+  `wake_runs` rows and leaves no orphan terminal behind.
 
 ## S10: A fresh Bot session takes the Plan over
 

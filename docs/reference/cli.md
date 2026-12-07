@@ -4,7 +4,7 @@ title: CLI reference
 description: Authoritative command contract for the tearoom CLI under the Format-6 Bot, Project, Task, and Worker model.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-12-05
+timestamp: 2026-12-07
 ---
 
 # CLI reference
@@ -49,11 +49,21 @@ tearoom task delete --task <task> [--confirm]
 tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>...] [--quiet] [--reply-to <seq>] [--idempotency-key <key>]
 tearoom task read --task <task> [--after e<seq>] [--tail <n>]
 
-tearoom worker spawn --task <task> (--agent <preset> | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
+tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
 tearoom worker report [--worker <worker>] --text <text> [--idempotency-key <key>]
 tearoom worker list [--task <task>] [--state <pending|launching|running|done|empty|failed|canceled|lost|unconfirmed|active>]
 tearoom worker show --worker <worker> [--observe]
 tearoom worker stop --worker <worker> [--reason <text>]
+
+tearoom wake create --project <project> --text <text> (--at <rfc3339> | --in <secs> | --every <secs> [--at <rfc3339>] | --cron <expr> [--tz <iana>]) (--to @<bot>... | --worker-agent <preset> [--worker-model <model>] --worker-prompt <text> | --worker-command <program> [--worker-arg <arg>...] --worker-prompt <text>) [--worker-cwd <dir>] [--notify <always|on_failure|never>] [--task <task>] [--run <program> [--run-arg <arg>...] [--run-cwd <dir>] [--when <success|failure>] [--timeout-secs <n>]] [--once] [--until <rfc3339>] [--as <author>] [--idempotency-key <key>]
+tearoom wake list [--project <project>] [--all]
+tearoom wake show --project <project> --seq <seq>
+tearoom wake pause --project <project> --seq <seq>
+tearoom wake resume --project <project> --seq <seq>
+tearoom wake trigger --project <project> --seq <seq>
+tearoom wake cancel --project <project> --seq <seq>
+
+tearoom agent probe --command <program> [--arg <arg>...]
 
 tearoom service start
 tearoom service status
@@ -62,7 +72,7 @@ tearoom service inbox [--project <project>]
 tearoom service reset-knock --project <project> --bot <bot>
 
 tearoom hc [args...]
-tearoom skill [--pi-extension]
+tearoom skill [--pi-extension | --opencode-plugin | --osc-adapter]
 tearoom --version
 ```
 
@@ -180,10 +190,12 @@ tearoom --version
 
 ## Workers
 
-- `worker spawn --task <t> (--agent <preset> | --command <prog> [--arg ...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]`:
+- `worker spawn --task <t> (--agent <preset> [--model <model>] | --command <prog> [--arg ...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]`:
   - Validates the Task (refusing `delivered` or `canceled` Tasks) and command
     (`--agent` resolves a locally detected preset such as `claude`, `codex`,
-    `pi`, `agy`; `--command` supplies full argv verbatim).
+    `pi`, `agy`, `opencode`, appending native model flags when `--model` is
+    passed; `--command` supplies full argv verbatim and substitutes `{prompt}`
+    for non-OSC launch-with-prompt exit settlement).
   - Records `caller` automatically from `(TEAROOM_PROJECT, TEAROOM_ACTOR)` when
     called by a Bot, or `owner` otherwise.
   - Atomically promotes a `todo` Task to `in_progress` (appending `task_status`),
@@ -201,8 +213,31 @@ tearoom --version
 - `worker stop --worker <w> [--reason <text>]` persists cancellation intent and
   stops a `pending`/`launching`/`running`/`unconfirmed` Worker.
 
-## Service, `hc`, and `skill`
+## Wakes
 
+First-class command surface over Project Wake Records ([wakes.md](../architecture/wakes.md));
+adds no entity and no side ledger:
+
+- `wake create` validates and appends a `wake` Record to the target Project
+  supporting `at`, `in`, `every`, or 5-field `cron` (+ IANA `tz`), optional
+  `run` precheck (`--when`, `--timeout-secs`), optional `--task` wait binding,
+  and either `--to @bot` session knocks or `--worker-*` isolated one-shot Worker
+  execution (`--notify always|on_failure|never`).
+- `wake list [--project <p>] [--all]` prints active (or `--all` including
+  paused/closed) Wakes as JSONL with `seq`, trigger, `nextRun`, `paused`,
+  target kind, and last `wake_event` outcome/tail.
+- `wake show` prints one Wake's full spec, next occurrence, and recent firing
+  history.
+- `wake pause`, `wake resume`, `wake trigger`, and `wake cancel` append the
+  corresponding control Record (`reply_to: <seq>`) and activate the service on
+  demand.
+
+## Service, `agent`, `hc`, and `skill`
+
+- `agent probe --command <prog> [--arg ...]` launches an isolated `hc` check
+  against a CLI command and reports OSC 7501 capability, resting state
+  (`idle` vs `done` vs silent), and whether a second guarded knock is accepted
+  ([agent-integration.md](agent-integration.md#onboarding-custom-models-and-unsupported-clis)).
 - `service start | status | stop` manages the single per-user workspace service.
 - `service inbox [--project <p>]` prints unacknowledged `bot_inbox` summaries
   and per-session knock/backoff status as JSON.
@@ -210,6 +245,7 @@ tearoom --version
   budget (after fixing a broken Bot command or unblocking a terminal) and
   re-arms the service to knock immediately.
 - `hc [args...]` passes through to embedded `herdr-core` (honoring
-  `TEAROOM_HC_AUTOSTART=0` before exec; `tearoom hc update` disabled).
-- `skill [--pi-extension]` prints the concise Bot/Worker CLI guide or the
-  bundled Pi OSC 7501 extension.
+  `TEAROOM_HC_AUTOSTART=0` before exec; `tearoom hc update` is disabled).
+- `skill [--pi-extension | --opencode-plugin | --osc-adapter]` prints the
+  concise Bot/Worker CLI guide, the bundled Pi or OpenCode OSC 7501 status
+  plugin, or the minimal OSC 7501 adapter spec for custom CLIs.

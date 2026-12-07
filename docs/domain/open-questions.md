@@ -3,7 +3,7 @@ type: decision
 title: Open questions
 description: Settled architectural choices and unsettled design/runtime questions under the Bot, Project, Task, and Worker model, with reopening conditions.
 tags: [domain, decision, open]
-timestamp: 2026-12-05
+timestamp: 2026-12-07
 ---
 
 # Open questions
@@ -82,8 +82,16 @@ Dated cutover decisions live in [../log.md](../log.md).
   normalized lowercase tags with autocomplete from existing tags. Reopen only
   if bulk tag renaming or custom tag descriptions become a real daily pain
   point.
-- **No cron expressions, event bus, or external polling in Wakes.** Settled in
-  [wakes.md](../architecture/wakes.md#refused-here-with-reopening-conditions).
+- **No event bus, HTTP listener, or external connectors in Wakes.** 5-field
+  `cron` + IANA `tz`, isolated Worker targets, and Record-backed
+  `pause`/`resume`/`trigger` controls were reopened on 2026-12-07
+  ([wakes.md](../architecture/wakes.md), [log.md](../log.md)); external feeds
+  still enter via command exits or `tearoom project send`.
+- **No screen-scraping Agent brand detection.** Tearoom aligns with
+  `herdr-core`'s explicit OSC 7501 protocol, `{prompt}` exit-settled Workers,
+  and opt-in `hc` templates (`ready: quiet`) rather than guessing readiness from
+  screen text
+  ([agent-integration.md](../reference/agent-integration.md#onboarding-custom-models-and-unsupported-clis)).
 - **No post-delivery owner Ack gate.** A Task transitions directly to
   `delivered` with evidence; the owner reviews, replies, or reopens.
 
