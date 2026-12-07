@@ -1,5 +1,5 @@
 //! Format-6 Task commands: indexed work items, status transitions, and Records.
-use super::views::{task_row, task_summary, Live, OpenAsks};
+use super::views::{task_row, task_summary, Live};
 use super::{author, open_store, parse, print_json, refuse_worker, require};
 use crate::collab::task_open_asks;
 use crate::core::{TaskStatus, OWNER_AUTHOR};
@@ -138,8 +138,6 @@ fn list(raw: &[String]) -> Result<()> {
         Some(TaskStatus::parse(a.get("status"))?)
     };
     let store = open_store()?;
-    let projects = store.list_projects(None)?;
-    let asks = OpenAsks::load(&store, &projects)?;
     let all_workers = store.list_workers(None)?;
     let rows = store.list_tasks(
         (!a.get("project").is_empty()).then_some(a.get("project")),
@@ -153,9 +151,8 @@ fn list(raw: &[String]) -> Result<()> {
             .filter(|w| w.task_id == task.id)
             .cloned()
             .collect();
-        let mut combined_asks = asks.for_project(&task.project_id).to_vec();
-        combined_asks.extend(task_open_asks(&store.read_task(&task.id, 0, None)?));
-        let row = task_row(&task, &combined_asks, &task_workers)?;
+        let asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
+        let row = task_row(&task, &asks, &task_workers)?;
         let needs = row["needsYou"]
             .as_array()
             .is_some_and(|items| !items.is_empty());

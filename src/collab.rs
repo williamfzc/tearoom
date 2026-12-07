@@ -168,7 +168,7 @@ pub fn join_recipe(root: &Path, number: u64, project_id: &str) -> String {
          tearoom project show --project {reference}\n\
          tearoom project read --project {reference}\n\
          tearoom bot list\n\
-         tearoom project send --project {reference} --to @bot --text \"...\""
+         # tearoom project send --project {reference} --to @<bot> --text \"<message>\""
     ));
     recipe
 }

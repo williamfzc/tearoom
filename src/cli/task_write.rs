@@ -136,10 +136,11 @@ fn resolve_mentions(
 ) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for reference in refs {
-        let target = if reference.trim().eq_ignore_ascii_case(OWNER_AUTHOR) {
+        let reference = reference.trim().trim_start_matches('@');
+        let target = if reference.eq_ignore_ascii_case(OWNER_AUTHOR) {
             OWNER_AUTHOR.to_owned()
         } else {
-            store.resolve_bot(&reference)?.id
+            store.resolve_bot(reference)?.id
         };
         if !out.contains(&target) {
             out.push(target);

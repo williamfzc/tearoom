@@ -128,6 +128,9 @@ impl Store {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut project = resolve_project_tx(&tx, project_ref)?;
+        if project.direct_bot_id.is_some() && (!add.is_empty() || !remove.is_empty()) {
+            bail!("cannot change Bot membership on a Bot's direct Project");
+        }
         if let Some(title) = title {
             tx.execute(
                 "UPDATE projects SET title=?1 WHERE id=?2",
@@ -151,14 +154,6 @@ impl Store {
             let bot = resolve_bot_tx(&tx, reference)?;
             if !project.bots.contains(&bot.id) {
                 bail!("Bot {:?} is not on Project {:?}", bot.name, project.title);
-            }
-            let left: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM project_bots WHERE project_id=?1",
-                [&project.id],
-                |r| r.get(0),
-            )?;
-            if left <= 1 && project.direct_bot_id.is_some() {
-                bail!("a Bot's direct chat must keep its Bot");
             }
             tx.execute(
                 "DELETE FROM project_bots WHERE project_id=?1 AND bot_id=?2",

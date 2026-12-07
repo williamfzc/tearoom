@@ -172,11 +172,7 @@ impl InboxPump {
         if (terminal.is_none() && old.launch_fails >= MAX_LAUNCHES)
             || (terminal.is_some() && old.knock_retries >= MAX_RETRIES)
         {
-            let why = if terminal.is_none() {
-                runtime.exited(name)?
-            } else {
-                None
-            };
+            let why = runtime.exited(name)?;
             next.attention = format!(
                 "Bot has {} unread Project items and could not be woken",
                 old.unread
@@ -185,9 +181,8 @@ impl InboxPump {
                 next.attention
                     .push_str(&format!(" (last process exit {reason})"));
             } else if status == PanelStatus::Unknown {
-                next.attention.push_str(
-                    " (terminal readiness is unknown; add an OSC 7501 hook or an hc ready: quiet template)",
-                );
+                next.attention
+                    .push_str(" (Agent has not reported that it is ready)");
             }
             store.update_knock(old, &next)?;
             return Ok(());
@@ -218,9 +213,7 @@ impl InboxPump {
                 if store.update_knock(old, &next)? {
                     let first = !self.knocked_sessions.contains(address);
                     let items = store.inbox(&old.project_id, &old.bot_id, false)?;
-                    let cli = std::env::current_exe()
-                        .map_or_else(|_| "tearoom".to_owned(), |p| p.display().to_string());
-                    let msg = doorbell(&cli, old, &items, first);
+                    let msg = doorbell(old, &items, first);
                     if runtime.submit(address, &msg, *status)?.pending {
                         let mut retry = next.clone();
                         retry.in_flight = false;
@@ -269,7 +262,7 @@ fn kind_summary(items: &[InboxItem]) -> String {
     parts.join(", ")
 }
 
-fn doorbell(cli: &str, m: &BotMailbox, items: &[InboxItem], first: bool) -> String {
+fn doorbell(m: &BotMailbox, items: &[InboxItem], first: bool) -> String {
     let word = if m.unread == 1 { "item" } else { "items" };
     let summary = kind_summary(items);
     let tail = if summary.is_empty() {
@@ -277,22 +270,18 @@ fn doorbell(cli: &str, m: &BotMailbox, items: &[InboxItem], first: bool) -> Stri
     } else {
         format!(" ({summary})")
     };
-    let role = if first {
-        "Session start: read SOUL.md in your current directory for your role and boundaries before acting.\n"
+    let startup = if first {
+        "Session start: read SOUL.md before acting. For ongoing work, recover the latest applicable Project Plan.\n"
     } else {
         ""
     };
-    let up_to = items
-        .last()
-        .map_or("<last_seq>".into(), |i| i.inbox_seq.to_string());
     let (p, b) = (&m.project_id, &m.bot_id);
     format!(
-        "[TEAROOM HOOK] {} unread {word} in this Project{tail}\n{role}\
-First action: \"{cli}\" project inbox --project {p} --bot {b}\n\
-Read source Records: \"{cli}\" project read --project {p} --tail 10\n\
-Reply via CLI: \"{cli}\" project send --project {p} --as {b} --text \"...\"\n\
-After handling (or saving Plan): \"{cli}\" project inbox ack --project {p} --bot {b} --up-to {up_to}\n\
-(Nobody reads this terminal; act via CLI and end your turn.)",
+        "[TEAROOM HOOK] {} unread {word} in this Project{tail}\n{startup}\
+Read inbox: \"$TEAROOM_CLI\" project inbox --project {p} --bot {b}\n\
+Read referenced records as needed. Reply via CLI; terminal output is not delivered.\n\
+After handling or saving a Plan, acknowledge the highest contiguous handled inbox_seq, then end your turn:\n\
+\"$TEAROOM_CLI\" project inbox ack --project {p} --bot {b} --up-to INBOX_SEQ",
         m.unread
     )
 }
@@ -340,17 +329,25 @@ mod tests {
             item(2, "worker_done"),
             item(3, "message"),
         ];
-        let first = doorbell("tearoom", &box_of(3), &items, true);
+        let first = doorbell(&box_of(3), &items, true);
         assert!(first.starts_with(
             "[TEAROOM HOOK] 3 unread items in this Project (2 messages, 1 worker_done)\n"
         ));
         assert!(first.contains("Session start: read SOUL.md"));
-        assert!(first.contains("--project proj-1 --bot bot-1"));
-        assert!(first.contains("--up-to 3"));
+        assert!(first.contains("latest applicable Project Plan"));
 
-        let second = doorbell("tearoom", &box_of(1), &[item(4, "wake")], false);
+        let second = doorbell(&box_of(1), &[item(4, "wake")], false);
         assert!(second.starts_with("[TEAROOM HOOK] 1 unread item in this Project (1 wake)\n"));
-        assert!(!second.contains("Session start: read SOUL.md"));
+        assert!(!second.contains("Session start:"));
+        for prompt in [&first, &second] {
+            assert!(prompt.contains("\"$TEAROOM_CLI\" project inbox --project proj-1 --bot bot-1"));
+            assert!(prompt.contains("highest contiguous handled inbox_seq"));
+            assert!(prompt.contains(
+                "\"$TEAROOM_CLI\" project inbox ack --project proj-1 --bot bot-1 --up-to INBOX_SEQ"
+            ));
+            assert!(!prompt.contains("project read"));
+            assert!(!prompt.contains("summary"));
+        }
     }
 
     #[test]

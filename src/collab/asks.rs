@@ -3,21 +3,20 @@
 use crate::core::{Record, OWNER_AUTHOR, RUNTIME_AUTHOR};
 use serde_json::{json, Value};
 
-/// Asks a Project holds open: Records addressing `owner`, each cleared by an
-/// owner reply naming it, or by an owner message that names nothing and so
-/// clears the latest one.
+/// Project asks carry an explicit `ask` object. Addressing the owner alone
+/// delivers an ordinary message.
 pub fn project_open_asks(records: &[Record]) -> Vec<Value> {
-    open_asks(records)
+    open_asks(records, true)
 }
 
 /// Asks a Task holds open: comment Records addressing `owner`, each cleared by
 /// an owner reply naming it, or by an owner comment that names nothing and so
 /// clears the latest one.
 pub fn task_open_asks(records: &[Record]) -> Vec<Value> {
-    open_asks(records)
+    open_asks(records, false)
 }
 
-fn open_asks(records: &[Record]) -> Vec<Value> {
+fn open_asks(records: &[Record], require_ask_object: bool) -> Vec<Value> {
     let mut open: Vec<Value> = Vec::new();
     for record in records {
         let Ok(value) = serde_json::from_str::<Value>(record.content.get()) else {
@@ -44,7 +43,9 @@ fn open_asks(records: &[Record]) -> Vec<Value> {
             .get("mentions")
             .and_then(Value::as_array)
             .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(OWNER_AUTHOR)));
-        if addresses_owner {
+        if addresses_owner
+            && (!require_ask_object || value.get("ask").is_some_and(Value::is_object))
+        {
             open.push(json!({
                 "seq": record.seq,
                 "author": record.author,

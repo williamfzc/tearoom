@@ -12,7 +12,6 @@ use crate::core::{Project, Task, Worker};
 use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 
 /// An optional live look at `hc`. Without it a terminal is "not observed".
 pub(super) struct Live(Option<HcRuntime>);
@@ -55,28 +54,6 @@ impl Live {
             }
         }
         Ok(())
-    }
-}
-
-/// The asks of each Project that are still open, read once for a list.
-pub(super) struct OpenAsks(HashMap<String, Vec<Value>>);
-
-impl OpenAsks {
-    pub fn load(store: &Store, projects: &[Project]) -> Result<Self> {
-        Ok(Self(
-            projects
-                .iter()
-                .map(|project| {
-                    Ok((
-                        project.id.clone(),
-                        project_open_asks(&store.read_project(&project.id, 0, None)?),
-                    ))
-                })
-                .collect::<Result<_>>()?,
-        ))
-    }
-    pub(super) fn for_project(&self, project: &str) -> &[Value] {
-        self.0.get(project).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -190,11 +167,9 @@ fn unobserved(_panel: &str) -> Option<&'static str> {
 
 pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Value> {
     let workers = store.list_workers(Some(&task.id))?;
-    let mut asks = project_open_asks(&store.read_project(&task.project_id, 0, None)?);
     let task_asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
-    asks.extend(task_asks.iter().cloned());
     live.require_observed(&workers)?;
-    let needs = task_reasons(&asks, &workers, live.panel_state());
+    let needs = task_reasons(&task_asks, &workers, live.panel_state());
     let mut value = serde_json::to_value(task)?;
     value["filesDir"] = json!(store.task_files_dir(&task.id));
     value["workers"] = serde_json::to_value(&workers)?;

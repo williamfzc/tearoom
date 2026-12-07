@@ -117,6 +117,11 @@ pub fn project_open_wakes(records: &[Record]) -> Vec<OpenWake> {
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(record.content.get()) else {
             continue;
         };
+        if obj.get("cancel").and_then(Value::as_bool) == Some(true) {
+            if let Some(seq) = obj.get("reply_to").and_then(Value::as_u64) {
+                open.retain(|wake| wake.seq != seq);
+            }
+        }
         if record.author == RUNTIME_AUTHOR {
             if obj.get("type").and_then(Value::as_str) == Some(WAKE_EVENT_TYPE) {
                 if let Some(source) = obj.get("source_seq").and_then(Value::as_u64) {
@@ -150,11 +155,6 @@ pub fn project_open_wakes(records: &[Record]) -> Vec<OpenWake> {
                 }
             }
             continue;
-        }
-        if obj.get("cancel").and_then(Value::as_bool) == Some(true) {
-            if let Some(seq) = obj.get("reply_to").and_then(Value::as_u64) {
-                open.retain(|wake| wake.seq != seq);
-            }
         }
         if let Some(clause) = obj
             .get("wake")
@@ -429,6 +429,13 @@ mod tests {
             serde_json::json!({"text": "x", "reply_to": 1, "cancel": false}),
         );
         assert_eq!(open_seqs(&[every_routine(), not_cancel]), [1]);
+
+        // Task closure writes its linked-wake cancel as a runtime Record. It
+        // must have the same projection effect as an explicit user cancel.
+        assert_eq!(
+            open_seqs(&[every_routine(), cancel(2, RUNTIME_AUTHOR, 1)]),
+            Vec::<u64>::new()
+        );
     }
 
     #[test]

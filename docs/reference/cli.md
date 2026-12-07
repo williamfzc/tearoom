@@ -128,24 +128,27 @@ tearoom --version
   - `--as` defaults to `TEAROOM_ACTOR`, else `owner`.
   - `--to @<bot|owner>,...` resolves explicit `mentions` on write: each Bot
     target atomically inserts an unread item into `bot_inbox` and activates the
-    service on demand; `owner` raises `Needs you` (`ask`) without waking Bots.
+    service on demand. Addressing `owner` delivers an informational message
+    without waking Bots.
     In a **1-Bot Project**, owner messages without `--to` resolve to explicit
     `mentions: [<sole-bot-id>]` on write unless `--quiet` is passed. In a
     multi-Bot Project, omitting `--to` writes a quiet note (used for `## Plan`
     Records).
-  - `--json` writes structured asks (`ask.options`) or standing wakes (`wake`,
-    validated before write). Explicit `mentions` must name `owner` or IDs of
+  - `--json` writes structured asks (`"mentions":["owner"],"ask":{}`, with
+    optional `ask.options`) or standing wakes (`wake`, validated before write).
+    Structured asks raise `Needs you`. Explicit `mentions` must name `owner` or IDs of
     current Project Bots. `--reply-to <seq> --cancel` cancels an open wake.
 - `project read --project <p> [--after e<seq>] [--tail <n>]` prints JSONL
   Records purely without saving any cursor.
 - `project inbox --project <p> [--bot <bot>] [--all]` is **strictly read-only**:
   prints unacknowledged `bot_inbox` items (defaulting `--bot` from
   `TEAROOM_ACTOR`, `--all` includes acknowledged items) ordered by `inbox_seq`
-  with a concise `summary` and `ref_id`. For a message, `ref_id` is a Project
-  Record sequence. For a wake, it is the registration sequence, and the
-  occurrence is in `source_key`. Read Project Records for full context. For
-  a Worker callback, use `worker show --worker <ref_id>` for the Task ID and
-  result sequence, then read the Task Records for the report.
+  with a concise `summary` and `ref_id`. A Project message references a
+  Project Record sequence. A Task comment references `task:<task-id>:<seq>`
+  and its source is in `task read`. A Wake references its registration
+  sequence, with the occurrence in `source_key`. For a Worker callback, use
+  `worker show --worker <ref_id>` for the Task ID and result sequence, then
+  read the Task Records for the report.
 - `project inbox ack --project <p> [--bot <bot>] --up-to <inbox-seq>`
   explicitly marks `bot_inbox` rows with `inbox_seq <= <inbox-seq>` as
   acknowledged, resetting knock retry backoff without ever touching items that

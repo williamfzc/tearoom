@@ -7,7 +7,7 @@ use crate::core::{Task, Worker, WorkerState};
 use crate::store::knocks::BotMailbox;
 use serde_json::{json, Value};
 
-/// Why a Task needs its owner: the Project's open asks, a live `blocked` or
+/// Why a Task needs its owner: the Task's open asks, a live `blocked` or
 /// `error` terminal on each active Worker, and every `unconfirmed`/`lost`
 /// Worker run awaiting review. `panel_state` maps a panel name to its
 /// observed `hc` state; an unobserved panel raises nothing — no Needs you

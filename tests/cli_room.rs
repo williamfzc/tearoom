@@ -465,6 +465,25 @@ fn structured_project_recipients_must_be_owner_or_project_bots() {
         0
     );
 
+    ok(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--as",
+            &bot,
+            "--to",
+            "@owner",
+            "--text",
+            "Progress update only",
+        ],
+    );
+    let project_view = || ok(root, &["project", "show", "--project", &project]);
+    assert_eq!(project_view()["openAsks"], serde_json::json!([]));
+    assert_eq!(project_view()["needs_you"], serde_json::json!([]));
+
     let ask = serde_json::json!({
         "text": "Choose scope",
         "mentions": ["owner"],
@@ -485,6 +504,41 @@ fn structured_project_recipients_must_be_owner_or_project_bots() {
     )
     .status
     .success());
+    assert_eq!(project_view()["openAsks"][0]["text"], "Choose scope");
+    let task_a = ok(
+        root,
+        &[
+            "task",
+            "create",
+            "--project",
+            &project,
+            "--title",
+            "Sibling A",
+        ],
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        ok(root, &["task", "show", "--task", &task_a])["needs_you"],
+        serde_json::json!([])
+    );
+    assert!(
+        run(
+            root,
+            &[
+                "task",
+                "list",
+                "--project",
+                &project,
+                "--status",
+                "needs_you"
+            ]
+        )
+        .stdout
+        .is_empty(),
+        "Project-level asks must not mark Tasks without Task asks as needs_you"
+    );
     assert!(run(
         root,
         &[
@@ -505,7 +559,7 @@ fn structured_project_recipients_must_be_owner_or_project_bots() {
                 row.get::<_, i64>(0)
             })
             .unwrap(),
-        2
+        3
     );
 }
 
@@ -1783,6 +1837,39 @@ fn direct_projects_and_zero_bot_projects_stay_decoupled() {
         bot_a["id"]
     );
 
+    let bot_b = ok(
+        root,
+        &["bot", "create", "--name", "beta", "--command", "/bin/true"],
+    );
+    let add_peer = run(
+        root,
+        &[
+            "project",
+            "update",
+            "--project",
+            &direct_id,
+            "--add-bot",
+            bot_b["id"].as_str().unwrap(),
+        ],
+    );
+    assert!(!add_peer.status.success());
+    let remove_owner = run(
+        root,
+        &[
+            "project",
+            "update",
+            "--project",
+            &direct_id,
+            "--remove-bot",
+            bot_a["id"].as_str().unwrap(),
+        ],
+    );
+    assert!(!remove_owner.status.success());
+    assert_eq!(
+        ok(root, &["project", "show", "--project", &direct_id])["bots"],
+        serde_json::json!([bot_a["id"]])
+    );
+
     ok(
         root,
         &[
@@ -1867,6 +1954,8 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
             &lead_id,
             "--text",
             "Merge PR now?",
+            "--to",
+            "@owner",
             "--ask-option",
             "Merge",
             "--ask-option",

@@ -145,6 +145,9 @@ impl WakeClause {
         written_at: DateTime<FixedOffset>,
         index: u64,
     ) -> Option<DateTime<FixedOffset>> {
+        if index >= super::wake_records::MANUAL_OCCURRENCE_BASE {
+            return None;
+        }
         match &self.trigger {
             WakeTrigger::Now | WakeTrigger::At { .. } | WakeTrigger::In { .. } => (index == 1)
                 .then(|| self.first_occurrence(written_at))
@@ -163,6 +166,22 @@ impl WakeClause {
             WakeTrigger::Cron { expr, tz } => {
                 wake_cron::occurrence_time(expr, tz.as_deref(), written_at, index)
             }
+        }
+    }
+
+    /// Resolve `index`'s scheduled time, falling back to `manual` for manual
+    /// occurrences (`>= MANUAL_OCCURRENCE_BASE`) or `written_at` otherwise.
+    pub fn occurrence_or(
+        &self,
+        written_at: DateTime<FixedOffset>,
+        index: u64,
+        manual: DateTime<FixedOffset>,
+    ) -> DateTime<FixedOffset> {
+        if index >= super::wake_records::MANUAL_OCCURRENCE_BASE {
+            manual
+        } else {
+            self.occurrence_time(written_at, index)
+                .unwrap_or(written_at)
         }
     }
 
@@ -402,5 +421,18 @@ mod tests {
             timeout_secs: Some(5),
         };
         assert_eq!(tuned.effective_timeout_secs(true), Some(5));
+    }
+
+    #[test]
+    fn manual_occurrence_does_not_become_a_cron_index() {
+        let cron = clause(WakeTrigger::Cron {
+            expr: "0 1 * * *".into(),
+            tz: Some("Asia/Shanghai".into()),
+        });
+        let written = at("2026-12-07T00:30:00+08:00");
+        let manual = at("2026-12-07T00:35:00+08:00");
+        let occ = super::super::wake_records::MANUAL_OCCURRENCE_BASE + 2;
+        assert_eq!(cron.occurrence_time(written, occ), None);
+        assert_eq!(cron.occurrence_or(written, occ, manual), manual);
     }
 }

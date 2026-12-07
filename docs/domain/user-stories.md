@@ -128,7 +128,7 @@ directly in the live `hc` terminal.
 - Status pills show only observed lifecycle states (`Working`, `Ready`,
   `Needs you`, `Not running`, etc.) without deriving `Needs you` from silence.
 - `Needs you` is derived live under three separately named and cleared sources:
-  **Needs your answer** (`ask` — unresolved `--to @owner` ask with optional
+  **Needs your answer** (`ask` — unresolved owner decision with optional
   numbered `ask.options`, cleared by owner reply by reference), **Blocked
   terminal** (`blocked` — live `blocked`/`error` Bot or Worker terminal,
   cleared only in the terminal), and **Runtime attention** (`attention` — a Bot

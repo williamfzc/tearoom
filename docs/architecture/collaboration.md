@@ -76,17 +76,13 @@ knocks**:
 3. **At most one doorbell knock in flight per `(Project, Bot)`.** Whenever
    `bot_inbox` holds unread items (`acked_at IS NULL`) and no knock is in
    flight, the service ensures the `(Project, Bot)` `hc` session is running and
-   ready, then injects **one** aggregated lightweight hook naming the Project,
-   unread count, and CLI commands:
-   ```text
-   [TEAROOM HOOK] 4 unread items in Project #1 Tearoom (proj-a1b2c3d4)
-   First action: `tearoom project inbox --project #1`
-   After handling (or saving your Plan): `tearoom project inbox ack --project #1 --up-to <last_seq>`
-   (Nobody reads this terminal; act via CLI and end your turn.)
-   ```
+   ready, then injects [one aggregated doorbell](../../src/collab/inbox.rs)
+   with the unread counts and the inbox and acknowledgment commands scoped to
+   the Project and Bot. The Bot follows inbox references to fetch relevant
+   Records on demand. A new session also gets a reminder to read its role and
+   recover ongoing work from its [Plan](#the-plan-record).
 4. **Backoff and budget instead of per-message `unknown` adjudication.**
-   Because a doorbell knock carries no mutating command (only *"check your
-   inbox"*):
+   Each retry asks the Bot to read the current mailbox:
    - Retryable `hc` launch/submit rejections retry on the next tick.
    - A Bot whose launch command dies 3 times before accepting a hook, or whose
      inbox stays unacknowledged across bounded knock retries (with backoff when

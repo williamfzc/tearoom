@@ -67,18 +67,13 @@ fn generated_guide(bot: &Bot) -> String {
 - Keep task scratch and evidence in `$TEAROOM_TASK_FILES` and shared context in `$TEAROOM_PROJECT_FILES`.
 
 ## Project mailbox
-- Read history: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]`.
-- Read unread work: `tearoom project inbox --project <project>`.
+- Start with unread work: `tearoom project inbox --project <project>`. Use the inbox references to find the relevant Project Records, Task notes, or Worker results.
+- Read history as needed: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]`. Recover ongoing work from the latest `## Plan` written by you or `owner` and newer relevant Records.
 - After handling a batch, acknowledge its exact bound: `tearoom project inbox ack --project <project> --up-to <inbox-seq>`.
 - Send a message or wake: `tearoom project send --project <project> --text "..." [--to @<bot|owner>]`.
 - A body `@name` is text; use `--to` for explicit addressing. Use `--json` for asks and wakes.
 
-## Tasks and Workers
-- Create or inspect work: `tearoom task create --project <project> --title "..."`; `tearoom task show --task <task>`.
-- Delegate stateless work: `tearoom worker spawn --task <task> (--agent <preset> | --command <program> [--arg <arg>...]) --prompt "..."`.
-- A Worker may report only to its bound Task: `tearoom worker report --text "..."`.
-- Update Task state with a non-blank reason: `tearoom task status --task <task> --set <status> --text "..."`.
-- Run `tearoom skill` for the complete Bot/Project/Task/Worker contract.
+Run `tearoom skill` when you need the Task, Worker, or Wake workflow.
 "#,
         name = bot.name,
         id = bot.id

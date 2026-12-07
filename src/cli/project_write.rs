@@ -135,7 +135,7 @@ fn text_form_content(
         object.insert("mentions".into(), json!(mentions));
     }
     let plain = object.len() == 1;
-    let wakes_bots = !mentions.is_empty();
+    let wakes_bots = mentions.iter().any(|recipient| recipient != OWNER_AUTHOR);
     let content = if plain {
         serde_json::to_string(text)?
     } else {

@@ -163,7 +163,7 @@ reserved in amber and CLI/admin mechanics kept beneath the UI.
   stopping running processes).
 - **Needs you:** an amber owner-facing indicator derived live (never stored as
   a stale flag) from three separately named and separately cleared sources:
-  **Needs your answer** (`ask`: unresolved `--to @owner` ask), **Blocked
+  **Needs your answer** (`ask`: unresolved owner decision), **Blocked
   terminal** (`blocked`: live `blocked`/`error` Bot or Worker `hc` terminal,
   cleared only in the terminal), and **Runtime attention** (`attention`: a Bot
   session that repeatedly failed to launch or acknowledge its inbox past retry
@@ -226,8 +226,8 @@ Full delivery mechanics live in
   shared Projects. On a Task, unflagged comments wake every Bot in
   `Task.assignees` plus any explicitly `@`-mentioned Bot (excluding the
   author), delivering `task_note:<task>:<seq>` pointers into their direct
-  Project mailboxes. Explicit `--to @owner` starts no Bot session and raises
-  `Needs you` (`ask`).
+  Project mailboxes. See [the CLI reference](reference/cli.md) for Project
+  and Task decision syntax.
 - **Workers pull Task context:** the launch prompt supplies the Task address
   and the assignment for that run. The Worker reads the brief, relevant Records,
   and files through the CLI. A successful read only proves retrieval. If a

@@ -62,3 +62,60 @@ fn a_linked_wake_resumes_the_task_and_reopens_a_fresh_bot_session() {
     let wakes = jsonl(&sb.success(&["project", "read", "--project", &project]));
     assert!(wakes.iter().any(|r| r["content"]["type"] == "wake_event"));
 }
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn closing_a_waiting_task_cancels_its_linked_wake_before_delivery() {
+    let sb = ServiceSandbox::new();
+    let bot = sb.bot("lead", "ack");
+    let project = sb.project_with("Cancel wait", &[&bot]);
+    let task = sb.task(&project, "Cancel linked wait");
+    sb.success(&[
+        "task",
+        "status",
+        "--task",
+        &task,
+        "--set",
+        "in_progress",
+        "--text",
+        "Started",
+    ]);
+    sb.success(&[
+        "wake",
+        "create",
+        "--project",
+        &project,
+        "--task",
+        &task,
+        "--in",
+        "2",
+        "--text",
+        "Should stay canceled",
+        "--to",
+        "@lead",
+    ]);
+    assert_eq!(
+        jsonl(&sb.success(&["wake", "list", "--project", &project])).len(),
+        1
+    );
+    sb.success(&[
+        "task",
+        "status",
+        "--task",
+        &task,
+        "--set",
+        "canceled",
+        "--text",
+        "No longer needed",
+    ]);
+    assert!(
+        jsonl(&sb.success(&["wake", "list", "--project", &project])).is_empty(),
+        "closing the Task must close its linked Wake immediately"
+    );
+    sb.hold_absent("canceled linked Wake must not fire or wake @lead", || {
+        !sb.inbox(&project, &bot, true).is_empty()
+            || jsonl(&sb.success(&["project", "read", "--project", &project]))
+                .iter()
+                .any(|r| r["content"]["type"] == "wake_event")
+    });
+}

@@ -117,6 +117,10 @@ wake's `seq` (`reply_to`), never a side JSON file:
     target Bot still on the Project.
   - If `tasks.waiting_wake_seq == wake_seq`, Tearoom clears `waiting_wake_seq`
     and transitions `tasks.status` back to `in_progress`.
+- **Worker precheck context:** Tearoom appends an excerpt of up to 8 KiB to
+  `worker.prompt`, keeping the newest output on a UTF-8 boundary. It quotes the
+  excerpt as untrusted data and marks earlier output as omitted when truncated.
+  The firing Record retains its normal diagnostic `tail`.
 - **Time rules:** `every >= 60s`, `in >= 1s`, valid 5-field `cron` + IANA `tz`,
   explicit RFC 3339 offsets on `at`/`until`; at most one late occurrence caught
   up after downtime; 12-hour grace window (one-shots past grace fire `missed`,

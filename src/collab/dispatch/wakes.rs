@@ -147,9 +147,11 @@ impl WakeScheduler {
                     if let Some(reason) = row.refusal.clone() {
                         let due = Due {
                             occurrence: row.occurrence,
-                            scheduled_for: clause
-                                .occurrence_time(written_at, row.occurrence)
-                                .unwrap_or(written_at),
+                            scheduled_for: clause.occurrence_or(
+                                written_at,
+                                row.occurrence,
+                                now_offset,
+                            ),
                             recipients,
                             now_ms: ctx.now_ms,
                         };
@@ -229,9 +231,7 @@ impl WakeScheduler {
             if let Some(row) = pending_launch(store, project_id, seq)? {
                 let due = Due {
                     occurrence: row.occurrence,
-                    scheduled_for: clause
-                        .occurrence_time(written_at, row.occurrence)
-                        .unwrap_or(written_at),
+                    scheduled_for: clause.occurrence_or(written_at, row.occurrence, now_offset),
                     recipients,
                     now_ms: ctx.now_ms,
                 };
@@ -300,7 +300,7 @@ impl WakeScheduler {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::wake_records::project_open_wakes;
+    use super::super::super::wake_records::{project_open_wakes, MANUAL_OCCURRENCE_BASE};
     use super::super::mock_runtime::MockRuntime;
     use super::super::mock_wake::MockTerm;
     use super::super::wake_runtime::{wake_labels, wake_terminal_name};
@@ -609,6 +609,38 @@ mod tests {
         assert!(open_wakes(&mut f).is_empty());
         // The cancel Record is the trace: no firing was written for it.
         assert!(firings(&f).is_empty());
+    }
+
+    #[test]
+    fn a_runtime_cancel_from_task_close_tears_down_the_running_wake() {
+        let mut f = fixture();
+        let wait = write_wake(&mut f, json!({"run": {"command": ["longjob"]}}));
+        tick(&mut f, &[], at(1));
+        let name = term_name(&f, wait.seq);
+        let content = json!({
+            "text": "Task closed",
+            "reply_to": wait.seq,
+            "cancel": true,
+        })
+        .to_string();
+        f.store
+            .append_project(
+                &f.project,
+                AppendRequest {
+                    author: RUNTIME_AUTHOR,
+                    content: &content,
+                    idempotency_key: "",
+                    allow_runtime_author: true,
+                },
+            )
+            .unwrap();
+        tick(&mut f, &[], at(2));
+        assert!(wake_calls(&f).contains(&format!("wake-kill:{name}")));
+        assert!(firings(&f).is_empty());
+        tick(&mut f, &[], at(3));
+        let row = f.store.list_wake_runs(Some(&f.project)).unwrap().remove(0);
+        assert_eq!(row.settled, Some(Settled::Skipped));
+        assert!(open_wakes(&mut f).is_empty());
     }
 
     #[test]
@@ -1975,5 +2007,46 @@ mod tests {
             .unwrap();
         let unread = f.store.inbox(&f.project, &f.bot, false).unwrap();
         assert_eq!(unread.len(), 1, "on_failure must wake caller on failure");
+    }
+
+    #[test]
+    fn a_manual_cron_precheck_uses_its_launch_time_not_a_cron_index() {
+        let mut f = fixture();
+        let wake = write_wake(
+            &mut f,
+            json!({
+                "cron": "0 1 * * *",
+                "tz": "Asia/Shanghai",
+                "run": {"command": ["check"]}
+            }),
+        );
+        let trigger = write_record(
+            &mut f,
+            json!({"text": "run now", "reply_to": wake.seq, "wake_control": "trigger"}),
+        );
+        tick(&mut f, &[], at(1));
+        let row = f.store.list_wake_runs(Some(&f.project)).unwrap().remove(0);
+        assert_eq!(row.occurrence, MANUAL_OCCURRENCE_BASE + trigger.seq);
+        f.runtime
+            .finish_terminal_at(&row.name, Some(0), "exited", row.started_ms + 100);
+        tick(&mut f, &[], at(2));
+        assert_eq!(firings(&f), [(wake.seq, row.occurrence)]);
+        let firing = f
+            .store
+            .read_project(&f.project, 0, None)
+            .unwrap()
+            .into_iter()
+            .find(|record| {
+                serde_json::from_str::<serde_json::Value>(record.content.get())
+                    .is_ok_and(|value| value["type"] == "wake_event")
+            })
+            .unwrap();
+        let content: serde_json::Value = serde_json::from_str(firing.content.get()).unwrap();
+        assert_eq!(
+            content["wake_event"]["scheduled_for"],
+            chrono::DateTime::<chrono::Utc>::from_timestamp_millis(row.started_ms as i64)
+                .unwrap()
+                .to_rfc3339()
+        );
     }
 }

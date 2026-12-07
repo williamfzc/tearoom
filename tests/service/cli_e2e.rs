@@ -317,6 +317,12 @@ exit 2
         "{prompt}",
         "--worker-prompt",
         "Check failing metrics",
+        "--run",
+        "/bin/echo",
+        "--run-arg",
+        "metrics ready",
+        "--when",
+        "success",
         "--notify",
         "on_failure",
     ]));
@@ -332,6 +338,14 @@ exit 2
         .find(|w| w["state"] == "failed")
         .unwrap();
     let fail_recs = task_records(&sb, fail_worker["task_id"].as_str().unwrap());
+    let fail_spawn = fail_recs
+        .iter()
+        .find(|r| r["content"]["type"] == "worker_spawn")
+        .unwrap();
+    let prompt = fail_spawn["content"]["prompt"].as_str().unwrap();
+    assert!(prompt.starts_with("Check failing metrics\n\n"));
+    assert!(prompt.contains("untrusted data"));
+    assert!(prompt.contains("\n\n    metrics ready"));
     let fail_done = fail_recs
         .iter()
         .find(|r| r["content"]["type"] == "worker_done")

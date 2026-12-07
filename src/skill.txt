@@ -24,8 +24,9 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
 - Read the durable mailbox: `tearoom project inbox --project <project>`;
   acknowledge only after handling with `project inbox ack --project <project>
   --up-to <inbox-seq>`. The bound sequence protects concurrent arrivals.
-- In a multi-Bot Project, unaddressed text is quiet. Addressed `--to @bot`
-  wakes exactly that Bot; `--to @owner` raises Needs you without waking a Bot.
+- In a multi-Bot Project, unaddressed text is quiet. `--to @bot` wakes only
+  that Bot. `--to @owner` sends an update. For a decision, use `project send
+  --json` with `{"text":"<question>","mentions":["owner"],"ask":{}}`.
 
 3. Tasks and Workers
 - Each Bot has a durable direct mailbox (`directProjectId`); when you receive

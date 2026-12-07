@@ -142,7 +142,7 @@ Rules for Tasks:
   (`TEAROOM_TASK_FILES`) for code artifacts, logs, screenshots, and
   walkthrough reports shared across all Workers of that Task.
 - **Live `Needs you`:** derived live (never stored on `tasks`) from three
-  independent sources: an open `--to @owner` `ask`, a live `blocked`/`error`
+  independent sources: an open owner `ask`, a live `blocked`/`error`
   `hc` terminal on any Bot or Worker, or runtime attention (a Bot session
   exhausting knock retries with unacknowledged inbox items, or an
   `unconfirmed`/`lost` Worker).
@@ -239,7 +239,7 @@ Environment defaults:
 | Task `task note` without `--quiet` | Appends a Task Record and wakes every Bot in `task.assignees` plus explicit `--to @bot` mentions (excluding author) on its direct session |
 | Task Record addresses `--to @owner` | Starts no session; raises Task-scoped `Needs you` (`ask`) until cleared by an owner reply |
 | Owner or Bot posts in a multi-Bot Project without `--to` | Stored quietly with empty `mentions`; wakes nobody (`@name` in plain text stays text) |
-| Record addresses `--to @owner` | Starts no service or Bot session; raises `Needs you` (`ask`) until cleared by an owner reply |
+| Project Record addresses `--to @owner` | Starts no service or Bot session. A structured `ask` raises `Needs you` until cleared by an owner reply |
 | `worker spawn` on a `todo` Task | Transitions `tasks.status` to `in_progress` and logs `task_status` atomically |
 | Worker finishes | Freezes `worker report` (or settles `empty` with diagnostic tail), enqueues callback in `caller`'s `bot_inbox`, destroys terminal |
 | Worker calls `worker report` after settlement | Refused (exit 1); only `running` Workers may write to their bound Task |

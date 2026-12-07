@@ -100,9 +100,11 @@ impl WakeScheduler {
         let wake = t.wake.clone();
         let clause = wake.clause.clone();
         let written_at = t.written_at;
-        let scheduled_for = clause
-            .occurrence_time(written_at, ended.run.occurrence)
-            .unwrap_or(written_at);
+        let manual_at = i64::try_from(ended.run.started_ms)
+            .ok()
+            .and_then(DateTime::from_timestamp_millis)
+            .map_or(written_at, |at| at.fixed_offset());
+        let scheduled_for = clause.occurrence_or(written_at, ended.run.occurrence, manual_at);
         let tail = ended
             .output
             .as_deref()
