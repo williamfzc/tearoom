@@ -12,6 +12,7 @@ use tearoom::hc::{HcClient, HcError};
 
 struct BlockedCache {
     panels: BTreeMap<String, String>,
+    activities: BTreeMap<String, String>,
     error: Option<String>,
     refreshed_at: Option<Instant>,
     refreshing: bool,
@@ -22,6 +23,7 @@ fn cache_lock() -> &'static Mutex<BlockedCache> {
     CACHE.get_or_init(|| {
         Mutex::new(BlockedCache {
             panels: BTreeMap::new(),
+            activities: BTreeMap::new(),
             error: None,
             refreshed_at: None,
             refreshing: false,
@@ -34,14 +36,25 @@ pub(crate) fn panel_states() -> BTreeMap<String, String> {
     refresh_if_stale().0
 }
 
-/// Cached non-connect error from the last background `hc` status probe, if any.
-pub(crate) fn panel_error() -> Option<String> {
+/// Live OSC 7501 activity strings as of the last refresh.
+pub(crate) fn panel_activities() -> BTreeMap<String, String> {
     refresh_if_stale().1
 }
 
-fn refresh_if_stale() -> (BTreeMap<String, String>, Option<String>) {
+/// Cached non-connect error from the last background `hc` status probe, if any.
+pub(crate) fn panel_error() -> Option<String> {
+    refresh_if_stale().2
+}
+
+type PanelSnapshot = (
+    BTreeMap<String, String>,
+    BTreeMap<String, String>,
+    Option<String>,
+);
+
+fn refresh_if_stale() -> PanelSnapshot {
     let cache = cache_lock();
-    let (snapshot, error, should_spawn) = {
+    let (snapshot, activities, error, should_spawn) = {
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         let stale = guard
             .refreshed_at
@@ -50,7 +63,12 @@ fn refresh_if_stale() -> (BTreeMap<String, String>, Option<String>) {
         if spawn {
             guard.refreshing = true;
         }
-        (guard.panels.clone(), guard.error.clone(), spawn)
+        (
+            guard.panels.clone(),
+            guard.activities.clone(),
+            guard.error.clone(),
+            spawn,
+        )
     };
     if should_spawn {
         std::thread::spawn(move || {
@@ -61,22 +79,24 @@ fn refresh_if_stale() -> (BTreeMap<String, String>, Option<String>) {
                 }
             }
             let _reset = ResetGuard(cache);
-            let (fresh, error) = fetch_panel_states();
+            let (fresh, acts, error) = fetch_panel_states();
             let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
             guard.panels = fresh;
+            guard.activities = acts;
             guard.error = error;
             guard.refreshed_at = Some(Instant::now());
             guard.refreshing = false;
         });
     }
-    (snapshot, error)
+    (snapshot, activities, error)
 }
 
-fn fetch_panel_states() -> (BTreeMap<String, String>, Option<String>) {
+fn fetch_panel_states() -> PanelSnapshot {
     let client = match HcClient::from_env() {
         Ok(client) => client,
         Err(error) => {
             return (
+                BTreeMap::new(),
                 BTreeMap::new(),
                 Some(format!("hc configuration error: {error}")),
             )
@@ -94,27 +114,35 @@ fn fetch_panel_states() -> (BTreeMap<String, String>, Option<String>) {
                 ErrorKind::NotFound | ErrorKind::ConnectionRefused
             ) =>
         {
-            return (BTreeMap::new(), None)
+            return (BTreeMap::new(), BTreeMap::new(), None)
         }
         Err(error) => {
             return (
+                BTreeMap::new(),
                 BTreeMap::new(),
                 Some(format!("hc status unavailable: {error}")),
             )
         }
     };
-    let panels = listed["terminals"]
+    let mut panels = BTreeMap::new();
+    let mut activities = BTreeMap::new();
+    for term in listed["terminals"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|t| t["state"] == "live")
-        .filter_map(|t| {
-            let name = t["name"].as_str()?;
-            Some((
-                name.to_owned(),
-                terminal_report(t).state.unwrap_or("unknown").to_owned(),
-            ))
-        })
-        .collect();
-    (panels, None)
+    {
+        let Some(name) = term["name"].as_str() else {
+            continue;
+        };
+        let report = terminal_report(term);
+        panels.insert(
+            name.to_owned(),
+            report.state.unwrap_or("unknown").to_owned(),
+        );
+        if let Some(act) = report.msg.filter(|s| !s.trim().is_empty()) {
+            activities.insert(name.to_owned(), act.to_owned());
+        }
+    }
+    (panels, activities, None)
 }

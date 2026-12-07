@@ -8,9 +8,19 @@ const invoke = (cmd, args = {}) => {
 };
 
 export function createChannel(onMessage) {
+  const TauriChannel = window.__TAURI__?.core?.Channel;
+  if (typeof TauriChannel === "function") {
+    const channel = new TauriChannel();
+    channel.onmessage = (msg) => onMessage?.(msg);
+    return channel;
+  }
   const internals = window.__TAURI_INTERNALS__;
   if (internals?.transformCallback) {
-    const id = internals.transformCallback((msg) => onMessage?.(msg));
+    const id = internals.transformCallback((raw) => {
+      if (raw && typeof raw === "object" && "end" in raw) return;
+      const msg = raw && typeof raw === "object" && "message" in raw ? raw.message : raw;
+      if (msg !== undefined) onMessage?.(msg);
+    });
     return `__CHANNEL__:${id}`;
   }
   return { onmessage: onMessage };
@@ -19,6 +29,8 @@ export function createChannel(onMessage) {
 export const transport = {
   snapshot: () => invoke("workspace_snapshot"),
   agents: () => invoke("available_agents"),
+  agentProbe: (args) => invoke("agent_probe", args),
+  hcTemplateSave: (args) => invoke("hc_template_save", args),
   botCreate: (args) => invoke("bot_create", args),
   botUpdate: (args) => invoke("bot_update", args),
   botDelete: (args) => invoke("bot_delete", args),
@@ -51,6 +63,9 @@ export const transport = {
   terminalResize: (args) => invoke("terminal_resize", args),
   detachPanel: (args) => invoke("detach_panel", args),
   resetKnock: (args) => invoke("reset_knock", args),
+  wakePause: (args) => invoke("wake_pause", args),
+  wakeResume: (args) => invoke("wake_resume", args),
+  wakeTrigger: (args) => invoke("wake_trigger", args),
   wakeCancel: (args) => invoke("wake_cancel", args),
 };
 

@@ -1,6 +1,6 @@
 // Direct Chat thread: conversation stream, live Bot working status, Asks, Wakes, and docked composer.
 import { idempotency, transport } from "./transport.js";
-import { element, icon, initials, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
+import { element, formatClockTime, formatFullTime, icon, initials, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
 
 const drafts = new Map();
 const reasonOf = (item) => (typeof item === "string" ? item : item?.reason);
@@ -75,6 +75,11 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
     if (multiBot && mentions.length) {
       head.append(element("span", "record-route", mentions.map((id) => `@${nameOf(id)}`).join(" ")));
     }
+    if (record.at) {
+      const time = element("span", "record-time", formatClockTime(record.at));
+      time.title = formatFullTime(record.at);
+      head.append(time);
+    }
     card.append(head);
 
     if (body) {
@@ -119,10 +124,14 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
   for (const session of project.botSessions || []) {
     if (session.attention) continue;
     const state = session.status?.state || session.status;
-    if (state !== "working" && !(session.unread > 0)) continue;
+    const blocked = state === "blocked" || state === "error";
+    if (!blocked && state !== "working" && !(session.unread > 0)) continue;
     const row = element("div", "thread-working");
-    const text = state === "working" ? `@${nameOf(session.bot)} is working…` : `Waking @${nameOf(session.bot)}…`;
-    row.append(element("span", "status-dot in-progress"), element("span", "", text));
+    const act = session.activity ? ` · ${session.activity}` : "";
+    const text = blocked
+      ? `@${nameOf(session.bot)} is waiting for input in terminal${act}`
+      : state === "working" ? `@${nameOf(session.bot)} is working${act || "…"}` : `Waking @${nameOf(session.bot)}…`;
+    row.append(element("span", `status-dot ${blocked ? "needs-you" : "in-progress"}`), element("span", "", text));
     row.append(button("Open terminal", "thread-working-term", () => onTerminal(project.id, session.bot, nameOf(session.bot))));
     scroll.append(row);
   }

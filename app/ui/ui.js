@@ -78,6 +78,32 @@ export function formatRelativeTime(iso) {
   return `${Math.floor(hrs / 24)}d`;
 }
 
+export function formatClockTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+export function formatDayLabel(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const key = (dt) => `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
+  if (key(d) === key(now)) return "Today";
+  const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (key(d) === key(yest)) return "Yesterday";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+export function formatFullTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString();
+}
+
 export function formatDuration(startedMs, finishedMs) {
   if (typeof startedMs !== "number" || Number.isNaN(startedMs)) return "";
   const end = typeof finishedMs === "number" && !Number.isNaN(finishedMs) ? finishedMs : Date.now();

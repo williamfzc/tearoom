@@ -1,4 +1,5 @@
 // Shared Agent, Model, Name, Role, and Advanced Command form for creating and editing Bots.
+import { createReadinessControls } from "./bot-readiness.js";
 import { element, formatCommandArgv, parseCommandArgv } from "./ui.js";
 
 function binBase(command) {
@@ -22,7 +23,9 @@ export function parseBotCommand(command, agents = []) {
   let argv = [];
   try { argv = Array.isArray(command) ? command : parseCommandArgv(command); } catch { argv = []; }
   const base = binBase(argv);
-  const agent = agents.find((a) => a.id === base);
+  const agent = agents.find((a) => a.id === base
+    || a.id === `template:${base}`
+    || (a.baseCommand?.length && binBase(a.baseCommand) === base));
   let model = "";
   for (let i = 1; i < argv.length; i += 1) {
     if ((argv[i] === "--model" || argv[i] === "-m") && argv[i + 1]) { model = argv[i + 1]; break; }
@@ -145,20 +148,29 @@ export function renderBotForm({
     }
   };
 
+  const readiness = createReadinessControls(cmdInput);
+
   const selectAgent = (agent) => {
     selectedId = agent.id;
-    if (mode === "create" && (!nameTouched || !nameInput.value.trim())) nameInput.value = agent.id;
+    const defaultName = agent.templateName || agent.id;
+    if (mode === "create" && (!nameTouched || !nameInput.value.trim())) nameInput.value = defaultName;
     if (mode === "create" && !soulTouched) {
-      soulInput.value = `# ${agent.id}\n\nGeneral-purpose collaborator powered by ${agent.name}.`;
+      soulInput.value = `# ${defaultName}\n\nGeneral-purpose collaborator powered by ${agent.name}.`;
     }
     populateModels(agent, agent.detectedModel || agent.models?.[0] || "");
     syncCommandFromFields();
+    readiness.update(agent, mode);
   };
 
   const populateAgents = () => {
     agentSelect.replaceChildren();
-    for (const [installed, label] of [[true, "Installed"], [false, "Not installed"]]) {
-      const choices = agents.filter((agent) => Boolean(agent.installed) === installed);
+    const isTpl = (a) => a.kind === "template" || String(a.id || "").startsWith("template:");
+    const groups = [
+      ["Installed", agents.filter((a) => !isTpl(a) && Boolean(a.installed))],
+      ["herdr-core Templates", agents.filter((a) => isTpl(a))],
+      ["Not installed", agents.filter((a) => !isTpl(a) && !a.installed)],
+    ];
+    for (const [label, choices] of groups) {
       if (!choices.length) continue;
       const group = document.createElement("optgroup");
       group.label = label;
@@ -201,11 +213,12 @@ export function renderBotForm({
     agentAvailability.hidden = !agentAvailability.textContent;
   };
   showAvailability(preferred);
+  readiness.update(preferred, mode);
   fieldsRow.append(agentField, field("Model", modelWrap));
 
   const advanced = element("details", "onboarding-advanced");
   advanced.open = !preferred;
-  advanced.append(element("summary", "", "Advanced"), field("Launch command", cmdInput));
+  advanced.append(element("summary", "", "Advanced"), field("Launch command", cmdInput), readiness.probeRow);
 
   agentSelect.addEventListener("change", () => {
     const agent = agents.find((candidate) => candidate.id === agentSelect.value);
@@ -216,6 +229,7 @@ export function renderBotForm({
     }
     selectedId = null;
     populateModels(null, "");
+    readiness.update(null, mode);
     advanced.open = true;
   });
 
@@ -234,7 +248,7 @@ export function renderBotForm({
     actions.append(cancel);
   }
 
-  form.append(fieldsRow, field("Display name", nameInput), field("Role & instructions", soulInput), advanced, errEl, actions);
+  form.append(fieldsRow, readiness.wrap, field("Display name", nameInput), field("Role & instructions", soulInput), advanced, errEl, actions);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -243,7 +257,8 @@ export function renderBotForm({
     const prevLabel = submit.textContent;
     submit.textContent = mode === "create" ? "Creating…" : "Saving…";
     try {
-      const command = parseCommandArgv(cmdInput.value);
+      const rawCommand = parseCommandArgv(cmdInput.value);
+      const command = await readiness.prepareSubmitCommand(currentAgent(), rawCommand);
       const result = await onSubmit({
         name: nameInput.value.trim() || selectedId,
         command,

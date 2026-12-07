@@ -1,5 +1,6 @@
-//! Local Agent CLI and model discovery for prefilling Bot presets and pickers.
-use crate::cli_runner::{agent_search_dirs, select_agent_binary};
+//! Local Agent CLI, model, and `herdr-core` template discovery for Bot setup.
+use crate::agent_models::{detect_agent, push_unique};
+use crate::cli_runner::{agent_search_dirs, cli_json, select_agent_binary};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -7,35 +8,64 @@ struct AgentSpec {
     id: &'static str,
     name: &'static str,
     binaries: &'static [&'static str],
+    readiness: &'static str,
+}
+
+const fn spec(
+    id: &'static str,
+    name: &'static str,
+    binaries: &'static [&'static str],
+    readiness: &'static str,
+) -> AgentSpec {
+    AgentSpec {
+        id,
+        name,
+        binaries,
+        readiness,
+    }
 }
 
 const AGENTS: &[AgentSpec] = &[
-    AgentSpec {
-        id: "agy",
-        name: "Antigravity CLI",
-        binaries: &["agy"],
-    },
-    AgentSpec {
-        id: "codex",
-        name: "Codex",
-        binaries: &["codex"],
-    },
-    AgentSpec {
-        id: "claude",
-        name: "Claude Code",
-        binaries: &["claude"],
-    },
-    AgentSpec {
-        id: "pi",
-        name: "Pi",
-        binaries: &["pi-real", "pi"],
-    },
+    spec("agy", "Antigravity CLI", &["agy"], "osc7501"),
+    spec("codex", "Codex", &["codex"], "osc7501"),
+    spec("claude", "Claude Code", &["claude"], "osc7501"),
+    spec("pi", "Pi", &["pi-real", "pi"], "plugin"),
+    spec("opencode", "OpenCode", &["opencode"], "plugin"),
+    spec("gemini", "Gemini CLI", &["gemini"], "osc7501"),
+    spec(
+        "cursor",
+        "Cursor Agent",
+        &["cursor-agent", "agent"],
+        "quiet_opt_in",
+    ),
+    spec(
+        "trae",
+        "Trae CLI",
+        &["traecli", "trae-cli", "traex", "trae"],
+        "osc7501",
+    ),
+    spec("omp", "Oh My Pi", &["omp"], "osc7501"),
+    spec("amp", "Amp", &["amp"], "quiet_opt_in"),
+    spec("goose", "Goose", &["goose"], "quiet_opt_in"),
+    spec(
+        "copilot",
+        "GitHub Copilot CLI",
+        &["copilot"],
+        "quiet_opt_in",
+    ),
+    spec("kimi", "Kimi CLI", &["kimi"], "quiet_opt_in"),
+    spec("kiro", "Kiro CLI", &["kiro-cli", "kiro"], "quiet_opt_in"),
+    spec("crush", "Crush", &["crush"], "quiet_opt_in"),
+    spec("grok", "Grok CLI", &["grok"], "quiet_opt_in"),
+    spec("qoder", "Qoder CLI", &["qoder", "qodercli"], "quiet_opt_in"),
+    spec("aider", "Aider", &["aider"], "quiet_opt_in"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DetectedAgent {
     pub id: &'static str,
     pub name: &'static str,
+    pub readiness: &'static str,
     pub binary: Option<PathBuf>,
     pub configured: bool,
     pub detected_model: Option<String>,
@@ -48,12 +78,29 @@ pub(crate) struct DetectedAgent {
 pub async fn available_agents() -> Result<Value, String> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     tauri::async_runtime::spawn_blocking(move || {
-        let agents: Vec<Value> = probe_agents_in(&agent_search_dirs(), home.as_deref())
+        let templates = tearoom::collab::hc_templates::list_templates();
+        let mut agents: Vec<Value> = probe_agents_in(&agent_search_dirs(), home.as_deref())
             .into_iter()
             .map(|a| {
+                let matched_tpl = templates.iter().find(|t| {
+                    t.name == a.id
+                        || a.base_command
+                            .first()
+                            .and_then(|c| Path::new(c).file_name())
+                            .and_then(|n| n.to_str())
+                            == Some(t.name.as_str())
+                });
+                let readiness = match matched_tpl {
+                    Some(t) if t.ready_quiet => "hc_quiet",
+                    Some(_) => "hc_osc7501",
+                    None => a.readiness,
+                };
                 json!({
                     "id": a.id,
                     "name": a.name,
+                    "kind": "cli",
+                    "readiness": readiness,
+                    "hasTemplate": matched_tpl.is_some(),
                     "installed": a.binary.is_some(),
                     "configured": a.configured,
                     "detectedModel": a.detected_model,
@@ -63,10 +110,74 @@ pub async fn available_agents() -> Result<Value, String> {
                 })
             })
             .collect();
+        for tpl in templates {
+            let label = if tpl.ready_quiet {
+                "hc template · quiet"
+            } else {
+                "hc template"
+            };
+            agents.push(json!({
+                "id": format!("template:{}", tpl.name),
+                "name": format!("{} ({label})", tpl.name),
+                "kind": "template",
+                "readiness": if tpl.ready_quiet { "hc_quiet" } else { "hc_osc7501" },
+                "description": tpl.description,
+                "templateName": tpl.name,
+                "hasTemplate": true,
+                "installed": true,
+                "configured": true,
+                "detectedModel": Value::Null,
+                "models": [],
+                "baseCommand": [&tpl.name],
+                "command": [&tpl.name],
+            }));
+        }
         Ok(json!({ "agents": agents }))
     })
     .await
     .map_err(|e| format!("agent discovery failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn agent_probe(command: Vec<String>, timeout_secs: Option<u64>) -> Result<Value, String> {
+    if command.first().is_none_or(|s| s.trim().is_empty()) {
+        return Err("command is required".into());
+    }
+    let mut args = vec![
+        "agent".into(),
+        "probe".into(),
+        "--command".into(),
+        command[0].clone(),
+    ];
+    for arg in command.into_iter().skip(1) {
+        args.extend(["--arg".into(), arg]);
+    }
+    args.extend([
+        "--timeout-secs".into(),
+        timeout_secs.unwrap_or(4).clamp(1, 20).to_string(),
+    ]);
+    cli_json(args).await
+}
+
+#[tauri::command]
+pub async fn hc_template_save(
+    name: String,
+    command: String,
+    description: Option<String>,
+    ready_quiet: bool,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = tearoom::collab::hc_templates::save_template(
+            &name,
+            &command,
+            description.as_deref().unwrap_or(""),
+            ready_quiet,
+        )
+        .map_err(|e| format!("{e:#}"))?;
+        Ok(json!({ "name": name, "path": path, "readyQuiet": ready_quiet }))
+    })
+    .await
+    .map_err(|e| format!("template save failed: {e}"))?
 }
 
 pub(crate) fn probe_agents_in(dirs: &[PathBuf], home: Option<&Path>) -> Vec<DetectedAgent> {
@@ -82,13 +193,7 @@ fn probe_with(
         .iter()
         .map(|spec| {
             let binary = dirs.and_then(|d| select_agent_binary(d, spec.id, spec.binaries));
-            let (config_ok, detected_model, mut models) = match spec.id {
-                "agy" => detect_agy(home),
-                "claude" => detect_claude(home, env_get),
-                "codex" => detect_codex(home, env_get),
-                "pi" => detect_pi(home, env_get),
-                _ => (false, None, Vec::new()),
-            };
+            let (config_ok, detected_model, mut models) = detect_agent(spec.id, home, env_get);
             if let Some(ref m) = detected_model {
                 push_unique(&mut models, m);
                 if let Some(pos) = models.iter().position(|x| x == m) {
@@ -96,7 +201,7 @@ fn probe_with(
                     models.insert(0, item);
                 }
             }
-            let base_command = base_command_for(spec.id, binary.as_deref());
+            let base_command = base_command_for(spec.id, spec.binaries, binary.as_deref());
             let mut command = base_command.clone();
             if let Some(m) = detected_model.as_deref().filter(|s| !s.is_empty()) {
                 command.extend(["--model".to_owned(), m.to_owned()]);
@@ -104,8 +209,9 @@ fn probe_with(
             DetectedAgent {
                 id: spec.id,
                 name: spec.name,
-                binary: binary.clone(),
-                configured: config_ok && (dirs.is_none() || binary.is_some()),
+                readiness: spec.readiness,
+                configured: config_ok || detected_model.is_some(),
+                binary,
                 detected_model,
                 models,
                 base_command,
@@ -115,181 +221,24 @@ fn probe_with(
         .collect()
 }
 
-fn base_command_for(id: &str, binary: Option<&Path>) -> Vec<String> {
-    let prog = binary
+fn base_command_for(id: &str, binaries: &[&str], binary: Option<&Path>) -> Vec<String> {
+    let exe = binary
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|| id.to_owned());
-    let mut cmd = vec![prog];
+        .unwrap_or_else(|| binaries.first().copied().unwrap_or(id).to_owned());
     match id {
-        "codex" => cmd.extend([
-            "--no-daemon".into(),
-            "--dangerously-bypass-approvals-and-sandbox".into(),
-        ]),
-        "claude" | "agy" => cmd.push("--dangerously-skip-permissions".into()),
-        _ => {}
-    }
-    cmd
-}
-
-fn detect_agy(home: Option<&Path>) -> (bool, Option<String>, Vec<String>) {
-    let dir = home.map(|h| h.join(".gemini/antigravity-cli"));
-    let ok = dir
-        .as_ref()
-        .is_some_and(|d| d.join("installation_id").is_file() || d.join("settings.json").is_file());
-    let model = dir.and_then(|d| json_str(read_json(&d.join("settings.json")).as_ref(), "model"));
-    let models = model.iter().cloned().collect();
-    (ok, model, models)
-}
-
-fn detect_claude(
-    home: Option<&Path>,
-    env_get: &dyn Fn(&str) -> Option<String>,
-) -> (bool, Option<String>, Vec<String>) {
-    let settings = home.and_then(|h| read_json(&h.join(".claude/settings.json")));
-    let json_env = settings.as_ref().and_then(|v| v.get("env"));
-    let configured = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
+        "codex" => [
+            "",
+            "--no-daemon",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "-c",
+            "shell_environment_policy.inherit=all",
+        ]
         .iter()
-        .any(|k| env_str(env_get, k).is_some() || json_str(json_env, k).is_some())
-        || home.is_some_and(|h| {
-            h.join(".claude/.credentials.json").is_file() || h.join(".claude.json").is_file()
-        });
-    let raw = env_str(env_get, "ANTHROPIC_MODEL")
-        .or_else(|| json_str(json_env, "ANTHROPIC_MODEL"))
-        .or_else(|| json_str(settings.as_ref(), "model"));
-    let model = match raw.as_deref() {
-        Some("sonnet") => json_str(json_env, "ANTHROPIC_DEFAULT_SONNET_MODEL").or(raw),
-        Some("opus") => json_str(json_env, "ANTHROPIC_DEFAULT_OPUS_MODEL").or(raw),
-        Some("haiku") => json_str(json_env, "ANTHROPIC_DEFAULT_HAIKU_MODEL").or(raw),
-        Some(_) => raw,
-        None => json_str(json_env, "ANTHROPIC_DEFAULT_SONNET_MODEL"),
-    };
-    let mut models = Vec::new();
-    for key in [
-        "ANTHROPIC_MODEL",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-        "ANTHROPIC_SMALL_FAST_MODEL",
-    ] {
-        if let Some(val) = env_str(env_get, key).or_else(|| json_str(json_env, key)) {
-            push_unique(&mut models, &val);
-        }
+        .enumerate()
+        .map(|(i, s)| if i == 0 { exe.clone() } else { (*s).into() })
+        .collect(),
+        "trae" => vec![exe, "--permission-mode".into(), "bypass_permissions".into()],
+        "claude" | "agy" => vec![exe, "--dangerously-skip-permissions".into()],
+        _ => vec![exe],
     }
-    if let Some(caps) = json_str(json_env, "CLAUDE_CODE_MODEL_CAPABILITIES") {
-        for entry in caps.split(';') {
-            if let Some(id) = entry.split('=').next() {
-                push_unique(&mut models, id);
-            }
-        }
-    }
-    if let Some(list) = settings
-        .as_ref()
-        .and_then(|v| v.get("availableModels"))
-        .and_then(|v| v.as_array())
-    {
-        for item in list.iter().filter_map(|v| v.as_str()) {
-            push_unique(&mut models, item);
-        }
-    }
-    if models.is_empty() && model.is_none() {
-        for fallback in ["sonnet", "opus", "haiku"] {
-            push_unique(&mut models, fallback);
-        }
-    }
-    (configured, model, models)
-}
-
-fn detect_codex(
-    home: Option<&Path>,
-    env_get: &dyn Fn(&str) -> Option<String>,
-) -> (bool, Option<String>, Vec<String>) {
-    let configured = env_str(env_get, "OPENAI_API_KEY").is_some()
-        || home.is_some_and(|h| h.join(".codex/auth.json").is_file());
-    let model = home
-        .and_then(|h| std::fs::read_to_string(h.join(".codex/config.toml")).ok())
-        .and_then(|text| top_level_toml_string(&text, "model"));
-    let mut models = Vec::new();
-    if let Some(cache) = home.and_then(|h| read_json(&h.join(".codex/models_cache.json"))) {
-        if let Some(arr) = cache.get("models").and_then(|v| v.as_array()) {
-            for item in arr {
-                if item.get("visibility").and_then(|v| v.as_str()) == Some("hide") {
-                    continue;
-                }
-                if let Some(slug) =
-                    json_str(Some(item), "slug").or_else(|| json_str(Some(item), "id"))
-                {
-                    push_unique(&mut models, &slug);
-                }
-            }
-        }
-    }
-    (configured, model, models)
-}
-
-fn detect_pi(
-    home: Option<&Path>,
-    env_get: &dyn Fn(&str) -> Option<String>,
-) -> (bool, Option<String>, Vec<String>) {
-    let configured = env_str(env_get, "ANTHROPIC_API_KEY").is_some()
-        || env_str(env_get, "OPENAI_API_KEY").is_some()
-        || home.is_some_and(|h| {
-            h.join(".pi/agent/models.json").is_file() || h.join(".pi/agent/auth.json").is_file()
-        });
-    let settings = home.and_then(|h| read_json(&h.join(".pi/agent/settings.json")));
-    let model = json_str(settings.as_ref(), "defaultModel");
-    let mut models = Vec::new();
-    if let Some(cfg) = home.and_then(|h| read_json(&h.join(".pi/agent/models.json"))) {
-        if let Some(providers) = cfg.get("providers").and_then(|v| v.as_object()) {
-            for prov in providers.values() {
-                if let Some(arr) = prov.get("models").and_then(|v| v.as_array()) {
-                    for item in arr {
-                        let id = item
-                            .as_str()
-                            .map(str::to_owned)
-                            .or_else(|| json_str(Some(item), "id"));
-                        if let Some(id) = id {
-                            push_unique(&mut models, &id);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    (configured, model, models)
-}
-
-fn push_unique(out: &mut Vec<String>, raw: &str) {
-    let trimmed = raw.trim();
-    if !trimmed.is_empty() && !out.iter().any(|x| x == trimmed) {
-        out.push(trimmed.to_owned());
-    }
-}
-
-fn json_str(value: Option<&Value>, key: &str) -> Option<String> {
-    let text = value?.get(key)?.as_str()?.trim();
-    (!text.is_empty()).then(|| text.to_owned())
-}
-
-fn env_str(env_get: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<String> {
-    let text = env_get(key)?.trim().to_owned();
-    (!text.is_empty()).then_some(text)
-}
-
-fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
-}
-
-fn top_level_toml_string(text: &str, key: &str) -> Option<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .take_while(|l| !l.starts_with('['))
-        .filter_map(|l| l.split_once('='))
-        .filter(|(l, _)| l.trim() == key)
-        .find_map(|(_, rhs)| {
-            let rhs = rhs.trim();
-            let q = rhs.chars().next().filter(|&c| c == '"' || c == '\'')?;
-            let val = rhs[1..].split(q).next()?.trim();
-            (!val.is_empty()).then(|| val.to_owned())
-        })
 }

@@ -23,6 +23,7 @@ export function renderBotPage(bot, directProject, options) {
 
   if (!bot) {
     const head = element("header", "f6-head");
+  head.setAttribute("data-tauri-drag-region", "deep");
     head.append(element("div", "f6-head-left", ""), element("div", "head-actions"));
     page.append(head);
     const empty = element("div", "empty-panel");
@@ -35,6 +36,7 @@ export function renderBotPage(bot, directProject, options) {
   }
 
   const head = element("header", "f6-head");
+  head.setAttribute("data-tauri-drag-region", "deep");
   const left = element("div", "f6-head-left");
   left.append(
     botStatusDot(bot),

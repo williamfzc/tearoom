@@ -2,6 +2,8 @@
 #[cfg(not(target_os = "ios"))]
 pub mod agent_discovery;
 #[cfg(not(target_os = "ios"))]
+mod agent_models;
+#[cfg(not(target_os = "ios"))]
 pub mod blocked_panels;
 #[cfg(not(target_os = "ios"))]
 pub mod bot_commands;
@@ -44,6 +46,8 @@ mod desktop {
         tauri::generate_handler![
             dashboard::workspace_snapshot,
             agent_discovery::available_agents,
+            agent_discovery::agent_probe,
+            agent_discovery::hc_template_save,
             bot_commands::bot_create,
             bot_commands::bot_update,
             bot_commands::bot_delete,
@@ -58,6 +62,9 @@ mod desktop {
             project_commands::project_detail,
             project_commands::project_records,
             project_commands::reset_knock,
+            project_commands::wake_pause,
+            project_commands::wake_resume,
+            project_commands::wake_trigger,
             project_commands::wake_cancel,
             task_commands::task_create,
             task_commands::task_update,

@@ -64,16 +64,23 @@ pub fn worker_list(task: Option<String>, state: Option<String>) -> Result<Value,
         })
         .collect::<Vec<_>>();
     let states = crate::blocked_panels::panel_states();
+    let activities = crate::blocked_panels::panel_activities();
     let rows = rows
         .into_iter()
         .map(|worker| {
-            let status = if worker.state.active() {
-                states.get(&worker.panel)
-            } else {
-                None
-            };
+            let status = worker
+                .state
+                .active()
+                .then(|| states.get(&worker.panel))
+                .flatten();
+            let activity = worker
+                .state
+                .active()
+                .then(|| activities.get(&worker.panel))
+                .flatten();
             let mut value = json!(worker);
             value["panelStatus"] = json!(status);
+            value["panelActivity"] = json!(activity);
             value
         })
         .collect::<Vec<_>>();

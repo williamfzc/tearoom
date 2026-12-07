@@ -146,6 +146,33 @@ pub async fn reset_knock(project: String, bot: String) -> Result<Value, String> 
 /// Cancel one standing Wake while preserving the CLI's validation and
 /// idempotency behavior.
 #[tauri::command]
+pub async fn wake_pause(project: String, wake_seq: u64) -> Result<Value, String> {
+    wake_control(project, wake_seq, "pause").await
+}
+
+#[tauri::command]
+pub async fn wake_resume(project: String, wake_seq: u64) -> Result<Value, String> {
+    wake_control(project, wake_seq, "resume").await
+}
+
+#[tauri::command]
+pub async fn wake_trigger(project: String, wake_seq: u64) -> Result<Value, String> {
+    wake_control(project, wake_seq, "trigger").await
+}
+
+async fn wake_control(project: String, wake_seq: u64, action: &str) -> Result<Value, String> {
+    cli_json(vec![
+        "wake".into(),
+        action.into(),
+        "--project".into(),
+        project,
+        "--seq".into(),
+        wake_seq.to_string(),
+    ])
+    .await
+}
+
+#[tauri::command]
 pub async fn wake_cancel(
     project: String,
     wake_seq: u64,
@@ -175,6 +202,7 @@ fn detail(reference: &str) -> Result<Value> {
     let tasks = store.list_tasks(Some(&project.id), None)?;
     let mailboxes = store.bot_mailboxes(Some(&project.id))?;
     let states = crate::blocked_panels::panel_states();
+    let activities = crate::blocked_panels::panel_activities();
     let open_asks = tearoom::collab::project_open_asks(&records);
     let runs = store.list_wake_runs(Some(&project.id))?;
     let open_wakes = tearoom::collab::dispatch::open_wake_entries(&records, &runs, &project.bots);
@@ -189,7 +217,8 @@ fn detail(reference: &str) -> Result<Value> {
     let sessions = bot_panels.iter().map(|(bot, panel)| {
         let m = mailboxes.iter().find(|x| x.bot_id == *bot);
         let status = panel.as_ref().and_then(|name| states.get(name));
-        json!({"bot": bot, "panel": panel, "live": status.is_some(), "status":status, "unread": m.map_or(0, |x| x.unread), "attention": m.map_or("", |x| x.attention.as_str())})
+        let activity = panel.as_ref().and_then(|name| activities.get(name));
+        json!({"bot": bot, "panel": panel, "live": status.is_some(), "status":status, "activity":activity, "unread": m.map_or(0, |x| x.unread), "attention": m.map_or("", |x| x.attention.as_str())})
     }).collect::<Vec<_>>();
     let named = bot_panels
         .iter()

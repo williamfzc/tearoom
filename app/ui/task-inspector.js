@@ -37,6 +37,7 @@ export function renderTaskInspector(task, options) {
 
   const scroll = element("div", "peek-scroll");
   const bar = element("header", "peek-bar");
+  bar.setAttribute("data-tauri-drag-region", "deep");
   const left = element("div", "peek-bar-left");
   if (projectTitle) left.append(element("span", "peek-project", projectTitle));
   left.append(element("span", "f6-number", `#${task.number || ""}`));
@@ -83,7 +84,7 @@ export function renderTaskInspector(task, options) {
     scroll.append(filesSec);
   }
 
-  scroll.append(renderTaskTimeline(task, records, workers, bots));
+  scroll.append(renderTaskTimeline(task, records, workers, bots, onTerminal, mutate));
   host.append(scroll, renderTaskComposerBar(task, bots, mutate));
   return host;
 }

@@ -146,15 +146,25 @@ fn project_card(
         .iter()
         .map(|bot| Ok((bot.clone(), panel_name(store.root(), &project.id, bot)?)))
         .collect::<Result<Vec<_>>>()?;
+    let activities = crate::blocked_panels::panel_activities();
     let mut all_asks = asks;
     let mut cards = Vec::with_capacity(own.len());
     for task in &own {
-        let task_asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
+        let records = store.read_task(&task.id, 0, None)?;
+        let task_asks = task_open_asks(&records);
         for mut ask in task_asks.clone() {
             ask["task"] = json!(task.id);
             all_asks.push(ask);
         }
-        cards.push(task_card(store, task, workers, &task_asks, states));
+        cards.push(task_card(
+            store,
+            task,
+            workers,
+            &records,
+            &task_asks,
+            states,
+            &activities,
+        ));
     }
     let own_values = own.iter().copied().cloned().collect::<Vec<_>>();
     let needs = project_reasons(
@@ -174,8 +184,10 @@ fn task_card(
     store: &Store,
     task: &Task,
     workers: &[Worker],
+    records: &[tearoom::core::Record],
     asks: &[Value],
     states: &BTreeMap<String, String>,
+    activities: &BTreeMap<String, String>,
 ) -> Value {
     let own = workers
         .iter()
@@ -183,7 +195,46 @@ fn task_card(
         .cloned()
         .collect::<Vec<_>>();
     let needs = task_reasons(asks, &own, |panel| states.get(panel).map(String::as_str));
-    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "needsYou": needs})
+    let latest = latest_task_activity(&own, records, activities);
+    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "latestActivity": latest, "needsYou": needs})
+}
+
+fn latest_task_activity(
+    workers: &[Worker],
+    records: &[tearoom::core::Record],
+    activities: &BTreeMap<String, String>,
+) -> Value {
+    if let Some(w) = workers.iter().rev().find(|w| w.state.active()) {
+        let agent = w
+            .command
+            .first()
+            .and_then(|c| std::path::Path::new(c).file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("worker");
+        let text = activities.get(&w.panel).cloned().unwrap_or_default();
+        return json!({"kind": "worker_active", "agent": agent, "text": text, "startedMs": w.started_ms, "state": w.state});
+    }
+    let Some(rec) = records.last() else {
+        return Value::Null;
+    };
+    let val = serde_json::from_str::<Value>(rec.content.get()).unwrap_or(Value::Null);
+    let kind = val["type"].as_str().unwrap_or("note");
+    let raw = match kind {
+        "worker_done" => val["text"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("Worker {}", val["ending"].as_str().unwrap_or("settled"))),
+        "worker_spawn" => val["prompt"].as_str().unwrap_or("").to_owned(),
+        "task_created" => format!("Created {}", val["title"].as_str().unwrap_or("")),
+        _ => val["text"].as_str().unwrap_or("").to_owned(),
+    };
+    let first_line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    json!({"kind": kind, "author": rec.author, "text": first_line, "at": rec.at})
 }
 
 #[cfg(test)]

@@ -165,13 +165,23 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
     let ok = |cmd, args| invoke(cmd, args).unwrap_or_else(|error| panic!("{cmd}: {error}"));
 
     assert_eq!(ok("workspace_snapshot", json!({}))["initialized"], false);
-    assert_eq!(
-        ok("available_agents", json!({}))["agents"]
-            .as_array()
-            .unwrap()
-            .len(),
-        4
+    let available = ok("available_agents", json!({}))["agents"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        available.len() >= 18,
+        "expected full hc-aligned catalog: {available:?}"
     );
+    for builtin in [
+        "claude", "codex", "agy", "opencode", "pi", "gemini", "cursor", "trae", "aider", "amp",
+        "goose",
+    ] {
+        assert!(
+            available.iter().any(|a| a["id"] == builtin),
+            "missing builtin preset {builtin}"
+        );
+    }
     assert!(!sandbox.root.exists());
     let bot = ok(
         "bot_create",
@@ -778,6 +788,7 @@ fn available_agents_discovers_local_models_and_base_commands() {
     let sandbox = Sandbox::new();
     let tracked = [
         "HOME",
+        "XDG_CONFIG_HOME",
         "ANTHROPIC_MODEL",
         "ANTHROPIC_DEFAULT_SONNET_MODEL",
         "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -818,11 +829,28 @@ fn available_agents_discovers_local_models_and_base_commands() {
         r#"{"model":"sonnet","env":{"ANTHROPIC_DEFAULT_SONNET_MODEL":"claude-sonnet-4","CLAUDE_CODE_MODEL_CAPABILITIES":"claude-sonnet-4=x;claude-opus-4=x"}}"#,
     )
     .unwrap();
+    std::fs::create_dir_all(fake_home.join(".config/opencode")).unwrap();
+    std::fs::write(
+        fake_home.join(".config/opencode/opencode.json"),
+        r#"{"model":"anthropic/claude-sonnet-4","provider":{"anthropic":{"models":{"claude-haiku-4":{}}}}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(fake_home.join(".config/herdr-core/templates")).unwrap();
+    std::fs::write(
+        fake_home.join(".config/herdr-core/templates/trae.md"),
+        "---\ncommand: trae\ndescription: Custom Trae CLI\nready: quiet\n---\n",
+    )
+    .unwrap();
     std::env::set_var("HOME", &fake_home);
     let app = build_app();
     let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
+    let saved = invoke_json(
+        &webview,
+        "hc_template_save",
+        json!({"name": "my-custom", "command": "my-cli --fast", "description": "Custom", "readyQuiet": true}),
+    );
     let res = invoke_json(&webview, "available_agents", json!({}));
     for (k, prev) in saved_env {
         match prev {
@@ -830,8 +858,11 @@ fn available_agents_discovers_local_models_and_base_commands() {
             None => std::env::remove_var(k),
         }
     }
+    let saved = saved.unwrap();
+    assert_eq!(saved["readyQuiet"], true);
     let agents = res.unwrap()["agents"].as_array().unwrap().clone();
     let by_id = |id: &str| agents.iter().find(|a| a["id"] == id).unwrap().clone();
+    assert_eq!(by_id("template:my-custom")["readiness"], "hc_quiet");
     let pi = by_id("pi");
     assert_eq!(pi["detectedModel"], "GLM-5.3-Flash");
     assert_eq!(pi["models"], json!(["GLM-5.3-Flash", "GLM-5.3"]));
@@ -856,4 +887,13 @@ fn available_agents_discovers_local_models_and_base_commands() {
         claude["models"],
         json!(["claude-sonnet-4", "claude-opus-4"])
     );
+    let opencode = by_id("opencode");
+    assert_eq!(opencode["detectedModel"], "anthropic/claude-sonnet-4");
+    assert_eq!(
+        opencode["models"],
+        json!(["anthropic/claude-sonnet-4", "anthropic/claude-haiku-4"])
+    );
+    let trae = by_id("template:trae");
+    assert_eq!(trae["name"], "trae (hc template · quiet)");
+    assert_eq!(trae["baseCommand"], json!(["trae"]));
 }

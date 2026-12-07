@@ -1,7 +1,8 @@
 // Task Side Peek interactive stream: Decision cards, unified Timeline, and Comment composer.
 import { initMentionInput, mentionedNames } from "./mention.js";
+import { dayKey, renderLiveWorkersStrip, renderRecordNode } from "./task-timeline-events.js";
 import { idempotency, transport } from "./transport.js";
-import { element, formatRelativeTime, renderRichText, taskStatusLabels } from "./ui.js";
+import { element, formatRelativeTime, renderRichText } from "./ui.js";
 
 const drafts = new Map();
 
@@ -97,66 +98,27 @@ export function renderTaskDecisions(task, bots, mutate) {
   return wrap;
 }
 
-export function renderTaskTimeline(_task, records = [], workers = [], bots = []) {
+export function renderTaskTimeline(_task, records = [], workers = [], bots = [], onTerminal = null, mutate = null) {
   const section = element("section", "timeline-section");
   section.append(element("h2", "section-title", "Timeline"));
-  if (!records.length) {
+  const liveStrip = renderLiveWorkersStrip(workers, onTerminal, mutate);
+  if (!records.length && !liveStrip) {
     section.append(element("p", "muted timeline-empty", "No activity yet."));
     return section;
   }
 
   const workerById = new Map(workers.map((w) => [w.id, w]));
   const list = element("div", "timeline-list");
+  let currentDay = "";
   for (const rec of records) {
-    const c = rec.content || {};
-    const kind = c?.type;
-    if (kind === "task_status") {
-      const row = element("div", "timeline-event");
-      const label = taskStatusLabels[c.to] || c.to || "updated";
-      const reason = c.text ? ` · ${c.text}` : "";
-      row.append(
-        element("span", "timeline-dot"),
-        element("span", "timeline-event-text", `${actorLabel(bots, rec.author)} moved to ${label}${reason}`),
-        element("span", "timeline-time", formatRelativeTime(rec.at)),
-      );
-      list.append(row);
-      continue;
+    const day = dayKey(rec.at);
+    if (day && day !== currentDay) {
+      currentDay = day;
+      list.append(element("div", "timeline-day", day));
     }
-
-    const item = element("article", `timeline-item${kind?.startsWith("worker_") ? " is-worker" : ""}`);
-    item.dataset.seq = String(rec.seq);
-    const head = element("div", "timeline-head");
-    const who = kind === "worker_spawn"
-      ? `Spawned ${c.worker_id || "worker"}`
-      : kind === "worker_done"
-        ? `Worker ${c.worker_id || ""} ${c.state || "settled"}`
-        : kind === "worker_report"
-          ? `Report · ${c.worker_id || rec.author}`
-          : actorLabel(bots, rec.author);
-    head.append(element("span", `timeline-author${rec.author === "owner" ? " is-owner" : ""}`, who));
-
-    if (Array.isArray(c.mentions) && c.mentions.length) {
-      const targets = c.mentions.map((id) => `@${botName(bots, id)}`).join(" ");
-      head.append(element("span", "timeline-route", targets));
-    }
-    if (c.reply_to) head.append(element("span", "timeline-reply", `Reply e${c.reply_to}`));
-    head.append(element("span", "timeline-time", formatRelativeTime(rec.at)));
-    item.append(head);
-
-    const text = kind === "worker_spawn"
-      ? c.prompt
-      : typeof c === "string"
-        ? c
-        : (c.text || c.note || c.diagnostic_tail || "");
-    if (text) {
-      const body = element("div", "timeline-body");
-      renderRichText(body, text);
-      item.append(body);
-    } else if (kind === "worker_done" && workerById.get(c.worker_id)?.error) {
-      item.append(element("p", "error", workerById.get(c.worker_id).error));
-    }
-    list.append(item);
+    list.append(renderRecordNode(rec, bots, workerById));
   }
+  if (liveStrip) list.append(liveStrip);
   section.append(list);
   return section;
 }

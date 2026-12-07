@@ -1,6 +1,7 @@
 // Pure Project Task Board: single-row title + Task actions and hairline grouped Tasks.
+import { renderProjectWakes } from "./project-wakes.js";
 import { transport } from "./transport.js";
-import { element, formatRelativeTime, icon, needsYouLabel, taskStatusLabels } from "./ui.js";
+import { element, formatDuration, formatRelativeTime, icon, needsYouLabel, taskStatusLabels } from "./ui.js";
 
 const groupShown = new Map();
 const groupCollapsed = new Set();
@@ -15,6 +16,7 @@ export function renderProjectWorkspace(project, options) {
   if (!project?.id) return host;
 
   const head = element("header", "f6-head");
+  head.setAttribute("data-tauri-drag-region", "deep");
   const titleWrap = element("div", "f6-head-left");
   titleWrap.append(headingNode(project, onRefresh, onError));
   const actions = element("div", "head-actions");
@@ -22,6 +24,8 @@ export function renderProjectWorkspace(project, options) {
   head.append(titleWrap, actions);
   host.append(head);
   host.append(board(project, tasks, bots, activeTaskId, onTask, onCreateTask));
+  const wakes = renderProjectWakes(project, { onRefresh, onError });
+  if (wakes) host.append(wakes);
   return host;
 }
 
@@ -147,7 +151,12 @@ function rowSignal(task, bots, reasons) {
     return element("span", "needs-you-badge", reasons.map(needsYouLabel).join(" · "));
   }
   if (task.workers?.active > 0) {
-    return element("span", "task-row-signal", `${task.workers.active} running`);
+    const act = task.latestActivity?.kind === "worker_active" ? task.latestActivity : null;
+    const dur = act?.startedMs ? formatDuration(act.startedMs) : "";
+    const label = act?.agent
+      ? [act.agent, task.workers.active > 1 ? `+${task.workers.active - 1}` : "", dur].filter(Boolean).join(" · ")
+      : `${task.workers.active} running`;
+    return element("span", "task-row-signal", label);
   }
   const names = (task.assignees || []).slice(0, 2).map((id) => `@${botName(bots, id)}`).join(" ");
   const time = formatRelativeTime(task.updated || task.created);
@@ -163,7 +172,12 @@ function taskRow(task, bots, activeTaskId, onTask) {
   const titleLine = element("span", "task-row-line");
   titleLine.append(element("span", "task-row-num", `#${task.number || ""}`), element("span", "task-row-title", task.title));
   main.append(titleLine);
-  const summary = task.statusNote || task.status_note || String(task.description || "").split("\n")[0];
+  const act = task.latestActivity;
+  const summary = (act?.kind === "worker_active" && act.text)
+    || (act?.kind !== "worker_active" && act?.kind !== "task_created" && act?.text)
+    || task.statusNote
+    || task.status_note
+    || String(task.description || "").split("\n")[0];
   if (summary) main.append(element("span", "task-row-note", summary));
   row.append(taskGlyph(task, reasons), main);
   const signal = rowSignal(task, bots, reasons);
