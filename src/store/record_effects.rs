@@ -3,6 +3,7 @@
 //! moves the Task bound to it — parking on registration, released when the
 //! wake is canceled or replaced, resumed when it fires.
 use super::inbox::{enqueue_tx, Source};
+use super::task_events::TaskStatusMeta;
 use super::task_status::transition_task_tx;
 use super::tasks::resolve_task_tx;
 use crate::core::{Project, Record, TaskStatus, RUNTIME_AUTHOR, WAKE_EVENT_TYPE};
@@ -62,7 +63,7 @@ pub(super) fn enqueue_mentions(
 /// late or replaced wake finds no binding of its own and changes nothing.
 pub(super) fn apply_wake_firing(
     tx: &Transaction<'_>,
-    project_id: &str,
+    project: &Project,
     value: &Value,
 ) -> Result<()> {
     if value["type"].as_str() != Some(WAKE_EVENT_TYPE) {
@@ -71,7 +72,7 @@ pub(super) fn apply_wake_firing(
     let Some(source) = value["source_seq"].as_u64() else {
         return Ok(());
     };
-    let waiting = wake_at_tx(tx, project_id, source)?
+    let waiting = wake_at_tx(tx, &project.id, source)?
         .and_then(|wake| wake["task"].as_str().map(str::to_owned));
     let Some(task_id) = waiting else {
         return Ok(());
@@ -80,6 +81,21 @@ pub(super) fn apply_wake_firing(
     if task.waiting_wake_seq != Some(source) {
         return Ok(());
     }
+    let woke: Vec<String> = value["mentions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| *id != "owner" && project.bots.iter().any(|m| m == id))
+        .map(str::to_owned)
+        .collect();
+    let meta = TaskStatusMeta {
+        trigger: "wake_fired",
+        wake_seq: Some(source),
+        wake_occurrence: value["wake_event"]["occurrence"].as_u64(),
+        woke: &woke,
+        ..Default::default()
+    };
     transition_task_tx(
         tx,
         &task,
@@ -89,6 +105,7 @@ pub(super) fn apply_wake_firing(
         Some(source),
         RUNTIME_AUTHOR,
         "",
+        &meta,
     )
 }
 
@@ -111,6 +128,11 @@ pub(super) fn apply_wake_effects(
         if let Some(task_id) = old["task"].as_str() {
             let task = resolve_task_tx(tx, task_id)?;
             if task.waiting_wake_seq == Some(ended) {
+                let meta = TaskStatusMeta {
+                    trigger: "wake_canceled",
+                    wake_seq: Some(ended),
+                    ..Default::default()
+                };
                 transition_task_tx(
                     tx,
                     &task,
@@ -120,6 +142,7 @@ pub(super) fn apply_wake_effects(
                     Some(ended),
                     RUNTIME_AUTHOR,
                     "",
+                    &meta,
                 )?;
             }
         }
@@ -134,9 +157,18 @@ pub(super) fn apply_wake_effects(
     if task.project_id != project_id {
         bail!("the wake's Task must belong to this Project");
     }
-    if wake.get("every").is_some() && wake["once"].as_bool() != Some(true) {
+    let recurring = wake.get("every").is_some() || wake.get("cron").is_some();
+    if recurring && wake["once"].as_bool() != Some(true) {
+        if wake.get("worker").is_some() {
+            return Ok(());
+        }
         bail!("a Task may only wait on a one-shot wake: add \"once\": true or drop \"task\"");
     }
+    let meta = TaskStatusMeta {
+        trigger: "wake_registered",
+        wake_seq: Some(rec.seq),
+        ..Default::default()
+    };
     transition_task_tx(
         tx,
         &task,
@@ -146,6 +178,7 @@ pub(super) fn apply_wake_effects(
         None,
         RUNTIME_AUTHOR,
         "",
+        &meta,
     )
 }
 

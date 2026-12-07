@@ -10,6 +10,7 @@ pub mod records;
 pub mod schema;
 mod streams;
 mod task_assignees;
+mod task_events;
 mod task_status;
 pub mod tasks;
 pub mod wake_db;

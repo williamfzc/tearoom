@@ -91,6 +91,9 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
     if !mentions.is_empty() {
         obj.insert("mentions".into(), json!(mentions));
     }
+    if a.switches.contains("quiet") {
+        obj.insert("quiet".into(), json!(true));
+    }
 
     let has_bot_mentions = mentions.iter().any(|recipient| recipient != OWNER_AUTHOR);
     let only_owner_targeted = !mentions.is_empty() && !has_bot_mentions;

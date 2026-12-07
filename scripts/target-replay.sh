@@ -82,7 +82,7 @@ expect "process 5: create a Task with a fresh Record stream" "$BIN" task create 
 expect "process 5: append a Task note" "$BIN" task note --task inspect --text first
 expect "process 6: append another Task note" "$BIN" task note --task inspect --text second
 task_boundary="$("$BIN" task read --task inspect --after e1 | seqs_of)"
-check "a Task owns its own e1 boundary" "$([ "$task_boundary" = "2" ] && echo 0 || echo 1)"
+check "a Task owns its own e1 boundary" "$([ "$task_boundary" = "2 3" ] && echo 0 || echo 1)"
 
 echo
 if [ "$fail" -eq 0 ]; then

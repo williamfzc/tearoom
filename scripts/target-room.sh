@@ -69,6 +69,7 @@ assert db.execute("SELECT count(*) FROM workers").fetchone() == (1,)
 assert db.execute("SELECT count(*) FROM project_records").fetchone() == (1,)
 assert db.execute("SELECT count(*) FROM task_records WHERE json_extract(content, '$.to')='delivered'").fetchone() == (1,)
 review = [json.loads(line) for line in (work / "review.jsonl").read_text().splitlines()]
-assert [record["seq"] for record in review] == list(range(1, 15)), review
+assert [record["seq"] for record in review] == list(range(1, 16)), review
+assert json.loads(review[0]["content"] if isinstance(review[0]["content"], str) else json.dumps(review[0]["content"]))["type"] == "task_created"
 print("E1 passed: Format-6 schema, workspaces, directories, atomic status and inbox, idempotency, and concurrent appends")
 PY

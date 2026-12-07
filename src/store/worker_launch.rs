@@ -2,9 +2,10 @@
 //! a service tick makes on a Worker's launch is a compare-and-set on its row,
 //! so a tick that crashed and restarted can never launch or prompt twice.
 use super::streams::{content_tx, Stream};
+use super::task_events::{append_worker_started_tx, append_worker_stop_requested_tx};
 use super::workers::WorkerSpawn;
 use super::Store;
-use crate::core::{Worker, WorkerState};
+use crate::core::{Worker, WorkerState, OWNER_AUTHOR};
 use anyhow::{bail, Result};
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
@@ -62,7 +63,8 @@ impl Store {
         Ok(())
     }
 
-    /// Commit the terminal and the submit intent before the PTY is written.
+    /// Commit the terminal and the submit intent before the PTY is written,
+    /// recording an idempotent `worker_started` event on the bound Task.
     pub fn set_worker_running(
         &self,
         id: &str,
@@ -70,7 +72,9 @@ impl Store {
         baseline: Option<u64>,
         started_ms: i64,
     ) -> Result<()> {
-        let running = self.conn()?.execute(
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let running = tx.execute(
             "UPDATE workers SET state='running',hc_address=COALESCE(?1,hc_address),
                 baseline_turn=COALESCE(?2,baseline_turn),started_ms=?3
              WHERE id=?4 AND state='launching' AND stop_requested=0",
@@ -79,6 +83,9 @@ impl Store {
         if running == 0 {
             bail!("Worker {id} is not awaiting a prompt");
         }
+        let worker = load_worker_tx(&tx, id)?;
+        append_worker_started_tx(&tx, &worker, started_ms)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -120,6 +127,51 @@ impl Store {
     pub fn mark_worker_cleaned(&self, id: &str) -> Result<()> {
         self.conn()?
             .execute("UPDATE workers SET cleaned_up=1 WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    pub fn get_worker(&self, id: &str) -> Result<Option<Worker>> {
+        let found = self.conn()?.query_row(
+            &format!("SELECT {WORKER_COLUMNS} FROM workers WHERE id=?1"),
+            [id],
+            read_worker,
+        );
+        Ok(found.optional()?)
+    }
+
+    pub fn list_workers(&self, task: Option<&str>) -> Result<Vec<Worker>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(&format!(
+            "SELECT {WORKER_COLUMNS} FROM workers
+             WHERE (?1 IS NULL OR task_id=?1) ORDER BY created,id"
+        ))?;
+        let workers = statement
+            .query_map(params![task], read_worker)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(statement);
+        Ok(workers)
+    }
+
+    /// Persist stop intent and record `worker_stop_requested` on the Task.
+    pub fn stop_worker(&self, id: &str, reason: &str) -> Result<()> {
+        self.stop_worker_as(id, reason, OWNER_AUTHOR)
+    }
+
+    pub fn stop_worker_as(&self, id: &str, reason: &str, author: &str) -> Result<()> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stopped = tx.execute(
+            "UPDATE workers SET stop_requested=1,
+                error=CASE WHEN ?1='' THEN error ELSE ?1 END
+             WHERE id=?2 AND state IN ('pending','launching','running','unconfirmed')",
+            params![reason, id],
+        )?;
+        if stopped == 0 {
+            bail!("Worker {id} is already settled");
+        }
+        let worker = load_worker_tx(&tx, id)?;
+        append_worker_stop_requested_tx(&tx, &worker, author, reason)?;
+        tx.commit()?;
         Ok(())
     }
 }
@@ -210,4 +262,15 @@ pub(super) fn report_text_tx(tx: &Transaction<'_>, task_id: &str, seq: u64) -> R
         .as_str()
         .map(str::to_owned)
         .unwrap_or_default())
+}
+
+/// The optional `notify` policy recorded on a Worker's `worker_spawn` Record.
+pub(super) fn spawn_notify_policy_tx(
+    tx: &Transaction<'_>,
+    worker: &Worker,
+) -> Result<Option<String>> {
+    let content = content_tx(tx, Stream::Task, &worker.task_id, worker.prompt_seq)?;
+    Ok(serde_json::from_str::<Value>(&content)
+        .ok()
+        .and_then(|v| v["notify"].as_str().map(str::to_owned)))
 }

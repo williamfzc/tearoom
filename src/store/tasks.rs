@@ -1,9 +1,11 @@
 //! Task lifecycle: indexed work items with tags and a per-Task artifact
 //! directory. Status itself changes only through `task_status.rs`.
+use super::bots::resolve_bot_tx;
 use super::projects::{next_counter, resolve_project_tx};
 use super::task_assignees::assignees;
+use super::task_events::append_task_created_tx;
 use super::Store;
-use crate::core::{generate_id, normalize_tag, valid_id, Task, TaskStatus};
+use crate::core::{generate_id, normalize_tag, valid_id, Task, TaskStatus, OWNER_AUTHOR};
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use rusqlite::{params, params_from_iter, OptionalExtension, Transaction, TransactionBehavior};
@@ -19,6 +21,20 @@ impl Store {
         title: &str,
         description: &str,
         tags: &[String],
+    ) -> Result<Task> {
+        self.create_task_with_author(project_ref, title, description, tags, &[], OWNER_AUTHOR)
+    }
+
+    /// Create a Task with initial assignees and commit its `task_created` (`e1`)
+    /// Record in the same transaction.
+    pub fn create_task_with_author(
+        &self,
+        project_ref: &str,
+        title: &str,
+        description: &str,
+        tags: &[String],
+        assign: &[String],
+        author: &str,
     ) -> Result<Task> {
         let title = title.trim();
         if title.is_empty() {
@@ -48,7 +64,15 @@ impl Store {
                 params![id, tag],
             )?;
         }
+        for reference in assign {
+            let bot = resolve_bot_tx(&tx, reference)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO task_assignees(task_id,bot_id,created) VALUES(?1,?2,?3)",
+                params![id, bot.id, now],
+            )?;
+        }
         let task = resolve_task_tx(&tx, &id)?;
+        append_task_created_tx(&tx, &task, author)?;
         tx.commit()?;
         drop(conn);
         self.ensure_task_files_dir(&id)?;
@@ -110,25 +134,16 @@ impl Store {
         title: Option<&str>,
         description: Option<&str>,
     ) -> Result<Task> {
-        let title = title.map(str::trim);
-        if title.is_some_and(str::is_empty) {
-            bail!("task title is required");
-        }
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let task = resolve_task_tx(&tx, task_ref)?;
-        tx.execute(
-            "UPDATE tasks SET title=?1,description=?2,updated=?3 WHERE id=?4",
-            params![
-                title.unwrap_or(&task.title),
-                description.unwrap_or(&task.description),
-                Utc::now().to_rfc3339(),
-                task.id
-            ],
-        )?;
-        let task = resolve_task_tx(&tx, &task.id)?;
-        tx.commit()?;
-        Ok(task)
+        self.update_task(
+            task_ref,
+            title,
+            description,
+            &[],
+            &[],
+            &[],
+            &[],
+            OWNER_AUTHOR,
+        )
     }
 
     pub fn update_task_tags(
@@ -137,32 +152,7 @@ impl Store {
         add: &[String],
         remove: &[String],
     ) -> Result<Task> {
-        let add = add
-            .iter()
-            .map(|tag| normalize_tag(tag))
-            .collect::<Result<Vec<_>>>()?;
-        let remove = remove
-            .iter()
-            .map(|tag| normalize_tag(tag))
-            .collect::<Result<Vec<_>>>()?;
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let task = resolve_task_tx(&tx, task_ref)?;
-        for tag in add {
-            tx.execute(
-                "INSERT OR IGNORE INTO task_tags(task_id,tag) VALUES(?1,?2)",
-                params![task.id, tag],
-            )?;
-        }
-        for tag in remove {
-            tx.execute(
-                "DELETE FROM task_tags WHERE task_id=?1 AND tag=?2",
-                params![task.id, tag],
-            )?;
-        }
-        let task = resolve_task_tx(&tx, &task.id)?;
-        tx.commit()?;
-        Ok(task)
+        self.update_task(task_ref, None, None, add, remove, &[], &[], OWNER_AUTHOR)
     }
 
     /// Delete a Task with its Records, Workers, and files. A Worker that

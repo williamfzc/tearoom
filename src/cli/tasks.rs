@@ -41,17 +41,16 @@ fn create(raw: &[String]) -> Result<()> {
     let mut assign = a.repeated.get("assign").cloned().unwrap_or_default();
     let actor = author(&store, a.values.get("as").map(String::as_str))?;
     if actor != OWNER_AUTHOR && !assign.contains(&actor) {
-        assign.push(actor);
+        assign.push(actor.clone());
     }
-    let mut task = store.create_task(
+    let task = store.create_task_with_author(
         a.get("project"),
         a.get("title"),
         a.get("description"),
         &tags,
+        &assign,
+        &actor,
     )?;
-    if !assign.is_empty() {
-        task = store.update_task_assignees(&task.id, &assign, &[])?;
-    }
     print_json(&task)
 }
 
@@ -66,37 +65,37 @@ fn update(raw: &[String]) -> Result<()> {
             "remove-tag",
             "assign",
             "unassign",
+            "as",
         ],
         &[],
     )?;
-    if a.help("Usage: tearoom task update --task <task> [--title <title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...]") {
+    if a.help("Usage: tearoom task update --task <task> [--title <title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--as <author>]") {
         return Ok(());
     }
     a.no_positional()?;
     refuse_worker("update Tasks")?;
     require(a.get("task"), "--task")?;
     let store = open_store()?;
-    let task = store.resolve_task(a.get("task"))?;
-    if let Some(title) = a.values.get("title") {
-        if title.trim().is_empty() {
-            bail!("--title cannot be empty")
-        }
-        store.update_task_text(
-            &task.id,
-            Some(title),
-            a.values.get("description").map(String::as_str),
-        )?;
-    } else if let Some(description) = a.values.get("description") {
-        store.update_task_text(&task.id, None, Some(description))?;
+    let actor = author(&store, a.values.get("as").map(String::as_str))?;
+    let title = a.values.get("title").map(String::as_str);
+    if title.is_some_and(|t| t.trim().is_empty()) {
+        bail!("--title cannot be empty")
     }
+    let description = a.values.get("description").map(String::as_str);
     let add = a.repeated.get("add-tag").cloned().unwrap_or_default();
     let remove = a.repeated.get("remove-tag").cloned().unwrap_or_default();
-    if !add.is_empty() || !remove.is_empty() {
-        store.update_task_tags(&task.id, &add, &remove)?;
-    }
     let assign = a.repeated.get("assign").cloned().unwrap_or_default();
     let unassign = a.repeated.get("unassign").cloned().unwrap_or_default();
-    print_json(&store.update_task_assignees(&task.id, &assign, &unassign)?)
+    print_json(&store.update_task(
+        a.get("task"),
+        title,
+        description,
+        &add,
+        &remove,
+        &assign,
+        &unassign,
+        &actor,
+    )?)
 }
 
 fn status(raw: &[String]) -> Result<()> {

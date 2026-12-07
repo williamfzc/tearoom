@@ -3,11 +3,12 @@
 use super::inbox::{enqueue_tx, Source};
 use super::projects::resolve_project_tx;
 use super::streams::{append_tx, content_tx, used_key_tx, Stream};
+use super::task_events::{worker_done_json, worker_spawn_json, TaskStatusMeta};
 use super::task_status::transition_task_tx;
 use super::tasks::resolve_task_tx;
 use super::worker_launch::{
-    load_worker_tx, read_worker, replayed_spawn_tx, report_text_tx, same_report, worker_panel,
-    WORKER_COLUMNS,
+    load_worker_tx, replayed_spawn_tx, report_text_tx, same_report, spawn_notify_policy_tx,
+    worker_panel,
 };
 use super::Store;
 use crate::core::{
@@ -15,7 +16,7 @@ use crate::core::{
 };
 use anyhow::{bail, Result};
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, TransactionBehavior};
 use serde_json::json;
 
 /// What `worker spawn` asks the Store for.
@@ -37,6 +38,23 @@ impl Store {
     /// the `worker_spawn` Record, and the `workers` row land in one
     /// transaction; a retry under the same key returns the original Worker.
     pub fn spawn_worker(&self, req: &WorkerSpawn) -> Result<Worker> {
+        self.spawn_worker_with_notify(req, None)
+    }
+
+    pub fn spawn_worker_with_notify(
+        &self,
+        req: &WorkerSpawn,
+        notify: Option<&str>,
+    ) -> Result<Worker> {
+        self.spawn_worker_with_meta(req, notify, None)
+    }
+
+    pub fn spawn_worker_with_meta(
+        &self,
+        req: &WorkerSpawn,
+        notify: Option<&str>,
+        wake_source: Option<(u64, u64)>,
+    ) -> Result<Worker> {
         if req.command.first().is_none_or(|arg| arg.trim().is_empty()) {
             bail!("worker command is required");
         }
@@ -72,6 +90,12 @@ impl Store {
         }
         let id = generate_id("", "w");
         if task.status == TaskStatus::Todo {
+            let meta = TaskStatusMeta {
+                trigger: "worker_spawn",
+                wake_seq: wake_source.map(|(s, _)| s),
+                wake_occurrence: wake_source.map(|(_, o)| o),
+                ..Default::default()
+            };
             transition_task_tx(
                 &tx,
                 &task,
@@ -79,27 +103,29 @@ impl Store {
                 "worker spawned",
                 None,
                 None,
-                RUNTIME_AUTHOR,
+                if wake_source.is_some() {
+                    RUNTIME_AUTHOR
+                } else {
+                    author
+                },
                 "",
+                &meta,
             )?;
         }
-        let spawn = json!({
-            "type": "worker_spawn",
-            "worker_id": id,
-            "command": req.command,
-            "cwd": req.cwd,
-            "prompt": req.prompt,
-        })
-        .to_string();
+        let spawn = worker_spawn_json(&id, req, notify, wake_source);
         let record = append_tx(
             &tx,
             Stream::Task,
             &task.id,
             AppendRequest {
-                author,
+                author: if wake_source.is_some() {
+                    RUNTIME_AUTHOR
+                } else {
+                    author
+                },
                 content: &spawn,
                 idempotency_key: &req.idempotency_key,
-                allow_runtime_author: false,
+                allow_runtime_author: wake_source.is_some(),
             },
         )?
         .record;
@@ -123,28 +149,6 @@ impl Store {
         let worker = load_worker_tx(&tx, &id)?;
         tx.commit()?;
         Ok(worker)
-    }
-
-    pub fn get_worker(&self, id: &str) -> Result<Option<Worker>> {
-        let found = self.conn()?.query_row(
-            &format!("SELECT {WORKER_COLUMNS} FROM workers WHERE id=?1"),
-            [id],
-            read_worker,
-        );
-        Ok(found.optional()?)
-    }
-
-    pub fn list_workers(&self, task: Option<&str>) -> Result<Vec<Worker>> {
-        let conn = self.conn()?;
-        let mut statement = conn.prepare(&format!(
-            "SELECT {WORKER_COLUMNS} FROM workers
-             WHERE (?1 IS NULL OR task_id=?1) ORDER BY created,id"
-        ))?;
-        let workers = statement
-            .query_map(params![task], read_worker)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        drop(statement);
-        Ok(workers)
     }
 
     /// Record the Worker's explicit result on its bound Task. A Worker may
@@ -197,24 +201,7 @@ impl Store {
         Ok(seq)
     }
 
-    /// Persist stop intent; the service settles the Worker as `canceled` and
-    /// reclaims its terminal on its next tick.
-    pub fn stop_worker(&self, id: &str, reason: &str) -> Result<()> {
-        let stopped = self.conn()?.execute(
-            "UPDATE workers SET stop_requested=1,
-                error=CASE WHEN ?1='' THEN error ELSE ?1 END
-             WHERE id=?2 AND state IN ('pending','launching','running','unconfirmed')",
-            params![reason, id],
-        )?;
-        if stopped == 0 {
-            bail!("Worker {id} is already settled");
-        }
-        Ok(())
-    }
-
-    /// Settle a Worker exactly once: the `worker_done` Record, the new state,
-    /// and the callback into the caller's inbox commit together. An explicit
-    /// stop always wins, and only a `done` Worker keeps a `result_seq`.
+    /// Settle a Worker once, committing `worker_done` and any caller callback.
     pub fn settle_worker(
         &self,
         id: &str,
@@ -243,16 +230,45 @@ impl Store {
             None => String::new(),
         };
         let result_seq = worker.result_seq.filter(|_| ending == WorkerState::Done);
-        let done = json!({
-            "type": "worker_done",
-            "worker_id": id,
-            "ending": ending.as_str(),
-            "result_seq": result_seq,
-            "exit_code": exit_code,
-            "duration_ms": worker.started_ms.map(|started| now.saturating_sub(started)),
-            "text": text,
-        })
-        .to_string();
+        let notify_policy = spawn_notify_policy_tx(&tx, &worker)?;
+        let policy_allows = match notify_policy.as_deref() {
+            Some("never") => false,
+            Some("on_failure") => ending != WorkerState::Done,
+            _ => true,
+        };
+        let mut woke = Vec::new();
+        let mut notify_suppressed = None;
+        if let (Some(project), Some(bot)) = (&worker.caller_project_id, &worker.caller_bot_id) {
+            let member: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM project_bots WHERE project_id=?1 AND bot_id=?2)",
+                params![project, bot],
+                |r| r.get(0),
+            )?;
+            if member && policy_allows {
+                let summary = if text.is_empty() {
+                    ending.as_str()
+                } else {
+                    text.as_str()
+                };
+                enqueue_tx(&tx, project, bot, Source::Worker(id), summary)?;
+                woke.push(bot.clone());
+            } else if member && !policy_allows {
+                notify_suppressed = notify_policy.as_deref();
+            }
+        }
+        let done = worker_done_json(
+            &worker,
+            ending,
+            exit_code,
+            signal,
+            result_seq,
+            worker.started_ms.map(|started| now.saturating_sub(started)),
+            &text,
+            diagnostic,
+            &woke,
+            notify_policy.as_deref(),
+            notify_suppressed,
+        );
         append_tx(
             &tx,
             Stream::Task,
@@ -277,21 +293,6 @@ impl Store {
                 id
             ],
         )?;
-        if let (Some(project), Some(bot)) = (&worker.caller_project_id, &worker.caller_bot_id) {
-            let member: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM project_bots WHERE project_id=?1 AND bot_id=?2)",
-                params![project, bot],
-                |r| r.get(0),
-            )?;
-            if member {
-                let summary = if text.is_empty() {
-                    ending.as_str()
-                } else {
-                    text.as_str()
-                };
-                enqueue_tx(&tx, project, bot, Source::Worker(id), summary)?;
-            }
-        }
         let worker = load_worker_tx(&tx, id)?;
         tx.commit()?;
         Ok(worker)

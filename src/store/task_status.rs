@@ -4,6 +4,7 @@
 //! Record, and a closing Task also stops its live Workers and ends the wake
 //! it waited on.
 use super::streams::{append_tx, content_tx, used_key_tx, Stream};
+use super::task_events::{task_status_json, TaskStatusMeta};
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{AppendRequest, Task, TaskStatus, RUNTIME_AUTHOR};
@@ -35,7 +36,17 @@ impl Store {
                 bail!("idempotency conflict for key {idempotency_key:?}");
             }
         } else {
-            transition_task_tx(&tx, &task, to, note, None, None, author, idempotency_key)?;
+            transition_task_tx(
+                &tx,
+                &task,
+                to,
+                note,
+                None,
+                None,
+                author,
+                idempotency_key,
+                &TaskStatusMeta::default(),
+            )?;
         }
         let task = resolve_task_tx(&tx, &task.id)?;
         tx.commit()?;
@@ -57,6 +68,7 @@ pub(crate) fn transition_task_tx(
     wake: Option<u64>,
     author: &str,
     idempotency_key: &str,
+    meta: &TaskStatusMeta<'_>,
 ) -> Result<()> {
     let reopening = task.status.is_closed();
     if reopening && to != TaskStatus::InProgress {
@@ -108,13 +120,28 @@ pub(crate) fn transition_task_tx(
             task.id
         ],
     )?;
-    let audit = serde_json::json!({
-        "type": "task_status",
-        "from": task.status.as_str(),
-        "to": to.as_str(),
-        "text": note,
-    })
-    .to_string();
+    let stopped_workers = if to.is_closed() {
+        let mut stmt = tx.prepare(
+            "SELECT id FROM workers
+             WHERE task_id=?1 AND state IN ('pending','launching','running','unconfirmed')
+             ORDER BY created,id",
+        )?;
+        let ids = stmt
+            .query_map([&task.id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        ids
+    } else {
+        Vec::new()
+    };
+    let mut enriched = meta.clone();
+    if !stopped_workers.is_empty() {
+        enriched.stopped_workers = &stopped_workers;
+    }
+    if to.is_closed() && bound.is_some() {
+        enriched.canceled_wake = bound;
+    }
+    let audit = task_status_json(task.status, to, note, &enriched);
     append_tx(
         tx,
         Stream::Task,

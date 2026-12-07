@@ -36,7 +36,7 @@ def worker(mode):
     if mode == "read":
         task = os.environ["TEAROOM_TASK"]
         context = next(r for r in cli("task", "read", "--task", task)
-                       if r["author"] == "owner")
+                       if r["author"] == "owner" and text(r))
         cli("worker", "report", "--text", text(context))
         return
     if mode != "empty":

@@ -8,6 +8,7 @@ use super::inbox::{enqueue_tx, Source};
 use super::projects::resolve_project_tx;
 use super::record_effects::{apply_wake_effects, apply_wake_firing, enqueue_mentions};
 use super::streams::{append_tx, used_key_tx, Stream};
+use super::task_events::with_woke_recipients;
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{AppendRequest, Record, RUNTIME_AUTHOR, WAKE_EVENT_TYPE};
@@ -43,7 +44,7 @@ impl Store {
             if value["type"].as_str() == Some(WAKE_EVENT_TYPE) && author != RUNTIME_AUTHOR {
                 bail!("a wake firing is written by Tearoom alone");
             }
-            apply_wake_firing(&tx, &project.id, &value)?;
+            apply_wake_firing(&tx, &project, &value)?;
             apply_wake_effects(&tx, &project.id, &appended.record, &value)?;
             enqueue_mentions(&tx, &project, &appended.record, &value)?;
         }
@@ -67,9 +68,23 @@ impl Store {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let task = resolve_task_tx(&tx, task_ref)?;
+        let mut seen: Vec<(String, String)> = Vec::new();
+        for bot_ref in notify_bots {
+            let bot = resolve_bot_tx(&tx, bot_ref)?;
+            if seen.iter().any(|(id, _)| id == &bot.id) {
+                continue;
+            }
+            seen.push((bot.id, bot.name));
+        }
+        let woke_ids: Vec<String> = seen.iter().map(|(id, _)| id.clone()).collect();
+        let enriched = with_woke_recipients(req.content, &woke_ids);
+        let req = AppendRequest {
+            content: &enriched,
+            ..req
+        };
         let appended = append_tx(&tx, Stream::Task, &task.id, req)?;
         let mut direct_dirs = Vec::new();
-        if appended.fresh && !notify_bots.is_empty() {
+        if appended.fresh && !seen.is_empty() {
             let value: Value = serde_json::from_str(appended.record.content.get())?;
             let text = value
                 .get("text")
@@ -85,15 +100,9 @@ impl Store {
                 task: &task.id,
                 seq: appended.record.seq,
             };
-            let mut seen = Vec::new();
-            for bot_ref in notify_bots {
-                let bot = resolve_bot_tx(&tx, bot_ref)?;
-                if seen.contains(&bot.id) {
-                    continue;
-                }
-                seen.push(bot.id.clone());
-                let direct_id = ensure_direct_project_tx(&tx, &bot.id, &bot.name)?;
-                enqueue_tx(&tx, &direct_id, &bot.id, source, &summary)?;
+            for (bot_id, bot_name) in &seen {
+                let direct_id = ensure_direct_project_tx(&tx, bot_id, bot_name)?;
+                enqueue_tx(&tx, &direct_id, bot_id, source, &summary)?;
                 direct_dirs.push(direct_id);
             }
         }
