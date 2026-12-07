@@ -1,0 +1,56 @@
+Tearoom OSC 7501 & Custom CLI Adapter Guide
+===========================================
+
+Tearoom embeds herdr-core (hc), which reads OSC 7501 lifecycle reports directly
+from the terminal and never scrapes screen text. Three ways to connect any CLI:
+
+1. Tier 1 — OSC 7501 hook/plugin (full Bot + Worker fidelity)
+-------------------------------------------------------------
+Emit OSC 7501 on stdout/TTY whenever HC_TERMINAL_ID is set:
+
+  \x1b]7501;state=<STATE>:app=<NAME>[:kind=<KIND>][:msg=<BASE64>]\x1b\
+
+Rules:
+- <STATE>: idle | working | done | blocked | error | clear
+- <KIND> (only when state=blocked): permission | question | auth
+- <BASE64>: UTF-8 base64 of a short single-line status (plain text voids the record)
+- Both `idle` and `done` accept automated Tearoom doorbell knocks.
+
+Shell one-liner example:
+  osc7501() {
+    [ -n "${HC_TERMINAL_ID:-}" ] || return 0
+    printf '\033]7501;state=%s:app=custom\033\\' "$1"
+  }
+  osc7501 idle     # startup / ready for prompt
+  osc7501 working  # turn started
+  osc7501 blocked  # waiting on approval / sign-in
+
+2. Tier 2 — Zero-adapter One-Shot Worker ({prompt})
+---------------------------------------------------
+For any non-interactive CLI (trae, freebuff, opencode run, claude -p, scripts):
+
+  tearoom worker spawn --task '#1' \
+    --command trae --arg run --arg '{prompt}' \
+    --prompt "Fix tests and report via tearoom worker report."
+
+Tearoom substitutes the compiled Worker envelope into {prompt} at launch, skips
+OSC idle waiting, and settles strictly on process exit + `tearoom worker report`.
+
+3. Tier 3 — Interactive CLI via herdr-core Template (ready: quiet)
+------------------------------------------------------------------
+For an interactive CLI with no hook API, save ~/.config/herdr-core/templates/trae.md:
+
+  ---
+  description: Trae CLI interactive session
+  command: trae
+  ready: quiet
+  submit: enter
+  stop: ctrl+c
+  paste_gap_ms: 100
+  ---
+
+Then create a Bot pointing directly at that template name:
+  tearoom bot create --name Trae --command trae
+
+Verify any custom CLI in seconds:
+  tearoom agent probe --command trae

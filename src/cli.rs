@@ -1,6 +1,7 @@
 //! CLI boundary: Format-6 command routing, argument parsing, output, and
 //! exit codes. Store and collaboration modules own invariants; subcommands
 //! own presentation.
+mod agent;
 mod bots;
 mod project_write;
 mod projects;
@@ -8,6 +9,7 @@ mod service;
 mod task_write;
 mod tasks;
 mod views;
+mod wakes;
 mod workers;
 
 use crate::collab::runtime::HcRuntime;
@@ -26,11 +28,13 @@ Everyday work:\n\
   bot       create, edit, list, or delete Bots\n\
   project   create, organize, and message Projects\n\
   task      create, inspect, and transition Tasks\n\
-  worker    spawn, inspect, report, and stop one-shot Workers\n\n\
+  worker    spawn, inspect, report, and stop one-shot Workers\n\
+  wake      create, list, pause, trigger, or cancel Project Wakes\n\n\
 Runtime and recovery:\n\
+  agent     probe CLI readiness over embedded hc\n\
   service   manage the local collaboration service and inbox\n\
   hc        inspect or manage embedded terminals\n\
-  skill     print the Agent guide\n\n\
+  skill     print the Agent guide or OSC status adapters\n\n\
 Options:\n\
   --version show build and store format information\n\n\
 Environment:\n\
@@ -84,22 +88,33 @@ fn execute(args: &[String]) -> Result<()> {
         return Ok(());
     }
     if command == "skill" {
-        let parsed = parse(rest, &[], &["pi-extension"])?;
-        if parsed.help("Usage: tearoom skill [--pi-extension]") {
+        let parsed = parse(
+            rest,
+            &[],
+            &["pi-extension", "opencode-plugin", "osc-adapter"],
+        )?;
+        if parsed.help("Usage: tearoom skill [--pi-extension | --opencode-plugin | --osc-adapter]")
+        {
             return Ok(());
         }
         parsed.no_positional()?;
         if parsed.switches.contains("pi-extension") {
             print!("{}", include_str!("../scripts/pi-hc-status.ts"));
+        } else if parsed.switches.contains("opencode-plugin") {
+            print!("{}", include_str!("../scripts/opencode-hc-status.js"));
+        } else if parsed.switches.contains("osc-adapter") {
+            print!("{}", include_str!("osc-adapter.txt"));
         } else {
             print!("{}", include_str!("skill.txt"));
         }
         return Ok(());
     }
     match command.as_str() {
+        "agent" => agent::agent_command(rest),
         "bot" => bots::bot_command(rest),
         "project" => projects::project_command(rest),
         "task" => tasks::task_command(rest),
+        "wake" => wakes::wake_command(rest),
         "worker" => workers::worker_command(rest),
         "service" => service::service_command(rest),
         "__service" => service::run_service(),

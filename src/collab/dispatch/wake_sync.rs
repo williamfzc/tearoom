@@ -83,10 +83,13 @@ impl WakeScheduler {
     pub fn has_open(&self) -> bool {
         self.rows_outstanding
             || !self.orphans.is_empty()
-            || self
-                .projects
-                .values()
-                .any(|wakes| wakes.iter().any(|t| !t.dormant || t.running.is_some()))
+            || self.projects.values().any(|wakes| {
+                wakes.iter().any(|t| {
+                    (!t.dormant && !t.wake.paused)
+                        || !t.wake.pending_triggers.is_empty()
+                        || t.running.is_some()
+                })
+            })
     }
 
     /// Clears every cached Project, Record, and sync mark. Memory never runs
@@ -129,7 +132,9 @@ impl WakeScheduler {
         let records = self.records.get(&project.id).cloned().unwrap_or_default();
         let open = project_open_wakes(&records);
         for wake in open.iter() {
-            if self.tracked(&project.id, wake.seq).is_none() {
+            if let Some(existing) = self.tracked_mut(&project.id, wake.seq) {
+                existing.wake = wake.clone();
+            } else {
                 let written_at = records
                     .iter()
                     .find(|record| record.seq == wake.seq)

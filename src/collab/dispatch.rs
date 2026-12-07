@@ -89,11 +89,18 @@ impl<R: WorkerRuntime> Dispatcher<R> {
     }
 
     fn launch(&self, worker: &Worker, label: &str) -> Result<()> {
+        let inline_prompt = uses_prompt_placeholder(&worker.command);
+        let command = if inline_prompt {
+            let prompt = worker_prompt(&self.store, worker)?;
+            substitute_prompt(&worker.command, &prompt)
+        } else {
+            worker.command.clone()
+        };
         let launch = WorkerLaunch {
             worker_id: worker.id.clone(),
             task_id: worker.task_id.clone(),
             panel: worker.panel.clone(),
-            command: worker.command.clone(),
+            command,
             cwd: worker.cwd.clone(),
             task_files: self
                 .store
@@ -104,6 +111,12 @@ impl<R: WorkerRuntime> Dispatcher<R> {
             workspace_label: label.to_owned(),
         };
         match self.runtime.launch_worker(&launch) {
+            Ok(receipt) if inline_prompt => self.store.set_worker_running(
+                &worker.id,
+                Some(&receipt.address),
+                receipt.baseline_turn,
+                chrono::Utc::now().timestamp_millis(),
+            ),
             Ok(receipt) => self
                 .store
                 .bind_worker_launch(&worker.id, &receipt.address, None),
@@ -189,9 +202,11 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         let Some(address) = worker.hc_address.as_deref() else {
             return self.settle(worker, WorkerState::Lost, None, None, None);
         };
+        let exit_settled = uses_prompt_placeholder(&worker.command);
         match self.runtime.facts(address, &worker.id, &worker.task_id)? {
             WorkerFacts::Live { state, .. }
-                if matches!(state.as_str(), "idle" | "done")
+                if !exit_settled
+                    && matches!(state.as_str(), "idle" | "done")
                     && (events.clean_end(address)
                         || events.report_settles(address, worker.result_seq.is_some())) =>
             {
@@ -206,7 +221,8 @@ impl<R: WorkerRuntime> Dispatcher<R> {
                 self.settle(worker, ending, None, None, tail.as_deref())
             }
             WorkerFacts::Live { state, .. }
-                if !matches!(state.as_str(), "working" | "blocked" | "error")
+                if !exit_settled
+                    && !matches!(state.as_str(), "working" | "blocked" | "error")
                     && !events.observed_working(address)
                     && start_timeout(worker) =>
             {
@@ -271,6 +287,19 @@ impl<R: WorkerRuntime> Dispatcher<R> {
     }
 }
 
+/// True when a Worker command embeds `{prompt}` to launch directly with its
+/// brief and settle strictly on process exit without requiring OSC 7501.
+pub fn uses_prompt_placeholder(command: &[String]) -> bool {
+    command.iter().any(|arg| arg.contains("{prompt}"))
+}
+
+fn substitute_prompt(command: &[String], prompt: &str) -> Vec<String> {
+    command
+        .iter()
+        .map(|arg| arg.replace("{prompt}", prompt))
+        .collect()
+}
+
 fn worker_prompt(store: &Store, worker: &Worker) -> Result<String> {
     let task = store.resolve_task(&worker.task_id)?;
     let content = store
@@ -297,4 +326,134 @@ fn start_timeout(worker: &Worker) -> bool {
     since.is_some_and(|ms| {
         chrono::Utc::now().timestamp_millis().saturating_sub(ms) >= START_TIMEOUT_MS
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collab::worker_runtime::{
+        PromptResult, WorkerEventSource, WorkerFacts, WorkerLaunch, WorkerLaunchFailure,
+        WorkerReceipt, WorkerRuntime, WorkerSubscription,
+    };
+    use crate::store::workers::WorkerSpawn;
+    use std::cell::{Cell, RefCell};
+
+    struct EmptyEvents;
+    impl WorkerEventSource for EmptyEvents {
+        fn drain(&mut self) -> Result<Vec<Value>> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct ExitSettledRuntime {
+        launched: RefCell<Vec<Vec<String>>>,
+        exited: Cell<bool>,
+    }
+
+    impl WorkerRuntime for ExitSettledRuntime {
+        fn subscribe_worker_events(&self, _: &Value) -> Result<Option<WorkerSubscription>> {
+            Ok(Some(WorkerSubscription {
+                snapshot: serde_json::json!({"terminals": []}),
+                source: Box::new(EmptyEvents),
+            }))
+        }
+        fn launch_worker(
+            &self,
+            launch: &WorkerLaunch,
+        ) -> std::result::Result<WorkerReceipt, WorkerLaunchFailure> {
+            self.launched.borrow_mut().push(launch.command.clone());
+            Ok(WorkerReceipt {
+                address: "t-exit".into(),
+                baseline_turn: Some(0),
+            })
+        }
+        fn facts(&self, _: &str, _: &str, _: &str) -> Result<WorkerFacts> {
+            if self.exited.get() {
+                Ok(WorkerFacts::Finished {
+                    address: "t-exit".into(),
+                    exit_code: Some(0),
+                    signal: None,
+                })
+            } else {
+                Ok(WorkerFacts::Live {
+                    address: "t-exit".into(),
+                    state: "unknown".into(),
+                    turn: Some(0),
+                })
+            }
+        }
+        fn submit_worker(&self, _: &str, _: &str) -> Result<PromptResult> {
+            panic!("launch-with-prompt Worker must not wait for PTY submit")
+        }
+        fn diagnostic_tail(&self, _: &str) -> Result<Option<String>> {
+            Ok(None)
+        }
+        fn stop_worker(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn launch_with_prompt_substitutes_brief_and_settles_strictly_on_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Lead", &["claude".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Run Trae", "", &[]).unwrap();
+        let spawned = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["trae".into(), "run".into(), "{prompt}".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "verify custom cli".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "trae-1".into(),
+            })
+            .unwrap();
+        let dispatcher = Dispatcher {
+            store: Store::open_or_init(dir.path()).unwrap(),
+            runtime: ExitSettledRuntime {
+                launched: RefCell::new(Vec::new()),
+                exited: Cell::new(false),
+            },
+        };
+        let mut pump = WorkerPump::default();
+        dispatcher.pump(&mut pump).unwrap();
+
+        let launched = dispatcher.runtime.launched.borrow();
+        assert_eq!(launched.len(), 1);
+        assert_eq!(launched[0][0], "trae");
+        assert_eq!(launched[0][1], "run");
+        assert!(launched[0][2].contains("verify custom cli"));
+        assert!(!launched[0][2].contains("{prompt}"));
+        drop(launched);
+
+        let running = dispatcher.store.get_worker(&spawned.id).unwrap().unwrap();
+        assert_eq!(running.state, WorkerState::Running);
+
+        dispatcher
+            .store
+            .report_worker(&spawned.id, "trae completed", "r-1")
+            .unwrap();
+        // Still live and silent (no OSC 7501): must stay running, not settle or timeout.
+        dispatcher.pump(&mut pump).unwrap();
+        assert_eq!(
+            dispatcher
+                .store
+                .get_worker(&spawned.id)
+                .unwrap()
+                .unwrap()
+                .state,
+            WorkerState::Running
+        );
+
+        dispatcher.runtime.exited.set(true);
+        dispatcher.pump(&mut pump).unwrap();
+        let settled = dispatcher.store.get_worker(&spawned.id).unwrap().unwrap();
+        assert_eq!(settled.state, WorkerState::Done);
+        assert!(settled.result_seq.is_some());
+    }
 }

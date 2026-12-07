@@ -8,8 +8,8 @@
 //! attributes an end to it. The watched side lives in `wake_run.rs`; the
 //! launch in `wake_launch.rs`.
 
-use super::super::wake_records::{OpenWake, WakeEnding, WakeLife};
-use super::super::wakes::{WakeClause, WakeGate, WakeTrigger};
+use super::super::wake_records::{OpenWake, WakeEnding, WakeLife, MANUAL_OCCURRENCE_BASE};
+use super::super::wakes::{WakeClause, WakeGate};
 use super::wake_runtime::{fire, outcome, tail_lines, Settled, WakeEnd};
 use super::wake_sync::{Ended, WakeScheduler};
 use crate::store::Store;
@@ -119,15 +119,9 @@ impl WakeScheduler {
         {
             return self.settle_deadline(store, project_id, seq, &scheduled, &ended, recipients);
         }
-        // The occurrence's due time is its persisted start plus its effective
-        // timeout; the observed finish is compared with it on every path —
-        // tick, watch, follow, and restart alike. A finish observed after it
-        // ends the occurrence as a timeout whatever the stop bit says, and
-        // the `when` gate is not consulted. A terminal that never appeared is
-        // not a finish: with no observed finish and no stop Tearoom requested,
-        // the occurrence is lost, never a timeout. A finish at or before the
-        // due time is the command's own outcome, gate and all.
-        let scheduled_check = matches!(clause.trigger, WakeTrigger::Every { .. });
+        // Compare observed finish against persisted start + timeout across all
+        // settlement paths; an unstarted/missing terminal stays lost.
+        let scheduled_check = clause.trigger.is_recurring();
         let timeout_due = clause
             .run
             .as_ref()
@@ -158,7 +152,7 @@ impl WakeScheduler {
                 ended.run.occurrence,
                 wake_end(&ended, Settled::Skipped),
             )?;
-            self.advance(store, project_id, seq, ended.run.occurrence, None)?;
+            self.finish_occurrence(store, project_id, seq, ended.run.occurrence)?;
             return Ok(true); // the run fired nothing: a routine stays open
         }
         let outcome = outcome(
@@ -183,8 +177,24 @@ impl WakeScheduler {
             ended.run.occurrence,
             wake_end(&ended, Settled::Fired),
         )?;
-        self.advance(store, project_id, seq, ended.run.occurrence, None)?;
+        self.finish_occurrence(store, project_id, seq, ended.run.occurrence)?;
         Ok(clause.life() != WakeLife::Wait)
+    }
+
+    fn finish_occurrence(
+        &mut self,
+        store: &Store,
+        project_id: &str,
+        seq: u64,
+        occurrence: u64,
+    ) -> Result<()> {
+        if occurrence >= MANUAL_OCCURRENCE_BASE {
+            if let Some(t) = self.tracked_mut(project_id, seq) {
+                t.running = None;
+            }
+            return Ok(());
+        }
+        self.advance(store, project_id, seq, occurrence, None)
     }
 
     /// The settlement of an occurrence observed past its timeout due time.

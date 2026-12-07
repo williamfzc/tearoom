@@ -33,11 +33,14 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   `tearoom task show/read --task <task_id>` and reply with
   `tearoom task note --task <task_id> --text "..." [--to @owner [--ask-option "..."]]`.
 - Create work with `tearoom task create --project <project> --title "..." [--assign <bot>...]`.
+- Record durable progress milestones on long-running Tasks with
+  `tearoom task note --task <task> --quiet --text "..."` (quiet leaves an
+  audit heartbeat on the timeline without re-waking Bots).
 - Update status only with a reason: `tearoom task status --task <task> --set
   <todo|in_progress|waiting|delivered|canceled|reopened> --text "..."`.
 - Delegate one-shot stateless execution:
-  `tearoom worker spawn --task <task> (--agent <preset> | --command <program>
-  [--arg <arg>...]) --prompt "..."`.
+  `tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt "..."`.
+  Include `{prompt}` in `--command`/`--arg` for non-OSC CLIs (exit-settled).
 - A Worker is bound to exactly one Task. It may report only while running:
   `tearoom worker report --text "..."` (or `--worker <worker>` as owner).
   It must not write Projects, mutate status, or spawn nested Workers.
@@ -45,14 +48,18 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   honestly `empty`, never inferred from terminal text.
 
 4. Wakes and continuity
-- A wake is a Project Record with `--json`; it is not a hidden side channel.
-  Use `to`, `at`/`in`/`every`, optional `run`, `once`, and `until` per help.
+- Manage Wakes with `tearoom wake create|list|show|pause|resume|trigger|cancel`
+  (or `project send --json`). Supports `at`/`in`/`every`/`cron` (+ `tz`),
+  zero-LLM `run` prechecks, `--to @bot`, or isolated `--worker-*` runs.
 - A wake's command runs separately from Bot sessions. Never sleep or poll in a
-  Bot terminal. Cancel explicitly with `--reply-to <seq> --cancel`.
+  Bot terminal.
 - Keep multi-step continuity in an unaddressed `## Plan` Record. A fresh Bot
   reads the latest Plan, then newer Records, Tasks, Workers, and Wakes.
 
-5. Service and recovery
+5. Service, agent probing, and recovery
+- `tearoom agent probe --command <prog> [--arg ...]` checks OSC 7501 readiness;
+  `tearoom skill --pi-extension | --opencode-plugin | --osc-adapter` prints
+  status adapters for interactive CLIs.
 - `tearoom service start|status|stop` controls the per-user service.
 - `tearoom service inbox [--project <project>]` shows unread work and knock
   state; `service reset-knock --project <project> --bot <bot>` re-arms a Bot.

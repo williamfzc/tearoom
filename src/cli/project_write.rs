@@ -1,6 +1,7 @@
 //! The Project write path. `project send` resolves the author, recipients,
 //! reply links, and wake clauses into their stored shape, checks a standing
 //! Record against the Project's open wakes, and hands the Store one payload.
+use super::workers::resolve_agent_command;
 use super::{author, open_store, parse, parse_seq, print_json, refuse_worker, require, split_refs};
 use crate::collab::wake_payload::check_payload;
 use crate::collab::wake_records::project_open_wakes;
@@ -46,9 +47,10 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
     };
     if !text_form {
         for flag in ["to", "reply-to", "quiet", "cancel"] {
-            let given = match flag {
-                "quiet" | "cancel" => a.switches.contains(flag),
-                _ => a.values.contains_key(flag),
+            let given = if matches!(flag, "quiet" | "cancel") {
+                a.switches.contains(flag)
+            } else {
+                a.values.contains_key(flag)
             };
             if given {
                 bail!("--json cannot be combined with --{flag}");
@@ -56,13 +58,11 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
         }
     } else {
         require(a.get("text"), "--text")?;
-        if cancel {
-            if reply.is_none() {
-                bail!("--cancel needs --reply-to naming the wake it ends");
-            }
-            if a.values.contains_key("to") {
-                bail!("--cancel cannot be combined with --to: a cancel wakes nobody");
-            }
+        if cancel && reply.is_none() {
+            bail!("--cancel needs --reply-to naming the wake it ends");
+        }
+        if cancel && a.values.contains_key("to") {
+            bail!("--cancel cannot be combined with --to: a cancel wakes nobody");
         }
     }
 
@@ -172,7 +172,7 @@ fn recipients(store: &Store, project: &Project, raw: &str) -> Result<Vec<String>
 /// `--json`: the payload carries its own shape. A standing Record — a wake or
 /// a cancel — is checked against the Project's open wakes; any other object is
 /// still refused a reserved event `type`.
-fn json_form_content(
+pub(super) fn json_form_content(
     store: &Store,
     project: &Project,
     author: &str,
@@ -182,7 +182,8 @@ fn json_form_content(
     let Value::Object(mut map) = value else {
         return Ok((value.to_string(), false));
     };
-    let standing = map.contains_key("wake") || map.contains_key("cancel");
+    let standing =
+        map.contains_key("wake") || map.contains_key("cancel") || map.contains_key("wake_control");
     if standing {
         check_standing(store, project, author, &map)?;
     } else {
@@ -198,6 +199,7 @@ fn json_form_content(
         );
     }
     let wakes_bots = map.contains_key("wake")
+        || map.contains_key("wake_control")
         || map
             .get("mentions")
             .and_then(Value::as_array)
@@ -222,7 +224,7 @@ fn normalized_wake(
     let said = map
         .get("text")
         .and_then(Value::as_str)
-        .is_some_and(|text| !text.trim().is_empty());
+        .is_some_and(|t| !t.trim().is_empty());
     if !said {
         bail!("wake: text must say what the wait is for");
     }
@@ -237,21 +239,29 @@ fn normalized_wake(
         }
         wake.insert("task".into(), json!(task.id));
     }
+    if let Some(w) = wake.get_mut("worker").and_then(Value::as_object_mut) {
+        if w.get("command").is_none() {
+            if let Some(agent) = w.get("agent").and_then(Value::as_str).map(str::to_owned) {
+                let model = w.get("model").and_then(Value::as_str).unwrap_or("");
+                w.insert(
+                    "command".into(),
+                    json!(resolve_agent_command(&agent, model)?),
+                );
+            }
+        }
+    }
     let clause = validate_wake_clause(
         &Value::Object(wake.clone()),
         author,
         &project.bots,
         chrono::Utc::now(),
-        &|token: &str| store.resolve_bot(token).ok().map(|bot| bot.id),
+        &|token: &str| store.resolve_bot(token).ok().map(|b| b.id),
     )
     .map_err(|e| anyhow!(e.to_string()))?;
     wake.insert("to".into(), json!(clause.to));
     Ok(Value::Object(wake))
 }
 
-/// What a wake or a cancel needs beyond its shape (docs/architecture/wakes.md):
-/// the Project's open wakes — an expired one is still a valid cancel target —
-/// and, to cancel, the owner's or a roster Bot's right to end one.
 fn check_standing(
     store: &Store,
     project: &Project,
@@ -262,14 +272,14 @@ fn check_standing(
     let now = chrono::Utc::now();
     let unexpired: Vec<u64> = open
         .iter()
-        .filter(|wake| !wake.expired(now))
-        .map(|wake| wake.seq)
+        .filter(|w| !w.expired(now))
+        .map(|w| w.seq)
         .collect();
-    let open: Vec<u64> = open.iter().map(|wake| wake.seq).collect();
+    let open: Vec<u64> = open.iter().map(|w| w.seq).collect();
     check_payload(map, &project.id, &unexpired, &open).map_err(|e| anyhow!(e.0))?;
     if map.contains_key("cancel")
         && author != OWNER_AUTHOR
-        && !project.bots.iter().any(|bot| bot == author)
+        && !project.bots.iter().any(|b| b == author)
     {
         bail!("only the owner or a Bot on this Project may cancel a wake");
     }

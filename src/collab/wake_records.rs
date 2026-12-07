@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 /// The `type` of a firing Record; the one `tearoom`-authored Record the progress projection reads.
 pub use crate::core::WAKE_EVENT_TYPE;
 
+/// Occurrence index base reserved for explicit `wake_control: "trigger"` runs
+/// so manual runs never collide with scheduled indices or shift cadence.
+pub const MANUAL_OCCURRENCE_BASE: u64 = 1_000_000_000;
+
 /// The grace window: an occurrence more than this late is never run.
 pub const WAKE_GRACE: Duration = Duration::hours(12);
 
@@ -28,11 +32,10 @@ pub enum WakeLife {
 }
 
 impl WakeClause {
-    /// A wait has exactly one firing left — a command wait, a one-shot, or a `once` check; a routine recurs.
     pub fn life(&self) -> WakeLife {
-        let one_shot = !matches!(self.trigger, WakeTrigger::Every { .. } | WakeTrigger::Now);
+        let one_shot = !self.trigger.is_recurring() && !matches!(self.trigger, WakeTrigger::Now);
         let command_wait = matches!(self.trigger, WakeTrigger::Now) && self.run.is_some();
-        let once_check = matches!(self.trigger, WakeTrigger::Every { .. }) && self.once;
+        let once_check = self.trigger.is_recurring() && self.once;
         if one_shot || command_wait || once_check {
             WakeLife::Wait
         } else {
@@ -50,6 +53,10 @@ pub struct OpenWake {
     pub clause: WakeClause,
     /// Seq of the latest firing of this wake, if one has fired.
     pub last_firing: Option<u64>,
+    /// Suspended by a `wake_control: "pause"` Record until `"resume"`.
+    pub paused: bool,
+    /// Control Record seqs requesting an immediate ad-hoc run not yet fired.
+    pub pending_triggers: Vec<u64>,
 }
 
 impl OpenWake {
@@ -63,9 +70,9 @@ impl OpenWake {
             .collect()
     }
 
-    /// Dormant: `to` names nobody on the roster; it comes back if one does.
+    /// Dormant: no Worker target and `to` names nobody on the roster.
     pub fn is_dormant(&self, roster: &[String]) -> bool {
-        !self.clause.to.iter().any(|id| roster.contains(id))
+        self.clause.worker.is_none() && !self.clause.to.iter().any(|id| roster.contains(id))
     }
 
     /// Past its `until`; the CLI's open views stop counting it, the scheduler still closes it.
@@ -75,67 +82,77 @@ impl OpenWake {
             .is_some_and(|until| until <= now.fixed_offset())
     }
 
-    /// The read-side entry `project show` prints under `openWakes`.
     pub fn entry_json(&self) -> Value {
-        let scheduled_check = matches!(self.clause.trigger, WakeTrigger::Every { .. });
+        let scheduled_check = self.clause.trigger.is_recurring();
         let schedule = match &self.clause.trigger {
             WakeTrigger::Now => json!({"kind": "now"}),
             WakeTrigger::At { at } => json!({"kind": "at", "at": at.to_rfc3339()}),
             WakeTrigger::In { seconds } => json!({"kind": "in", "seconds": seconds}),
             WakeTrigger::Every { seconds, anchor } => json!({
-                "kind": "every",
-                "seconds": seconds,
-                "anchor": anchor.map(|t| t.to_rfc3339()),
+                "kind": "every", "seconds": seconds, "anchor": anchor.map(|t| t.to_rfc3339()),
             }),
+            WakeTrigger::Cron { expr, tz } => json!({"kind": "cron", "cron": expr, "tz": tz}),
         };
-        let run = self.clause.run.as_ref().map(|run| {
-            json!({
-                "command": &run.command,
-                "cwd": &run.cwd,
-                "timeout_secs": run.effective_timeout_secs(scheduled_check),
-            })
+        let run = self.clause.run.as_ref().map(|r| {
+            json!({"command": &r.command, "cwd": &r.cwd, "timeout_secs": r.effective_timeout_secs(scheduled_check)})
+        });
+        let worker = self.clause.worker.as_ref().map(|w| {
+            json!({"command": &w.command, "cwd": &w.cwd, "prompt": &w.prompt, "notify": w.notify.as_str()})
         });
         json!({
-            "seq": self.seq,
-            "author": &self.author,
-            "text": &self.text,
+            "seq": self.seq, "author": &self.author, "text": &self.text,
             "life": if self.clause.life() == WakeLife::Wait { "wait" } else { "routine" },
-            "to": &self.clause.to,
-            "schedule": schedule,
-            "run": run,
-            "until": self.clause.until.map(|t| t.to_rfc3339()),
-            "lastFiring": self.last_firing,
+            "paused": self.paused, "to": &self.clause.to, "worker": worker,
+            "schedule": schedule, "run": run,
+            "until": self.clause.until.map(|t| t.to_rfc3339()), "lastFiring": self.last_firing,
         })
     }
 }
 
-/// The wake Records of a Project that no closure has ended, in seq order
-/// (docs/architecture/wakes.md, "How a wake closes"), read from the Records
-/// alone: a wait closes on the runtime's firing; a cancel — `reply_to`
-/// naming the wake with `"cancel": true` — closes any wake and a plain reply
-/// none; a
-/// recipient-less wake stays open, dormant ([`OpenWake::is_dormant`]).
 pub fn project_open_wakes(records: &[Record]) -> Vec<OpenWake> {
     let mut open: Vec<OpenWake> = Vec::new();
     let mut firings: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut fired_manual: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     for record in records {
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(record.content.get()) else {
             continue;
         };
         if record.author == RUNTIME_AUTHOR {
-            // Only the runtime's own event is a firing, never a look-alike.
             if obj.get("type").and_then(Value::as_str) == Some(WAKE_EVENT_TYPE) {
                 if let Some(source) = obj.get("source_seq").and_then(Value::as_u64) {
                     firings.insert(source, record.seq);
+                    if let Some(occ) = obj
+                        .get("wake_event")
+                        .and_then(|e| e.get("occurrence"))
+                        .and_then(Value::as_u64)
+                    {
+                        if occ >= MANUAL_OCCURRENCE_BASE {
+                            fired_manual
+                                .entry(source)
+                                .or_default()
+                                .push(occ - MANUAL_OCCURRENCE_BASE);
+                        }
+                    }
                     open.retain(|wake| wake.seq != source || wake.clause.life() != WakeLife::Wait);
+                }
+            }
+            continue;
+        }
+        if let Some(action) = obj.get("wake_control").and_then(Value::as_str) {
+            if let Some(seq) = obj.get("reply_to").and_then(Value::as_u64) {
+                if let Some(wake) = open.iter_mut().find(|w| w.seq == seq) {
+                    match action {
+                        "pause" => wake.paused = true,
+                        "resume" => wake.paused = false,
+                        "trigger" => wake.pending_triggers.push(record.seq),
+                        _ => {}
+                    }
                 }
             }
             continue;
         }
         if obj.get("cancel").and_then(Value::as_bool) == Some(true) {
             if let Some(seq) = obj.get("reply_to").and_then(Value::as_u64) {
-                // A cancel may also carry the wake that replaces what it
-                // ends, so this falls through to the wake below.
                 open.retain(|wake| wake.seq != seq);
             }
         }
@@ -150,11 +167,16 @@ pub fn project_open_wakes(records: &[Record]) -> Vec<OpenWake> {
                 text: text.to_owned(),
                 clause,
                 last_firing: None,
+                paused: false,
+                pending_triggers: Vec::new(),
             });
         }
     }
     for wake in &mut open {
         wake.last_firing = firings.get(&wake.seq).copied();
+        if let Some(done) = fired_manual.get(&wake.seq) {
+            wake.pending_triggers.retain(|seq| !done.contains(seq));
+        }
     }
     open
 }
@@ -206,10 +228,15 @@ pub fn firing_content(
     clause: &WakeClause,
     outcome: &WakeOutcome,
 ) -> (String, String) {
+    let mentions: &[String] = if clause.worker.is_some() {
+        &[]
+    } else {
+        &clause.to
+    };
     let content = json!({
         "type": WAKE_EVENT_TYPE,
         "source_seq": wake_seq,
-        "mentions": &clause.to,
+        "mentions": mentions,
         "text": firing_text(text, clause, outcome),
         "wake_event": {
             "ending": outcome.ending.as_str(),
@@ -667,7 +694,7 @@ mod tests {
         assert_eq!(entry["schedule"]["seconds"], 600);
         assert_eq!(entry["schedule"]["anchor"], serde_json::Value::Null);
         assert_eq!(entry["run"]["command"], serde_json::json!(["ci.sh"]));
-        assert_eq!(entry["run"]["timeout_secs"], 60);
+        assert_eq!(entry["run"]["timeout_secs"], 120);
         assert_eq!(entry["run"]["cwd"], serde_json::Value::Null);
         assert_eq!(entry["until"], "2026-12-05T18:00:00+08:00");
         assert_eq!(entry["lastFiring"], serde_json::Value::Null);

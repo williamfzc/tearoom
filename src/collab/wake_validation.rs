@@ -4,11 +4,12 @@
 //! `send` write path calls before anything is stored; `stored_wake_clause`
 //! reads a clause back leniently for `wake_records` and the scheduler. The
 //! shape of the whole payload is `wake_payload.rs`'s.
-use crate::collab::wakes::{refuse, WakeClause, WakeGate, WakeRefusal, WakeRun, WakeTrigger};
+use crate::collab::wake_cron;
+use crate::collab::wake_parse::{parse_run, parse_seconds, parse_worker};
+use crate::collab::wakes::{refuse, WakeClause, WakeGate, WakeRefusal, WakeTrigger};
 use crate::core::OWNER_AUTHOR;
 use chrono::{DateTime, FixedOffset, Utc};
 use serde_json::{Map, Value};
-use std::path::{Component, Path};
 
 /// Parse and validate a `wake` clause against the Project's roster and the
 /// writing Bot, before anything is stored; `now` anchors the `until` check.
@@ -67,7 +68,12 @@ pub fn parse_wake_clause(
                 .to_owned(),
         ),
     };
-    let to = resolve_recipients(obj.get("to"), author, resolve)?;
+    let to = resolve_recipients(
+        obj.get("to"),
+        author,
+        obj.get("worker").is_some_and(|v| !v.is_null()),
+        resolve,
+    )?;
     let run = parse_run(obj.get("run"))?;
     let trigger = parse_trigger(obj)?;
     if matches!(trigger, WakeTrigger::Now) && run.is_none() {
@@ -80,7 +86,7 @@ pub fn parse_wake_clause(
         Some(Value::Bool(once)) => *once,
         Some(_) => return Err(refuse("once must be a boolean")),
     };
-    let gated = matches!(trigger, WakeTrigger::Every { .. }) && run.is_some();
+    let gated = trigger.is_recurring() && run.is_some();
     if once && !gated {
         return Err(refuse("once is only valid with every and run"));
     }
@@ -98,6 +104,8 @@ pub fn parse_wake_clause(
         }
         Some(_) => return Err(refuse("when must be \"success\" or \"failure\"")),
     };
+    let is_routine = trigger.is_recurring() && !once;
+    let worker = parse_worker(obj.get("worker"), is_routine)?;
     let until = obj
         .get("until")
         .map(|value| parse_time(value, "until"))
@@ -105,6 +113,7 @@ pub fn parse_wake_clause(
     Ok(WakeClause {
         task,
         to,
+        worker,
         trigger,
         run,
         when,
@@ -122,14 +131,18 @@ pub fn stored_wake_clause(wake: &Value, author: &str) -> Option<WakeClause> {
 fn resolve_recipients(
     to: Option<&Value>,
     author: &str,
+    optional: bool,
     resolve: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Vec<String>, WakeRefusal> {
+    if optional && matches!(to, None | Some(Value::Null)) {
+        return Ok(Vec::new());
+    }
     let required =
         || refuse("to is required: a non-empty array of recipients on the Project roster");
-    let Some(Value::Array(items)) =
-        to.filter(|to| !matches!(to, Value::Array(empty) if empty.is_empty()))
-    else {
-        return Err(required());
+    let items = match to {
+        Some(Value::Array(items)) if optional && items.is_empty() => return Ok(Vec::new()),
+        Some(Value::Array(items)) if !items.is_empty() => items,
+        _ => return Err(required()),
     };
     let mut ids = Vec::with_capacity(items.len());
     for item in items {
@@ -163,6 +176,27 @@ fn parse_trigger(obj: &Map<String, Value>) -> Result<WakeTrigger, WakeRefusal> {
         .transpose()?;
     let in_secs = parse_seconds(obj.get("in"), "in")?;
     let every = parse_seconds(obj.get("every"), "every")?;
+    let cron = match obj.get("cron") {
+        None => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        Some(_) => return Err(refuse("cron must be a non-empty 5-field expression")),
+    };
+    let tz = match obj.get("tz") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        Some(_) => return Err(refuse("tz must be a non-empty IANA timezone name")),
+    };
+    if tz.is_some() && cron.is_none() {
+        return Err(refuse("tz requires cron"));
+    }
+    if let Some(expr) = cron {
+        if at.is_some() || in_secs.is_some() || every.is_some() {
+            return Err(refuse("cron cannot combine with at, in, or every"));
+        }
+        wake_cron::parse_cron(&expr)?;
+        wake_cron::parse_tz(tz.as_deref())?;
+        return Ok(WakeTrigger::Cron { expr, tz });
+    }
     if in_secs.is_some() && every.is_some() {
         return Err(refuse("in never combines with every"));
     }
@@ -190,21 +224,6 @@ fn parse_trigger(obj: &Map<String, Value>) -> Result<WakeTrigger, WakeRefusal> {
     })
 }
 
-/// Whole seconds, or a refusal: JSON floats carrying a fraction are refused.
-fn parse_seconds(value: Option<&Value>, field: &str) -> Result<Option<i64>, WakeRefusal> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let whole = |fraction: f64| {
-        (fraction.fract() == 0.0 && fraction.abs() <= 9.0e15).then_some(fraction as i64)
-    };
-    value
-        .as_i64()
-        .or_else(|| value.as_f64().and_then(whole))
-        .map(Some)
-        .ok_or_else(|| refuse(format!("{field} must be a whole number of seconds")))
-}
-
 fn parse_time(value: &Value, field: &str) -> Result<DateTime<FixedOffset>, WakeRefusal> {
     let bad = || {
         refuse(format!(
@@ -215,70 +234,6 @@ fn parse_time(value: &Value, field: &str) -> Result<DateTime<FixedOffset>, WakeR
         .as_str()
         .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
         .ok_or_else(bad)
-}
-
-fn parse_run(value: Option<&Value>) -> Result<Option<WakeRun>, WakeRefusal> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let Value::Object(obj) = value else {
-        return Err(refuse("run must be an object"));
-    };
-    let bad_command = || refuse("run.command must be a non-empty array of non-empty strings");
-    let words = match obj.get("command") {
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| {
-                item.as_str()
-                    .filter(|word| !word.is_empty())
-                    .map(str::to_owned)
-            })
-            .collect::<Option<Vec<_>>>()
-            .filter(|command| !command.is_empty()),
-        _ => None,
-    };
-    let Some(command) = words else {
-        return Err(bad_command());
-    };
-    let cwd = match obj.get("cwd") {
-        None => None,
-        Some(Value::String(cwd)) if !cwd.trim().is_empty() && cwd_stays_in_files_dir(cwd) => {
-            Some(cwd.clone())
-        }
-        Some(_) => return Err(refuse(
-            "run.cwd must be an absolute path or a relative path under the Project files directory",
-        )),
-    };
-    let timeout_secs = match parse_seconds(obj.get("timeout_secs"), "run.timeout_secs")? {
-        None => None,
-        Some(secs) if secs >= 1 => Some(secs as u64),
-        Some(_) => {
-            return Err(refuse(
-                "run.timeout_secs must be a positive whole number of seconds",
-            ))
-        }
-    };
-    Ok(Some(WakeRun {
-        command,
-        cwd,
-        timeout_secs,
-    }))
-}
-
-/// A relative `run.cwd` resolves against the Project files directory, so it
-/// must not climb out of it; absolute paths are the writer's own ground.
-fn cwd_stays_in_files_dir(cwd: &str) -> bool {
-    let mut depth = 0i32;
-    for component in Path::new(cwd).components() {
-        match component {
-            Component::Normal(_) => depth += 1,
-            Component::ParentDir if depth > 0 => depth -= 1,
-            Component::ParentDir => return false,
-            Component::CurDir => {}
-            Component::RootDir | Component::Prefix(_) => return true,
-        }
-    }
-    true
 }
 
 #[cfg(test)]

@@ -132,25 +132,25 @@ impl Runtime for HcRuntime {
         if prog == "codex" && !bot.command.iter().any(|a| a == "--no-daemon") {
             bail!("Codex command must include --no-daemon");
         }
-        let mut argv = vec![
-            "/usr/bin/env".to_owned(),
-            "-u".to_owned(),
-            "TEAROOM_WORKER".to_owned(),
-            "-u".to_owned(),
-            "TEAROOM_TASK".to_owned(),
-            format!("TEAROOM_ACTOR={}", bot.id),
-            format!("TEAROOM_PROJECT={project_id}"),
-            format!(
-                "TEAROOM_PROJECT_FILES={}",
+        let mut env = super::agent_env(self.client.socket())?;
+        for (key, value) in [
+            ("TEAROOM_WORKER", String::new()),
+            ("TEAROOM_TASK", String::new()),
+            ("TEAROOM_ACTOR", bot.id.clone()),
+            ("TEAROOM_PROJECT", project_id.to_owned()),
+            (
+                "TEAROOM_PROJECT_FILES",
                 workspace_root
                     .join("projects")
                     .join(project_id)
                     .join("files")
                     .display()
+                    .to_string(),
             ),
-            format!("TEAROOM_HOME={}", workspace_root.display()),
-        ];
-        argv.extend(bot.command.iter().cloned());
+            ("TEAROOM_HOME", workspace_root.display().to_string()),
+        ] {
+            env.insert(key.into(), json!(value));
+        }
         let cwd = workspace_root.join("bots").join(&bot.id);
         let mut labels = json!({
             "tearoom.project": stable_label(project_id),
@@ -159,11 +159,18 @@ impl Runtime for HcRuntime {
         if let Some(workspace) = &self.workspace_label {
             labels["tearoom.workspace"] = json!(workspace);
         }
+        let mut argv = bot.command.clone();
+        if matches!(prog, "traecli" | "trae-cli" | "traex" | "trae")
+            && !argv.iter().any(|a| a == "--add-dir")
+        {
+            argv.push("--add-dir".into());
+            argv.push(workspace_root.display().to_string());
+        }
         let mut params = json!({
             "argv": argv,
             "name": panel,
             "cwd": cwd,
-            "env": super::agent_env(self.client.socket())?,
+            "env": env,
             "no_parent": self.caller.is_none(),
             "no_notify": true,
             "outlive_parent": true,
@@ -231,17 +238,20 @@ impl Runtime for HcRuntime {
     }
 
     fn submit(&self, panel: &str, task: &str, status: PanelStatus) -> Result<SubmitResult> {
-        if status != PanelStatus::Idle {
+        if !matches!(
+            status,
+            PanelStatus::Idle | PanelStatus::Done | PanelStatus::Unknown
+        ) {
             return Ok(SubmitResult {
                 pending: true,
                 ..Default::default()
             });
         }
-        let result = match self.client.call(
-            "terminal.send",
-            json!({"terminal": panel, "text": task, "if": "idle"}),
-            self.timeout,
-        ) {
+        let mut params = json!({"terminal": panel, "text": task});
+        if status == PanelStatus::Idle {
+            params["if"] = json!("idle");
+        }
+        let result = match self.client.call("terminal.send", params, self.timeout) {
             Ok(result) => result,
             Err(err) if err.is_retryable_submit_rejection() => {
                 return Ok(SubmitResult {
@@ -253,7 +263,7 @@ impl Runtime for HcRuntime {
         };
         let started = result["started"].as_bool();
         Ok(SubmitResult {
-            accepted: started == Some(true),
+            accepted: started != Some(false),
             started,
             pending: false,
         })

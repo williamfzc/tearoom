@@ -5,7 +5,7 @@
 //! observed end deserves lives in `wake_settle.rs`; the launch in
 //! `wake_launch.rs`; the row-driven cleanup in `wake_reconcile.rs`.
 
-use super::super::wakes::{WakeClause, WakeTrigger};
+use super::super::wakes::WakeClause;
 use super::wake_runtime::{wake_terminal_name, WakeProc, WakeTermFacts};
 use super::wake_sync::{Ended, Running, WakeScheduler};
 use crate::store::Store;
@@ -149,7 +149,7 @@ impl WakeScheduler {
         ctx: &TickCtx,
         facts: &WakeTermFacts,
     ) -> Result<()> {
-        let scheduled_check = matches!(ctx.clause.trigger, WakeTrigger::Every { .. });
+        let scheduled_check = ctx.clause.trigger.is_recurring();
         let limit = ctx
             .clause
             .run

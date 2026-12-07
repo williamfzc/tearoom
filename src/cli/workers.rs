@@ -1,6 +1,6 @@
 //! Worker command surface; lifecycle transitions stay in Store/runtime.
 use super::views::{worker_summary, Live};
-use super::{open_store, parse, print_json, refuse_worker, require};
+use super::{author, open_store, parse, print_json, refuse_worker, require};
 use crate::store::workers::WorkerSpawn;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
@@ -25,6 +25,7 @@ fn spawn(raw: &[String]) -> Result<()> {
         &[
             "task",
             "agent",
+            "model",
             "command",
             "arg",
             "prompt",
@@ -33,7 +34,7 @@ fn spawn(raw: &[String]) -> Result<()> {
         ],
         &[],
     )?;
-    if a.help("Usage: tearoom worker spawn --task <task> (--agent <preset> | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]") {
+    if a.help("Usage: tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -46,8 +47,11 @@ fn spawn(raw: &[String]) -> Result<()> {
     if !a.get("agent").is_empty() && a.repeated.contains_key("arg") {
         bail!("--arg requires --command")
     }
+    if !a.get("model").is_empty() && a.get("agent").is_empty() {
+        bail!("--model requires --agent (pass model flags via --arg with --command)")
+    }
     let command = if !a.get("agent").is_empty() {
-        agent_command(a.get("agent"))?
+        resolve_agent_command(a.get("agent"), a.get("model"))?
     } else if !a.get("command").is_empty() {
         let mut c = vec![a.get("command").to_owned()];
         c.extend(a.repeated.get("arg").cloned().unwrap_or_default());
@@ -153,18 +157,20 @@ fn show(raw: &[String]) -> Result<()> {
 }
 
 fn stop(raw: &[String]) -> Result<()> {
-    let a = parse(raw, &["worker", "reason"], &[])?;
-    if a.help("Usage: tearoom worker stop --worker <worker> [--reason <text>]") {
+    let a = parse(raw, &["worker", "reason", "as"], &[])?;
+    if a.help("Usage: tearoom worker stop --worker <worker> [--reason <text>] [--as <author>]") {
         return Ok(());
     }
     a.no_positional()?;
     refuse_worker("stop Workers")?;
     require(a.get("worker"), "--worker")?;
-    open_store()?.stop_worker(a.get("worker"), a.get("reason"))?;
+    let store = open_store()?;
+    let actor = author(&store, a.values.get("as").map(String::as_str))?;
+    store.stop_worker_as(a.get("worker"), a.get("reason"), &actor)?;
     print_json(&json!({"worker": a.get("worker"), "stopped": true}))
 }
 
-fn agent_command(preset: &str) -> Result<Vec<String>> {
+pub(super) fn resolve_agent_command(preset: &str, model: &str) -> Result<Vec<String>> {
     let name = preset.trim();
     if name.is_empty() {
         bail!("--agent cannot be empty")
@@ -172,12 +178,29 @@ fn agent_command(preset: &str) -> Result<Vec<String>> {
     let mut command = vec![name.to_owned()];
     match name {
         "codex" => command.extend(
-            ["--no-daemon", "--dangerously-bypass-approvals-and-sandbox"].map(str::to_owned),
+            [
+                "--no-daemon",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "-c",
+                "shell_environment_policy.inherit=all",
+            ]
+            .map(str::to_owned),
         ),
+        "trae" | "traecli" | "traex" => {
+            if name == "trae" && command_available("traecli") {
+                command[0] = "traecli".into();
+            }
+            command.extend(["--permission-mode", "bypass_permissions"].map(str::to_owned));
+        }
         "claude" | "agy" => command.push("--dangerously-skip-permissions".into()),
         "pi" if command_available("pi-real") => command[0] = "pi-real".into(),
+        "opencode" => {}
         _ if name.contains('/') || command_available(name) => {}
         _ => bail!("Agent preset {name:?} is not installed"),
+    }
+    let model = model.trim();
+    if !model.is_empty() {
+        command.extend(["--model".to_owned(), model.to_owned()]);
     }
     Ok(command)
 }

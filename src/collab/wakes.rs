@@ -6,7 +6,8 @@
 //! The stored clause is kept as written except `wake.to`, rewritten to
 //! resolved Bot ids before the Record is stored: Bots can be renamed, ids
 //! cannot.
-use chrono::{DateTime, Duration, FixedOffset};
+use super::wake_cron;
+use chrono::{DateTime, Duration, FixedOffset, Utc};
 
 /// A refusal to store a wake clause; Display prefixes the user-facing
 /// message with `wake: ` at the boundary.
@@ -40,14 +41,41 @@ pub struct WakeRun {
 }
 
 impl WakeRun {
-    /// 60 s by default on a scheduled check (`every` + `run`), none on a wait.
+    /// 120 s by default on a scheduled check (`every`/`cron` + `run`), none on a wait.
     pub fn effective_timeout_secs(&self, scheduled_check: bool) -> Option<u64> {
-        self.timeout_secs.or_else(|| scheduled_check.then_some(60))
+        self.timeout_secs.or_else(|| scheduled_check.then_some(120))
     }
 }
 
-/// The trigger: none (now), `at`, `in`, `every` alone, `every` anchored at
-/// `at`. `in` never combines with `every`.
+/// Callback notification policy when a Wake spawns an isolated one-shot Worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WakeNotify {
+    Always,
+    OnFailure,
+    Never,
+}
+
+impl WakeNotify {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::OnFailure => "on_failure",
+            Self::Never => "never",
+        }
+    }
+}
+
+/// Isolated one-shot Worker spec launched when a Wake fires (`runsIn: new`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WakeWorkerSpec {
+    pub command: Vec<String>,
+    pub cwd: Option<String>,
+    pub prompt: String,
+    pub notify: WakeNotify,
+}
+
+/// The trigger: none (now), `at`, `in`, `every` (optionally anchored at `at`),
+/// or 5-field POSIX `cron` with optional IANA `tz`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WakeTrigger {
     Now,
@@ -61,6 +89,16 @@ pub enum WakeTrigger {
         seconds: i64,
         anchor: Option<DateTime<FixedOffset>>,
     },
+    Cron {
+        expr: String,
+        tz: Option<String>,
+    },
+}
+
+impl WakeTrigger {
+    pub fn is_recurring(&self) -> bool {
+        matches!(self, Self::Every { .. } | Self::Cron { .. })
+    }
 }
 
 /// One parsed `wake` clause; `to` holds resolved Bot ids.
@@ -68,6 +106,7 @@ pub enum WakeTrigger {
 pub struct WakeClause {
     pub task: Option<String>,
     pub to: Vec<String>,
+    pub worker: Option<WakeWorkerSpec>,
     pub trigger: WakeTrigger,
     pub run: Option<WakeRun>,
     /// `Some` only on a recurring check, defaulting to `Success` there.
@@ -84,30 +123,29 @@ impl WakeClause {
         &self,
         written_at: DateTime<FixedOffset>,
     ) -> Option<DateTime<FixedOffset>> {
-        match self.trigger {
+        match &self.trigger {
             WakeTrigger::Now => Some(written_at),
-            WakeTrigger::At { at } => Some(at),
+            WakeTrigger::At { at } => Some(*at),
             WakeTrigger::In { seconds } => {
-                written_at.checked_add_signed(Duration::try_seconds(seconds)?)
+                written_at.checked_add_signed(Duration::try_seconds(*seconds)?)
             }
             WakeTrigger::Every { seconds, anchor } => match anchor {
-                Some(at) => Some(at),
-                None => written_at.checked_add_signed(Duration::try_seconds(seconds)?),
+                Some(at) => Some(*at),
+                None => written_at.checked_add_signed(Duration::try_seconds(*seconds)?),
             },
+            WakeTrigger::Cron { expr, tz } => {
+                wake_cron::occurrence_time(expr, tz.as_deref(), written_at, 1)
+            }
         }
     }
 
-    /// When occurrence `index` (from 1) falls, counted from `written_at`:
-    /// a one-shot has only the first; an unanchored `every` starts one
-    /// interval after the wake was written, an anchored one at its anchor.
-    /// Every step is checked — the interval itself, its multiples, and the
-    /// date — so a plan that leaves the calendar is `None`, never a panic.
+    /// When occurrence `index` (from 1) falls, counted from `written_at`.
     pub fn occurrence_time(
         &self,
         written_at: DateTime<FixedOffset>,
         index: u64,
     ) -> Option<DateTime<FixedOffset>> {
-        match self.trigger {
+        match &self.trigger {
             WakeTrigger::Now | WakeTrigger::At { .. } | WakeTrigger::In { .. } => (index == 1)
                 .then(|| self.first_occurrence(written_at))
                 .flatten(),
@@ -119,42 +157,36 @@ impl WakeClause {
                     index
                 };
                 base.checked_add_signed(
-                    Duration::try_seconds(seconds)?.checked_mul(i32::try_from(steps).ok()?)?,
+                    Duration::try_seconds(*seconds)?.checked_mul(i32::try_from(steps).ok()?)?,
                 )
+            }
+            WakeTrigger::Cron { expr, tz } => {
+                wake_cron::occurrence_time(expr, tz.as_deref(), written_at, index)
             }
         }
     }
 
-    /// The latest occurrence at or before `now` — exact to the sub-second:
-    /// the candidate comes from checked whole-second division (no loop over
-    /// occurrences), then steps back while its `occurrence_time` is after
-    /// `now`, which the truncated difference can overcount by one. An
-    /// unanchored `every` puts occurrence k at base + k·interval, an anchored
-    /// one puts occurrence 1 at its anchor, and a one-shot has only its
-    /// first. `None` before the first occurrence falls due.
+    /// The latest occurrence at or before `now`.
     pub fn latest_index(
         &self,
         written_at: DateTime<FixedOffset>,
         now: DateTime<FixedOffset>,
     ) -> Option<u64> {
-        match self.trigger {
+        match &self.trigger {
             WakeTrigger::Now | WakeTrigger::At { .. } | WakeTrigger::In { .. } => self
                 .first_occurrence(written_at)
                 .filter(|first| *first <= now)
                 .map(|_| 1),
             WakeTrigger::Every { seconds, anchor } => {
-                if seconds <= 0 {
+                if *seconds <= 0 {
                     return None;
                 }
                 let base = anchor.unwrap_or(written_at);
                 if now < base {
-                    return None; // even the first occurrence is in the future
+                    return None;
                 }
                 let elapsed = u64::try_from(now.timestamp().checked_sub(base.timestamp())?).ok()?;
-                let seconds = u64::try_from(seconds).ok()?;
-                // An interval of centuries stays on the calendar: clamp the
-                // candidate to what `occurrence_time` can compute, and the
-                // step-back below settles the exact index in O(1).
+                let seconds = u64::try_from(*seconds).ok()?;
                 let steps = (elapsed / seconds).min(i32::MAX as u64);
                 let mut index = if anchor.is_some() {
                     steps.checked_add(1)?
@@ -170,7 +202,34 @@ impl WakeClause {
                 }
                 (index >= 1).then_some(index)
             }
+            WakeTrigger::Cron { expr, tz } => {
+                wake_cron::latest_index(expr, tz.as_deref(), written_at, now)
+            }
         }
+    }
+
+    /// Next scheduled occurrence strictly after `now` (for `wake list` / UI).
+    pub fn next_occurrence(
+        &self,
+        written_at: DateTime<FixedOffset>,
+        now: DateTime<Utc>,
+    ) -> Option<DateTime<FixedOffset>> {
+        let next = match &self.trigger {
+            WakeTrigger::Cron { expr, tz } => {
+                let spec = wake_cron::parse_cron(expr).ok()?;
+                let tz = wake_cron::parse_tz(tz.as_deref()).ok()?;
+                wake_cron::next_after(&spec, &tz, now.max(written_at.with_timezone(&Utc)))?
+            }
+            _ => {
+                let now_off = now.fixed_offset();
+                let next_idx = self.latest_index(written_at, now_off).unwrap_or(0) + 1;
+                self.occurrence_time(written_at, next_idx)?
+            }
+        };
+        if self.until.is_some_and(|u| next > u) {
+            return None;
+        }
+        Some(next)
     }
 
     /// The latest occurrence at or before `now` past the `attempted` ones:
@@ -197,6 +256,7 @@ mod tests {
         WakeClause {
             task: None,
             to: vec!["b-1".into()],
+            worker: None,
             trigger,
             run: None,
             when: None,
@@ -334,7 +394,7 @@ mod tests {
             cwd: None,
             timeout_secs: None,
         };
-        assert_eq!(run.effective_timeout_secs(true), Some(60));
+        assert_eq!(run.effective_timeout_secs(true), Some(120));
         assert_eq!(run.effective_timeout_secs(false), None);
         let tuned = WakeRun {
             command: vec!["x".into()],

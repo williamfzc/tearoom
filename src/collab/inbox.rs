@@ -1,7 +1,7 @@
 //! Schedules one guarded reminder at a time for each Project Bot mailbox.
 
 use super::runtime::{PanelStatus, Runtime};
-use super::{bot_home::ensure_bot_home, panel_name};
+use super::{bot_home::ensure_bot_home, hc_templates, panel_name};
 use crate::store::{inbox::InboxItem, knocks::BotMailbox, Store};
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -184,12 +184,10 @@ impl InboxPump {
             if let Some(reason) = why {
                 next.attention
                     .push_str(&format!(" (last process exit {reason})"));
-            } else if status == PanelStatus::Done {
-                next.attention
-                    .push_str(" (terminal reports done; guarded input requires idle)");
             } else if status == PanelStatus::Unknown {
-                next.attention
-                    .push_str(" (terminal readiness is unknown; inspect its screen)");
+                next.attention.push_str(
+                    " (terminal readiness is unknown; add an OSC 7501 hook or an hc ready: quiet template)",
+                );
             }
             store.update_knock(old, &next)?;
             return Ok(());
@@ -208,20 +206,22 @@ impl InboxPump {
                     runtime.launch(name, &old.project_id, &bot, store.root())?;
                 }
             }
-            Some((address, PanelStatus::Idle)) => {
+            Some((address, status))
+                if matches!(status, PanelStatus::Idle | PanelStatus::Done)
+                    || (*status == PanelStatus::Unknown
+                        && bot_uses_quiet_template(store, &old.bot_id)?) =>
+            {
                 next.in_flight = true;
                 next.last_knock_seq = old.latest;
                 next.knock_retries += 1;
                 next.next_retry_ms = now + (1_000 << next.knock_retries);
                 if store.update_knock(old, &next)? {
-                    let first_knock = !self.knocked_sessions.contains(address);
-                    let unread_items = store.inbox(&old.project_id, &old.bot_id, false)?;
-                    let result = runtime.submit(
-                        address,
-                        &doorbell(old.unread, &unread_items, first_knock),
-                        PanelStatus::Idle,
-                    )?;
-                    if result.pending {
+                    let first = !self.knocked_sessions.contains(address);
+                    let items = store.inbox(&old.project_id, &old.bot_id, false)?;
+                    let cli = std::env::current_exe()
+                        .map_or_else(|_| "tearoom".to_owned(), |p| p.display().to_string());
+                    let msg = doorbell(&cli, old, &items, first);
+                    if runtime.submit(address, &msg, *status)?.pending {
                         let mut retry = next.clone();
                         retry.in_flight = false;
                         retry.knock_retries -= 1;
@@ -233,8 +233,6 @@ impl InboxPump {
                 }
             }
             Some(_) => {
-                // The pinned hc only supports an atomic idle guard. A Bot
-                // staying in done or unreported state needs operator attention.
                 next.knock_retries += 1;
                 next.next_retry_ms = now + (1_000 << next.knock_retries);
                 store.update_knock(old, &next)?;
@@ -242,6 +240,13 @@ impl InboxPump {
         }
         Ok(())
     }
+}
+
+fn bot_uses_quiet_template(store: &Store, bot_id: &str) -> Result<bool> {
+    Ok(store
+        .get_bot(bot_id)?
+        .and_then(|bot| bot.command.into_iter().next())
+        .is_some_and(|cmd| hc_templates::template_is_quiet(&cmd)))
 }
 
 fn kind_summary(items: &[InboxItem]) -> String {
@@ -264,27 +269,31 @@ fn kind_summary(items: &[InboxItem]) -> String {
     parts.join(", ")
 }
 
-fn doorbell(unread: u64, items: &[InboxItem], first_knock: bool) -> String {
-    let item_word = if unread == 1 { "item" } else { "items" };
+fn doorbell(cli: &str, m: &BotMailbox, items: &[InboxItem], first: bool) -> String {
+    let word = if m.unread == 1 { "item" } else { "items" };
     let summary = kind_summary(items);
-    let header = if summary.is_empty() {
-        format!("[TEAROOM HOOK] {unread} unread {item_word} in this Project")
+    let tail = if summary.is_empty() {
+        String::new()
     } else {
-        format!("[TEAROOM HOOK] {unread} unread {item_word} in this Project ({summary})")
+        format!(" ({summary})")
     };
-    let role_line = if first_knock {
+    let role = if first {
         "Session start: read SOUL.md in your current directory for your role and boundaries before acting.\n"
     } else {
         ""
     };
+    let up_to = items
+        .last()
+        .map_or("<last_seq>".into(), |i| i.inbox_seq.to_string());
+    let (p, b) = (&m.project_id, &m.bot_id);
     format!(
-        "{header}\n\
-{role_line}\
-Use \"$TEAROOM_CLI\" for all Tearoom commands so your shell uses this workspace's CLI.\n\
-First action: \"$TEAROOM_CLI\" project inbox --project \"$TEAROOM_PROJECT\"\n\
-Read source Records before acting on an inbox summary.\n\
-After handling (or saving your Plan): \"$TEAROOM_CLI\" project inbox ack --project \"$TEAROOM_PROJECT\" --up-to <last inbox_seq returned by that read>\n\
-(Nobody reads this terminal; act via CLI and end your turn.)"
+        "[TEAROOM HOOK] {} unread {word} in this Project{tail}\n{role}\
+First action: \"{cli}\" project inbox --project {p} --bot {b}\n\
+Read source Records: \"{cli}\" project read --project {p} --tail 10\n\
+Reply via CLI: \"{cli}\" project send --project {p} --as {b} --text \"...\"\n\
+After handling (or saving Plan): \"{cli}\" project inbox ack --project {p} --bot {b} --up-to {up_to}\n\
+(Nobody reads this terminal; act via CLI and end your turn.)",
+        m.unread
     )
 }
 
@@ -306,6 +315,24 @@ mod tests {
         }
     }
 
+    fn box_of(unread: u64) -> BotMailbox {
+        BotMailbox {
+            project_id: "proj-1".into(),
+            bot_id: "bot-1".into(),
+            panel: String::new(),
+            in_flight: false,
+            last_knock_seq: 0,
+            launch_fails: 0,
+            knock_retries: 0,
+            next_retry_ms: 0,
+            attention: String::new(),
+            unread,
+            latest: unread,
+            active: false,
+            member: true,
+        }
+    }
+
     #[test]
     fn doorbell_prompts_soul_once_and_counts_by_kind() {
         let items = vec![
@@ -313,14 +340,76 @@ mod tests {
             item(2, "worker_done"),
             item(3, "message"),
         ];
-        let first = doorbell(3, &items, true);
+        let first = doorbell("tearoom", &box_of(3), &items, true);
         assert!(first.starts_with(
             "[TEAROOM HOOK] 3 unread items in this Project (2 messages, 1 worker_done)\n"
         ));
         assert!(first.contains("Session start: read SOUL.md"));
+        assert!(first.contains("--project proj-1 --bot bot-1"));
+        assert!(first.contains("--up-to 3"));
 
-        let second = doorbell(1, &[item(4, "wake")], false);
+        let second = doorbell("tearoom", &box_of(1), &[item(4, "wake")], false);
         assert!(second.starts_with("[TEAROOM HOOK] 1 unread item in this Project (1 wake)\n"));
         assert!(!second.contains("Session start: read SOUL.md"));
+    }
+
+    #[test]
+    fn delivers_doorbell_when_terminal_rests_in_done() {
+        use super::super::runtime::SubmitResult;
+        use crate::core::{AppendRequest, Bot, OWNER_AUTHOR};
+        use std::cell::RefCell;
+        use std::path::Path;
+
+        struct DoneRuntime {
+            submitted: RefCell<Vec<(String, PanelStatus)>>,
+        }
+        impl Runtime for DoneRuntime {
+            fn status(&self, _panel: &str) -> Result<PanelStatus> {
+                Ok(PanelStatus::Done)
+            }
+            fn launch(&self, _: &str, _: &str, _: &Bot, _: &Path) -> Result<()> {
+                Ok(())
+            }
+            fn stop(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn stop_project(&self, _: &str) -> Result<Vec<String>> {
+                Ok(Vec::new())
+            }
+            fn submit(&self, panel: &str, _: &str, status: PanelStatus) -> Result<SubmitResult> {
+                self.submitted.borrow_mut().push((panel.to_owned(), status));
+                Ok(SubmitResult {
+                    accepted: true,
+                    started: Some(true),
+                    pending: false,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Agy", &["agy".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        store
+            .append_project(
+                &project.id,
+                AppendRequest {
+                    author: OWNER_AUTHOR,
+                    content: &serde_json::json!({"text": "ping", "mentions": [&bot.id]})
+                        .to_string(),
+                    idempotency_key: "k1",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+        let runtime = DoneRuntime {
+            submitted: RefCell::new(Vec::new()),
+        };
+        let mut pump = InboxPump::default();
+        pump.tick(&store, &runtime, 1_000, 1_800_000).unwrap();
+        assert_eq!(runtime.submitted.borrow().len(), 1);
+        assert_eq!(runtime.submitted.borrow()[0].1, PanelStatus::Done);
     }
 }

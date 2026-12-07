@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 /// The most wakes a Project may hold open. Checked before the append and not
 /// inside it: the cap stops runaway writing, and simultaneous writers may
 /// overshoot it by a few.
-pub const OPEN_WAKE_CAP: usize = 16;
+pub const OPEN_WAKE_CAP: usize = 32;
 
 /// What a `send --json` payload may carry beside its `text`, checked before
 /// anything is stored (docs/architecture/wakes.md): a Record of a reserved
@@ -67,6 +67,25 @@ pub fn check_payload(
         }
         if own_record(map) {
             return Err(refuse("a cancel is its own Record: it carries no ask"));
+        }
+    }
+    if let Some(control) = map.get("wake_control") {
+        let Some(action) = control.as_str() else {
+            return Err(refuse("wake_control must be pause, resume, or trigger"));
+        };
+        if !matches!(action, "pause" | "resume" | "trigger") {
+            return Err(refuse("wake_control must be pause, resume, or trigger"));
+        }
+        let target = map.get("reply_to").and_then(Value::as_u64);
+        if !target.is_some_and(|seq| open_wakes.contains(&seq)) {
+            return Err(refuse(
+                "wake_control needs reply_to naming an open wake of this Project",
+            ));
+        }
+        if addressees(map) || own_record(map) || map.contains_key("wake") || canceled.is_some() {
+            return Err(refuse(
+                "wake_control is its own Record: no mentions, ask, wake, or cancel",
+            ));
         }
     }
     if map.contains_key("wake") {
@@ -145,7 +164,7 @@ mod tests {
 
     #[test]
     fn the_cap_is_by_net_increase_so_a_replacement_needs_no_new_slot() {
-        let full: Vec<u64> = (1..=16).collect();
+        let full: Vec<u64> = (1..=32).collect();
         let new = json!({"text": "x", "wake": {"to": ["@self"], "in": 60}});
         let replacing = |canceled: u64| {
             json!({"text": "x", "wake": {"to": ["@self"], "every": 60},
@@ -163,7 +182,7 @@ mod tests {
     fn an_expired_open_wake_is_a_cancel_target_but_does_not_fill_the_cap() {
         // Sixteen wakes are still open, but all but one have expired: the
         // scheduler owns closing them, so they hold no cap slot.
-        let all: Vec<u64> = (1..=16).collect();
+        let all: Vec<u64> = (1..=32).collect();
         let unexpired: &[u64] = &[1];
         let new = json!({"text": "x", "wake": {"to": ["@self"], "in": 60}});
         assert!(checked(new.clone(), unexpired, &all).is_ok());

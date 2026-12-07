@@ -7,7 +7,7 @@
 //! `wake_runtime.rs`, the row-driven cleanup pass in `wake_reconcile.rs`,
 //! and the terminal sweep in `wake_sweep.rs`; this module sits on top.
 
-use super::super::wake_records::{later_than_grace, WakeEnding, WakeLife};
+use super::super::wake_records::{later_than_grace, WakeEnding, WakeLife, MANUAL_OCCURRENCE_BASE};
 use super::wake_launch::pending_launch;
 use super::wake_run::{Due, TickCtx, Watched};
 use super::wake_runtime::{fire, outcome, WakeProc};
@@ -64,10 +64,7 @@ impl WakeScheduler {
                 first.get_or_insert(error);
             }
         }
-        // Every tick ends with the cleanup pass over the durable rows, so a
-        // wake closed this tick — by cancel, deadline, or a gone Project — has
-        // its command stopped and its row settled from the rows, not memory;
-        // the sweep follows it, never lost behind its errors.
+        // Clean up any wake closed this tick and sweep orphan terminals.
         let cleanup = self.cleanup_closed(store, proc, now_ms, &failed);
         let sweep = if self.sweep_due(now_ms) {
             self.sweep(store, proc, now_ms, &failed)
@@ -123,9 +120,9 @@ impl WakeScheduler {
         let wait = clause.life() == WakeLife::Wait;
         let attempted = t.attempted;
         let recipients = wake.recipients(&project.bots);
+        let dormant = wake.is_dormant(&project.bots);
         if let Some(t) = self.tracked_mut(project_id, seq) {
-            // Dormancy is a fact about this tick's roster, never a closure.
-            t.dormant = recipients.is_empty();
+            t.dormant = dormant;
         }
         let due = clause.latest_due(written_at, attempted, now_offset);
         let busy = self
@@ -142,13 +139,8 @@ impl WakeScheduler {
             now,
             now_ms: now.timestamp_millis() as u64,
         };
-        // The deadline: nothing is attempted after `until`. One ending rule
-        // for tick and restart alike: a command that provably ended keeps
-        // its own settlement (`settle` applies the `until` comparison);
-        // anything still out or unobserved ends by the deadline, whose
-        // firing — for a wait — goes out before the cleanup pass stops the
-        // command. A recorded refusal is a decision, settled before any
-        // deadline rule touches this launch.
+        // Deadline: nothing runs after `until`; settle any provably ended
+        // command first, otherwise end waits with a deadline firing.
         if clause.until.is_some_and(|until| now_offset >= until) {
             if clause.run.is_some() {
                 if let Some(row) = store.unfinished_wake_run(project_id, seq)? {
@@ -246,26 +238,45 @@ impl WakeScheduler {
                 return self.follow(store, proc, project_id, &wake, &due, &row);
             }
         }
-        // Due occurrences: at most the latest one runs.
+        if let Some(&trig_seq) = wake.pending_triggers.first() {
+            if !dormant {
+                let occ = MANUAL_OCCURRENCE_BASE + trig_seq;
+                if let Some(run) = &clause.run {
+                    if ctx.busy >= PROJECT_COMMAND_SLOTS {
+                        return Ok(true);
+                    }
+                    let due = Due {
+                        occurrence: occ,
+                        scheduled_for: now_offset,
+                        recipients,
+                        now_ms: ctx.now_ms,
+                    };
+                    return self.launch(store, proc, project_id, &wake, run, &due);
+                }
+                let out = outcome(WakeEnding::Fired, now_offset, None, None, None, None);
+                fire(store, project_id, &wake, occ, &out, &recipients)?;
+                if let Some(t) = self.tracked_mut(project_id, seq) {
+                    t.wake.pending_triggers.retain(|&s| s != trig_seq);
+                }
+                return Ok(!wait);
+            }
+        }
         let Some((occurrence, scheduled_for)) = due else {
             return Ok(true);
         };
-        let now = ctx.now;
-        if later_than_grace(scheduled_for, now) {
-            if wait {
-                let outcome = outcome(WakeEnding::Missed, scheduled_for, None, None, None, None);
-                fire(store, project_id, &wake, occurrence, &outcome, &recipients)?;
-                return Ok(false);
-            }
-            self.advance(store, project_id, seq, occurrence, None)?; // a routine skips it
-            return Ok(true);
-        }
-        if recipients.is_empty() {
+        if wake.paused || dormant {
             if !wait {
-                // A dormant routine skips what it misses; its anchor stays.
                 self.advance(store, project_id, seq, occurrence, None)?;
             }
-            // A dormant wait launches nothing, and waits for a recipient.
+            return Ok(true);
+        }
+        if later_than_grace(scheduled_for, ctx.now) {
+            if wait {
+                let out = outcome(WakeEnding::Missed, scheduled_for, None, None, None, None);
+                fire(store, project_id, &wake, occurrence, &out, &recipients)?;
+                return Ok(false);
+            }
+            self.advance(store, project_id, seq, occurrence, None)?;
             return Ok(true);
         }
         let Some(run) = &clause.run else {
@@ -1890,5 +1901,79 @@ mod tests {
             "still claimed, still running"
         );
         assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn worker_wake_respects_pause_trigger_and_on_failure_notify() {
+        let mut f = fixture();
+        let w = write_wake(
+            &mut f,
+            json!({
+                "every": 60,
+                "worker": {
+                    "command": ["trae", "run", "{prompt}"],
+                    "prompt": "check nightly metrics",
+                    "notify": "on_failure"
+                }
+            }),
+        );
+        // Pause before the first scheduled tick: no Worker spawns on cadence.
+        write_record(
+            &mut f,
+            json!({"text": "pause", "reply_to": w.seq, "wake_control": "pause"}),
+        );
+        tick(&mut f, &[], at(65));
+        assert!(f.store.list_workers(None).unwrap().is_empty());
+
+        // Manual trigger runs immediately even while paused, spawning an isolated Worker.
+        write_record(
+            &mut f,
+            json!({"text": "run now", "reply_to": w.seq, "wake_control": "trigger"}),
+        );
+        tick(&mut f, &[], at(66));
+        let workers = f.store.list_workers(None).unwrap();
+        assert_eq!(workers.len(), 1);
+        let first = &workers[0];
+        assert_eq!(first.command, vec!["trae", "run", "{prompt}"]);
+
+        // Settling Done with notify=on_failure leaves the caller inbox empty.
+        f.store
+            .settle_worker(
+                &first.id,
+                crate::core::WorkerState::Done,
+                Some(0),
+                None,
+                Some("all green"),
+            )
+            .unwrap();
+        assert!(
+            f.store.inbox(&f.project, &f.bot, false).unwrap().is_empty(),
+            "on_failure should stay quiet on WorkerState::Done"
+        );
+
+        // Resume, trigger again, and settle Failed: caller inbox receives worker_done.
+        write_record(
+            &mut f,
+            json!({"text": "resume", "reply_to": w.seq, "wake_control": "resume"}),
+        );
+        write_record(
+            &mut f,
+            json!({"text": "run again", "reply_to": w.seq, "wake_control": "trigger"}),
+        );
+        tick(&mut f, &[], at(67));
+        let workers = f.store.list_workers(None).unwrap();
+        assert_eq!(workers.len(), 2);
+        let second = workers.iter().find(|wk| wk.id != first.id).unwrap();
+        f.store
+            .settle_worker(
+                &second.id,
+                crate::core::WorkerState::Failed,
+                Some(1),
+                None,
+                Some("boom"),
+            )
+            .unwrap();
+        let unread = f.store.inbox(&f.project, &f.bot, false).unwrap();
+        assert_eq!(unread.len(), 1, "on_failure must wake caller on failure");
     }
 }
