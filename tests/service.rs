@@ -11,6 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "service/bot_recovery.rs"]
 mod bot_recovery;
+#[path = "service/cli_e2e.rs"]
+mod cli_e2e;
 #[path = "service/crash.rs"]
 mod crash;
 #[path = "service/hc_autostart.rs"]
@@ -35,6 +37,8 @@ struct ServiceSandbox {
     service_dir: PathBuf,
     /// `TEAROOM_IDLE_SECS` for this sandbox; `None` keeps the shipped default.
     idle_secs: Option<String>,
+    /// Optional directory prepended to `PATH` for custom-CLI integration tests.
+    extra_path: Option<PathBuf>,
 }
 
 impl ServiceSandbox {
@@ -59,11 +63,16 @@ impl ServiceSandbox {
             runtime,
             session: format!("tearoom-svc-{key}"),
             idle_secs: None,
+            extra_path: None,
         }
     }
 
     fn command(&self) -> Command {
         let mut command = Command::new(self.binary);
+        let path = match &self.extra_path {
+            Some(dir) => format!("{}:/usr/bin:/bin", dir.display()),
+            None => "/usr/bin:/bin".to_owned(),
+        };
         command
             .env("TEAROOM_HOME", &self.home)
             .env("HC_SESSION", &self.session)
@@ -73,7 +82,7 @@ impl ServiceSandbox {
             .env("XDG_CONFIG_HOME", self._temp.path().join("config"))
             .env("XDG_STATE_HOME", self._temp.path().join("state"))
             .env("HOME", self._temp.path().join("home"))
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", path)
             // A run launched by a Tearoom Agent still starts this fixture as owner.
             .env_remove("TEAROOM_ACTOR")
             .env_remove("TEAROOM_PROJECT")

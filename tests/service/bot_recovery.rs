@@ -323,7 +323,7 @@ fn project_restart_is_refused_while_working_and_the_next_message_gets_a_fresh_pr
 
 #[test]
 #[ignore = "starts an isolated service and hc"]
-fn a_done_bot_leaves_the_next_record_pending_until_a_fresh_session() {
+fn a_done_bot_accepts_the_next_record_on_the_same_session() {
     let sb = ServiceSandbox::new();
     let (project, bot) = sb.project("done");
     let files = sb.files_dir(&project);
@@ -339,23 +339,23 @@ fn a_done_bot_leaves_the_next_record_pending_until_a_fresh_session() {
                 .any(|terminal| tearoom::collab::terminal_report(terminal).state == Some("done"))
     });
     let seq = sb.send_to(&project, "@lead", "Second turn");
-    sb.wait_for("guarded input diagnosis", || {
-        mailbox(&sb, &project, &bot)["attention"]
-            .as_str()
-            .is_some_and(|text| text.contains("terminal reports done"))
-    });
-    let pending = sb.inbox(&project, &bot, false);
-    assert_eq!(pending.len(), 1, "{pending:?}");
-    assert_eq!(pending[0]["source_key"], format!("msg:{project}:{seq}"));
-    assert_eq!(recorded(&files, "batches").len(), 1);
-
-    sb.success(&["project", "restart", "--project", &project, "--bot", &bot]);
-    sb.wait_for("fresh session acknowledged the pending Record", || {
-        sb.inbox(&project, &bot, false).is_empty()
-    });
+    sb.wait_for(
+        "second turn delivered to the done session and acknowledged",
+        || {
+            let all = sb.inbox(&project, &bot, true);
+            all.len() == 2
+                && all[1]["source_key"] == format!("msg:{project}:{seq}")
+                && !all[1]["acked_at"].is_null()
+        },
+    );
+    assert_eq!(
+        mailbox(&sb, &project, &bot)["attention"],
+        "",
+        "a resting done terminal must not raise attention"
+    );
     let batches = recorded(&files, "batches");
     assert_eq!(batches.len(), 2, "{batches:?}");
-    assert_eq!(batches[1], format!("[{}]", pending[0]["inbox_seq"]));
+    assert_eq!(batches[1], "[2]");
 }
 
 #[test]
