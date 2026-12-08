@@ -1,17 +1,16 @@
-// Workspace splitters: bounded, remembered widths for navigation and Task detail.
+// Workspace splitters: bounded, remembered widths for navigation, Task detail, and Terminal.
 const app = document.getElementById("app");
 const stage = app.querySelector(".workspace-stage");
 
-function bind(handleId, paneId, property, min, limit, direction, container) {
+function bind(handleId, paneId, property, min, limit, direction, container, key = `tearoom.${paneId}.width`) {
   const handle = document.getElementById(handleId);
   const pane = document.getElementById(paneId);
-  const key = `tearoom.${paneId}.width`;
   const width = () => Math.round(pane.getBoundingClientRect().width);
   const max = () => Math.max(min, limit(container.clientWidth));
   let drag;
 
   try {
-    const saved = Number(localStorage.getItem(key));
+    const saved = Number.parseFloat(localStorage.getItem(key));
     if (Number.isFinite(saved) && saved >= min) app.style.setProperty(property, `${saved}px`);
   } catch { /* Resizing is still available without storage. */ }
 
@@ -41,7 +40,8 @@ function bind(handleId, paneId, property, min, limit, direction, container) {
   handle.addEventListener("pointermove", (event) => {
     if (event.pointerId === drag?.id) update(drag.width + (event.clientX - drag.x) * direction);
   });
-  handle.addEventListener("lostpointercapture", () => {
+  handle.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId !== drag?.id) return;
     drag = undefined;
     handle.classList.remove("dragging");
     if (handle.offsetWidth) remember();
@@ -60,3 +60,6 @@ function bind(handleId, paneId, property, min, limit, direction, container) {
 
 bind("rail-resize", "workspace-rail", "--rail-preference", 164, (width) => Math.min(320, Math.floor(width * .3)), 1, app);
 bind("peek-resize", "side-peek", "--peek-preference", 350, (width) => Math.min(660, width - 317), -1, stage);
+bind("drawer-resize", "drawer", "--drawer-width", 320,
+  (width) => width - document.getElementById("workspace-rail").getBoundingClientRect().width - 320,
+  -1, app, "tearoom.drawerWidth");

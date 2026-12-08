@@ -2,7 +2,6 @@
 import { onAppearanceChange, resolvedAppearance } from "./appearance.js";
 import { liveDot } from "./live-state.js";
 import { createChannel, transport } from "./transport.js";
-import { restoreDrawerWidth, wireDrawerResize } from "./drawer-resize.js";
 
 const encoder = new TextEncoder();
 const DARK = { background: "#111110", foreground: "#F2F0EA", cursor: "#F2F0EA" };
@@ -50,8 +49,6 @@ class TerminalDrawer {
     window.addEventListener("resize", () => this.#fit());
     document.addEventListener("visibilitychange", () => this.#fit());
     onAppearanceChange(() => { if (this.#terminal) this.#terminal.options.theme = theme(); });
-    const resize = element("resize");
-    if (resize) wireDrawerResize(this.#drawer, resize, () => this.#fit());
     if (window.ResizeObserver) {
       this.#resizeObserver = new ResizeObserver(() => this.#fit());
       this.#resizeObserver.observe(this.#drawer);
@@ -77,7 +74,6 @@ class TerminalDrawer {
     this.#actionButton.textContent = target.worker ? "Stop" : "Fresh restart";
     this.#actionButton.title = target.worker ? "" : "Replaces this session when there is unread work.";
     this.#actionButton.disabled = false;
-    restoreDrawerWidth(this.#drawer);
     this.#drawer.hidden = false;
     document.getElementById("app").classList.add("drawer-open");
     element("close").focus({ preventScroll: true });

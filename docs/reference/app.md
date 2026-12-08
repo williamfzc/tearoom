@@ -41,7 +41,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
     and **Retry / reset delivery**), clean
     owner ↔ Bot Markdown stream with clickable cross-project `#number` Task
     cards, inline `is working…` status, and a docked `Enter`-to-send composer.
-    Open questions stay above the composer with their reply controls. Reply
+    Open questions remain in the transcript above the composer with their
+    reply controls. Reply
     to a message to see its context while writing, and use **View original**
     to jump back from a reply. Plan records are collapsed in the conversation.
     **New session** appends a subtle **New session** divider, preserves older
@@ -83,10 +84,7 @@ Task workspaces) from **Bots** (direct conversational command centers):
   comment wakes the assignees plus Bots mentioned in the submitted comment.
   Status transitions that require a reason prompt for one in the pane.
   Delivering or canceling explains the effect on active Workers and any linked
-  waiting Wake before applying the change. On wide windows the navigation and
-  Task detail separators can be dragged or adjusted with arrow keys. Their
-  widths are remembered locally. Task detail overlays the workspace on narrow
-  windows.
+  waiting Wake before applying the change.
 - **Message attachments:** Both Direct Chat and Task comments accept file
   selection, file drops, and pasted images. Draft attachments show upload
   progress and can be removed or retried. Messages can contain attachments
@@ -94,16 +92,34 @@ Task workspaces) from **Bots** (direct conversational command centers):
   other attachments download with their original names. Files are stored
   with the conversation or Task that owns the message.
 - **Layer 2 (Terminal Split View):** clicking `>_ Terminal` in Bot Direct Chat
-  or on an active Worker attaches its live `hc` terminal beside the main canvas
-  (`tearoom::hc::attach`; overlay on narrow windows with macOS titlebar
-  clearance), showing an empty hint when unstarted and detaching on `Esc`/`×`
-  without stopping running processes.
+  or on an active Worker attaches its live `hc` terminal
+  (`tearoom::hc::attach`), showing an empty hint when unstarted and detaching
+  on `Esc`/`×` without stopping running processes.
 - **Seamless macOS window chrome:** Tauri overlay titlebar
   (`titleBarStyle: "Overlay"`, `hiddenTitle: true`).
 
+### Pane layout and scrolling
+
+Navigation, Task detail, and Terminal share one pointer-capture and keyboard
+separator implementation; their widths are remembered locally. Above `980px`,
+Terminal is a docked right-hand sheet whose bounded width preserves at least
+`320px` for the main canvas. At `980px` and below it becomes a fixed overlay,
+and at `760px` and below it fills the window. Task detail is docked beside the
+canvas on wide windows with a reserved canvas width. It becomes an overlay at
+`980px` and below, and whenever Terminal is open, so Task detail and Terminal
+are never simultaneous resizable columns and at most one right-hand
+separator is visible. At `760px` and below Task detail fills the main work
+area.
+
+Each region has one vertical scroll owner: the workspace view for the Project
+Task Board, the transcript records for Bot messages and open questions, the
+Task Peek body outside its fixed comment dock, the shared rail scroll area for
+Projects and Bots, and the xterm viewport inside Terminal. Auto-growing
+composers have no native resize corner.
+
 ### Navigation & views
 
-- **Navigation rail:** split cleanly into two independent lists — **Projects**
+- **Navigation rail:** split into two sections — **Projects**
   above (`+`, title + amber `Needs you` count) and **Bots** below (`+`, status
   dot with a text label, Bot name with model/status tooltip, and pending
   direct-chat question count when a reply is needed). Implicit direct-chat

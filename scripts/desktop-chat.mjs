@@ -807,6 +807,7 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
 
 await runScenario("Terminal target toggle, switching, and bounded scroll", async (page) => {
+  await page.addInitScript(() => localStorage.setItem("tearoom.drawerWidth", "2000px"));
   await openWorkspace(page);
   await createZeroBotProject(page, "Terminal layout");
   await createBotViaRail(page, "GLM-5.3-Flash");
@@ -855,35 +856,113 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
     (await blockedStrip.textContent()).includes("Needs you")
     && await blockedStrip.getByRole("button", { name: "Open terminal" }).isVisible());
 
-  await page.evaluate(() => localStorage.setItem("tearoom.drawerWidth", "2000px"));
-  await workerTerminal.click();
-  await page.waitForSelector("#drawer", { state: "hidden" });
-  await workerTerminal.click();
-  await page.waitForSelector("#drawer:not([hidden])");
   await page.waitForSelector("#drawer-term .xterm-viewport");
-  const metrics = await page.evaluate(() => {
-    const app = document.getElementById("app");
-    const drawer = document.getElementById("drawer");
-    const term = document.getElementById("drawer-term");
-    const viewport = document.querySelector("#drawer-term .xterm-viewport");
-    const rail = document.querySelector(".rail");
-    const noPageOverflow = [document.documentElement, document.body].every((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight);
-    return {
-      drawer: drawer.getBoundingClientRect().width,
-      max: innerWidth - rail.getBoundingClientRect().width - 320,
-      noPageOverflow,
-      appOverflow: getComputedStyle(app).overflow,
-      drawerOverflow: getComputedStyle(drawer).overflow,
-      termOverflow: getComputedStyle(term).overflow,
-      viewportOverflowY: viewport && getComputedStyle(viewport).overflowY,
-      drawerFits: drawer.scrollHeight <= drawer.clientHeight,
-      termFits: term.scrollHeight <= term.clientHeight,
-    };
+  const initialDrawer = await page.evaluate(() => {
+    const width = document.getElementById("drawer").getBoundingClientRect().width;
+    const max = innerWidth - document.querySelector(".rail").getBoundingClientRect().width - 320;
+    return { width, max };
   });
-  check("remembered width is clamped without pushing the workspace sideways", metrics.drawer <= metrics.max + 1 && metrics.drawer >= 320 && metrics.noPageOverflow && metrics.appOverflow === "hidden");
-  check("terminal content owns the only terminal scroll area", metrics.drawerOverflow === "hidden"
-    && metrics.termOverflow === "hidden" && ["auto", "scroll"].includes(metrics.viewportOverflowY)
-    && metrics.drawerFits && metrics.termFits);
+  check("remembered oversized Terminal width is clamped",
+    initialDrawer.width >= 320 && initialDrawer.width <= initialDrawer.max + 1);
+  const drawerResize = page.locator("#drawer-resize");
+  await drawerResize.focus();
+  await page.keyboard.press("Home");
+  await page.waitForFunction(() => Math.round(document.getElementById("drawer").getBoundingClientRect().width) === 320);
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction(() => document.getElementById("drawer").getBoundingClientRect().width > 320);
+  await page.keyboard.press("End");
+  check("Terminal separator supports keyboard sizing and remembers its width",
+    await page.evaluate(() => Number(localStorage.getItem("tearoom.drawerWidth"))
+      === Math.round(document.getElementById("drawer").getBoundingClientRect().width)));
+
+  for (const [width, height] of [[1440, 820], [1280, 800], [1024, 768], [760, 620]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(180);
+    const metrics = await page.evaluate(() => {
+      const app = document.getElementById("app");
+      const drawer = document.getElementById("drawer");
+      const term = document.getElementById("drawer-term");
+      const peek = document.getElementById("side-peek");
+      const peekPanel = peek.querySelector(".peek-panel");
+      const peekScroll = peek.querySelector(".peek-scroll");
+      const viewport = document.querySelector("#drawer-term .xterm-viewport");
+      const rail = document.querySelector(".rail");
+      const visible = (node) => Boolean(node?.offsetWidth) && getComputedStyle(node).visibility !== "hidden";
+      const drawerRect = drawer.getBoundingClientRect();
+      return {
+        drawer: drawerRect.width,
+        drawerInside: drawerRect.left >= -1 && drawerRect.right <= innerWidth + 1,
+        max: innerWidth - rail.getBoundingClientRect().width - 320,
+        noPageOverflow: [document.documentElement, document.body, app].every((node) =>
+          node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1),
+        appOverflow: getComputedStyle(app).overflow,
+        rightHandles: ["peek-resize", "drawer-resize"].filter((id) => visible(document.getElementById(id))).length,
+        peekHandleVisible: visible(document.getElementById("peek-resize")),
+        composerResize: getComputedStyle(document.querySelector("#side-peek textarea[name='task_comment']")).resize,
+        drawerOverflow: getComputedStyle(drawer).overflow,
+        termOverflow: getComputedStyle(term).overflow,
+        viewportOverflowY: viewport && getComputedStyle(viewport).overflowY,
+        drawerFits: drawer.scrollHeight <= drawer.clientHeight + 1,
+        termFits: term.scrollHeight <= term.clientHeight + 1,
+        peekOverflow: getComputedStyle(peekPanel).overflow,
+        peekScrollOverflowY: getComputedStyle(peekScroll).overflowY,
+        peekFits: peekPanel.scrollHeight <= peekPanel.clientHeight + 1,
+      };
+    });
+    check(`${width}px: open Task Peek and Terminal cause no page overflow`,
+      metrics.noPageOverflow && metrics.drawerInside && metrics.appOverflow === "hidden"
+      && (width <= 980 || metrics.drawer <= metrics.max + 1), JSON.stringify(metrics));
+    check(`${width}px: at most one right-hand resize handle is visible`,
+      metrics.rightHandles === (width > 980 ? 1 : 0) && !metrics.peekHandleVisible);
+    check(`${width}px: Task comment composer has no native resize corner`, metrics.composerResize === "none");
+    check(`${width}px: Terminal viewport is the drawer's only scroll area`,
+      metrics.drawerOverflow === "hidden" && metrics.termOverflow === "hidden"
+      && ["auto", "scroll"].includes(metrics.viewportOverflowY)
+      && metrics.drawerFits && metrics.termFits);
+    check(`${width}px: Task Peek keeps one vertical scroll owner`,
+      metrics.peekOverflow === "hidden" && metrics.peekScrollOverflowY === "auto" && metrics.peekFits);
+    await page.screenshot({ animations: "disabled", path: `/tmp/tearoom-layout-${width}.png` });
+  }
+
+  await page.evaluate(() => document.getElementById("app").style.setProperty("--peek-preference", "660px"));
+  for (const width of [761, 980, 981, 1320, 1321, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.waitForTimeout(120);
+    const overflow = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")]
+      .every((node) => node.scrollWidth <= node.clientWidth + 1));
+    check(`${width}px breakpoint boundary with wide saved Peek has no horizontal overflow`, overflow);
+  }
+
+  check("rail navigation and Bots share one vertical scroll container", await page.evaluate(() => {
+    const scroll = document.getElementById("rail-scroll");
+    const bots = document.querySelector(".rail-bots-section");
+    return getComputedStyle(scroll).overflowY === "auto" && getComputedStyle(bots).overflowY === "visible";
+  }));
+
+  await page.locator("#drawer-close").click();
+  await page.waitForSelector("#drawer", { state: "hidden" });
+  await page.locator("#side-peek .peek-bar button[aria-label='Close Task']").click();
+  await page.waitForSelector("#side-peek", { state: "hidden" });
+  await page.locator("#rail-projects .rail-project-item").first().click();
+  await page.waitForSelector("#workspace-view .task-board");
+  check("Task Board retains the outer view as its vertical scroller",
+    await page.locator("#workspace-view").evaluate((node) => getComputedStyle(node).overflowY === "auto"));
+
+  const directId = await page.evaluate(() => window.__STATE__.bots[0].directProjectId);
+  await page.evaluate((direct) => window.__MOCK__.ask(direct, "Keep the question in the transcript scroll.", ["Yes", "No"]), directId);
+  await page.locator("#rail-bots .rail-bot-item").first().click();
+  await page.waitForSelector("#workspace-view .thread-view");
+  await page.waitForSelector(".thread-questions");
+  check("Direct Chat and its open questions share the transcript scroll", await page.evaluate(() => {
+    const view = document.getElementById("workspace-view");
+    const records = document.querySelector(".thread-records");
+    const questions = document.querySelector(".thread-questions");
+    return getComputedStyle(view).overflow === "hidden"
+      && getComputedStyle(records).overflowY === "auto"
+      && questions.parentElement === records
+      && getComputedStyle(document.querySelector(".project-composer textarea")).resize === "none"
+      && !["auto", "scroll"].includes(getComputedStyle(questions).overflowY);
+  }));
 }, { viewport: { width: 1440, height: 820 }, colorScheme: "dark" });
 
 await runScenario("Resizable navigation, board, and Task panes", async (page) => {

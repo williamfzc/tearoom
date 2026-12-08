@@ -187,8 +187,8 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
     );
     scroll.append(row);
   }
+  if (questions.childElementCount) scroll.append(questions);
   host.append(scroll);
-  if (questions.childElementCount) host.append(questions);
   host.append(dock);
   return host;
 }
