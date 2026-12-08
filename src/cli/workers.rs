@@ -1,6 +1,7 @@
 //! Worker command surface; lifecycle transitions stay in Store/runtime.
 use super::views::{worker_summary, Live};
 use super::{author, open_store, parse, print_json, refuse_worker, require};
+use crate::core::OWNER_AUTHOR;
 use crate::store::workers::WorkerSpawn;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
@@ -11,6 +12,7 @@ pub(super) fn worker_command(args: &[String]) -> Result<()> {
     };
     match action.as_str() {
         "spawn" => spawn(rest),
+        "policy" => policy(rest),
         "report" => report(rest),
         "list" => list(rest),
         "show" => show(rest),
@@ -50,35 +52,51 @@ fn spawn(raw: &[String]) -> Result<()> {
     if !a.get("model").is_empty() && a.get("agent").is_empty() {
         bail!("--model requires --agent (pass model flags via --arg with --command)")
     }
-    let command = if !a.get("agent").is_empty() {
-        resolve_agent_command(a.get("agent"), a.get("model"))?
+    let store = open_store()?;
+    let policy = store.worker_policy()?;
+    let actor = author(&store, None)?;
+    let enforced = actor != OWNER_AUTHOR;
+    let default_agent = a.get("agent").is_empty() && a.get("command").is_empty();
+    let selected_agent = if default_agent {
+        policy.default_agent.as_str()
+    } else {
+        a.get("agent")
+    };
+    let command = if !selected_agent.is_empty() {
+        let model = policy.effective_model(selected_agent, a.get("model"), enforced);
+        resolve_agent_command(selected_agent, &model)?
     } else if !a.get("command").is_empty() {
         let mut c = vec![a.get("command").to_owned()];
         c.extend(a.repeated.get("arg").cloned().unwrap_or_default());
         c
     } else {
-        bail!("exactly one of --agent or --command is required")
+        bail!("provide one --agent or --command, or omit both to use the default Agent")
     };
-    let store = open_store()?;
     let task = store.resolve_task(a.get("task"))?;
     let cwd = a
         .values
         .get("cwd")
         .cloned()
         .unwrap_or_else(|| store.task_files_dir(&task.id).display().to_string());
-    let env_nonempty = |name: &str| {
-        std::env::var(name)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
+    let caller_bot_id = (actor != OWNER_AUTHOR).then_some(actor);
+    let caller_project_id = match &caller_bot_id {
+        Some(bot) => match super::env("TEAROOM_PROJECT") {
+            Some(project) => Some(project),
+            None => Some(
+                store
+                    .bot_direct_project(bot)?
+                    .ok_or_else(|| anyhow!("caller Bot has no direct Project"))?,
+            ),
+        },
+        None => None,
     };
     let req = WorkerSpawn {
         task: task.id,
         command,
         cwd,
         prompt: a.get("prompt").to_owned(),
-        caller_project_id: env_nonempty("TEAROOM_PROJECT"),
-        caller_bot_id: env_nonempty("TEAROOM_ACTOR"),
+        caller_project_id,
+        caller_bot_id,
         idempotency_key: a.get("idempotency-key").to_owned(),
     };
     let worker = store.spawn_worker(&req)?;
@@ -86,6 +104,38 @@ fn spawn(raw: &[String]) -> Result<()> {
         eprintln!("saved Worker but service activation failed: {error:#}");
     }
     print_json(&worker)
+}
+
+fn policy(raw: &[String]) -> Result<()> {
+    let Some((action, rest)) = raw.split_first() else {
+        let store = open_store()?;
+        return print_json(&store.worker_policy()?);
+    };
+    match action.as_str() {
+        "show" if rest.is_empty() => {
+            let store = open_store()?;
+            print_json(&store.worker_policy()?)
+        }
+        "set" => {
+            let a = parse(rest, &["json", "as"], &[])?;
+            if a.help("Usage: tearoom worker policy set --json '<worker-policy-json>' [--as owner]")
+            {
+                return Ok(());
+            }
+            a.no_positional()?;
+            require(a.get("json"), "--json")?;
+            let store = open_store()?;
+            let actor = author(&store, a.values.get("as").map(String::as_str))?;
+            if actor != OWNER_AUTHOR {
+                bail!("only owner can change the Worker policy");
+            }
+            let mut policy: crate::store::worker_policy::WorkerPolicy =
+                serde_json::from_str(a.get("json"))?;
+            store.save_worker_policy(&mut policy, &actor)?;
+            print_json(&policy)
+        }
+        _ => bail!("Usage: tearoom worker policy [show|set --json <json>]"),
+    }
 }
 
 fn report(raw: &[String]) -> Result<()> {
@@ -170,6 +220,26 @@ fn stop(raw: &[String]) -> Result<()> {
     print_json(&json!({"worker": a.get("worker"), "stopped": true}))
 }
 
+pub(super) fn resolve_wake_worker_command(
+    agent: &str,
+    model: &str,
+    command: &str,
+    args: &[String],
+) -> Result<Vec<String>> {
+    let store = open_store()?;
+    let policy = store.worker_policy()?;
+    let resolved = if !agent.is_empty() {
+        let model = policy.effective_model(agent, model, true);
+        resolve_agent_command(agent, &model)?
+    } else {
+        let mut resolved = vec![command.to_owned()];
+        resolved.extend(args.iter().cloned());
+        resolved
+    };
+    policy.validate_command(&resolved, true)?;
+    Ok(resolved)
+}
+
 pub(super) fn resolve_agent_command(preset: &str, model: &str) -> Result<Vec<String>> {
     let name = preset.trim();
     if name.is_empty() {
@@ -202,7 +272,7 @@ pub(super) fn resolve_agent_command(preset: &str, model: &str) -> Result<Vec<Str
     if !model.is_empty() {
         command.extend(["--model".to_owned(), model.to_owned()]);
     }
-    Ok(command)
+    crate::collab::ensure_pi_lifecycle(&command)
 }
 
 fn command_available(name: &str) -> bool {

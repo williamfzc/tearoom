@@ -3,7 +3,6 @@
 //! so a tick that crashed and restarted can never launch or prompt twice.
 use super::streams::{content_tx, Stream};
 use super::task_events::{append_worker_started_tx, append_worker_stop_requested_tx};
-use super::workers::WorkerSpawn;
 use super::Store;
 use crate::core::{Worker, WorkerState, OWNER_AUTHOR};
 use anyhow::{bail, Result};
@@ -15,6 +14,20 @@ use serde_json::{json, Value};
 /// workspace; the rest wait in `pending`, first in line first served.
 const TASK_SLOTS: i64 = 8;
 const WORKSPACE_SLOTS: i64 = 16;
+
+/// What `worker spawn` asks the Store for.
+#[derive(Clone, Debug)]
+pub struct WorkerSpawn {
+    pub task: String,
+    pub command: Vec<String>,
+    pub cwd: String,
+    pub prompt: String,
+    /// The `(Project, Bot)` session that spawned the Worker; both `None` for
+    /// the owner.
+    pub caller_project_id: Option<String>,
+    pub caller_bot_id: Option<String>,
+    pub idempotency_key: String,
+}
 
 /// The `workers` columns, in the order `read_worker` reads them.
 pub(super) const WORKER_COLUMNS: &str = "id,task_id,caller_project_id,caller_bot_id,command_json,cwd,panel,hc_address,baseline_turn,state,stop_requested,prompt_seq,result_seq,diagnostic_tail,exit_code,signal,error,created,started_ms,finished_ms,cleaned_up";

@@ -27,6 +27,8 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
 - In a multi-Bot Project, unaddressed text is quiet. `--to @bot` wakes only
   that Bot. `--to @owner` sends an update. For a decision, use `project send
   --json` with `{"text":"<question>","mentions":["owner"],"ask":{}}`.
+- Ask one decision per message. State the question and what it blocks. Ask
+  on the relevant Task when the decision only affects that Task.
 
 3. Tasks and Workers
 - Each Bot has a durable direct mailbox (`directProjectId`); when you receive
@@ -34,17 +36,32 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   `tearoom task show/read --task <task_id>` and reply with
   `tearoom task note --task <task_id> --text "..." [--to @owner [--ask-option "..."]]`.
 - Create work with `tearoom task create --project <project> --title "..." [--assign <bot>...]`.
+- To hand off work to another Bot, use `--assign <bot> --handoff` on
+  `task create` or `task update`. Choose one assigned Bot to start the work;
+  this also re-hands off to an existing assignee. Plain `--assign` records
+  responsibility without waking that Bot.
+- Check that the Task is open and still assigned to you before acting on a handoff. If the owner
+  asks you to start work, begin it or spawn a Worker before acknowledging it.
+  If the owner only wants a Task recorded for later, leave it in To do.
+- When doing the work yourself, assign the Task to yourself and record that
+  it has started. Self-assignment does not enqueue a handoff.
 - Record durable progress milestones on long-running Tasks with
   `tearoom task note --task <task> --quiet --text "..."` (quiet leaves an
   audit heartbeat on the timeline without re-waking Bots).
 - Update status only with a reason: `tearoom task status --task <task> --set
   <todo|in_progress|waiting|delivered|canceled|reopened> --text "..."`.
 - Delegate one-shot stateless execution:
-  `tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt "..."`.
-  Include `{prompt}` in `--command`/`--arg` for non-OSC CLIs (exit-settled).
+  `tearoom worker spawn --task <task> [--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]] --prompt "..."`.
+  Omit the runtime to use the workspace default (normally `pi`).
+- Worker access is owner-controlled in Settings → Workers / Agents. If a
+  launch is denied by policy, do not bypass it through a direct shell call or
+  another CLI; report the allowed Agents and ask the owner to change Settings.
+  A configured Worker model is mandatory; otherwise do not pass `--model`.
 - A Worker is bound to exactly one Task. It may report only while running:
   `tearoom worker report --text "..."` (or `--worker <worker>` as owner).
   It must not write Projects, mutate status, or spawn nested Workers.
+- When a Worker completion reaches your inbox, read its result and update the
+  Task or take the next action before acknowledging the completion.
 - Inspect with `task show/read` and `worker list/show`; a missing report is
   honestly `empty`, never inferred from terminal text.
 

@@ -34,6 +34,8 @@ pub(crate) enum Source<'a> {
     Message { project: &'a str, seq: u64 },
     /// A Task comment that wakes assigned or `@`-mentioned Bots.
     TaskComment { task: &'a str, seq: u64 },
+    /// The initial or later handoff of a Task to a Bot.
+    TaskAssignment { task: &'a str, seq: u64 },
     /// A Worker settling for the Bot that spawned it.
     Worker(&'a str),
     /// One occurrence of a Wake firing.
@@ -47,7 +49,9 @@ pub(crate) enum Source<'a> {
 impl Source<'_> {
     fn kind(&self) -> &'static str {
         match self {
-            Self::Message { .. } | Self::TaskComment { .. } => "message",
+            Self::Message { .. } | Self::TaskComment { .. } | Self::TaskAssignment { .. } => {
+                "message"
+            }
             Self::Worker(_) => "worker_done",
             Self::Wake { .. } => "wake",
         }
@@ -56,6 +60,7 @@ impl Source<'_> {
         match self {
             Self::Message { project, seq } => format!("msg:{project}:{seq}"),
             Self::TaskComment { task, seq } => format!("task_note:{task}:{seq}"),
+            Self::TaskAssignment { task, seq } => format!("task_assignment:{task}:{seq}"),
             Self::Worker(id) => format!("worker:{id}"),
             Self::Wake {
                 project,
@@ -67,7 +72,9 @@ impl Source<'_> {
     fn reference(&self) -> String {
         match self {
             Self::Message { seq, .. } | Self::Wake { wake_seq: seq, .. } => seq.to_string(),
-            Self::TaskComment { task, seq } => format!("task:{task}:{seq}"),
+            Self::TaskComment { task, seq } | Self::TaskAssignment { task, seq } => {
+                format!("task:{task}:{seq}")
+            }
             Self::Worker(id) => (*id).to_owned(),
         }
     }

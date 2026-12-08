@@ -1,9 +1,7 @@
-//! Canonical durable Task lifecycle event Record payloads and transactional
-//! append helpers. Every Task mutation and Bot wake commits its event in the
-//! same SQLite transaction so the timeline stays truthful with zero drift.
+//! Task status and Worker event payloads and transactional append helpers.
 use super::streams::{append_tx, used_key_tx, Stream};
 use super::workers::WorkerSpawn;
-use crate::core::{AppendRequest, Task, TaskStatus, Worker, WorkerState, RUNTIME_AUTHOR};
+use crate::core::{AppendRequest, TaskStatus, Worker, WorkerState, RUNTIME_AUTHOR};
 use anyhow::Result;
 use chrono::DateTime;
 use rusqlite::Transaction;
@@ -18,102 +16,6 @@ pub(crate) struct TaskStatusMeta<'a> {
     pub woke: &'a [String],
     pub stopped_workers: &'a [String],
     pub canceled_wake: Option<u64>,
-}
-
-/// Exact field-level diffs applied by a Task update transaction.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct TaskChanges {
-    pub title: Option<(String, String)>,
-    pub description_changed: bool,
-    pub tags_added: Vec<String>,
-    pub tags_removed: Vec<String>,
-    pub assigned: Vec<String>,
-    pub unassigned: Vec<String>,
-}
-
-impl TaskChanges {
-    pub fn is_empty(&self) -> bool {
-        self.title.is_none()
-            && !self.description_changed
-            && self.tags_added.is_empty()
-            && self.tags_removed.is_empty()
-            && self.assigned.is_empty()
-            && self.unassigned.is_empty()
-    }
-}
-
-pub(crate) fn append_task_created_tx(
-    tx: &Transaction<'_>,
-    task: &Task,
-    author: &str,
-) -> Result<()> {
-    let mut obj = Map::new();
-    obj.insert("type".into(), json!("task_created"));
-    obj.insert("title".into(), json!(task.title));
-    if !task.description.trim().is_empty() {
-        obj.insert("description".into(), json!(task.description));
-    }
-    if !task.tags.is_empty() {
-        obj.insert("tags".into(), json!(task.tags));
-    }
-    if !task.assignees.is_empty() {
-        obj.insert("assignees".into(), json!(task.assignees));
-    }
-    append_tx(
-        tx,
-        Stream::Task,
-        &task.id,
-        AppendRequest {
-            author,
-            content: &Value::Object(obj).to_string(),
-            idempotency_key: "",
-            allow_runtime_author: true,
-        },
-    )?;
-    Ok(())
-}
-
-pub(crate) fn append_task_updated_tx(
-    tx: &Transaction<'_>,
-    task_id: &str,
-    author: &str,
-    changes: &TaskChanges,
-) -> Result<()> {
-    if changes.is_empty() {
-        return Ok(());
-    }
-    let mut obj = Map::new();
-    obj.insert("type".into(), json!("task_updated"));
-    if let Some((from, to)) = &changes.title {
-        obj.insert("title".into(), json!({"from": from, "to": to}));
-    }
-    if changes.description_changed {
-        obj.insert("description_changed".into(), json!(true));
-    }
-    if !changes.tags_added.is_empty() {
-        obj.insert("tags_added".into(), json!(changes.tags_added));
-    }
-    if !changes.tags_removed.is_empty() {
-        obj.insert("tags_removed".into(), json!(changes.tags_removed));
-    }
-    if !changes.assigned.is_empty() {
-        obj.insert("assigned".into(), json!(changes.assigned));
-    }
-    if !changes.unassigned.is_empty() {
-        obj.insert("unassigned".into(), json!(changes.unassigned));
-    }
-    append_tx(
-        tx,
-        Stream::Task,
-        task_id,
-        AppendRequest {
-            author,
-            content: &Value::Object(obj).to_string(),
-            idempotency_key: "",
-            allow_runtime_author: true,
-        },
-    )?;
-    Ok(())
 }
 
 pub(crate) fn task_status_json(
@@ -323,6 +225,7 @@ mod tests {
     fn durable_causal_task_events_record_who_did_what_and_who_was_woken() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
         let lead = store.create_bot("lead", &["pi".into()]).unwrap();
         let qa = store.create_bot("qa", &["pi".into()]).unwrap();
         let project = store

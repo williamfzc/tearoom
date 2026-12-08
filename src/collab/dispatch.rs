@@ -312,8 +312,8 @@ fn worker_prompt(store: &Store, worker: &Worker) -> Result<String> {
         .as_str()
         .context("Worker prompt is missing")?;
     Ok(format!(
-        "You are a one-shot Tearoom Worker on Task #{} ({}). Use `\"$TEAROOM_CLI\"` for Tearoom commands. Read the Task brief and relevant files. Keep reviewed files unchanged for a read-only assignment. Before ending, record your result with `\"$TEAROOM_CLI\" worker report --text \"...\"` unless the caller says the launch wrapper records your output. In that case, return the result in the requested format.\n\nTask brief:\n{}",
-        task.number, task.id, brief,
+        "You are a one-shot Tearoom Worker on Task #{} ({}). Use `\"$TEAROOM_CLI\" task show --task {}` for the Task description and `$TEAROOM_TASK_FILES` for its files. If you need recent context, use `\"$TEAROOM_CLI\" task read --task {} --tail 5` and widen only as needed. Keep reviewed files unchanged for a read-only assignment. Before ending, report results or blockers with `\"$TEAROOM_CLI\" worker report --text \"...\"`. If the caller says the launch wrapper records your output, return the result in the requested format.\n\nTask title: {}\n\nAssignment:\n{}",
+        task.number, task.id, task.id, task.id, task.title, brief,
     ))
 }
 
@@ -397,6 +397,7 @@ mod tests {
     fn launch_with_prompt_substitutes_brief_and_settles_strictly_on_exit() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
         let bot = store.create_bot("Lead", &["claude".into()]).unwrap();
         let project = store
             .create_project("Ops", std::slice::from_ref(&bot.id))
@@ -428,6 +429,7 @@ mod tests {
         assert_eq!(launched[0][0], "trae");
         assert_eq!(launched[0][1], "run");
         assert!(launched[0][2].contains("verify custom cli"));
+        assert!(launched[0][2].contains("Task title: Run Trae"));
         assert!(!launched[0][2].contains("{prompt}"));
         drop(launched);
 

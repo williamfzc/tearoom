@@ -3,7 +3,7 @@
 use super::bots::resolve_bot_tx;
 use super::projects::{next_counter, resolve_project_tx};
 use super::task_assignees::assignees;
-use super::task_events::append_task_created_tx;
+use super::task_handoffs::append_task_created_tx;
 use super::Store;
 use crate::core::{generate_id, normalize_tag, valid_id, Task, TaskStatus, OWNER_AUTHOR};
 use anyhow::{bail, Context, Result};
@@ -35,6 +35,20 @@ impl Store {
         tags: &[String],
         assign: &[String],
         author: &str,
+    ) -> Result<Task> {
+        self.create_task_with_handoff(project_ref, title, description, tags, assign, author, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_task_with_handoff(
+        &self,
+        project_ref: &str,
+        title: &str,
+        description: &str,
+        tags: &[String],
+        assign: &[String],
+        author: &str,
+        handoff: bool,
     ) -> Result<Task> {
         let title = title.trim();
         if title.is_empty() {
@@ -72,7 +86,7 @@ impl Store {
             )?;
         }
         let task = resolve_task_tx(&tx, &id)?;
-        append_task_created_tx(&tx, &task, author)?;
+        append_task_created_tx(&tx, &task, author, handoff)?;
         tx.commit()?;
         drop(conn);
         self.ensure_task_files_dir(&id)?;

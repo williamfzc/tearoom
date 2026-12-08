@@ -104,7 +104,7 @@ work item, not a chatroom of persistent Bot panels.
 | `tags` | Optional set of normalized lowercase tags (`^[a-z0-9][a-z0-9:_-]{0,31}$`, e.g., `p0`, `bug`, `area:ui`). Mutable metadata, never a fifth entity. |
 | `status` | Explicit durable lifecycle state: `todo`, `in_progress`, `waiting`, `delivered`, or `canceled`. Stored on `tasks` and updated atomically with an immutable `task_status` audit Record in `task_records`. |
 | `status_note` | Concise note accompanying the current status. See the [CLI transition rules](../reference/cli.md#tasks) for when a reason is required. |
-| `assignees` | Ordered list of assigned Bot `id`s (like GitHub Issue assignees), persisted in `task_assignees`. Auto-assigned when a Bot creates a Task or spawns a Worker on it; editable via `task create/update --assign`. |
+| `assignees` | Ordered list of Bot `id`s responsible for the Task, persisted in `task_assignees`. Edited explicitly via `task create/update --assign` or handoff; spawning a Worker records execution but does not change responsibility. See [Task commands](../reference/cli.md#tasks). |
 | `waiting_wake_seq` | Optional Project wake Record `seq` bound to this Task while `status = 'waiting'`. At most one status-driving blocking Wake binds a Task at a time, preventing stale or replaced Wakes from prematurely resuming it. |
 | `created` / `updated` | Timestamps maintained by the Store. |
 

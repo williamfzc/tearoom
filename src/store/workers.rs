@@ -19,19 +19,7 @@ use chrono::Utc;
 use rusqlite::{params, TransactionBehavior};
 use serde_json::json;
 
-/// What `worker spawn` asks the Store for.
-#[derive(Clone, Debug)]
-pub struct WorkerSpawn {
-    pub task: String,
-    pub command: Vec<String>,
-    pub cwd: String,
-    pub prompt: String,
-    /// The `(Project, Bot)` session that spawned the Worker; both `None` for
-    /// the owner.
-    pub caller_project_id: Option<String>,
-    pub caller_bot_id: Option<String>,
-    pub idempotency_key: String,
-}
+pub use super::worker_launch::WorkerSpawn;
 
 impl Store {
     /// Admit one Worker. Promoting a `todo` Task, the `task_status` audit,
@@ -88,6 +76,14 @@ impl Store {
                 bail!("caller Bot is not on the Project");
             }
         }
+        let tx = super::worker_policy::admit_spawn_tx(
+            tx,
+            &task.id,
+            author,
+            &req.command,
+            req.caller_bot_id.is_some() || wake_source.is_some(),
+            wake_source.is_some(),
+        )?;
         let id = generate_id("", "w");
         if task.status == TaskStatus::Todo {
             let meta = TaskStatusMeta {
@@ -145,7 +141,6 @@ impl Store {
                 Utc::now().to_rfc3339(),
             ],
         )?;
-        super::task_assignees::assign_bot_tx(&tx, &task.id, req.caller_bot_id.as_deref())?;
         let worker = load_worker_tx(&tx, &id)?;
         tx.commit()?;
         Ok(worker)

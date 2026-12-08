@@ -197,6 +197,7 @@ impl InboxPump {
                     let bot = store
                         .get_bot(&old.bot_id)?
                         .context("Bot no longer exists")?;
+                    store.ensure_project_files_dir(&old.project_id)?;
                     ensure_bot_home(store.root(), &bot, None)?;
                     runtime.launch(name, &old.project_id, &bot, store.root())?;
                 }
@@ -275,11 +276,20 @@ fn doorbell(m: &BotMailbox, items: &[InboxItem], first: bool) -> String {
     } else {
         ""
     };
+    let handoff = if items
+        .iter()
+        .any(|item| item.source_key.starts_with("task_assignment:"))
+    {
+        "For each Task handoff, check that the Task is still open and assigned to you. Begin the work or delegate to a Worker before acknowledging it.\n"
+    } else {
+        ""
+    };
     let (p, b) = (&m.project_id, &m.bot_id);
     format!(
-        "[TEAROOM HOOK] {} unread {word} in this Project{tail}\n{startup}\
+        "[TEAROOM HOOK] {} unread {word} in this Project{tail}\n{startup}{handoff}\
 Read inbox: \"$TEAROOM_CLI\" project inbox --project {p} --bot {b}\n\
 Read referenced records as needed. Reply via CLI; terminal output is not delivered.\n\
+If a request asks you to do the work, start it or delegate to a Worker. Leave a Task in To do when the request only asks you to record it for later.\n\
 After handling or saving a Plan, acknowledge the highest contiguous handled inbox_seq, then end your turn:\n\
 \"$TEAROOM_CLI\" project inbox ack --project {p} --bot {b} --up-to INBOX_SEQ",
         m.unread

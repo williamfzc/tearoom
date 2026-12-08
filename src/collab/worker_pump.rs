@@ -262,6 +262,7 @@ mod tests {
             .unwrap();
         let task = store.create_task(&project.id, "Build", "", &[]).unwrap();
 
+        store.allow_all_worker_commands_for_tests();
         let reported = store
             .spawn_worker(&WorkerSpawn {
                 task: task.id.clone(),
@@ -309,6 +310,7 @@ mod tests {
             .unwrap();
         let task = store.create_task(&project.id, "Build", "", &[]).unwrap();
 
+        store.allow_all_worker_commands_for_tests();
         let unreported = store
             .spawn_worker(&WorkerSpawn {
                 task: task.id.clone(),

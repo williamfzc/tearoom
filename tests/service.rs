@@ -187,14 +187,19 @@ impl ServiceSandbox {
     }
 
     fn project_with(&self, title: &str, bots: &[&str]) -> String {
-        id(&json(&self.success(&[
+        let project = id(&json(&self.success(&[
             "project",
             "create",
             "--title",
             title,
             "--bot",
             &bots.join(","),
-        ])))
+        ])));
+        self.success(&[
+            "worker", "policy", "set", "--as", "owner", "--json",
+            r#"{"defaultAgent":"pi","allowCustomCommand":true,"agents":{"pi":{"allowed":true,"model":null},"opencode":{"allowed":true,"model":null}}}"#,
+        ]);
+        project
     }
 
     fn project(&self, mode: &str) -> (String, String) {

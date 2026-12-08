@@ -4,6 +4,8 @@ pub const SCHEMA: &str = r#"
 CREATE TABLE bots (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
   command_json TEXT NOT NULL, created TEXT NOT NULL);
 CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);
 CREATE TABLE projects (id TEXT PRIMARY KEY, number INTEGER NOT NULL UNIQUE,
   title TEXT NOT NULL, direct_bot_id TEXT NULL REFERENCES bots(id) ON DELETE CASCADE,
   created TEXT NOT NULL);

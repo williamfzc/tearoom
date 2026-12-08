@@ -2,7 +2,7 @@
 use super::views::{task_row, task_summary, Live};
 use super::{author, open_store, parse, print_json, refuse_worker, require};
 use crate::collab::task_open_asks;
-use crate::core::{TaskStatus, OWNER_AUTHOR};
+use crate::core::TaskStatus;
 use anyhow::{bail, Result};
 use serde_json::json;
 
@@ -27,9 +27,9 @@ fn create(raw: &[String]) -> Result<()> {
     let a = parse(
         raw,
         &["project", "title", "description", "tag", "assign", "as"],
-        &[],
+        &["handoff"],
     )?;
-    if a.help("Usage: tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...] [--assign <bot>...] [--as <author>]") {
+    if a.help("Usage: tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...] [--assign <bot>...] [--handoff] [--as <author>]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -38,19 +38,20 @@ fn create(raw: &[String]) -> Result<()> {
     require(a.get("title"), "--title")?;
     let store = open_store()?;
     let tags = a.repeated.get("tag").cloned().unwrap_or_default();
-    let mut assign = a.repeated.get("assign").cloned().unwrap_or_default();
+    let assign = a.repeated.get("assign").cloned().unwrap_or_default();
     let actor = author(&store, a.values.get("as").map(String::as_str))?;
-    if actor != OWNER_AUTHOR && !assign.contains(&actor) {
-        assign.push(actor.clone());
-    }
-    let task = store.create_task_with_author(
+    let handoff = a.switches.contains("handoff");
+    require_single_handoff(handoff, &assign)?;
+    let task = store.create_task_with_handoff(
         a.get("project"),
         a.get("title"),
         a.get("description"),
         &tags,
         &assign,
         &actor,
+        handoff,
     )?;
+    activate_assignment(&store, &task, &actor, handoff);
     print_json(&task)
 }
 
@@ -67,9 +68,9 @@ fn update(raw: &[String]) -> Result<()> {
             "unassign",
             "as",
         ],
-        &[],
+        &["handoff"],
     )?;
-    if a.help("Usage: tearoom task update --task <task> [--title <title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--as <author>]") {
+    if a.help("Usage: tearoom task update --task <task> [--title <title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--handoff] [--as <author>]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -86,7 +87,9 @@ fn update(raw: &[String]) -> Result<()> {
     let remove = a.repeated.get("remove-tag").cloned().unwrap_or_default();
     let assign = a.repeated.get("assign").cloned().unwrap_or_default();
     let unassign = a.repeated.get("unassign").cloned().unwrap_or_default();
-    print_json(&store.update_task(
+    let handoff = a.switches.contains("handoff");
+    require_single_handoff(handoff, &assign)?;
+    let task = store.update_task_with_handoff(
         a.get("task"),
         title,
         description,
@@ -95,7 +98,34 @@ fn update(raw: &[String]) -> Result<()> {
         &assign,
         &unassign,
         &actor,
-    )?)
+        handoff,
+    )?;
+    activate_assignment(&store, &task, &actor, handoff);
+    print_json(&task)
+}
+
+fn require_single_handoff(handoff: bool, assign: &[String]) -> Result<()> {
+    if handoff && assign.len() != 1 {
+        bail!("--handoff requires exactly one --assign <bot>");
+    }
+    Ok(())
+}
+
+fn activate_assignment(
+    store: &crate::store::Store,
+    task: &crate::core::Task,
+    actor: &str,
+    handoff: bool,
+) {
+    if !handoff || task.status.is_closed() || !task.assignees.iter().any(|id| id != actor) {
+        return;
+    }
+    if let Err(error) = super::service::activate(store.root()) {
+        eprintln!(
+            "saved Task #{} but service activation failed: {error:#}",
+            task.number
+        );
+    }
 }
 
 fn status(raw: &[String]) -> Result<()> {

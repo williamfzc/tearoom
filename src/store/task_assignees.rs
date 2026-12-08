@@ -1,17 +1,17 @@
-//! Task updates and Bot-assignment persistence: text, tags, explicit
-//! `@assignee` lists, implicit Bot self-assignment, and `task_updated` audit.
+//! Task updates and explicit Bot-assignment persistence: text, tags,
+//! assignee lists, handoffs, and `task_updated` audit.
 use super::bots::resolve_bot_tx;
-use super::task_events::{append_task_updated_tx, TaskChanges};
+use super::task_handoffs::{append_task_updated_tx, TaskChanges};
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{normalize_tag, Task, OWNER_AUTHOR};
 use anyhow::{bail, Result};
 use chrono::Utc;
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, TransactionBehavior};
 
 impl Store {
     /// Apply text, tag, and assignee edits in one transaction and commit a
-    /// `task_updated` audit Record when any field actually changed.
+    /// `task_updated` audit Record when a field changes or a handoff is sent.
     #[allow(clippy::too_many_arguments)]
     pub fn update_task(
         &self,
@@ -23,6 +23,32 @@ impl Store {
         assign: &[String],
         unassign: &[String],
         author: &str,
+    ) -> Result<Task> {
+        self.update_task_with_handoff(
+            task_ref,
+            title,
+            description,
+            add_tags,
+            remove_tags,
+            assign,
+            unassign,
+            author,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_task_with_handoff(
+        &self,
+        task_ref: &str,
+        title: Option<&str>,
+        description: Option<&str>,
+        add_tags: &[String],
+        remove_tags: &[String],
+        assign: &[String],
+        unassign: &[String],
+        author: &str,
+        handoff: bool,
     ) -> Result<Task> {
         let title = title.map(str::trim);
         if title.is_some_and(str::is_empty) {
@@ -39,6 +65,9 @@ impl Store {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let task = resolve_task_tx(&tx, task_ref)?;
+        if handoff && task.status.is_closed() {
+            bail!("closed Tasks cannot be handed off");
+        }
         let now = Utc::now().to_rfc3339();
         let mut changes = TaskChanges::default();
         if let Some(new_title) = title.filter(|t| *t != task.title) {
@@ -76,8 +105,12 @@ impl Store {
                 changes.tags_removed.push(tag);
             }
         }
+        let mut handoff_bots = Vec::new();
         for reference in assign {
             let bot = resolve_bot_tx(&tx, reference)?;
+            if handoff {
+                handoff_bots.push(bot.id.clone());
+            }
             let n = tx.execute(
                 "INSERT OR IGNORE INTO task_assignees(task_id,bot_id,created) VALUES(?1,?2,?3)",
                 params![task.id, bot.id, now],
@@ -96,14 +129,20 @@ impl Store {
                 changes.unassigned.push(bot.id);
             }
         }
-        if !changes.is_empty() {
+        let changed = !changes.is_empty() || !handoff_bots.is_empty();
+        if changed {
             tx.execute(
                 "UPDATE tasks SET updated=?1 WHERE id=?2",
                 params![now, task.id],
             )?;
-            append_task_updated_tx(&tx, &task.id, author, &changes)?;
         }
         let task = resolve_task_tx(&tx, &task.id)?;
+        if handoff_bots.iter().any(|id| !task.assignees.contains(id)) {
+            bail!("a handoff requires the Bot to remain assigned");
+        }
+        if changed {
+            append_task_updated_tx(&tx, &task, author, &changes, &handoff_bots)?;
+        }
         tx.commit()?;
         Ok(task)
     }
@@ -117,28 +156,6 @@ impl Store {
     ) -> Result<Task> {
         self.update_task(task_ref, None, None, &[], &[], add, remove, OWNER_AUTHOR)
     }
-}
-
-pub(super) fn assign_bot_tx(
-    tx: &Transaction<'_>,
-    task_id: &str,
-    bot_id: Option<&str>,
-) -> Result<()> {
-    let Some(bot_id) = bot_id.map(str::trim).filter(|id| !id.is_empty()) else {
-        return Ok(());
-    };
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?1)",
-        [bot_id],
-        |r| r.get(0),
-    )?;
-    if exists {
-        tx.execute(
-            "INSERT OR IGNORE INTO task_assignees(task_id,bot_id,created) VALUES(?1,?2,?3)",
-            params![task_id, bot_id, Utc::now().to_rfc3339()],
-        )?;
-    }
-    Ok(())
 }
 
 pub(super) fn assignees(conn: &Connection, id: &str) -> Result<Vec<String>> {

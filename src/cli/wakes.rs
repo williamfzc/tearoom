@@ -2,7 +2,6 @@
 //! (docs/architecture/wakes.md, docs/reference/cli.md). Adds no entity and no
 //! side ledger: every mutation appends one validated Project Record.
 use super::project_write::json_form_content;
-use super::workers::resolve_agent_command;
 use super::{author, open_store, parse, parse_seq, print_json, refuse_worker, require, split_refs};
 use crate::collab::dispatch::open_wake_entries;
 use crate::collab::wake_records::project_open_wakes;
@@ -132,13 +131,12 @@ fn create(raw: &[String]) -> Result<()> {
             bail!("provide either --worker-agent or --worker-command, not both");
         }
         require(a.get("worker-prompt"), "--worker-prompt")?;
-        let command = if !a.get("worker-agent").is_empty() {
-            resolve_agent_command(a.get("worker-agent"), a.get("worker-model"))?
-        } else {
-            let mut c = vec![a.get("worker-command").to_owned()];
-            c.extend(a.repeated.get("worker-arg").cloned().unwrap_or_default());
-            c
-        };
+        let command = super::workers::resolve_wake_worker_command(
+            a.get("worker-agent"),
+            a.get("worker-model"),
+            a.get("worker-command"),
+            &a.repeated.get("worker-arg").cloned().unwrap_or_default(),
+        )?;
         let mut worker = Map::new();
         worker.insert("command".into(), json!(command));
         worker.insert("prompt".into(), json!(a.get("worker-prompt")));

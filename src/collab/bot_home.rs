@@ -68,7 +68,7 @@ fn generated_guide(bot: &Bot) -> String {
 - Keep task scratch and evidence in `$TEAROOM_TASK_FILES` and shared context in `$TEAROOM_PROJECT_FILES`.
 
 ## Project mailbox
-- Start with unread work: `tearoom project inbox --project <project>`. Use the inbox references to find the relevant Project Records, Task notes, or Worker results.
+- Start with unread work: `tearoom project inbox --project <project>`. Use the inbox references to find the relevant Project Records, Task handoffs, Task notes, or Worker results.
 - Read history as needed: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]`. Recover ongoing work from the latest `## Plan` written by you or `owner` and newer relevant Records.
 - After handling a batch, acknowledge its exact bound: `tearoom project inbox ack --project <project> --up-to <inbox-seq>`.
 - Send a message or wake: `tearoom project send --project <project> --text "..." [--to @<bot|owner>]`.

@@ -138,6 +138,28 @@ fn bot_home_preserves_authorship_when_the_shell_drops_the_actor() {
             .unwrap();
         assert_eq!(author, expected);
     }
+
+    // A Bot shell may lose both identity variables. Its registered home still
+    // supplies the caller identity and the Bot's direct Project for Workers.
+    let bot_info = ok(root, &["bot", "show", "--bot", &bot]);
+    let direct_project = bot_info["directProjectId"].as_str().unwrap();
+    let worker = run_in(
+        &bot_home,
+        &[
+            "worker",
+            "spawn",
+            "--task",
+            &owner_task,
+            "--agent",
+            "pi",
+            "--prompt",
+            "fallback",
+            "--idempotency-key",
+            "fallback",
+        ],
+    );
+    assert_eq!(worker["caller_bot_id"], bot);
+    assert_eq!(worker["caller_project_id"], direct_project);
 }
 
 #[test]
@@ -2010,16 +2032,76 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
             "Ship auth",
             "--assign",
             &lead_id,
+            "--handoff",
         ],
     );
     let task_id = task["id"].as_str().unwrap().to_owned();
     assert_eq!(task["assignees"], serde_json::json!([lead_id]));
 
+    let store = tearoom::store::Store::open(root.join("workspace")).unwrap();
+    let mut policy = store.worker_policy().unwrap();
+    policy.allow_custom_command = true;
+    store.save_worker_policy(&mut policy, "owner").unwrap();
+    let lead_assignment = store.inbox(&lead_direct, &lead_id, false).unwrap();
+    assert_eq!(lead_assignment.len(), 1);
+    assert_eq!(
+        lead_assignment[0].source_key,
+        format!("task_assignment:{task_id}:1")
+    );
+    assert_eq!(lead_assignment[0].ref_id, format!("task:{task_id}:1"));
+    let created_content: String = db(root)
+        .query_row(
+            "SELECT content FROM task_records WHERE task_id=?1 AND seq=1",
+            [&task_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let created_event: Value = serde_json::from_str(&created_content).unwrap();
+    assert_eq!(created_event["woke"], serde_json::json!([lead_id]));
+
     let updated = ok(
+        root,
+        &[
+            "task",
+            "update",
+            "--task",
+            &task_id,
+            "--assign",
+            &rev_id,
+            "--handoff",
+        ],
+    );
+    assert_eq!(updated["assignees"], serde_json::json!([lead_id, rev_id]));
+    let rev_assignment = store.inbox(&rev_direct, &rev_id, false).unwrap();
+    assert_eq!(rev_assignment.len(), 1);
+    assert_eq!(
+        rev_assignment[0].source_key,
+        format!("task_assignment:{task_id}:2")
+    );
+    assert_eq!(rev_assignment[0].ref_id, format!("task:{task_id}:2"));
+    let updated_content: String = db(root)
+        .query_row(
+            "SELECT content FROM task_records WHERE task_id=?1 AND seq=2",
+            [&task_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let updated_event: Value = serde_json::from_str(&updated_content).unwrap();
+    assert_eq!(updated_event["woke"], serde_json::json!([rev_id]));
+    ok(
         root,
         &["task", "update", "--task", &task_id, "--assign", &rev_id],
     );
-    assert_eq!(updated["assignees"], serde_json::json!([lead_id, rev_id]));
+    assert_eq!(store.inbox(&rev_direct, &rev_id, false).unwrap().len(), 1);
+
+    // Clear the assignment handoffs so the comment assertions below only
+    // cover the task-note delivery.
+    store
+        .ack_inbox(&lead_direct, &lead_id, lead_assignment[0].inbox_seq)
+        .unwrap();
+    store
+        .ack_inbox(&rev_direct, &rev_id, rev_assignment[0].inbox_seq)
+        .unwrap();
 
     // Bot asks owner a question on the Task (`--to @owner` skips waking bots).
     let ask_rec = ok(
@@ -2054,7 +2136,6 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
     );
 
     // Owner comment via Store delivers to both assignees' direct inboxes without needing live hc.
-    let store = tearoom::store::Store::open(root.join("workspace")).unwrap();
     let reply_body = serde_json::json!({"text": "Go ahead", "reply_to": ask_seq}).to_string();
     let comment_rec = store
         .append_task_comment(
@@ -2097,7 +2178,7 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
     );
     assert_eq!(store.inbox(&lead_direct, &lead_id, false).unwrap().len(), 1);
 
-    // Worker spawn auto-assigns caller Bot.
+    // Worker execution does not take ownership away from the assigned Bot.
     let unassign = ok(
         root,
         &["task", "update", "--task", &task_id, "--unassign", &rev_id],
@@ -2116,6 +2197,204 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         .unwrap();
     assert_eq!(
         store.resolve_task(&task_id).unwrap().assignees,
-        vec![lead_id, rev_id]
+        vec![lead_id.clone()]
     );
+
+    // An explicit handoff may ping an existing assignee without changing
+    // ownership or relying on a field-level assignment diff.
+    let before = store.inbox(&lead_direct, &lead_id, false).unwrap().len();
+    ok(
+        root,
+        &[
+            "task",
+            "update",
+            "--task",
+            &task_id,
+            "--assign",
+            &lead_id,
+            "--handoff",
+        ],
+    );
+    let inbox = store.inbox(&lead_direct, &lead_id, false).unwrap();
+    assert_eq!(inbox.len(), before + 1);
+    let seq: i64 = db(root)
+        .query_row(
+            "SELECT MAX(seq) FROM task_records WHERE task_id=?1",
+            [&task_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        inbox.last().unwrap().source_key,
+        format!("task_assignment:{task_id}:{seq}")
+    );
+}
+
+#[test]
+fn task_create_without_assignment_and_plain_or_self_assignment_do_not_wake() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bot = ok(
+        root,
+        &[
+            "bot",
+            "create",
+            "--name",
+            "worker",
+            "--command",
+            "/bin/true",
+        ],
+    );
+    let bot_id = bot["id"].as_str().unwrap().to_owned();
+    let direct = bot["directProjectId"].as_str().unwrap().to_owned();
+    let peer = ok(
+        root,
+        &["bot", "create", "--name", "peer", "--command", "/bin/true"],
+    );
+    let peer_id = peer["id"].as_str().unwrap().to_owned();
+    let peer_direct = peer["directProjectId"].as_str().unwrap().to_owned();
+    let project = ok(root, &["project", "create", "--title", "Board"]);
+    let task = ok(
+        root,
+        &[
+            "task",
+            "create",
+            "--project",
+            project["id"].as_str().unwrap(),
+            "--title",
+            "Unassigned",
+        ],
+    );
+    let task_id = task["id"].as_str().unwrap().to_owned();
+    assert_eq!(task["assignees"], serde_json::json!([]));
+    let store = tearoom::store::Store::open(root.join("workspace")).unwrap();
+    assert!(store.inbox(&direct, &bot_id, false).unwrap().is_empty());
+    assert!(store
+        .inbox(&peer_direct, &peer_id, false)
+        .unwrap()
+        .is_empty());
+
+    // Plain assignment records ownership only; it does not queue a handoff.
+    let assigned_peer = ok(
+        root,
+        &["task", "update", "--task", &task_id, "--assign", &peer_id],
+    );
+    assert_eq!(assigned_peer["assignees"], serde_json::json!([peer_id]));
+    assert!(store
+        .inbox(&peer_direct, &peer_id, false)
+        .unwrap()
+        .is_empty());
+
+    let assigned = ok(
+        root,
+        &[
+            "task", "update", "--task", &task_id, "--assign", &bot_id, "--as", &bot_id,
+        ],
+    );
+    assert_eq!(assigned["assignees"], serde_json::json!([peer_id, bot_id]));
+    assert!(store.inbox(&direct, &bot_id, false).unwrap().is_empty());
+    let content: String = db(root)
+        .query_row(
+            "SELECT content FROM task_records WHERE task_id=?1 ORDER BY seq DESC LIMIT 1",
+            [&task_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let event: Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(event["assigned"], serde_json::json!([bot_id]));
+    assert!(event.get("woke").is_none(), "self-assignment must not wake");
+}
+
+#[test]
+fn worker_policy_denies_unapproved_bot_agents_and_persists_owner_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, task, bot) = seed(root);
+    let spawn = |agent: &str| {
+        cli(root)
+            .env("TEAROOM_ACTOR", &bot)
+            .env("TEAROOM_PROJECT", &project)
+            .args([
+                "worker",
+                "spawn",
+                "--task",
+                &task,
+                "--agent",
+                agent,
+                "--prompt",
+                "policy check",
+            ])
+            .output()
+            .unwrap()
+    };
+
+    let denied = spawn("codex");
+    assert!(!denied.status.success());
+    let message = String::from_utf8_lossy(&denied.stderr);
+    assert!(message.contains("not allowed for Workers"), "{message}");
+    let audit: String = db(root)
+        .query_row(
+            "SELECT content FROM task_records WHERE task_id=?1 ORDER BY seq DESC LIMIT 1",
+            [&task],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let audit: Value = serde_json::from_str(&audit).unwrap();
+    assert_eq!(audit["type"], "worker_policy_denied");
+    assert_eq!(audit["requested"], "codex");
+
+    let denied = cli(root)
+        .env("TEAROOM_ACTOR", &bot)
+        .env("TEAROOM_PROJECT", &project)
+        .args([
+            "worker",
+            "spawn",
+            "--task",
+            &task,
+            "--command",
+            "/bin/true",
+            "--prompt",
+            "policy check",
+        ])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("custom Worker commands are disabled"));
+
+    let policy = serde_json::json!({
+        "defaultAgent": "pi",
+        "allowCustomCommand": false,
+        "agents": {
+            "pi": {"allowed": true, "model": null},
+            "codex": {"allowed": true, "model": "gpt-test"}
+        }
+    });
+    let raw = policy.to_string();
+    ok(
+        root,
+        &["worker", "policy", "set", "--json", &raw, "--as", "owner"],
+    );
+    let shown = ok(root, &["worker", "policy"]);
+    assert_eq!(shown["agents"]["codex"]["allowed"], true);
+    assert_eq!(shown["agents"]["codex"]["model"], "gpt-test");
+
+    let wrong_model = cli(root)
+        .env("TEAROOM_ACTOR", &bot)
+        .env("TEAROOM_PROJECT", &project)
+        .args([
+            "worker",
+            "spawn",
+            "--task",
+            &task,
+            "--agent",
+            "codex",
+            "--model",
+            "other",
+            "--prompt",
+            "policy check",
+        ])
+        .output()
+        .unwrap();
+    assert!(!wrong_model.status.success());
+    assert!(String::from_utf8_lossy(&wrong_model.stderr).contains("only allows model"));
 }

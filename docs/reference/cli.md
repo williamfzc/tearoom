@@ -40,8 +40,8 @@ tearoom project read --project <project> [--after e<seq>] [--tail <n>]
 tearoom project inbox --project <project> [--bot <bot>] [--all]
 tearoom project inbox ack --project <project> [--bot <bot>] --up-to <inbox-seq>
 
-tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...] [--assign <bot>...]
-tearoom task update --task <task> [--title <new-title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...]
+tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...] [--assign <bot>...] [--handoff]
+tearoom task update --task <task> [--title <new-title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--handoff]
 tearoom task status --task <task> --set <todo|in_progress|waiting|delivered|canceled|reopened> --text <reason> [--as <author>] [--idempotency-key <key>]
 tearoom task list [--project <project>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
 tearoom task show --task <task> [--observe]
@@ -50,6 +50,8 @@ tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>
 tearoom task read --task <task> [--after e<seq>] [--tail <n>]
 
 tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
+tearoom worker policy [show]
+tearoom worker policy set --json <policy-json> [--as owner]
 tearoom worker report [--worker <worker>] --text <text> [--idempotency-key <key>]
 tearoom worker list [--task <task>] [--state <pending|launching|running|done|empty|failed|canceled|lost|unconfirmed|active>]
 tearoom worker show --worker <worker> [--observe]
@@ -161,10 +163,15 @@ Otherwise it uses `owner`.
 
 - `task create --project <p> --title <t> [--description <d>] [--tag <tag>...] [--assign <bot>...]`
   creates a Task in status `todo` with monotonic `#number`, normalized tags,
-  assigned Bots (auto-assigning the creating Bot when `--assign` is omitted),
-  and `tasks/<id>/files/`. Wakes nobody.
+  explicitly assigned Bots, and `tasks/<id>/files/`. Add `--handoff` to
+  exactly one `--assign <bot>` to queue a handoff to that Bot's direct inbox.
+  A Task stays in To do until someone starts it.
 - `task update --task <t>` edits `--title`, `--description`, tags (`--add-tag`,
   `--remove-tag`), and assignees (`--assign`, `--unassign`).
+  Use `--handoff` with exactly one `--assign <bot>` to queue a handoff to that
+  assigned Bot, including when it was already assigned. Plain `--assign` only
+  records responsibility. A handoff to the current Bot records the claim
+  without enqueueing a self-wake.
 - `task status --task <t> --set <status> --text <reason>` runs through the
   Store's Task transition guard, atomically updating `tasks.status`,
   `status_note`, and `waiting_wake_seq` and appending a `task_status` Record to
@@ -196,14 +203,29 @@ Otherwise it uses `owner`.
 
 ## Workers
 
-- `worker spawn --task <t> (--agent <preset> [--model <model>] | --command <prog> [--arg ...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]`:
-  - Validates the Task (refusing `delivered` or `canceled` Tasks) and command
+- `worker policy` prints the workspace Worker admission policy. The default
+  allows only `pi`, supplies no model override, and rejects arbitrary custom
+  commands. `worker policy set --json ... --as owner` replaces it; Settings
+  writes the same Store value. Each Agent has `allowed` and `model`; a
+  non-empty `model` is forced for Bot/Wake launches, while `null` forbids
+  caller-supplied model overrides. `allowCustomCommand` controls unrecognized
+  argv[0] programs. This is an anti-misselection guard, not a sandbox: a Bot
+  that can run shell commands may still invoke an Agent directly.
+- `worker spawn --task <t> [(--agent <preset> [--model <model>] | --command <prog> [--arg ...])] --prompt <text> [--cwd <dir>] [--idempotency-key <key>]`:
+  - With no Agent/command, uses `defaultAgent` (normally `pi`). Bot and Wake
+    commands are admitted against the same workspace policy at the Store
+    boundary, including Wake runtime launches. Denied spawns append a
+    `worker_policy_denied` Task Record with the requested basename and reason,
+    without the prompt or environment. Owner-initiated manual spawns are the
+    maintenance exception to Agent/custom-command denial; Wake commands are
+    always checked.
     (`--agent` resolves a locally detected preset such as `claude`, `codex`,
     `pi`, `agy`, `opencode`, appending native model flags when `--model` is
-    passed; `--command` supplies full argv verbatim and substitutes `{prompt}`
-    for non-OSC launch-with-prompt exit settlement).
-  - Records `caller` automatically from `(TEAROOM_PROJECT, TEAROOM_ACTOR)` when
-    called by a Bot, or `owner` otherwise.
+    passed. The `pi` Worker preset adds the bundled lifecycle extension; Wake
+    Workers use the same resolver. `--command` supplies full argv verbatim and
+    substitutes `{prompt}` for non-OSC launch-with-prompt exit settlement).
+  - A Bot's Worker completion returns to its invoking Project inbox. The
+    CLI uses the Bot's direct inbox when its invoking Project is unavailable.
   - Atomically promotes a `todo` Task to `in_progress` (appending `task_status`),
     inserts the `workers` row + `worker_spawn` Record (returning the original
     `worker_id` on identical `--idempotency-key` retry), and starts the local

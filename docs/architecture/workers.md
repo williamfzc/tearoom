@@ -14,6 +14,21 @@ It replaces the unshipped `dispatches.md` draft (which overloaded Bot identity
 and Room rosters). Implementation status lives in
 [status.md](status.md#format-6-cutover).
 
+## Worker admission policy
+
+Workspace Settings and `tearoom worker policy` own the global catalog of
+runtimes that Bots and Wakes may spawn. The default permits only `pi`, with no
+model override and no arbitrary custom command. `Store::spawn_worker_with_meta`
+revalidates the final argv for Bot and Wake origins, so CLI, desktop IPC, Wake
+runtime launch, and recovery through that entry point share one decision. A
+rejected launch appends `worker_policy_denied` to the Task with the requested
+basename and reason. Policy changes are stored in `workspace_settings`.
+
+This is a guard against mistaken or unapproved Agent selection, not an OS
+sandbox. Local Bots can still execute other programs through their shell, and
+`--as owner` is not a cryptographic identity boundary. Hard restrictions need
+PATH, credential, filesystem, or OS-user isolation.
+
 ## Why Workers exist
 
 A **Bot** is a persistent collaborator with `SOUL.md`, `MEMORY.md`, and a
@@ -47,7 +62,9 @@ tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --comma
 - **Preset & model passthrough:** `--agent <preset>` resolves locally detected
   presets (`claude`, `codex`, `agy`, `pi`, `opencode`) and optional `--model
   <model>` appends the CLI's native model flag verbatim so callers do not hand-
-  assemble raw argv just to switch models.
+  assemble raw argv just to switch models. The `pi` preset also carries the
+  bundled lifecycle extension; Wake Workers use the same resolver, and old
+  stored bare-Pi commands are repaired at launch.
 - **Launch-with-prompt mode for non-OSC CLIs:** when `--command` (or its
   `--arg` list) contains the literal `{prompt}` placeholder, Tearoom substitutes
   the compiled Worker execution envelope directly into `argv` at launch time

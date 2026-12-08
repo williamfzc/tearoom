@@ -322,6 +322,7 @@ mod tests {
     fn fixture() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
         let bot = store.create_bot("Builder", &["pi".into()]).unwrap();
         // A second Bot keeps the Project valid when the first leaves its roster.
         let peer = store.create_bot("Peer", &["pi".into()]).unwrap();

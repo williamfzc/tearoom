@@ -171,7 +171,10 @@ what, who finished what, and who was woken next**:
   `author`, `title`, `description`, `tags`, and initial `assignees`.
 - **`task_updated`:** committed when `task update` changes title, description,
   tags, or Bot assignees (`assigned` / `unassigned`), recording `author` and
-  only the fields that actually changed.
+  only the fields that actually changed. An explicit handoff records
+  `handoff` and the actual queued recipients in `woke`; creation and edits
+  enqueue those handoffs atomically in the recipients' direct inboxes.
+  Each handoff points to the originating Task Record.
 - **`task_status`:** committed on every status transition (`from`, `to`, `text`,
   `trigger`: `manual | worker_spawn | wake_registered | wake_fired |
   wake_canceled`), carrying `wake_seq` / `wake_occurrence` and any `woke` Bots

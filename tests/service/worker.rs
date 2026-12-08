@@ -37,6 +37,53 @@ fn spawn(sb: &ServiceSandbox, task: &str, project: &str, bot: &str, mode: &str) 
 
 #[test]
 #[ignore = "starts an isolated service and hc"]
+fn task_handoff_wakes_the_assigned_bot_and_its_worker_returns_to_it() {
+    let sb = ServiceSandbox::new();
+    let bot = sb.bot("lead", "ack");
+    let project = sb.project_with("Build", &[&bot]);
+    let direct = json(&sb.success(&["bot", "show", "--bot", &bot]))["directProjectId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let task = sb.task(&project, "Assigned work");
+
+    sb.success(&[
+        "task",
+        "update",
+        "--task",
+        &task,
+        "--assign",
+        &bot,
+        "--handoff",
+    ]);
+
+    sb.wait_for("assigned Bot handled the Task handoff", || {
+        let items = sb.inbox(&direct, &bot, true);
+        items.len() == 1 && !items[0]["acked_at"].is_null()
+    });
+    let items = sb.inbox(&direct, &bot, true);
+    assert_eq!(items[0]["source_key"], format!("task_assignment:{task}:2"));
+    assert_eq!(items[0]["ref_id"], format!("task:{task}:2"));
+
+    let event = jsonl(&sb.success(&["task", "read", "--task", &task]))
+        .into_iter()
+        .find(|record| record["content"]["type"] == "task_updated")
+        .unwrap();
+    assert_eq!(event["content"]["woke"], serde_json::json!([bot]));
+
+    let worker = spawn(&sb, &task, &direct, &bot, "worker-exit");
+    sb.wait_for("the Bot acknowledged its Worker result", || {
+        sb.workers(&task)[0]["state"] == "done"
+            && sb.inbox(&direct, &bot, true).iter().any(|item| {
+                item["source_key"] == format!("worker:{}", id(&worker))
+                    && !item["acked_at"].is_null()
+            })
+    });
+    assert!(sb.inbox(&project, &bot, true).is_empty());
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
 fn worker_does_not_settle_when_blocked_turn_returns_to_idle() {
     let sb = ServiceSandbox::new();
     let bot = sb.bot("lead", "ack");
@@ -163,4 +210,91 @@ fn worker_exit_keeps_nonzero_evidence() {
         .unwrap();
     assert_eq!(event["content"]["exit_code"], 17, "{event}");
     assert_eq!(event["content"]["worker_id"], worker["id"], "{event}");
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn parallel_tasks_keep_failures_replies_and_results_separate() {
+    let sb = ServiceSandbox::new();
+    let lead = sb.bot("lead", "ack");
+    let peer = sb.bot("peer", "ack");
+    let project = sb.project_with("Parallel batch", &[&lead, &peer]);
+    let direct = json(&sb.success(&["bot", "show", "--bot", &lead]))["directProjectId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let active = ["First", "Second", "Third"].map(|title| {
+        let task = sb.task(&project, title);
+        let worker = spawn(&sb, &task, &project, &lead, "worker-block");
+        let files = sb.home.join("tasks").join(&task).join("files");
+        (task, worker, files)
+    });
+    let failed = sb.task(&project, "Fourth");
+    let failure = spawn(&sb, &failed, &project, &lead, "worker-fail");
+    sb.wait_for("three Workers active and the fourth failed", || {
+        active.iter().all(|(task, _, files)| {
+            files.join("started").exists() && sb.workers(task)[0]["state"] == "running"
+        }) && sb.workers(&failed)[0]["state"] == "failed"
+    });
+
+    let task = &active[0].0;
+    let ask = json(&sb.success(&[
+        "task",
+        "note",
+        "--task",
+        task,
+        "--as",
+        &lead,
+        "--to",
+        "owner",
+        "--text",
+        "Should the first task ship?",
+        "--ask-option",
+        "Yes",
+    ]));
+    let ask_seq = ask["seq"].as_u64().unwrap().to_string();
+    let show_task = |id: &str| json(&sb.success(&["task", "show", "--task", id]));
+    assert_eq!(show_task(task)["openAsks"][0]["seq"], ask["seq"]);
+    assert_eq!(show_task(&active[1].0)["openAsks"], serde_json::json!([]));
+    sb.success(&[
+        "task",
+        "note",
+        "--task",
+        task,
+        "--to",
+        &lead,
+        "--reply-to",
+        &ask_seq,
+        "--text",
+        "Yes",
+    ]);
+    sb.wait_for("the Task answer reached the asking Bot", || {
+        sb.inbox(&direct, &lead, true)
+            .iter()
+            .any(|item| item["kind"] == "message" && !item["acked_at"].is_null())
+    });
+    assert_eq!(show_task(task)["openAsks"], serde_json::json!([]));
+    assert!(sb.inbox(&project, &peer, true).is_empty());
+
+    for (_, _, files) in &active {
+        fs::write(files.join("unblock"), "").unwrap();
+    }
+    sb.wait_for(
+        "all remaining Workers reported and the callbacks were read",
+        || {
+            let inbox = sb.inbox(&project, &lead, true);
+            inbox.len() == 4 && inbox.iter().all(|item| !item["acked_at"].is_null())
+        },
+    );
+    for (task, worker, _) in &active {
+        let row = &sb.workers(task)[0];
+        assert_eq!(row["state"], "done");
+        let records = jsonl(&sb.success(&["task", "read", "--task", task]));
+        assert!(records.iter().any(|record| {
+            record["seq"] == row["result_seq"] && record["author"] == worker["id"]
+        }));
+    }
+    assert_eq!(sb.workers(&failed)[0]["id"], failure["id"]);
+    assert!(sb.workers(&failed)[0]["result_seq"].is_null());
+    assert!(sb.inbox(&project, &peer, true).is_empty());
 }

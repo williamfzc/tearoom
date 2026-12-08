@@ -11,11 +11,13 @@ pub mod schema;
 mod streams;
 mod task_assignees;
 mod task_events;
+mod task_handoffs;
 mod task_status;
 pub mod tasks;
 pub mod wake_db;
 pub mod wake_rows;
 mod worker_launch;
+pub mod worker_policy;
 pub mod workers;
 
 use anyhow::{bail, Context, Result};
@@ -197,7 +199,12 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
     } else {
         1
     };
-    if has_direct_col && has_assignees == 1 && missing_direct == 0 {
+    let has_settings: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='workspace_settings'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_direct_col && has_assignees == 1 && missing_direct == 0 && has_settings == 1 {
         return Ok(());
     }
     let tx = conn.transaction()?;
@@ -212,7 +219,9 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
          CREATE TABLE IF NOT EXISTS task_assignees (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
            bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, created TEXT NOT NULL,
            PRIMARY KEY(task_id, bot_id));
-         CREATE INDEX IF NOT EXISTS idx_task_assignees_bot ON task_assignees(bot_id);",
+         CREATE INDEX IF NOT EXISTS idx_task_assignees_bot ON task_assignees(bot_id);
+         CREATE TABLE IF NOT EXISTS workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL,
+           updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);",
     )?;
     let mut stmt = tx.prepare(
         "SELECT id, name FROM bots WHERE NOT EXISTS(SELECT 1 FROM projects WHERE direct_bot_id=bots.id)",
