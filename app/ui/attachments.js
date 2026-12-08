@@ -87,15 +87,19 @@ export function createAttachmentController({ scope, id, input, items, onUpdate }
     files.forEach(add);
   });
   input?.addEventListener("paste", (event) => {
-    [...(event.clipboardData?.files || [])]
-      .filter((file) => file.type.startsWith("image/"))
-      .forEach(add);
-  });
-  input?.addEventListener("dragover", (event) => event.preventDefault());
-  input?.addEventListener("drop", (event) => {
+    const images = [...(event.clipboardData?.files || [])].filter((file) => file.type.startsWith("image/"));
+    if (!images.length || event.clipboardData?.getData("text/plain")) return;
     event.preventDefault();
-    [...(event.dataTransfer?.files || [])].forEach(add);
-  });
+    event.stopImmediatePropagation();
+    images.forEach(add);
+  }, true);
+  input?.addEventListener("dragover", (event) => event.preventDefault(), true);
+  input?.addEventListener("drop", (event) => {
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    [...event.dataTransfer.files].forEach(add);
+  }, true);
   queueMicrotask(render);
   return {
     input: fileInput, choose, slot, feedback, refresh: () => views.get(items)(),

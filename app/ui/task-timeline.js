@@ -1,12 +1,9 @@
 // Task Side Peek interactive stream: Decision cards, unified Timeline, and Comment composer.
-import { initMentionInput, mentionedNames } from "./mention.js";
-import { createAttachmentController } from "./attachments.js";
-import { jumpToRecord, replyChip, replyTarget } from "./reply.js";
+import { createComposer } from "./composer.js";
+import { jumpToRecord } from "./reply.js";
 import { dayKey, renderRecordNode } from "./task-timeline-events.js";
 import { idempotency, transport } from "./transport.js";
-import { element, formatRelativeTime, renderRichText } from "./ui.js";
-
-const drafts = new Map();
+import { element, renderRichText } from "./ui.js";
 
 function botName(bots, id) {
   if (id === "owner") return "You";
@@ -132,122 +129,42 @@ export function renderTaskTimeline(task, records = [], workers = [], bots = [], 
 }
 
 export function renderTaskComposerBar(task, bots, mutate) {
-  if (!drafts.has(task.id)) drafts.set(task.id, { text: "", key: null, attachments: [] });
-  const draft = drafts.get(task.id);
-
-  const dock = element("div", "task-composer-dock");
-  const form = element("form", "task-comment-form");
-  const replyBar = element("div", "task-reply-bar");
-  const entry = element("div", "composer-entry");
-  const input = element("textarea", "task-comment-input");
-  input.name = "task_comment";
-  input.rows = 1;
-  input.value = draft.text;
-  input.setAttribute("aria-label", "Task comment");
-  input.placeholder = "Write a comment…";
-  const list = element("ul", "mention-list");
-  list.id = `task-mentions-${task.id}`;
-  list.setAttribute("role", "listbox");
-  list.hidden = true;
-  input.setAttribute("aria-controls", list.id);
-  const resize = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 120)}px`; };
-  const explicitRecipients = () => {
-    const names = mentionedNames(input.value);
-    return bots.filter((bot) => names.has(bot.name) || bot.id === draft.reply?.author).map((bot) => bot.id);
-  };
   const hint = element("span", "task-comment-hint");
   hint.id = `task-comment-hint-${task.id}`;
-  input.setAttribute("aria-describedby", hint.id);
-  const updateHint = () => {
+  const dock = element("div", "task-composer-dock");
+  const recipients = (names, reply) => {
     const ids = [...(task.assignees || [])];
-    for (const id of explicitRecipients()) if (!ids.includes(id)) ids.push(id);
-    const names = ids.map((id) => `@${botName(bots, id)}`);
-    const text = names.length ? `Wakes ${names.join(", ")}` : (bots.length ? "Type @ to wake a Bot" : "");
-    if (hint.textContent !== text) hint.textContent = text;
+    for (const bot of bots) {
+      if ((names.has(bot.name) || bot.id === reply?.author) && !ids.includes(bot.id)) ids.push(bot.id);
+    }
+    return ids;
   };
-  function showReply() {
-    replyBar.replaceChildren();
-    replyBar.hidden = !draft.reply;
-    if (draft.reply) replyBar.append(replyChip(draft.reply, () => {
-      draft.reply = null;
-      showReply();
-      updateHint();
-      input.focus();
-    }));
-  }
-  showReply();
-  updateHint();
-
-  const send = Object.assign(element("button", "primary", "Send comment"), { type: "submit", disabled: !input.value.trim() });
-  function updateSendState() {
-    send.disabled = draft.sending || (!input.value.trim() && !draft.attachments.some((item) => item.ref))
-      || draft.attachments.some((item) => item.status !== "ready");
-  }
-  const attachment = createAttachmentController({
-    scope: "task", id: task.id, input, items: draft.attachments, onUpdate: updateSendState,
-  });
-  const suggestions = initMentionInput({
-    input, list,
-    candidates: () => bots.map((b) => ({ name: b.name, purpose: b.purpose || "" })),
-    onChoose(name) {
-      input.setRangeText(`@${name} `, input.selectionStart, input.selectionEnd, "end");
-      draft.text = input.value;
-      updateSendState();
-      updateHint();
-      resize();
+  const composer = createComposer({
+    storageKey: `task:${task.id}`,
+    scope: "task", id: task.id, name: "task_comment",
+    formClass: "task-comment-form", rowClass: "task-comment-row",
+    ariaLabel: "Task comment", submitLabel: "Send comment",
+    placeholder: "Write a comment…", description: hint,
+    idempotencyScope: "task-note",
+    candidates: () => bots,
+    recipients,
+    onChange({ names, reply }) {
+      const routed = recipients(names, reply);
+      const namesText = routed.map((id) => `@${botName(bots, id)}`);
+      hint.textContent = namesText.length
+        ? `Wakes ${namesText.join(", ")}`
+        : (bots.length ? "Type @ to wake a Bot" : "");
+    },
+    async send({ text, to, replyTo, attachments, key }, clear) {
+      await mutate(async () => {
+        await transport.taskNote({
+          task: task.id, text, to: to.length ? to : undefined,
+          replyTo, attachments, idempotencyKey: key,
+        });
+        clear();
+      });
     },
   });
-  input.addEventListener("input", () => {
-    draft.text = input.value;
-    updateSendState();
-    updateHint();
-    resize();
-  });
-  input.addEventListener("keydown", (event) => {
-    if (suggestions.keydown(event)) { event.stopPropagation(); return; }
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); form.requestSubmit(); }
-  });
-  entry.append(input, list, attachment.slot, attachment.feedback, attachment.input);
-  const row = element("div", "task-comment-row");
-  row.append(attachment.choose, hint, send);
-  form.append(replyBar, entry, row);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const text = input.value.trim();
-    if (send.disabled || draft.sending) return;
-    const targets = explicitRecipients();
-    const replyTo = draft.reply?.seq;
-    const refs = attachment.refs();
-    const signature = JSON.stringify([text, targets, replyTo, refs]);
-    if (!draft.key || draft.sig !== signature) { draft.sig = signature; draft.key = idempotency("task-note"); }
-    const key = draft.key;
-    draft.sending = true;
-    send.disabled = true;
-    input.readOnly = true;
-    input.focus({ preventScroll: true });
-    await mutate(async () => {
-      await transport.taskNote({ task: task.id, text, to: targets.length ? targets : undefined, replyTo, attachments: refs, idempotencyKey: key });
-      if (draft.key === key && draft.text.trim() === text) Object.assign(draft, { text: "", key: null, sig: "", reply: null });
-      attachment.clearSent(refs);
-    });
-    draft.sending = false;
-    input.readOnly = false;
-    input.value = draft.text;
-    attachment.refresh();
-    showReply();
-    updateHint();
-    resize();
-  });
-  queueMicrotask(resize);
-  dock.append(form);
-  return {
-    dock,
-    replyTo(record) {
-      draft.reply = replyTarget(record, botName(bots, record.author));
-      showReply();
-      updateHint();
-      input.focus();
-    },
-  };
+  dock.append(composer.form);
+  return { dock, replyTo: composer.replyTo };
 }

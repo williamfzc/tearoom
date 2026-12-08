@@ -134,8 +134,9 @@
 .task-composer-dock { flex: none; padding: 10px 20px 14px; border-top: 1px solid var(--border); background: var(--sheet-bg); }
 .task-comment-form { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; background: var(--surface); }
 .task-comment-form:focus-within { border-color: var(--muted); }
+.task-comment-form .composer-input { max-height: 120px; }
 .task-comment-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
-.task-comment-hint { font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-comment-hint { font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; margin-left: 4px; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 
 .needs-strip {

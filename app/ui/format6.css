@@ -96,11 +96,11 @@
 .attachment-chip { display: inline-flex; align-items: center; gap: 7px; padding: 3px 7px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; }
 .attachment-chip.is-error { border-color: var(--danger); }
 .attachment-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-entry textarea { width: 100%; min-height: 28px; max-height: 160px; padding: 2px 0; border: 0; background: transparent; resize: none; font-size: 14px; line-height: 1.45; }
-.composer-entry textarea:focus-visible { outline: none; }
-.composer-entry textarea::placeholder { color: var(--faint); }
+.composer-input { width: 100%; min-height: 28px; max-height: 160px; padding: 2px 0; overflow-y: auto; outline: none; resize: none; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer-input p { margin: 0; }
+.composer-input p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: var(--faint); pointer-events: none; }
+.mention-chip { padding: 1px 4px; border-radius: 5px; background: var(--active-tint); color: var(--accent); }
 .composer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
-.project-recipient { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 .live-activity-card {
   position: relative; overflow: hidden; border-radius: 10px; padding: 9px 12px;
   border: 1px solid var(--border-strong); background: var(--surface);
@@ -231,8 +231,8 @@ details.task-group[open] > summary::after { transform: rotate(90deg); }
 .reply-target-label { flex: none; color: var(--faint); }
 .reply-target-excerpt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply-target-cancel { flex: none; padding: 0 3px; font-size: 15px; line-height: 1; }
-.task-reply-bar { margin: 0 2px 6px; }
-.task-reply-bar[hidden] { display: none; }
+.composer-reply { margin: 0 2px 6px; }
+.composer-reply[hidden] { display: none; }
 .is-reply-target { border-radius: 8px; animation: reply-flash 1.8s ease-out; }
 @keyframes reply-flash {
   0%, 30% { background: var(--hover); box-shadow: 0 0 0 4px var(--hover); }

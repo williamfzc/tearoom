@@ -60,7 +60,7 @@ function navigate(kind, id) {
 }
 
 function focusComposer() {
-  const input = view.querySelector("textarea[name='project_message']");
+  const input = view.querySelector("[name='project_message']");
   if (input && !peekId && !modal) input.focus();
 }
 
@@ -147,7 +147,7 @@ function inspector(id) {
 
 function interactive(node) {
   const selected = document.activeElement;
-  if (selected.name === "project_message" && !selected.value) return false;
+  if (selected.matches("[data-composer][data-empty='true']") && selected.dataset.sending !== "true") return false;
   return node.contains(selected) && selected.matches("input, select, textarea, [contenteditable]");
 }
 function render(force = false) {
@@ -217,7 +217,7 @@ function renderPeek(force) {
     const close = '[aria-label="Close Task"]', active = document.activeElement;
     const nextControl = { task_comment: '[name="task_comment"]', status_reason: '[name="status"]', task_activity: '[name="task_activity"]', task_files: '[name="task_files"]' };
     const focus = peek.dataset.taskId !== peekId || !peek.querySelector(close) || peek.querySelector(close) === active
-      ? close : (peek.contains(active) ? nextControl[active.name] : null);
+      ? close : (peek.contains(active) ? nextControl[active.getAttribute("name")] : null);
     peek.replaceChildren(inspector(peekId));
     peek.dataset.taskId = peekId;
     const nextBody = peek.querySelector(".peek-scroll") || peek.firstElementChild;
@@ -276,7 +276,7 @@ byId("add-bot-btn").addEventListener("click", () => openCreate("bot"));
 byId("workspace-settings-button").addEventListener("click", () => navigate("settings", null));
 modalHost.addEventListener("click", (e) => { if (e.target === modalHost) closeModal(); });
 window.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented && !(event.key === "Escape" && event.target.matches?.("[data-composer]"))) return;
   if (!modal && (event.metaKey || event.ctrlKey) && event.key === "," && data) {
     event.preventDefault();
     navigate("settings", null);

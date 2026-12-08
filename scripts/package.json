@@ -1,7 +1,19 @@
 {
   "name": "tearoom-browser-checks",
   "private": true,
+  "scripts": {
+    "build:composer": "node build-composer.mjs"
+  },
   "devDependencies": {
+    "@tiptap/core": "3.35.2",
+    "@tiptap/extension-document": "3.35.2",
+    "@tiptap/extension-hard-break": "3.35.2",
+    "@tiptap/extension-history": "3.35.2",
+    "@tiptap/extension-mention": "3.35.2",
+    "@tiptap/extension-paragraph": "3.35.2",
+    "@tiptap/extension-placeholder": "3.35.2",
+    "@tiptap/extension-text": "3.35.2",
+    "esbuild": "0.28.2",
     "playwright": "1.65.1"
   }
 }

@@ -4,7 +4,7 @@ title: Building and testing
 description: Build the single Tearoom binary and run its verification suites.
 resource: Makefile
 tags: [runbook, build, testing]
-timestamp: 2026-11-14
+timestamp: 2026-12-08
 ---
 
 # Building and testing
@@ -72,13 +72,20 @@ npm ci --prefix scripts
 ./scripts/node_modules/.bin/playwright install chromium
 ```
 
+The composer's offline TipTap/ProseMirror ESM bundle is checked in at
+`app/ui/vendor/composer.min.js`, with attribution in
+`app/ui/vendor/composer.LICENSES.txt`. After changing its locked dependencies in
+`scripts/package.json`, regenerate both with `node scripts/build-composer.mjs`
+(or `npm run build:composer --prefix scripts`). The bundle has no runtime CDN
+imports, matching the desktop CSP; do not edit the minified file by hand.
+
 On Linux, add `--with-deps` to the browser install command if the host lacks
 Chromium's system libraries. The [Test workflow](../../.github/workflows/test.yml)
 runs `make check-browser` in a separate job.
 
 | Change | Smallest relevant check |
 |---|---|
-| Desktop chat or composer | `make desktop-chat` for the page and `cargo test --locked --manifest-path app/Cargo.toml --test app_commands` for desktop command wiring |
+| Desktop chat or composer | `make check-browser` for mention tokens, IME-safe Enter, multiline drafts, attachments, and focus across polls; `cargo test --locked --manifest-path app/Cargo.toml --test app_commands` for desktop command wiring |
 | Dispatch decisions | `cargo test --locked --lib collab::dispatch` for the decisions and `make journeys` for the service carrying them out at process level |
 | Wakes, plan takeover, the firing envelope, or the Bot guide | `make journeys`; `cargo test --locked --test service known_gap_ -- --ignored` to watch a known gap fail |
 

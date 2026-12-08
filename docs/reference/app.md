@@ -91,6 +91,16 @@ Task workspaces) from **Bots** (direct conversational command centers):
   without text. A sent image opens in the same lightbox as Task previews, and
   other attachments download with their original names. Files are stored
   with the conversation or Task that owns the message.
+- **Shared composer behavior:** Direct Chat and Task comments use the same
+  TipTap editor with atomic `@Bot` tokens and an accessible mention list.
+  `Enter` sends when the mention list is closed and no IME composition is
+  active; `Shift+Enter` adds a line break, and the usual undo/redo shortcuts
+  use ProseMirror history. The editor grows to its bounded height and then
+  scrolls. Text and mention nodes serialize to the plain-text newline form
+  stored in Records; both selected tokens and literally typed `@Bot` names
+  contribute recipients. Per-conversation drafts retain the document, reply
+  target, attachments, and idempotency key across polls and closing or
+  reopening the Task while the app remains loaded.
 - **Layer 2 (Terminal Split View):** clicking `>_ Terminal` in Bot Direct Chat
   or on an active Worker attaches its live `hc` terminal
   (`tearoom::hc::attach`), showing an empty hint when unstarted and detaching

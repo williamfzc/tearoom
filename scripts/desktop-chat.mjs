@@ -2,6 +2,7 @@
 // Bot Settings modal, Task Side Peek (Assignees, Decision card, Timeline, active Workers), and Split View terminal.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserOptions, loadChromium, startUiServer } from "./browser-support.mjs";
@@ -12,6 +13,7 @@ const chromium = await loadChromium("desktop-chat");
 const browserLaunch = browserOptions(chromium);
 const { server, baseUrl } = await startUiServer(UI);
 const failures = [];
+const mod = platform() === "darwin" ? "Meta" : "Control";
 
 const check = (name, cond, detail = "") => { assert.ok(cond, `${name}${detail ? ` — ${detail}` : ""}`); console.log(`PASS ${name}`); };
 const field = (page, ...sel) => page.locator(sel.join(", ")).first();
@@ -679,7 +681,7 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.waitForFunction(() => document.querySelector("#side-peek .decision-card") === null);
 
   // Comment composer @mention autocomplete
-  const commentBox = page.locator("#side-peek textarea[name='task_comment']");
+  const commentBox = page.locator("#side-peek [name='task_comment']");
   await commentBox.fill("Please double-check @rev");
   await commentBox.press("ArrowDown");
   await commentBox.press("Enter");
@@ -695,7 +697,7 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
       return !call?.args.to?.includes(rid);
     }, [taskId, revId]));
 
-  const commentBoxAgain = page.locator("#side-peek textarea[name='task_comment']");
+  const commentBoxAgain = page.locator("#side-peek [name='task_comment']");
   await commentBoxAgain.fill("请核对@rev");
   await commentBoxAgain.press("ArrowDown");
   await commentBoxAgain.press("Enter");
@@ -703,15 +705,15 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.waitForFunction(([tid, rid]) => window.__STATE__.calls.some((c) => c.cmd === "task_note" && c.args.task === tid && c.args.text?.includes("@reviewer") && c.args.to?.includes(rid)), [taskId, revId]);
   check("Task Comment autocomplete wakes recipients after CJK text without a space", true);
   await page.waitForFunction(() => {
-    const input = document.querySelector("#side-peek textarea[name='task_comment']");
-    return input?.value === "" && document.activeElement === input;
+    const input = document.querySelector("#side-peek [name='task_comment']");
+    return input?.textContent === "" && document.activeElement === input;
   });
   check("a sent Task comment clears the composer and keeps typing focus", true);
 
   const replySeq = Number(await progress.getAttribute("data-seq"));
   await progress.getByRole("button", { name: "Reply", exact: true }).click();
   check("Task follow-ups show the original note and the wake route",
-    (await page.locator(".task-reply-bar").textContent()).includes("Saved progress")
+    (await page.locator(".composer-reply").textContent()).includes("Saved progress")
     && (await wakeHint.textContent()).includes("@pi"));
   await commentBoxAgain.fill("Following up on the saved progress");
   await commentBoxAgain.press("Enter");
@@ -898,7 +900,7 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
         appOverflow: getComputedStyle(app).overflow,
         rightHandles: ["peek-resize", "drawer-resize"].filter((id) => visible(document.getElementById(id))).length,
         peekHandleVisible: visible(document.getElementById("peek-resize")),
-        composerResize: getComputedStyle(document.querySelector("#side-peek textarea[name='task_comment']")).resize,
+        composerResize: getComputedStyle(document.querySelector("#side-peek [name='task_comment']")).resize,
         drawerOverflow: getComputedStyle(drawer).overflow,
         termOverflow: getComputedStyle(term).overflow,
         viewportOverflowY: viewport && getComputedStyle(viewport).overflowY,
@@ -960,7 +962,7 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
     return getComputedStyle(view).overflow === "hidden"
       && getComputedStyle(records).overflowY === "auto"
       && questions.parentElement === records
-      && getComputedStyle(document.querySelector(".project-composer textarea")).resize === "none"
+      && getComputedStyle(document.querySelector(".project-composer [name='project_message']")).resize === "none"
       && !["auto", "scroll"].includes(getComputedStyle(questions).overflowY);
   }));
 }, { viewport: { width: 1440, height: 820 }, colorScheme: "dark" });
@@ -1204,6 +1206,116 @@ await runScenario("Task keyboard focus at the minimum desktop width", async (pag
   await row.waitFor();
   check("Escape returns keyboard focus to the originating Task row", await row.evaluate((node) => node === document.activeElement));
 }, { viewport: { width: 760, height: 620 }, colorScheme: "light", reducedMotion: true });
+
+await runScenario("Unified composer mentions, IME, multiline, undo, and drafts", async (page) => {
+  await openWorkspace(page);
+  await createBotViaRail(page, "GLM-5.3-Flash");
+  const piId = await page.evaluate(() => window.__STATE__.bots[0].id);
+  await createZeroBotProject(page, "Composer Contracts");
+  await createTask(page, "Composer draft task", "Verify the shared editor contract.");
+  const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
+  const box = page.locator("#side-peek [name='task_comment']");
+  await box.waitFor();
+  check("the shared editor exposes the stable textbox name and has no native resize grip",
+    await box.getAttribute("aria-label") === "Task comment"
+    && await box.evaluate((node) => node.matches(".composer-input[contenteditable='true']")
+      && getComputedStyle(node).resize === "none"));
+
+  await box.fill("IME must not send");
+  const notesBeforeIme = await page.evaluate(() => window.__STATE__.calls.filter((c) => c.cmd === "task_note").length);
+  await box.evaluate((node) => {
+    node.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    const event = new KeyboardEvent("keydown", {
+      key: "Enter", code: "Enter", bubbles: true, cancelable: true, isComposing: true,
+    });
+    Object.defineProperty(event, "keyCode", { get: () => 229 });
+    node.dispatchEvent(event);
+    node.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "候选" }));
+  });
+  await page.waitForTimeout(100);
+  check("Enter confirming an IME composition never submits the comment",
+    await page.evaluate((count) => window.__STATE__.calls.filter((c) => c.cmd === "task_note").length === count, notesBeforeIme)
+    && (await box.textContent()) === "IME must not send");
+
+  await box.fill("undo target");
+  await box.press(`${mod}+z`);
+  await page.waitForFunction(() => document.querySelector("#side-peek [name='task_comment']")?.textContent === "");
+  await box.press(`${mod}+Shift+z`);
+  check("ProseMirror history provides native undo and redo", (await box.textContent()) === "undo target");
+
+  await box.fill("@p");
+  const listbox = page.getByRole("listbox");
+  await listbox.waitFor();
+  const option = listbox.getByRole("option").first();
+  check("mention suggestions expose listbox selection state",
+    await option.getAttribute("aria-selected") === "true"
+    && (await option.textContent()).includes("@pi"));
+  await box.press("Enter");
+  await page.locator("#side-peek .mention-chip").waitFor();
+  check("an accepted mention is one atomic inline node",
+    await page.locator("#side-peek .mention-chip").count() === 1
+    && await page.locator("#side-peek .mention-chip").getAttribute("data-id") === piId);
+  await box.press("Backspace");
+  await box.press("Backspace");
+  await page.waitForFunction(() => document.querySelectorAll("#side-peek .mention-chip").length === 0);
+  check("Backspace removes the mention token atomically", true);
+
+  await box.fill("@p");
+  await listbox.waitFor();
+  await box.press("Escape");
+  await listbox.waitFor({ state: "detached" });
+  check("Escape closes only the mention popup without closing Task Side Peek",
+    await page.locator("#side-peek:not([hidden])").isVisible());
+
+  await box.fill("draft first");
+  await box.press("Shift+Enter");
+  await box.pressSequentially("draft second");
+  await box.evaluate((node) => { node.dataset.draftMarker = "kept"; });
+  await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke("task_update", {
+    task: id, title: "Composer draft revised",
+  }), taskId);
+  await page.waitForTimeout(3300);
+  check("polling preserves a focused nonempty draft and its editor instance",
+    await box.getAttribute("data-draft-marker") === "kept"
+    && (await box.innerText()).includes("draft second")
+    && (await page.locator(".peek-title").textContent()) === "Composer draft task");
+  await box.press("Escape");
+  await page.waitForFunction(() => document.querySelector("#side-peek")?.hidden);
+  await page.locator(`.task-row[data-task-id="${taskId}"]`).click();
+  const reopened = page.locator("#side-peek [name='task_comment']");
+  await reopened.waitFor();
+  check("closing and reopening a Task restores its multiline draft",
+    (await reopened.innerText()).includes("draft first")
+    && (await reopened.innerText()).includes("draft second"));
+  await reopened.click();
+  await reopened.press("Enter");
+  await page.waitForFunction((id) => window.__STATE__.calls.some((c) => c.cmd === "task_note"
+    && c.args.task === id && c.args.text === "draft first\ndraft second"), taskId);
+  check("Shift+Enter serializes as a newline and Enter submits the exact plain text", true);
+
+  await reopened.fill("Question for @p");
+  await listbox.waitFor();
+  await reopened.press("Enter");
+  await page.locator("#side-peek .mention-chip").waitFor();
+  await reopened.press("Enter");
+  await page.waitForFunction(([id, bot]) => window.__STATE__.calls.some((c) => c.cmd === "task_note"
+    && c.args.task === id && c.args.text === "Question for @pi" && c.args.to?.includes(bot)), [taskId, piId]);
+  check("atomic mentions serialize to Record text and extracted recipient IDs", true);
+
+  await reopened.fill(Array.from({ length: 14 }, (_, index) => `line ${index + 1}`).join("\n"));
+  const sizes = await reopened.evaluate((node) => ({
+    client: node.clientHeight, scroll: node.scrollHeight,
+  }));
+  check("long drafts grow to the bounded editor height and then scroll internally",
+    sizes.client <= 121 && sizes.scroll > sizes.client);
+  await reopened.fill("");
+  await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke("task_update", {
+    task: id, title: "Composer final title",
+  }), taskId);
+  await page.waitForTimeout(3300);
+  check("an empty focused editor survives polling without losing focus",
+    await reopened.evaluate((node) => node === document.activeElement && node.textContent === ""));
+});
 
 server.close();
 if (failures.length) { console.error(`\nFailed ${failures.length} scenario(s):\n${failures.join("\n")}`); process.exit(1); }
