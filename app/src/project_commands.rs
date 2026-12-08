@@ -78,11 +78,34 @@ pub async fn project_send(
     cancel: Option<bool>,
     idempotency_key: Option<String>,
     json: Option<String>,
+    attachments: Option<Vec<Value>>,
 ) -> Result<Value, String> {
     let mut args = vec!["project".into(), "send".into(), "--project".into(), project];
+    let attachments = attachments.unwrap_or_default();
     match (text, json) {
-        (Some(text), None) => args.extend(["--text".into(), text]),
-        (None, Some(payload)) => args.extend(["--json".into(), payload]),
+        (Some(text), None) => {
+            args.extend(["--text".into(), text]);
+            for attachment in attachments {
+                args.extend([
+                    "--attachment".into(),
+                    serde_json::to_string(&attachment).map_err(|e| e.to_string())?,
+                ]);
+            }
+        }
+        (None, Some(payload)) => {
+            let payload = if attachments.is_empty() {
+                payload
+            } else {
+                let mut object: Value = serde_json::from_str(&payload)
+                    .map_err(|e| format!("invalid json payload: {e}"))?;
+                let map = object.as_object_mut().ok_or_else(|| {
+                    "json payload must be an object when attachments are used".to_owned()
+                })?;
+                map.insert("attachments".into(), Value::Array(attachments));
+                object.to_string()
+            };
+            args.extend(["--json".into(), payload]);
+        }
         _ => return Err("provide exactly one of text or json".into()),
     }
     if let Some(to) = to.filter(|v| !v.is_empty()) {

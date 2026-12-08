@@ -13,6 +13,7 @@ pub async fn task_create(
     description: Option<String>,
     tags: Option<Vec<String>>,
     assign_bots: Option<Vec<String>>,
+    handoff: Option<bool>,
 ) -> Result<Value, String> {
     let mut args = vec![
         "task".into(),
@@ -27,10 +28,14 @@ pub async fn task_create(
     }
     push_many(&mut args, "--tag", tags);
     push_many(&mut args, "--assign", assign_bots);
+    if handoff == Some(true) {
+        args.push("--handoff".into());
+    }
     cli_json(args).await
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn task_update(
     task: String,
     title: Option<String>,
@@ -39,6 +44,7 @@ pub async fn task_update(
     remove_tags: Option<Vec<String>>,
     assign_bots: Option<Vec<String>>,
     unassign_bots: Option<Vec<String>>,
+    handoff: Option<bool>,
 ) -> Result<Value, String> {
     let mut args = vec!["task".into(), "update".into(), "--task".into(), task];
     push_opt(&mut args, "--title", title);
@@ -49,6 +55,9 @@ pub async fn task_update(
     push_many(&mut args, "--remove-tag", remove_tags);
     push_many(&mut args, "--assign", assign_bots);
     push_many(&mut args, "--unassign", unassign_bots);
+    if handoff == Some(true) {
+        args.push("--handoff".into());
+    }
     cli_json(args).await
 }
 
@@ -74,6 +83,7 @@ pub async fn task_status(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn task_note(
     task: String,
     text: String,
@@ -82,6 +92,7 @@ pub async fn task_note(
     reply_to: Option<u64>,
     quiet: Option<bool>,
     idempotency_key: Option<String>,
+    attachments: Option<Vec<Value>>,
 ) -> Result<Value, String> {
     let mut args = vec![
         "task".into(),
@@ -106,6 +117,12 @@ pub async fn task_note(
     }
     if quiet == Some(true) {
         args.push("--quiet".into());
+    }
+    for attachment in attachments.unwrap_or_default() {
+        args.extend([
+            "--attachment".into(),
+            serde_json::to_string(&attachment).map_err(|e| e.to_string())?,
+        ]);
     }
     push_opt(&mut args, "--idempotency-key", idempotency_key);
     cli_json(args).await

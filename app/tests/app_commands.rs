@@ -655,6 +655,61 @@ fn desktop_ipc_creates_a_project_before_bot_setup() {
 }
 
 #[test]
+fn desktop_attachments_keep_bytes_and_scope_when_sending_without_text() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _sandbox = Sandbox::new();
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let invoke = |command, args| invoke_json(&webview, command, args);
+    let project = invoke("project_create", json!({"title":"Attachments"})).unwrap();
+    let project_id = identifier(&project);
+    let task = invoke(
+        "task_create",
+        json!({"project":project_id,"title":"Accept a file"}),
+    )
+    .unwrap();
+    let task_id = identifier(&task);
+    let file = invoke(
+        "project_attachment_upload",
+        json!({"project":project_id,"name":"bytes.txt","mime":"text/plain","data":"ACr/"}),
+    )
+    .unwrap();
+    let send = json!({"project":project_id,"text":"","quiet":true,"attachments":[file.clone()],
+        "idempotencyKey":"project-upload"});
+    let record = invoke("project_send", send.clone()).unwrap();
+    assert_eq!(record["content"]["attachments"][0], file);
+    assert_eq!(invoke("project_send", send).unwrap()["seq"], record["seq"]);
+    let download = invoke(
+        "project_file_preview",
+        json!({"project":project_id,"file":file["file"],"mime":file["mime"]}),
+    )
+    .unwrap();
+    assert_eq!(download["kind"], "download");
+    assert_eq!(
+        download["dataUrl"],
+        "data:application/octet-stream;base64,ACr/"
+    );
+    assert!(invoke(
+        "task_note",
+        json!({"task":task_id,"text":"","attachments":[file]})
+    )
+    .is_err());
+    let task_file = invoke(
+        "task_attachment_upload",
+        json!({"task":task_id,"name":"data.bin","mime":"application/octet-stream","data":"AQID"}),
+    )
+    .unwrap();
+    let record = invoke(
+        "task_note",
+        json!({"task":task_id,"text":"","attachments":[task_file.clone()]}),
+    )
+    .unwrap();
+    assert_eq!(record["content"]["attachments"][0], task_file);
+}
+
+#[test]
 fn desktop_terminal_viewers_follow_exact_bot_worker_and_wake_instances() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let sandbox = Sandbox::new();

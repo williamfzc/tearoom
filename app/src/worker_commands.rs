@@ -2,6 +2,7 @@
 use crate::cli_runner::{cli_json, push_opt};
 use crate::dashboard::cached_store;
 use serde_json::{json, Value};
+use tearoom::store::worker_policy::WorkerPolicy;
 use tearoom::store::Store;
 
 #[tauri::command]
@@ -29,11 +30,27 @@ pub async fn worker_spawn(
                 args.extend(["--arg".into(), arg]);
             }
         }
-        _ => return Err("exactly one of agent or command is required".into()),
+        (None, None) => {}
+        _ => {
+            return Err(
+                "provide exactly one Agent or command, or omit both for the default Agent".into(),
+            )
+        }
     }
     push_opt(&mut args, "--cwd", cwd);
     push_opt(&mut args, "--idempotency-key", idempotency_key);
     cli_json(args).await
+}
+
+#[tauri::command]
+pub fn worker_policy_update(policy: WorkerPolicy) -> Result<Value, String> {
+    let root = Store::workspace_root().map_err(|e| format!("{e:#}"))?;
+    let store = cached_store(&root).map_err(|e| format!("{e:#}"))?;
+    let mut policy = policy;
+    store
+        .save_worker_policy(&mut policy, "owner")
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(json!({"policy": policy}))
 }
 
 #[tauri::command]

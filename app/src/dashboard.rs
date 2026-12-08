@@ -52,7 +52,7 @@ pub(crate) fn snapshot_json() -> Result<Value> {
         // gives, instead of posing as an empty workspace awaiting onboarding.
         Store::reject_retired(&root)?;
         return Ok(
-            json!({"initialized": false, "home": root, "serviceError": null, "bots": [], "projects": [], "workspaceTags": []}),
+            json!({"initialized": false, "home": root, "serviceError": null, "bots": [], "projects": [], "workspaceTags": [], "workerPolicy": tearoom::store::worker_policy::WorkerPolicy::default()}),
         );
     }
     let store = cached_store(&root)?;
@@ -111,7 +111,7 @@ pub(crate) fn snapshot_json() -> Result<Value> {
         .collect::<Result<Vec<_>>>()?;
     let service_err = service_error(store.root());
     Ok(
-        json!({"initialized": true, "home": store.root(), "serviceError": service_err, "workspaceTags": tags, "bots": bot_json, "projects": project_json}),
+        json!({"initialized": true, "home": store.root(), "serviceError": service_err, "workspaceTags": tags, "workerPolicy": store.worker_policy()?, "bots": bot_json, "projects": project_json}),
     )
 }
 
