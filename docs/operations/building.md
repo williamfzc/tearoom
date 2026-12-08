@@ -51,8 +51,9 @@ boundary.
 
 ## Desktop development
 
-Use Rust, Zig 0.16, Node.js 24 with npm, and the pnpm version pinned in
-[`app/ui/package.json`](../../app/ui/package.json). Run `make app-dev` from
+Use Rust, Zig 0.16, Node.js 24, and the pnpm version pinned in
+[`app/ui/package.json`](../../app/ui/package.json). The browser checks under
+`scripts/` still install with npm. Run `make app-dev` from
 the repository root. Vite serves the renderer at `127.0.0.1:1420` with HMR.
 Rust edits rebuild the desktop and companion CLI and restart the window.
 The pinned Tauri CLI is fetched through npm on first use. An already running

@@ -1,8 +1,12 @@
-// Desktop appearance preference and the resolved theme for the UI and terminal.
+// Desktop appearance preference and resolved palette.
+// Applies system changes and persists explicit theme choices in the local WebView.
+import { useSyncExternalStore } from "react";
+
 const key = "tearoom.appearance";
 const system = window.matchMedia("(prefers-color-scheme: light)");
-const changes = new EventTarget();
-let preference = "system";
+export type Appearance = "system" | "light" | "dark";
+let preference: Appearance = "system";
+const listeners = new Set<() => void>();
 
 try {
   const saved = localStorage.getItem(key);
@@ -19,10 +23,10 @@ function applyAppearance() {
   const resolved = resolvedAppearance();
   if (document.documentElement.dataset.appearance === resolved) return;
   document.documentElement.dataset.appearance = resolved;
-  changes.dispatchEvent(new Event("change"));
+  for (const listener of listeners) listener();
 }
 
-export function setAppearance(preferred) {
+export function setAppearance(preferred: Appearance) {
   preference = preferred;
   applyAppearance();
   try {
@@ -31,8 +35,13 @@ export function setAppearance(preferred) {
   } catch { return false; }
 }
 
-export function onAppearanceChange(listener) {
-  changes.addEventListener("change", listener);
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function useResolvedAppearance() {
+  return useSyncExternalStore(subscribe, resolvedAppearance);
 }
 
 system.addEventListener("change", applyAppearance);

@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: Desktop frontend architecture
-description: Target pnpm, Vite, TypeScript, and React architecture for the Tauri desktop UI, replacing the unbundled vanilla JS renderer.
+description: The pnpm, Vite, TypeScript, and React architecture of the Tauri desktop UI, and the cutover that replaced the unbundled vanilla JS renderer.
 resource: app/tauri.conf.json
 tags: [architecture, desktop, frontend, tauri, typescript, react, vite]
 timestamp: 2026-12-08
@@ -9,36 +9,38 @@ timestamp: 2026-12-08
 
 # Desktop frontend architecture
 
-This document defines the target architecture for Tearoom's Tauri desktop UI
-under `app/` and serves as the self-contained migration blueprint for the cutover. Product behavior stays governed by
+This document owns the architecture of Tearoom's Tauri desktop UI under `app/`:
+one pnpm, Vite, TypeScript, and React renderer embedded by Tauri. It also records
+the cutover that replaced the unbundled vanilla JS prototype, so the decisions
+that shaped it are not rediscovered later. Product behavior stays governed by
 [../product.md](../product.md) and [../reference/app.md](../reference/app.md);
-this change stays strictly inside the Outside UI layer ([layers.md](layers.md))
-and adds no entity, Store schema change, or desktop-only backend capability.
+the cutover stayed strictly inside the Outside UI layer ([layers.md](layers.md))
+and added no entity, Store schema change, or desktop-only backend capability.
 
-## Why replace the current vanilla JS renderer
+## Why the vanilla JS renderer was replaced
 
 The desktop UI began as a small prototype embedded straight from `app/ui/` with
-no build step. At the start of this migration, it had grown to about 5,200 lines
-across 30 untyped ES modules plus hand-bundled vendor scripts. Continuing on imperative vanilla DOM creates
-four concrete costs:
+no build step. By the 2026-12-08 cutover it had grown to about 5,200 lines
+across 30 untyped ES modules plus hand-bundled vendor scripts. Continuing on
+imperative vanilla DOM carried four concrete costs:
 
-1. **Full-tree demolition on every poll:** `app/ui/app.js` replaces entire DOM
-   subtrees on refresh, forcing brittle focus guards, scroll-restoration logic,
-   side-table `Map`/`Set` caches, and a global `MutationObserver` to dispose
-   editor instances.
+1. **Full-tree demolition on every poll:** the old `app/ui/app.js` replaced
+   entire DOM subtrees on refresh, forcing brittle focus guards,
+   scroll-restoration logic, side-table `Map`/`Set` caches, and a global
+   `MutationObserver` to dispose editor instances.
 2. **Untyped Rust ↔ UI boundary:** IPC payloads have no static TypeScript
    contract, producing defensive multi-alias field reads (`started_ms ??
    startedMs`, `last_error || lastError`) across views.
 3. **Friction adopting mature UI primitives:** integrating TipTap required a
    bespoke esbuild vendor script (`scripts/build-composer.mjs`); layout panes,
-   dialogs, and menus are still hand-rolled.
+   dialogs, and menus were hand-rolled.
 4. **No real zero-Node benefit left:** `make app-dev`, `make check-browser`,
    and vendor bundling already require Node.js.
 
-## Target stack (Tauri v2 recommended baseline)
+## Stack
 
-Use Tauri v2's standard static-SPA toolchain with a deliberately restrained
-dependency budget:
+The renderer uses Tauri v2's standard static-SPA toolchain with a deliberately
+restrained dependency budget:
 
 | Concern | Choice | Rationale |
 |---|---|---|
@@ -70,9 +72,9 @@ Latin WOFF2 and the SIL Open Font License together for offline use.
 - **No runtime CDN requests:** preserve the strict offline CSP in
   `app/tauri.conf.json`.
 
-## Target directory layout
+## Directory layout
 
-Keep Rust in `app/src/` and the TypeScript/React source in `app/ui/`:
+Rust stays in `app/src/`; the TypeScript/React source lives in `app/ui/`:
 
 ```text
 app/
@@ -110,8 +112,8 @@ header and stay within the 300-line production budget (`AGENTS.md`,
 
 ## Boundary & build-pipeline touchpoints
 
-Any Agent executing this migration must update every boundary below together so
-local dev, browser checks, CI, and release packaging stay green:
+The cutover had to change every boundary below together so local dev, browser
+checks, CI, and release packaging stayed green:
 
 1. **Tauri config (`app/tauri.conf.json`):**
    - Set `build.frontendDist` to `"./dist"`.
@@ -147,34 +149,34 @@ local dev, browser checks, CI, and release packaging stay green:
    - Update [../operations/building.md](../operations/building.md) and
      [../reference/app.md](../reference/app.md) with the new build prerequisites.
 
-## Recommended execution sequence
+## Cutover record
 
-Execute the migration in reviewable checkpoints on one branch. There is one Vite
-entry and one renderer. During the cutover, React mounts the shell around the
-remaining imperative feature hosts so the browser suite can run at each
-checkpoint. Remove those hosts with their final React replacements before
-merging the cutover.
+The cutover ran in reviewable checkpoints on one branch and now has one Vite
+entry and one renderer. During the cutover React mounted the shell around the
+remaining imperative feature hosts so the browser suite could run at each
+checkpoint; those hosts are gone.
 
-1. **Scaffold toolchain:** initialize `app/ui/` with `pnpm`, Vite, strict
-   TypeScript, React 19, and `transport.ts` / `types.ts`; wire `Makefile`,
-   `app/tauri.conf.json`, `check-line-budget.sh`, and CI.
-2. **Shell, layout, and navigation:** migrate the shell, token stylesheet, rail,
-   and terminal first. Move the splitters to `react-resizable-panels` alongside
+1. **Toolchain:** `app/ui/` moved to `pnpm`, Vite, strict TypeScript, React 19,
+   and the typed `transport.ts` / `types.ts` boundary; `Makefile`,
+   `app/tauri.conf.json`, `check-line-budget.sh`, and CI followed.
+2. **Shell, layout, and navigation:** the shell, token stylesheet, rail, and
+   terminal moved to React first. Splitters use `react-resizable-panels` with
    the workspace state that controls the pane lifecycle.
-3. **Core surfaces:** port Bot Direct Chat (with `@tiptap/react` Composer,
-   attachments, replies, recovery menu, and `session_reset` divider), Project
-   Task Board + Wakes, Task Side Peek (active-only Worker bar, Decisions,
-   Activity timeline with collapsed diagnostics, Files preview, shared Composer),
-   Settings (Appearance, Worker access, Runtime & recovery), and `@xterm/xterm`
-   Terminal drawer.
-4. **Clean break & verification:** delete the retired vanilla JS modules,
-   `app/ui/vendor/`, and `scripts/build-composer.mjs`; update
-   `docs/reference/app.md`, `docs/operations/building.md`, `docs/architecture/status.md`,
-   `docs/log.md`, and `docs/evaluations.md`.
+3. **Core surfaces:** Bot Direct Chat (`@tiptap/react` Composer, attachments,
+   replies, recovery menu, `session_reset` divider), Project Task Board + Wakes,
+   Task Side Peek (active-only Worker bar, Decisions, Activity timeline with
+   collapsed diagnostics, Files preview, shared Composer), Settings (Appearance,
+   Worker access, Runtime & recovery), and the `@xterm/xterm` Terminal drawer.
+4. **Clean break:** the vanilla JS modules, the transition hosts
+   (`mountLegacyView`, the composer island), `app/ui/vendor/`, and
+   `scripts/build-composer.mjs` were deleted. The browser suite remained the
+   regression oracle; one assertion changed because React reconciliation now
+   keeps the focused editor and its draft while fresh Task data lands, which the
+   old full-subtree rebuild could not do.
 
-## Acceptance criteria
+## Acceptance
 
-The cutover is complete only when all of the following pass on the merged tree:
+The cutover is complete and stays complete only while all of the following pass:
 
 - `pnpm --dir app/ui typecheck` passes with zero errors under `strict: true`.
 - `pnpm --dir app/ui build` emits a self-contained offline bundle in `app/dist/`.
@@ -186,3 +188,8 @@ The cutover is complete only when all of the following pass on the merged tree:
   live Terminal attach/detach, real CJK IME input in the TipTap composer, and
   Workspace Settings recovery controls (recorded in
   [../evaluations.md](../evaluations.md)).
+
+The first four pass in `make check` and `make check-browser` on the 2026-12-08
+cutover. The manual native-window smoke remains open and is tracked in
+[status.md](status.md#known-open-gaps); until it is recorded, the renderer is
+proven in Chromium and Tauri's test runtime, not in the shipping WebView.

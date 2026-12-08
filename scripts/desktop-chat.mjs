@@ -601,11 +601,12 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   check("Task list time follows the latest activity record", true);
   const filter = page.getByRole("searchbox", { name: "Filter Tasks" });
   await filter.focus();
-  await page.locator(`.task-row[data-task-id="${taskId}"] .task-row-relative`).evaluate((node) => {
-    node.dataset.relativeTime = new Date(Date.now() - 120000).toISOString();
-  });
+  // Advance the clock without changing the rendered node or the Record.
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.setFixedTime(new Date(now + 120000));
   await page.waitForFunction((id) => document.querySelector(`.task-row[data-task-id="${id}"] .task-row-relative`)?.textContent === "2m", taskId);
   check("Task list relative time advances without a board refresh", true);
+  await page.clock.setFixedTime(new Date());
   await filter.blur();
 
   // Seed a Task-scoped Decision + Worker run + status change, then answer Decision card.
@@ -1067,7 +1068,7 @@ await runScenario("Bot session escape hatches and workspace runtime recovery", a
 
   const menuSummary = page.locator(".bot-direct-page [aria-label='Bot recovery menu']");
   await menuSummary.click();
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New session", exact: true }).click();
   await page.waitForSelector(".session-reset-divider");
   check("New session appends and renders a subtle boundary without hiding durable history",
     (await page.locator(".session-reset-divider").textContent()).includes("New session")
@@ -1077,12 +1078,12 @@ await runScenario("Bot session escape hatches and workspace runtime recovery", a
     newSessionCall?.args?.confirm === true && newSessionCall?.args?.project === directId);
 
   await menuSummary.click();
-  await page.getByRole("button", { name: "Restart Bot session", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Restart Bot session", exact: true }).click();
   await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "project_restart"));
   check("Restart Bot session uses the confirmed project restart command",
     await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "project_restart" && call.args.confirm === true)));
   await menuSummary.click();
-  await page.getByRole("button", { name: "Retry / reset delivery", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Retry / reset delivery", exact: true }).click();
   await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "reset_knock"));
   check("Reset delivery is available beside the other Bot recovery actions",
     await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "reset_knock")));
@@ -1289,10 +1290,12 @@ await runScenario("Unified composer mentions, IME, multiline, undo, and drafts",
     task: id, title: "Composer draft revised",
   }), taskId);
   await page.waitForTimeout(3300);
+  // React reconciliation keeps the focused editor and its draft while the poll
+  // refreshes Task data, so fresh state can land without rebuilding the composer.
   check("polling preserves a focused nonempty draft and its editor instance",
     await box.getAttribute("data-draft-marker") === "kept"
     && (await box.innerText()).includes("draft second")
-    && (await page.locator(".peek-title").textContent()) === "Composer draft task");
+    && (await page.locator(".peek-title").textContent()) === "Composer draft revised");
   await box.press("Escape");
   await page.waitForFunction(() => document.querySelector("#side-peek")?.hidden);
   await page.locator(`.task-row[data-task-id="${taskId}"]`).click();

@@ -1,9 +1,9 @@
 // Workspace navigation in the Outside UI layer.
 // Owns keyed Project and Bot rows and the controls that change the active view.
-import { useLayoutEffect, useRef } from "react";
-import { summarizeBot } from "../../../bot-form.js";
-import { botLiveState } from "../../../live-state.js";
-import { icon, needsYouLabel } from "../../../ui.js";
+import { Icon } from "../../components/Icon";
+import { summarizeBot } from "../bots/botCommands";
+import { botLiveState } from "../../state/liveState";
+import { needsYouLabel } from "../../presentation";
 import type { AgentDto, BotSummary, ProjectSummary, WorkspaceSnapshot } from "../../ipc/types";
 
 interface RailProps {
@@ -64,8 +64,6 @@ function BotRow({ bot, agents, current, onSelect }: {
 }
 
 export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate }: RailProps) {
-  const settingsIcon = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => { settingsIcon.current?.replaceChildren(icon("settings", 15)); }, []);
   return (
     <>
       <header className="rail-head" data-tauri-drag-region="deep">
@@ -100,7 +98,7 @@ export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate
       <footer className="rail-footer">
         <button id="workspace-settings-button" className="rail-item" type="button"
           aria-current={selected.kind === "settings" ? "page" : undefined} onClick={() => onNavigate("settings", null)}>
-          <span className="rail-icon" ref={settingsIcon} aria-hidden="true" />Settings
+          <Icon name="settings" size={15} />Settings
         </button>
       </footer>
     </>

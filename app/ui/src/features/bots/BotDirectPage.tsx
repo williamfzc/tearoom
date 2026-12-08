@@ -1,19 +1,24 @@
 /**
  * Bot Direct Chat header and recovery controls.
- * Keeps React-owned status and actions above the legacy Project thread host.
+ * Owns the Bot header, recovery actions, and its Project-backed direct thread.
  */
 import { useLayoutEffect, useRef, useState } from "react";
-import { botLiveState } from "../../../live-state.js";
-import { summarizeBot } from "../../../bot-form.js";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { botLiveState } from "../../state/liveState";
+import { summarizeBot } from "./botCommands";
 import { transport } from "../../ipc/transport";
-import type { AgentDto, BotSession, BotSummary, ProjectDetail } from "../../ipc/types";
+import type { AgentDto, BotSummary, ProjectDetail, RecordDto, TaskSummary } from "../../ipc/types";
+import { ProjectThread } from "./ProjectThread";
 
 interface Props {
   bot: BotSummary | null;
   directProject?: ProjectDetail | null;
   agents: AgentDto[];
-  thread: HTMLElement | null;
+  records: RecordDto[];
+  tasks?: TaskSummary[];
   onTerminal?: (project: string, bot: string, name: string) => void;
+  onWakeTerminal?: (project: string, seq: number, occurrence: number) => void;
+  onTask?: (id: string) => void;
   onOpenSettings?: (bot: BotSummary) => void;
   onAddBot?: () => void;
   onRefresh?: () => Promise<unknown> | unknown;
@@ -21,7 +26,7 @@ interface Props {
 }
 
 function Status({ bot, project }: { bot: BotSummary; project?: ProjectDetail | null }) {
-  const live = (botLiveState as (bot: BotSummary, session?: BotSession | null) => ReturnType<typeof botLiveState>)(bot, project?.botSessions?.[0]);
+  const live = botLiveState(bot, project?.botSessions?.[0]);
   return <span className={`state-pill is-compact is-${live.tone}`} title={live.detail || live.label}>
     <span className={`live-dot is-${live.tone}`} aria-hidden="true" />
     <span className="state-pill-text">{live.label}</span>
@@ -46,33 +51,33 @@ function RecoveryMenu({ bot, project, onRefresh, onError }: Pick<Props, "bot" | 
     } catch (error) { onError?.(error); }
   };
   const item = (label: string, action: () => void, name: string) =>
-    <button type="button" className="menu-item" data-action={name} onClick={action}>{label}</button>;
+    <DropdownMenu.Item className="menu-item" data-action={name} onSelect={action}>{label}</DropdownMenu.Item>;
   return <>
-    <details className="menu" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="icon-button" title="Bot recovery" aria-label="Bot recovery menu">
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger asChild><button type="button" className="icon-button" title="Bot recovery" aria-label="Bot recovery menu">
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="13" cy="8" r="1"/></svg>
-      </summary>
-      <div className="menu-panel">
+      </button></DropdownMenu.Trigger>
+      <DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={5}>
         {item("New session", () => void run(() => transport.projectNewSession({ project, bot: bot.id, confirm: true }), "New session started"), "new-session")}
         {item("Restart Bot session", () => void run(() => transport.projectRestart({ project, bot: bot.id, confirm: true }), "Bot session restarted"), "restart-bot")}
         {item("Retry / reset delivery", () => void run(() => transport.resetKnock({ project, bot: bot.id }), "Delivery retry reset"), "reset-delivery")}
-      </div>
-    </details>
+      </DropdownMenu.Content></DropdownMenu.Portal>
+    </DropdownMenu.Root>
     {feedback && <span className="bot-recovery-feedback" data-bot-feedback={bot.id} role="status">{feedback}</span>}
   </>;
 }
 
 export function BotDirectPage(props: Props) {
-  const { bot, directProject, agents, thread, onTerminal, onOpenSettings, onAddBot, onRefresh, onError } = props;
-  const host = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (host.current && thread && thread.parentElement !== host.current) host.current.replaceChildren(thread);
-  }, [thread]);
+  const { bot, directProject, agents, records, tasks, onTerminal, onWakeTerminal, onTask, onOpenSettings, onAddBot, onRefresh, onError } = props;
   if (!bot) return <section className="f6-canvas project-workspace is-thread bot-direct-page">
     <header className="f6-head" data-tauri-drag-region="deep"><div className="f6-head-left" /><div className="head-actions" /></header>
     <div className="empty-panel"><p className="muted">No bots yet. Create a Bot to connect an Agent CLI.</p>
       <button type="button" className="primary" onClick={onAddBot}>+ New Bot</button></div>
   </section>;
+  const project: ProjectDetail = directProject || {
+    id: bot.directProjectId, number: 0, title: bot.name, bots: [bot.id], created: "", filesDir: "", needsYou: [], joinRecipe: "",
+    counts: { needsYou: 0, activeWorkers: 0, todo: 0, inProgress: 0, waiting: 0, delivered: 0, canceled: 0 }, tasks: [], botSessions: [],
+  };
   return <section className="f6-canvas project-workspace is-thread bot-direct-page">
     <header className="f6-head" data-tauri-drag-region="deep">
       <div className="f6-head-left">
@@ -86,7 +91,8 @@ export function BotDirectPage(props: Props) {
         {bot.directProjectId && <RecoveryMenu bot={bot} project={bot.directProjectId} onRefresh={onRefresh} onError={onError} />}
       </div>
     </header>
-    <div className="bot-thread-host" ref={host} data-bot-thread={bot.id}
-      style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }} />
+    <div className="bot-thread-host" data-bot-thread={bot.id} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
+      <ProjectThread project={project} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
+    </div>
   </section>;
 }

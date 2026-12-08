@@ -8,6 +8,29 @@ timestamp: 2026-12-08
 
 # Change log
 
+## 2026-12-08 — Finish the React desktop renderer cutover
+
+The desktop now has one React renderer over the Vite bundle. Deleted the last
+vanilla ES modules (`app/ui/*.js`), the `mountLegacyView` / composer transition
+hosts; every surface that the coordinator still
+mounted imperatively is a React feature again.
+
+**Choice:** keep the browser suite as the regression oracle and let React
+reconciliation replace the old full-subtree rebuild, so a poll refreshes Task
+data without recreating a focused composer. The oracle changed in one place to
+state that behavior instead of the stale title it used to assert. The Activity
+timeline regained its legacy contracts in the port: collapsible long messages
+and Worker reports, `from → to` status lines, mention routes, reply references,
+wake and quiet badges, and collapsed diagnostics.
+
+**Refused:** keeping any parallel vanilla path or a second Task meta/edit
+implementation; the Task peek composes the existing status/assignee controls.
+
+`pnpm typecheck`, `pnpm build`, `make check`, and `make check-browser` pass.
+Native acceptance in the shipping WebView (overlay titlebar, live terminal
+attach, real CJK IME, recovery controls) remains open in
+[status.md](architecture/status.md#known-open-gaps).
+
 ## 2026-12-08 — Start the desktop renderer cutover
 
 The [desktop frontend](architecture/desktop-frontend.md) now builds one offline

@@ -40,7 +40,7 @@ export interface TaskSummary {
   created: string;
   updated: string;
   filesDir: string;
-  joinRecipe: string[];
+  joinRecipe: string;
   workers: WorkerCounts;
   latestActivity: LatestActivity | null;
   needsYou: Need[];
@@ -54,10 +54,12 @@ export interface ProjectSummary {
   created: string;
   filesDir: string;
   needsYou: Need[];
-  joinRecipe: string[];
+  joinRecipe: string;
   counts: ProjectCounts;
   tasks: TaskSummary[];
 }
+
+export type LivePanelState = string | { state?: string; status?: string } | null;
 
 export interface BotSummary {
   id: Id;
@@ -70,7 +72,7 @@ export interface BotSummary {
   openAskCount: number;
   unread: number;
   attention: string;
-  status: PanelStatus | null;
+  status: LivePanelState;
   activity?: string | null;
   activeCount: number;
 }
@@ -114,17 +116,27 @@ export type RecordContent = string | {
 
 export interface ProjectDetail extends ProjectSummary {
   botSessions: BotSession[];
+  openWakes?: ProjectWake[];
+  openAsks?: OpenAsk[];
+}
+export interface ProjectWake {
+  seq: number;
+  text?: string;
+  to?: Id[];
+  schedule?: { kind: string; cron?: string; tz?: string; seconds?: number; at?: string } | null;
+  worker?: { notify?: string } | null;
+  paused?: boolean;
+  nextRun?: string | null;
+  lastOutcome?: { ending?: string } | null;
 }
 export interface BotSession {
-  id: Id;
   bot: Id;
-  name: string;
-  panel: string;
+  panel: string | null;
   live: boolean;
-  status: PanelStatus | null;
+  status: LivePanelState;
+  activity?: string | null;
   attention: string;
   unread: number;
-  observed: boolean;
 }
 export interface TaskDetail extends Omit<TaskSummary, "workers" | "projectId"> {
   projectId?: Id;
@@ -188,61 +200,15 @@ export interface PanelStatus {
 }
 export interface TerminalEvent { t: "data" | "close"; d?: string; reason?: string }
 export interface Attachment { name: string; mime: string; data: string }
+export interface AttachmentRef { file: string; name: string; mime: string; size: number; sha256: string }
 export interface FileEntry { path: string; readonly: boolean }
 export interface ScopedFiles { botId?: Id; projectId?: Id; taskId?: Id; files: FileEntry[] }
 export interface FileContent { path: string; readonly: boolean; content: string }
-export interface FilePreview { name?: string; mime?: string; data?: string; content?: string; path?: string }
-
-export interface CommandArgs {
-  workspace_snapshot: undefined;
-  available_agents: undefined;
-  agent_probe: { command: string[]; timeoutSecs?: number };
-  hc_template_save: { name: string; command: string; description?: string; readyQuiet: boolean };
-  bot_create: { name: string; command: string[]; soul?: string | null };
-  bot_update: { bot: Id; name?: string; command?: string[]; soul?: string };
-  bot_delete: { bot: Id; confirm?: boolean };
-  bot_files_list: { bot: Id };
-  bot_file_read: { bot: Id; path: string };
-  bot_file_write: { bot: Id; path: string; content: string };
-  project_create: { title: string; bots?: Id[] };
-  project_update: { project: Id; title?: string; addBots?: Id[]; removeBots?: Id[] };
-  project_delete: { project: Id; confirm: boolean };
-  project_restart: { project: Id; bot: Id; confirm?: boolean; newSession?: boolean };
-  project_new_session: { project: Id; bot: Id; confirm?: boolean };
-  project_detail: { project: Id };
-  project_records: { project: Id; after?: number; tail?: number };
-  project_send: { project: Id; text?: string; to?: Id[]; quiet?: boolean; replyTo?: number; cancel?: boolean; idempotencyKey?: string; json?: string; attachments?: Attachment[] };
-  task_create: { project: Id; title: string; description?: string; tags?: string[]; assignBots?: Id[]; handoff?: boolean };
-  task_update: { task: Id; title?: string; description?: string; addTags?: string[]; removeTags?: string[]; assignBots?: Id[]; unassignBots?: Id[]; handoff?: boolean };
-  task_status: { task: Id; set: ProjectStatus; text: string; idempotencyKey?: string };
-  task_note: { task: Id; text: string; to?: Id[]; askOptions?: string[]; replyTo?: number; quiet?: boolean; idempotencyKey?: string; attachments?: Attachment[] };
-  task_delete: { task: Id; confirm: boolean };
-  task_detail: { task: Id };
-  task_records: { task: Id; after?: number; tail?: number };
-  worker_list: { task?: Id; state?: string };
-  worker_spawn: { task: Id; agent?: string; command?: string[]; prompt: string; cwd?: string; idempotencyKey?: string };
-  worker_policy_update: { policy: WorkerPolicy };
-  worker_stop: { worker: Id; reason?: string };
-  project_files_open: { project: Id };
-  task_files_open: { task: Id };
-  project_attachment_upload: { project: Id; name: string; mime: string; data: string };
-  task_attachment_upload: { task: Id; name: string; mime: string; data: string };
-  project_file_preview: { project: Id; file: string; mime?: string };
-  task_file_preview: { task: Id; file: string; mime?: string };
-  panel_info: PanelTarget & { includeContext?: boolean };
-  attach_panel: PanelTarget & { cols: number; rows: number; on: ChannelRef<TerminalEvent> | string };
-  terminal_write: { session: number; data: string };
-  terminal_resize: { session: number; cols: number; rows: number };
-  detach_panel: { session: number };
-  reset_knock: { project: Id; bot: Id };
-  runtime_status: undefined;
-  service_restart: undefined;
-  hc_restart: { confirm: boolean };
-  wake_pause: { project: Id; wakeSeq: number };
-  wake_resume: { project: Id; wakeSeq: number };
-  wake_trigger: { project: Id; wakeSeq: number };
-  wake_cancel: { project: Id; wakeSeq: number; idempotencyKey?: string };
-}
+export type FilePreview =
+  | { kind: "text"; file: string; text: string }
+  | { kind: "html"; file: string; html: string }
+  | { kind: "image" | "video" | "download"; file: string; mime: string; dataUrl: string }
+  | { kind: "unsupported"; file: string; size?: number; reason?: string };
 
 export interface PanelTarget {
   project?: Id;
@@ -253,25 +219,11 @@ export interface PanelTarget {
 
 export interface ChannelRef<T> { onmessage: ((message: T) => void) | null }
 
-export interface CommandResult {
-  workspace_snapshot: WorkspaceSnapshot;
-  available_agents: AgentList;
-  project_detail: ProjectDetail;
-  project_records: { records: RecordDto[] };
-  task_detail: TaskDetail;
-  task_records: { records: RecordDto[] };
-  worker_list: { workers: WorkerDto[] };
-  worker_policy_update: { policy: WorkerPolicy };
-  panel_info: PanelStatus;
-  attach_panel: { session: number; panel: string };
-  terminal_write: void;
-  terminal_resize: void;
-  detach_panel: void;
-  project_files_open: void;
-  task_files_open: void;
-  bot_files_list: ScopedFiles;
-  bot_file_read: FileContent;
-  project_file_preview: FilePreview;
-  task_file_preview: FilePreview;
-  [command: string]: unknown;
+export interface RuntimeStatus {
+  running?: boolean;
+  stopping?: boolean;
+  workspace?: { root?: string; error?: string } | null;
+  service?: { running?: boolean; workspace?: { root?: string } | null };
+  hc?: { reachable?: boolean; socket?: string; error?: string };
+  last_error?: string | null;
 }

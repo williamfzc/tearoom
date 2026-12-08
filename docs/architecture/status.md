@@ -51,13 +51,13 @@ Automated checks and historical Format-5 evidence are indexed in
   live Bot, Worker, and Wake terminal fixtures against embedded hc.
 - One renderer behavior lags the product: a Task's title, description, and
   tags are edited through one form rather than in place.
-- The [desktop frontend cutover](desktop-frontend.md) is in progress on the
-  migration branch. The Vite bundle uses typed workspace reads and IPC, and
-  mounts React surfaces for the shell, navigation, Project Board, Bot page,
-  Task sections, Settings, Terminal and shared editor. The coordinator still
-  mounts imperative forms, Record timelines, media and recovery controls.
-  Replacing the remaining hosts and pane and menu primitives is open, as is
-  native acceptance on the integrated renderer.
+- The [desktop frontend cutover](desktop-frontend.md) is complete: one React
+  renderer over the Vite bundle owns the shell, navigation, Project Board, Bot
+  page, Task sections, Settings, Terminal, and shared editor. The vanilla JS
+  modules, transition hosts, `app/ui/vendor/`, and `scripts/build-composer.mjs`
+  are deleted. `pnpm typecheck`, `pnpm build`, `make check`, and
+  `make check-browser` pass. Native acceptance in the shipping WebView remains
+  unrecorded, per the row above.
 - The desktop polls full Record histories to derive open asks, including the
   direct-chat ask counts in the Bot rail. Poll cost grows with Record count.
   `task list --project` can use the Project and status index. A workspace-wide

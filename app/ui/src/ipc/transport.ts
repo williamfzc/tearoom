@@ -3,7 +3,8 @@
  * Native and browser harness globals share this same invoke/channel surface.
  */
 
-import type { CommandArgs, CommandResult, PanelTarget, TerminalEvent } from "./types";
+import type { PanelTarget, TerminalEvent } from "./types";
+import type { CommandArgs, CommandResult } from "./commands";
 
 export interface Channel<T> {
   onmessage: ((message: T) => void) | null;

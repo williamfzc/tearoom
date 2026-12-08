@@ -1,46 +1,27 @@
 // Project header and action menu in the Outside UI layer.
 // Delegates Task filtering and grouped rows to the Project Board module.
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import * as Dropdown from "@radix-ui/react-dropdown-menu";
+import { transport } from "../../ipc/transport";
+import { copyText } from "../../presentation";
+import { Icon } from "../../components/Icon";
+import { ProjectWakes } from "./ProjectWakes";
 import { ProjectBoard } from "./ProjectBoard";
-import type { BotSummary, ProjectSummary, TaskSummary } from "../../ipc/types";
+import type { BotSummary, ProjectDetail, ProjectSummary } from "../../ipc/types";
 
-interface Helpers {
-  transport: { projectUpdate: (args: { project: string; title: string }) => Promise<unknown>;
-    projectDelete: (args: { project: string; confirm: boolean }) => Promise<unknown> };
-  copyText: (value: unknown) => Promise<unknown>;
-  icon: (name: string, size: number) => Node;
-  liveDot: (...args: unknown[]) => Node;
-  liveElapsed: (startedMs?: number) => Node | null;
-  statePill: (state: string, label: string, options: { compact: boolean }) => Node;
-  formatFullTime: (value: string) => string;
-  formatRelativeTime: (value: string) => string;
-  needsYouLabel: (reason: string) => string;
-  taskStatusLabels: Record<string, string>;
-}
 interface Props {
   project: ProjectSummary;
+  detail?: ProjectDetail;
   bots: BotSummary[];
-  tasks: TaskSummary[];
   activeTaskId: string | null;
   onTask?: (id: string) => void;
   onCreateTask?: (id: string) => void;
   onRefresh?: () => Promise<unknown> | void;
-  onDelete?: (id: string) => Promise<unknown> | void;
+  onDelete?: () => Promise<unknown> | void;
   onError?: (error: unknown) => void;
-  onCopyCli?: (id: string) => Promise<unknown>;
-  helpers: Helpers;
 }
 
-function NativeNode({ create }: { create: () => Node }) {
-  const host = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => { host.current?.replaceChildren(create()); }, [create]);
-  return <span ref={host} />;
-}
-
-function ProjectHeading({ project, onRefresh, onError, update }: Pick<Props, "project" | "onRefresh" | "onError"> & {
-  update: Helpers["transport"]["projectUpdate"];
-}) {
+function ProjectHeading({ project, onRefresh, onError }: Pick<Props, "project" | "onRefresh" | "onError">) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(project.title);
   const input = useRef<HTMLInputElement>(null);
@@ -53,7 +34,7 @@ function ProjectHeading({ project, onRefresh, onError, update }: Pick<Props, "pr
     if (!save) return;
     const next = title.trim();
     try {
-      if (next && next !== project.title) await update({ project: project.id, title: next });
+      if (next && next !== project.title) await transport.projectUpdate({ project: project.id, title: next });
       await onRefresh?.();
     } catch (error) { onError?.(error); }
   };
@@ -71,48 +52,43 @@ function ProjectHeading({ project, onRefresh, onError, update }: Pick<Props, "pr
   </h1>;
 }
 
-function ProjectMenu({ project, onDelete, onError, onCopyCli, helpers }: Pick<Props,
-  "project" | "onDelete" | "onError" | "onCopyCli" | "helpers">) {
-  const menu = useRef<HTMLDetailsElement>(null);
-  return <details ref={menu} className="menu">
-    <summary className="icon-button" title="Project menu" aria-label="Project menu">
-      <NativeNode create={() => helpers.icon("more", 16)} />
-    </summary>
-    <div className="menu-panel">
-      <button type="button" className="menu-item" onClick={async () => {
-        if (menu.current) menu.current.open = false;
-        try { await helpers.copyText(project.joinRecipe || await onCopyCli?.(project.id)); }
-        catch (error) { onError?.(error); }
-      }}>Copy CLI link</button>
-      <button type="button" className="menu-item danger" onClick={async () => {
-        if (menu.current) menu.current.open = false;
-        if (!window.confirm(`Delete Project “${project.title}” and its Tasks?`)) return;
-        try {
-          await helpers.transport.projectDelete({ project: project.id, confirm: true });
-          await onDelete?.(project.id);
-        } catch (error) { onError?.(error); }
-      }}>Delete Project</button>
-    </div>
-  </details>;
+function ProjectMenu({ project, onDelete, onError }: Pick<Props, "project" | "onDelete" | "onError">) {
+  return <Dropdown.Root modal={false}>
+    <Dropdown.Trigger className="icon-button" title="Project menu" aria-label="Project menu">
+      <Icon name="more" />
+    </Dropdown.Trigger>
+    <Dropdown.Portal>
+      <Dropdown.Content className="menu-panel floating-menu" align="end" sideOffset={6}>
+        <Dropdown.Item className="menu-item" onSelect={async () => {
+          try { await copyText(project.joinRecipe || (await transport.projectDetail({ project: project.id })).joinRecipe); }
+          catch (error) { onError?.(error); }
+        }}>Copy CLI link</Dropdown.Item>
+        <Dropdown.Item className="menu-item danger" onSelect={async () => {
+          if (!window.confirm(`Delete Project “${project.title}” and its Tasks?`)) return;
+          try { await transport.projectDelete({ project: project.id, confirm: true }); await onDelete?.(); }
+          catch (error) { onError?.(error); }
+        }}>Delete Project</Dropdown.Item>
+      </Dropdown.Content>
+    </Dropdown.Portal>
+  </Dropdown.Root>;
 }
 
-export function ProjectWorkspace(props: Props): ReactNode {
-  const { project, bots, tasks, activeTaskId, onTask, onCreateTask, onRefresh, onDelete, onError, onCopyCli, helpers } = props;
-  return <>
+export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, onCreateTask, onRefresh, onDelete, onError }: Props) {
+  const wakes = detail?.openWakes ?? [];
+  const running = project.counts?.activeWorkers ?? 0;
+  return <section className="f6-canvas project-workspace">
     <header className="f6-head" data-tauri-drag-region="deep">
       <div className="f6-head-left">
-        <ProjectHeading project={project} onRefresh={onRefresh} onError={onError}
-          update={helpers.transport.projectUpdate} />
-        {(project.counts?.activeWorkers ?? 0) > 0 && <NativeNode create={() =>
-          helpers.statePill("working", `${project.counts.activeWorkers} running`, { compact: true })} />}
+        <ProjectHeading project={project} onRefresh={onRefresh} onError={onError} />
+        {running > 0 && <span className="state-pill is-working is-compact"><span className="live-dot is-working" aria-hidden="true" />{running} running</span>}
       </div>
       <div className="head-actions">
         <button type="button" className="primary" onClick={() => onCreateTask?.(project.id)}>+ New task</button>
-        <ProjectMenu project={project} onDelete={onDelete} onError={onError}
-          onCopyCli={onCopyCli} helpers={helpers} />
+        <ProjectMenu project={project} onDelete={onDelete} onError={onError} />
       </div>
     </header>
-    <ProjectBoard project={project} tasks={tasks} bots={bots} activeTaskId={activeTaskId}
-      onTask={onTask} onCreateTask={onCreateTask} onCopyCli={onCopyCli} helpers={helpers} />
-  </>;
+    <ProjectBoard project={{ ...project, openWakes: wakes }} tasks={project.tasks} bots={bots}
+      activeTaskId={activeTaskId} onTask={onTask} onCreateTask={onCreateTask} />
+    <ProjectWakes project={project.id} wakes={wakes} bots={bots} onRefresh={onRefresh} onError={onError} />
+  </section>;
 }

@@ -1,10 +1,10 @@
 // Workspace Settings owns appearance, Worker access, recovery, and local workspace controls.
-// It is mounted through the legacy view boundary until the workspace route moves into React.
+// Renders and saves the settings for the active local workspace.
 import { useEffect, useRef, useState } from "react";
 import type { AgentDto, WorkerPolicy } from "../../ipc/types";
 import { transport } from "../../ipc/transport";
-import { appearancePreference, setAppearance } from "../../../appearance.js";
-import { runtimeRecoverySection } from "../../../runtime-recovery.js";
+import { appearancePreference, setAppearance, type Appearance } from "../../state/appearance";
+import { RuntimeRecovery } from "./RuntimeRecovery";
 
 const DEFAULT_POLICY: WorkerPolicy = {
   defaultAgent: "pi",
@@ -46,7 +46,7 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
           name="appearance"
           value={appearance}
           onChange={(event) => {
-            const value = event.currentTarget.value;
+            const value = event.currentTarget.value as Appearance;
             setPreferredAppearance(value);
             setAppearanceFeedback(setAppearance(value) ? "" : "Appearance changed for this session.");
           }}
@@ -72,17 +72,6 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
       </div>
     </>
   );
-}
-
-function RuntimeRecovery({ onRecovered }: Pick<WorkspaceSettingsProps, "onRecovered">) {
-  const [host, setHost] = useState<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!host) return;
-    const section = runtimeRecoverySection({ onRecovered });
-    host.replaceChildren(section);
-    return () => { host.replaceChildren(); };
-  }, [host, onRecovered]);
-  return <div ref={setHost} />;
 }
 
 interface WorkerAccessProps {

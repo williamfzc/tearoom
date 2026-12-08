@@ -2,7 +2,7 @@
  * Live terminal drawer for the desktop shell.
  * Owns xterm viewer lifecycle and terminal controls in the Outside UI layer.
  */
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -41,7 +41,8 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export const TerminalDrawer = forwardRef<TerminalDrawerHandle>(function TerminalDrawer(_props, ref) {
+interface DrawerProps { onModeChange?: (mode: "closed" | "split" | "full") => void }
+export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(function TerminalDrawer({ onModeChange }, ref) {
   const [session, setSession] = useState<Session | null>(null);
   const [status, setStatus] = useState({ text: "", state: "" });
   const [feedback, setFeedback] = useState("");
@@ -102,8 +103,6 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle>(function Terminal
     setLocation("");
     setFeedback("");
     setEmptyMessage("");
-    document.getElementById("app")?.classList.remove("drawer-open");
-    document.getElementById("app")?.classList.remove("drawer-full");
     setFull(false);
     if (restoreFocus && restore && previousFocus.current?.isConnected) previousFocus.current.focus({ preventScroll: true });
     previousFocus.current = null;
@@ -130,7 +129,6 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle>(function Terminal
     setFeedback("");
     setActionDisabled(false);
     setActionHidden(Boolean(target.wake));
-    document.getElementById("app")?.classList.add("drawer-open");
     requestAnimationFrame(() => document.getElementById("drawer-close")?.focus({ preventScroll: true }));
   }, [close, hide]);
 
@@ -140,10 +138,10 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle>(function Terminal
     close,
   }), [close, show]);
 
+  useLayoutEffect(() => { onModeChange?.(session ? full ? "full" : "split" : "closed"); }, [session, full, onModeChange]);
+
   const setFullScreen = useCallback((next: boolean) => {
     setFull(next);
-    document.getElementById("app")?.classList.toggle("drawer-full", next);
-    drawerRef.current?.classList.toggle("fullscreen", next);
     fit();
   }, [fit]);
 
@@ -282,7 +280,6 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle>(function Terminal
   const tone = statusTone(status.state);
   return (
     <aside id="drawer" ref={drawerRef} className={`drawer${full ? " fullscreen" : ""}`} aria-label="Live terminal" hidden={!session}>
-      <div id="drawer-resize" className="drawer-resize" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Resize terminal" aria-controls="drawer" />
       <header className="drawer-head" data-tauri-drag-region="deep">
         <span id="drawer-title" className="drawer-name">{session?.label || "Terminal"}</span>
         <span id="drawer-status" className={`drawer-status state-pill is-compact is-${tone}`} data-state={status.state} role="status">
@@ -294,7 +291,10 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle>(function Terminal
       </header>
       <div id="drawer-location" className="drawer-context" hidden={!location}>{location}</div>
       <div id="drawer-feedback" className="drawer-feedback" role="status" hidden={!feedback}>{feedback}</div>
-      <div id="drawer-term" ref={hostRef} className="drawer-term">{emptyMessage && <div className="drawer-empty">{emptyMessage}</div>}</div>
+      <div id="drawer-term" className="drawer-term">
+        <div className="drawer-terminal" ref={hostRef} />
+        {emptyMessage && <div className="drawer-empty">{emptyMessage}</div>}
+      </div>
     </aside>
   );
 });

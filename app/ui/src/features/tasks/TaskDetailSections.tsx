@@ -1,22 +1,12 @@
-// React sections for the Task Side Peek in the Outside UI layer.
-// The imperative adapter supplies timeline and preview DOM islands.
-import { useLayoutEffect, useRef, useState } from "react";
-import { mountLegacyView } from "../../mountLegacyView";
-import type { RecordDto } from "../../ipc/types";
+// Task goal, latest progress, Activity, and Files sections for the Side Peek.
+// All section state and markup are owned by the React task feature.
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import type { RecordDto, TaskDetail, TaskSummary } from "../../ipc/types";
+import { TaskTimeline } from "./TaskTimeline";
+import { RichText } from "../../components/RichText";
 
-interface OverviewTask {
-  id: string;
-  description?: string | null;
-  statusNote?: string | null;
-  status_note?: string | null;
-}
-interface OverviewProps {
-  task: OverviewTask;
-  records: RecordDto[];
-  renderRichText: (target: HTMLElement, value: string) => void;
-}
-
-function progressText(task: OverviewTask, records: RecordDto[]): string {
+function progressText(task: TaskSummary | TaskDetail, records: RecordDto[]): string {
   const report = [...records].reverse().find(({ author, content }) => {
     if (!content || typeof content === "string" || typeof content.text !== "string"
       || !content.text.trim() || content.ask) return false;
@@ -25,109 +15,55 @@ function progressText(task: OverviewTask, records: RecordDto[]): string {
   });
   const content = report?.content;
   return (content && typeof content !== "string" ? content.text : undefined)
-    || task.statusNote || task.status_note || "";
+    || ("statusNote" in task ? task.statusNote : undefined)
+    || ("status_note" in task ? task.status_note : undefined) || "";
 }
 
-function RichValue({ label, value, className, renderRichText }: {
-  label: string;
-  value: string;
-  className: string;
-  renderRichText: OverviewProps["renderRichText"];
-}) {
-  const body = useRef<HTMLDivElement>(null);
+function RichValue({ label, value, className }: { label: string; value: string; className: string }) {
   const lines = value.trim().split("\n").filter((line) => line.trim());
   const expandable = lines.length > 2 || value.length > 180;
-  useLayoutEffect(() => {
-    const target = expandable ? body.current?.querySelector(".task-overview-full") : body.current;
-    if (target) renderRichText(target as HTMLElement, value);
-  }, [expandable, renderRichText, value]);
-  return <>
-    <dt className="task-overview-label">{label}</dt>
-    <dd className={className} ref={body}>
-      {expandable
-        ? <details className="task-overview-details">
-          <summary>{lines[0]}</summary><div className="task-overview-full" />
-        </details>
-        : null}
-    </dd>
-  </>;
+  return <><dt className="task-overview-label">{label}</dt><dd className={className}>
+    {expandable ? <details className="task-overview-details"><summary>{lines[0]}</summary><RichText text={value} className="task-overview-full" /></details> : <RichText text={value} />}
+  </dd></>;
 }
 
-function Overview({ task, records, renderRichText }: OverviewProps) {
+export function TaskOverview({ task, records }: { task: TaskSummary | TaskDetail; records: RecordDto[] }) {
   const progress = progressText(task, records);
-  return <>
-    {task.description && <RichValue label="Goal" value={task.description}
-      className="task-description criteria-box" renderRichText={renderRichText} />}
-    {progress && <RichValue label="Progress" value={progress}
-      className="task-progress" renderRichText={renderRichText} />}
-  </>;
+  return <dl className="task-overview">
+    {task.description && <RichValue label="Goal" value={task.description} className="task-description criteria-box" />}
+    {progress && <RichValue label="Progress" value={progress} className="task-progress" />}
+  </dl>;
 }
 
-export function createTaskOverview(
-  task: OverviewTask,
-  records: RecordDto[],
-  renderRichText: OverviewProps["renderRichText"],
-): HTMLElement {
-  const host = document.createElement("dl");
-  host.className = "task-overview";
-  mountLegacyView(host, <Overview task={task} records={records} renderRichText={renderRichText} />);
-  return host;
-}
+const tabByTask = new Map<string, boolean>();
 
-interface SectionsProps {
-  taskId: string;
-  fileCount: number;
-  activity: HTMLElement;
-  files: HTMLElement;
-}
-const tabsByTask = new Map<string, number>();
-
-function Sections({ taskId, fileCount, activity, files }: SectionsProps) {
-  const [selected, setSelected] = useState(tabsByTask.get(taskId) ?? 0);
-  const tabs = useRef<Array<HTMLButtonElement | null>>([]);
-  const activityPanel = useRef<HTMLDivElement>(null);
-  const filesPanel = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    activityPanel.current?.replaceChildren(activity);
-    filesPanel.current?.replaceChildren(files);
-  }, [activity, files]);
-  const select = (index: number) => {
-    tabsByTask.set(taskId, index);
-    setSelected(index);
-  };
-  return <>
+export function TaskDetailSections({ task, records, workers, bots, onReply, renderFiles }: {
+  task: TaskDetail | TaskSummary; records: RecordDto[]; workers: TaskDetail["workers"];
+  bots: import("../../ipc/types").BotSummary[]; onReply: (record: RecordDto) => void;
+  renderFiles: () => ReactNode;
+}) {
+  const [selected, setSelected] = useState(() => tabByTask.get(task.id) || false);
+  useEffect(() => { setSelected(tabByTask.get(task.id) || false); }, [task.id]);
+  const select = (value: boolean) => { tabByTask.set(task.id, value); setSelected(value); };
+  const fileCount = "files" in task ? task.files.filter(Boolean).length : 0;
+  return <section className="task-content">
     <div className="task-tabs" role="tablist" aria-label="Task details">
-      {["Activity", fileCount ? `Files ${fileCount}` : "Files"].map((label, index) => (
-        <button key={label} ref={(node) => { tabs.current[index] = node; }}
-          className="task-tab" type="button" name={index ? "task_files" : "task_activity"}
-          id={`task-tab-${index}`} role="tab" aria-selected={selected === index}
-          aria-controls={`task-panel-${index}`} tabIndex={selected === index ? 0 : -1}
-          onClick={() => select(index)}
-          onKeyDown={(event) => {
-            const next = event.key === "Home" ? 0 : event.key === "End" ? 1
-              : event.key === "ArrowLeft" || event.key === "ArrowRight" ? 1 - index : undefined;
-            if (next === undefined) return;
-            event.preventDefault();
-            select(next);
-            tabs.current[next]?.focus();
-          }}>{label}</button>
-      ))}
-    </div>
+      {["Activity", fileCount ? `Files ${fileCount}` : "Files"].map((label, index) => <button
+        key={label} className="task-tab" type="button" name={index ? "task_files" : "task_activity"}
+        id={`task-tab-${index}`} role="tab" aria-selected={selected === Boolean(index)}
+        aria-controls={`task-panel-${index}`} tabIndex={selected === Boolean(index) ? 0 : -1}
+        onClick={() => select(Boolean(index))} onKeyDown={(event) => {
+          const next = event.key === "Home" ? false : event.key === "End" ? true
+            : event.key === "ArrowLeft" || event.key === "ArrowRight" ? !Boolean(index) : undefined;
+          if (next === undefined) return;
+          event.preventDefault(); select(next);
+          document.getElementById(`task-tab-${Number(next)}`)?.focus();
+        }}>{label}</button>)}</div>
     <div id="task-panel-0" className="task-tab-panel" role="tabpanel"
-      aria-labelledby="task-tab-0" hidden={selected !== 0} ref={activityPanel} />
+      aria-labelledby="task-tab-0" hidden={selected}>
+      <TaskTimeline task={task} records={records} workers={workers || []} bots={bots} onReply={onReply} />
+    </div>
     <div id="task-panel-1" className="task-tab-panel files-section" role="tabpanel"
-      aria-labelledby="task-tab-1" hidden={selected !== 1} ref={filesPanel} />
-  </>;
-}
-
-export function createTaskSections(
-  taskId: string,
-  fileCount: number,
-  activity: HTMLElement,
-  files: HTMLElement,
-): HTMLElement {
-  const host = document.createElement("div");
-  host.className = "task-content";
-  mountLegacyView(host, <Sections taskId={taskId} fileCount={fileCount} activity={activity} files={files} />);
-  return host;
+      aria-labelledby="task-tab-1" hidden={!selected}>{renderFiles()}</div>
+  </section>;
 }

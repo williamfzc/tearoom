@@ -1,0 +1,88 @@
+// Desktop invocation contracts in the renderer IPC boundary.
+// Command arguments use Tauri's camelCase keys and responses follow their Rust serializers.
+import type {
+  AgentList, AttachmentRef, ChannelRef, FileContent, FilePreview, Id, PanelStatus, PanelTarget,
+  ProjectDetail, ProjectStatus, RecordDto, RuntimeStatus, ScopedFiles, TaskDetail, TerminalEvent,
+  WorkerDto, WorkerPolicy, WorkspaceSnapshot,
+} from "./types";
+
+export interface CommandArgs {
+  workspace_snapshot: undefined;
+  available_agents: undefined;
+  agent_probe: { command: string[]; timeoutSecs?: number };
+  hc_template_save: { name: string; command: string; description?: string; readyQuiet: boolean };
+  bot_create: { name: string; command: string[]; soul?: string | null };
+  bot_update: { bot: Id; name?: string; command?: string[]; soul?: string };
+  bot_delete: { bot: Id; confirm?: boolean };
+  bot_files_list: { bot: Id };
+  bot_file_read: { bot: Id; path: string };
+  bot_file_write: { bot: Id; path: string; content: string };
+  project_create: { title: string; bots?: Id[] };
+  project_update: { project: Id; title?: string; addBots?: Id[]; removeBots?: Id[] };
+  project_delete: { project: Id; confirm: boolean };
+  project_restart: { project: Id; bot: Id; confirm?: boolean; newSession?: boolean };
+  project_new_session: { project: Id; bot: Id; confirm?: boolean };
+  project_detail: { project: Id };
+  project_records: { project: Id; after?: number; tail?: number };
+  project_send: { project: Id; text?: string; to?: Id[]; quiet?: boolean; replyTo?: number; cancel?: boolean; idempotencyKey?: string; json?: string; attachments?: AttachmentRef[] };
+  task_create: { project: Id; title: string; description?: string; tags?: string[]; assignBots?: Id[]; handoff?: boolean };
+  task_update: { task: Id; title?: string; description?: string; addTags?: string[]; removeTags?: string[]; assignBots?: Id[]; unassignBots?: Id[]; handoff?: boolean };
+  task_status: { task: Id; set: ProjectStatus | "reopened"; text: string; idempotencyKey?: string };
+  task_note: { task: Id; text: string; to?: Id[]; askOptions?: string[]; replyTo?: number; quiet?: boolean; idempotencyKey?: string; attachments?: AttachmentRef[] };
+  task_delete: { task: Id; confirm: boolean };
+  task_detail: { task: Id };
+  task_records: { task: Id; after?: number; tail?: number };
+  worker_list: { task?: Id; state?: string };
+  worker_spawn: { task: Id; agent?: string; command?: string[]; prompt: string; cwd?: string; idempotencyKey?: string };
+  worker_policy_update: { policy: WorkerPolicy };
+  worker_stop: { worker: Id; reason?: string };
+  project_files_open: { project: Id };
+  task_files_open: { task: Id };
+  project_attachment_upload: { project: Id; name: string; mime: string; data: string };
+  task_attachment_upload: { task: Id; name: string; mime: string; data: string };
+  project_file_preview: { project: Id; file: string; mime?: string };
+  task_file_preview: { task: Id; file: string; mime?: string };
+  panel_info: PanelTarget & { includeContext?: boolean };
+  attach_panel: PanelTarget & { cols: number; rows: number; on: ChannelRef<TerminalEvent> | string };
+  terminal_write: { session: number; data: string };
+  terminal_resize: { session: number; cols: number; rows: number };
+  detach_panel: { session: number };
+  reset_knock: { project: Id; bot: Id };
+  runtime_status: undefined;
+  service_restart: undefined;
+  hc_restart: { confirm: boolean };
+  wake_pause: { project: Id; wakeSeq: number };
+  wake_resume: { project: Id; wakeSeq: number };
+  wake_trigger: { project: Id; wakeSeq: number };
+  wake_cancel: { project: Id; wakeSeq: number; idempotencyKey?: string };
+}
+
+export interface CommandResult {
+  workspace_snapshot: WorkspaceSnapshot;
+  available_agents: AgentList;
+  agent_probe: { botReady?: boolean; recommendation?: string };
+  bot_create: { id: Id };
+  project_create: { id: Id };
+  task_create: { id: Id };
+  project_attachment_upload: AttachmentRef;
+  task_attachment_upload: AttachmentRef;
+  project_detail: ProjectDetail;
+  project_records: { records: RecordDto[] };
+  task_detail: TaskDetail;
+  task_records: { records: RecordDto[] };
+  worker_list: { workers: WorkerDto[] };
+  worker_policy_update: { policy: WorkerPolicy };
+  runtime_status: RuntimeStatus;
+  panel_info: PanelStatus;
+  attach_panel: { session: number; panel: string };
+  terminal_write: void;
+  terminal_resize: void;
+  detach_panel: void;
+  project_files_open: void;
+  task_files_open: void;
+  bot_files_list: ScopedFiles;
+  bot_file_read: FileContent;
+  project_file_preview: FilePreview;
+  task_file_preview: FilePreview;
+  [command: string]: unknown;
+}

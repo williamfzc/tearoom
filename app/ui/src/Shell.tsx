@@ -1,37 +1,177 @@
-// Desktop shell in the Outside UI layer.
-// Owns the persistent navigation, workspace, overlay, and terminal hosts.
-import { createRef } from "react";
-import { TerminalDrawer, type TerminalDrawerHandle } from "./components/TerminalDrawer";
+// React desktop workspace in the Outside UI layer.
+// Owns navigation, modal selection, and focus transfers between views.
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { BotSummary, TaskSummary } from "./ipc/types";
+import { transport } from "./ipc/transport";
+import { WorkspacePanes } from "./components/WorkspacePanes";
+import { WorkspaceDialog } from "./components/WorkspaceDialog";
+import type { TerminalDrawerHandle } from "./components/TerminalDrawer";
+import { WorkspaceRail } from "./features/rail/WorkspaceRail";
+import { CreateModal, type CreateKind } from "./features/createModal";
+import { BotSettingsModal } from "./features/bots/BotSettingsModal";
+import { BotDirectPage } from "./features/bots/BotDirectPage";
+import { ProjectWorkspace } from "./features/projects/ProjectWorkspace";
+import { TaskInspector } from "./features/tasks/TaskInspector";
+import { WorkspaceSettings } from "./features/settings/WorkspaceSettings";
+import { useWorkspace, type Route } from "./state/useWorkspace";
+import { copyText } from "./presentation";
 
-export const drawer = createRef<TerminalDrawerHandle>();
+type Modal = { kind: CreateKind; projectId?: string } | { kind: "bot-settings"; bot: BotSummary };
+
+function focus(selector: string) {
+  document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+}
 
 export function Shell() {
-  return (
-    <>
-      <div id="boot-error" className="gate" hidden>
-        <div className="gate-card">
-          <h1>Tearoom could not start</h1>
-          <p id="boot-error-text" className="error" role="alert"></p>
+  const { snapshot, agents, route, taskId, projectRead, taskRead, readError, select, refresh } = useWorkspace();
+  const [modal, setModal] = useState<Modal | null>(null);
+  const [actionError, setActionError] = useState("");
+  const modalFocus = useRef<HTMLElement | null>(null);
+  const drawer = useRef<TerminalDrawerHandle>(null);
+  const taskOrigin = useRef<HTMLElement | null>(null);
+  const priorRoute = useRef(route);
+
+  const projects = snapshot?.projects ?? [];
+  const bots = snapshot?.bots ?? [];
+  const tasks = projects.flatMap((project) => project.tasks);
+  const activeBot = route.kind === "bot" ? bots.find((bot) => bot.id === route.id) : undefined;
+  const activeProject = route.kind === "project" ? projects.find((project) => project.id === route.id) : undefined;
+  const readProjectId = activeBot?.directProjectId ?? activeProject?.id;
+  const currentProjectRead = projectRead?.id === readProjectId ? projectRead : null;
+  const currentTaskRead = taskRead?.id === taskId ? taskRead : null;
+  const activeTask = currentTaskRead?.detail ?? tasks.find((task) => task.id === taskId);
+  const taskProjectId = activeTask && ("project_id" in activeTask ? activeTask.project_id : activeTask.projectId);
+
+  function reportError(error: unknown) {
+    setActionError(error instanceof Error ? error.message : error ? String(error) : "");
+  }
+
+  function navigate(kind: Route["kind"], id: string | null) {
+    const changed = route.kind !== kind || route.id !== id;
+    if (changed) { drawer.current?.close(); setActionError(""); }
+    setModal(null);
+    select({ kind, id }, changed ? null : taskId);
+    if (kind !== "settings") void refresh().then(() => {
+      if (kind === "bot") requestAnimationFrame(() => {
+        if (!document.querySelector("#modal-host, #side-peek:not([hidden])")) focus('[name="project_message"]');
+      });
+    });
+  }
+
+  function openModal(next: Modal) {
+    modalFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setModal(next);
+  }
+
+  function openCreate(kind: CreateKind, projectId?: string | null) {
+    openModal({ kind, projectId: projectId ?? undefined });
+  }
+
+  function openTask(id: string) {
+    taskOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setModal(null);
+    setActionError("");
+    select(route, id);
+    void refresh();
+  }
+
+  function closeTask() {
+    select(route, null);
+    setActionError("");
+    queueMicrotask(() => {
+      if (taskOrigin.current?.isConnected) taskOrigin.current.focus({ preventScroll: true });
+    });
+  }
+
+  const visibleTaskId = activeTask?.id;
+  useLayoutEffect(() => {
+    if (visibleTaskId && !drawer.current?.open) focus('#side-peek [aria-label="Close Task"]');
+  }, [visibleTaskId]);
+
+  useLayoutEffect(() => {
+    if (priorRoute.current.kind === route.kind && priorRoute.current.id === route.id) return;
+    priorRoute.current = route;
+    if (route.kind === "settings") focus("#workspace-view h1");
+    const view = document.getElementById("workspace-view");
+    if (view) view.scrollTop = 0;
+  }, [route]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      // TipTap consumes Escape inside the editor; the workspace still owns dismissal.
+      if ((event.defaultPrevented && !(event.key === "Escape" && event.target instanceof Element && event.target.closest("[data-composer]"))) || modal || !snapshot) return;
+      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        event.preventDefault();
+        navigate("settings", null);
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && snapshot.projects.length) {
+        event.preventDefault();
+        openCreate("task", route.kind === "project" ? route.id : snapshot.projects[0]?.id);
+      } else if (event.key === "Escape") {
+        if (drawer.current?.open) drawer.current.close();
+        else if (taskId) closeTask();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  if (!snapshot) return <div id="boot-error" className="gate" hidden={!readError}>
+    <div className="gate-card">
+      <h1>Tearoom could not start</h1>
+      <p id="boot-error-text" className="error" role="alert">{readError}</p>
+    </div>
+  </div>;
+
+  const notice = actionError || readError || snapshot.serviceError;
+  return <>
+    <WorkspacePanes drawerRef={drawer} taskId={taskId}
+      rail={<WorkspaceRail snapshot={snapshot} selected={route} agents={agents} onNavigate={navigate} onCreate={openCreate} />}
+      notice={<p id="workspace-notice" className="error workspace-notice" role="alert" hidden={!notice}>
+        {notice}
+        {!actionError && !readError && snapshot.serviceError && <button type="button" className="workspace-notice-action"
+          data-action="open-runtime-recovery" onClick={() => navigate("settings", null)}>Runtime &amp; recovery</button>}
+      </p>}
+      peek={activeTask && <TaskInspector key={activeTask.id} task={activeTask}
+        projectTitle={projects.find((project) => project.id === taskProjectId)?.title}
+        bots={bots} records={currentTaskRead?.records ?? []} workers={currentTaskRead?.workers ?? []}
+        onClose={closeTask} onTerminal={(worker, name) => drawer.current?.show({ worker }, name)}
+        onDelete={async () => { closeTask(); await refresh(); }}
+        onCopyCli={async (target) => copyText(target.joinRecipe || (await transport.taskDetail({ task: target.id })).joinRecipe)}
+        onRefresh={refresh} onError={reportError} />}>
+      {route.kind === "settings" ? <section className="f6-canvas workspace-settings">
+        <WorkspaceSettings path={snapshot.home} agents={agents} policy={snapshot.workerPolicy} onRecovered={refresh} />
+      </section> : route.kind === "bot" ? <BotDirectPage key={activeBot?.id} bot={activeBot ?? null}
+        directProject={currentProjectRead?.detail} records={currentProjectRead?.records ?? []}
+        tasks={tasks} agents={agents} onTask={openTask}
+        onTerminal={(project, bot, name) => drawer.current?.show({ project, bot }, name)}
+        onWakeTerminal={(project, seq, occurrence) => drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`)}
+        onOpenSettings={(bot) => openModal({ kind: "bot-settings", bot })}
+        onAddBot={() => openCreate("bot")} onRefresh={refresh} onError={reportError} />
+      : activeProject ? <ProjectWorkspace key={activeProject.id} project={activeProject}
+        detail={currentProjectRead?.detail} bots={bots} activeTaskId={taskId}
+        onTask={openTask} onCreateTask={() => openCreate("task", activeProject.id)}
+        onRefresh={refresh} onDelete={refresh} onError={reportError} />
+      : <section className="f6-canvas home-empty">
+        <h1 className="room-title">Start your workspace</h1>
+        <div className="inline-form">
+          <button type="button" className="primary" onClick={() => openCreate("project")}>New Project</button>
+          <button type="button" className="secondary" onClick={() => openCreate("bot")}>New Bot</button>
         </div>
-      </div>
-
-      <div id="app" className="app desktop-face" hidden>
-        <aside id="workspace-rail" className="rail" aria-label="Workspace navigation" />
-        <div id="rail-resize" className="pane-resize" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Resize navigation" aria-controls="workspace-rail"></div>
-
-        <main id="main" className="conversation">
-          <p id="workspace-notice" className="error workspace-notice" role="alert" hidden></p>
-          <div className="workspace-stage">
-            <section id="workspace-view" className="format-view" hidden></section>
-            <div id="peek-resize" className="pane-resize" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Resize task detail" aria-controls="side-peek"></div>
-            <aside id="side-peek" className="side-peek" role="dialog" aria-labelledby="peek-title" hidden></aside>
-          </div>
-        </main>
-
-        <TerminalDrawer ref={drawer} />
-      </div>
-
-      <div id="modal-host" className="modal-host" role="dialog" aria-modal="true" tabIndex={-1} hidden></div>
-    </>
-  );
+      </section>}
+    </WorkspacePanes>
+    {modal && <WorkspaceDialog label={modal.kind === "bot-settings" ? `${modal.bot.name} Settings` : `New ${modal.kind}`}
+      returnFocus={modalFocus} onClose={() => setModal(null)}>
+      {modal.kind === "bot-settings" ? <BotSettingsModal bot={modal.bot} agents={agents}
+        onCancel={() => setModal(null)} onSaved={async () => { setModal(null); await refresh(); }}
+        onDeleted={async () => { navigate("home", null); await refresh(); }} />
+      : <CreateModal kind={modal.kind} snapshot={snapshot} projectId={modal.projectId} onCancel={() => setModal(null)}
+        onBot={async (created) => { navigate("bot", created.id); }}
+        onProject={async (id) => { navigate("project", id); }}
+        onTask={async (projectId, created: Pick<TaskSummary, "id">) => {
+          setModal(null);
+          select({ kind: "project", id: projectId }, created.id);
+          await refresh();
+        }} />}
+    </WorkspaceDialog>}
+  </>;
 }
