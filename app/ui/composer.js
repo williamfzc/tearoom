@@ -1,17 +1,22 @@
 // Unified Project/Task composer: atomic Bot mentions, IME-safe submission,
 // durable drafts, attachments, replies, and plain-text Record serialization.
-import {
-  Editor, Document, Paragraph, Text, HardBreak, History, Placeholder, Mention,
-} from "./vendor/composer.min.js";
+import { createElement } from "react";
+import { mountLegacyView } from "./src/mountLegacyView.ts";
+import Document from "@tiptap/extension-document";
+import HardBreak from "@tiptap/extension-hard-break";
+import History from "@tiptap/extension-history";
+import Mention from "@tiptap/extension-mention";
+import Paragraph from "@tiptap/extension-paragraph";
+import Placeholder from "@tiptap/extension-placeholder";
+import Text from "@tiptap/extension-text";
+import { ComposerEditor } from "./src/components/ComposerEditor.tsx";
 import { createAttachmentController } from "./attachments.js";
-import { idempotency } from "./transport.js";
+import { idempotency } from "./src/ipc/transport.ts";
 import { replyChip, replyTarget } from "./reply.js";
 import { element } from "./ui.js";
 
 const drafts = new Map();
-const instances = new Set();
 const mentionPattern = /(?:^|[\s\p{Script=Han}\p{P}\p{S}])[@＠]([\p{L}\p{Nd}][\p{L}\p{Nd}_-]*)/gu;
-let observer;
 
 function plainDoc(text) {
   const content = [];
@@ -119,7 +124,7 @@ export function createComposer(options) {
   const send = element("button", "primary", options.submitLabel);
   send.type = "submit";
   const listId = `${options.name}-mentions`;
-  let attachment, suggestionOpen = false, composing = false;
+  let attachment, editor, suggestionOpen = false, composing = false;
   let current = { text: (draft.text || "").trim(), names: namesIn(draft.text || "") };
 
   const showReply = () => {
@@ -134,7 +139,7 @@ export function createComposer(options) {
     }));
   };
   const update = () => {
-    if (editor.isDestroyed) return;
+    if (!editor || editor.isDestroyed) return;
     const doc = editor.getJSON();
     const raw = plainText(doc);
     current = { text: raw.trim(), names: namesIn(raw) };
@@ -156,8 +161,7 @@ export function createComposer(options) {
     allow: () => !composing,
     render: () => suggestionRenderer(entry, listId, (open) => { suggestionOpen = open; }),
   });
-  const editor = new Editor({
-    element: entry,
+  const editorOptions = {
     content: draft.doc || plainDoc(draft.text),
     extensions: [
       Document, Paragraph, Text, HardBreak, History,
@@ -189,7 +193,11 @@ export function createComposer(options) {
       },
     },
     onUpdate: update,
-  });
+  };
+  mountLegacyView(entry, createElement(ComposerEditor, {
+    options: editorOptions,
+    onReady: (instance) => { editor = instance; },
+  }), form);
   editor.view.dom.setAttribute("name", options.name);
   editor.view.dom.dataset.composer = options.name;
   attachment = createAttachmentController({
@@ -203,19 +211,6 @@ export function createComposer(options) {
   form.append(replyBar, entry, attachment.slot, attachment.feedback, attachment.input, row);
   if (options.description) row.append(attachment.choose, options.description, send);
   else row.append(attachment.choose, send);
-  const instance = { form, editor };
-  instances.add(instance);
-  if (!observer) {
-    observer = new MutationObserver(() => {
-      for (const item of instances) {
-        if (item.form.isConnected) continue;
-        item.editor.destroy();
-        instances.delete(item);
-      }
-    });
-    observer.observe(document, { childList: true, subtree: true });
-  }
-
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (send.disabled || draft.sending) return;
@@ -236,7 +231,7 @@ export function createComposer(options) {
         draft.sending = false;
         draft.text = ""; draft.doc = null; draft.reply = null;
         draft.key = null; draft.signature = null;
-        if (!editor.isDestroyed) {
+        if (editor && !editor.isDestroyed) {
           editor.commands.clearContent(true);
           showReply();
         }

@@ -1,6 +1,6 @@
 // Workspace Settings recovery for the local service and embedded hc core.
 import { element } from "./ui.js";
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 
 function serviceRunning(status) {
   return status?.running ?? status?.service?.running ?? status?.serviceRunning;

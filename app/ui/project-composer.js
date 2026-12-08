@@ -1,5 +1,5 @@
 // Decoupled Project creation modal: pure Task workspace without Bot rosters.
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 import { element } from "./ui.js";
 
 export function renderProjectComposer(container, _snapshot, { onCancel, onCreated }) {

@@ -3,7 +3,7 @@ import { botLiveState, liveDot } from "./live-state.js";
 import { renderAttachmentLinks } from "./attachments.js";
 import { projectComposer } from "./project-message-composer.js";
 import { jumpToRecord, replyReference } from "./reply.js";
-import { idempotency, transport } from "./transport.js";
+import { idempotency, transport } from "./src/ipc/transport.ts";
 import { element, formatClockTime, formatFullTime, icon, initials, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
 
 const expandedPlans = new Set();

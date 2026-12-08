@@ -37,9 +37,12 @@ baseline_path = pathlib.Path("scripts/line-baseline.txt")
 bad = []
 
 over = {}
-FRONTEND = {".css", ".html", ".js", ".svg"}
-sources = [pathlib.Path("src"), pathlib.Path("app/src"), pathlib.Path("app/ui")]
-for p in sorted(p for base in sources for p in base.rglob("*")):
+FRONTEND = {".css", ".html", ".js", ".svg", ".ts", ".tsx"}
+sources = [pathlib.Path("src"), pathlib.Path("app/src"), pathlib.Path("app/ui/src")]
+paths = [p for base in sources for p in base.rglob("*")]
+paths += [p for p in pathlib.Path("app/ui").iterdir() if p.is_file()]
+paths += [pathlib.Path("app/ui/index.html")]
+for p in sorted(paths):
     if p.suffix != ".rs" and p.suffix not in FRONTEND:
         continue
     lines = p.read_text(encoding="utf-8").splitlines()

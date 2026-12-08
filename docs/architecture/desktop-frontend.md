@@ -10,8 +10,7 @@ timestamp: 2026-12-08
 # Desktop frontend architecture
 
 This document defines the target architecture for Tearoom's Tauri desktop UI
-under `app/` and serves as the self-contained migration blueprint for any Agent
-or maintainer executing the cutover. Product behavior stays governed by
+under `app/` and serves as the self-contained migration blueprint for the cutover. Product behavior stays governed by
 [../product.md](../product.md) and [../reference/app.md](../reference/app.md);
 this change stays strictly inside the Outside UI layer ([layers.md](layers.md))
 and adds no entity, Store schema change, or desktop-only backend capability.
@@ -19,8 +18,8 @@ and adds no entity, Store schema change, or desktop-only backend capability.
 ## Why replace the current vanilla JS renderer
 
 The desktop UI began as a small prototype embedded straight from `app/ui/` with
-no build step. It has since grown to ~5,200 lines across 30 untyped ES modules
-plus hand-bundled vendor scripts. Continuing on imperative vanilla DOM creates
+no build step. At the start of this migration, it had grown to about 5,200 lines
+across 30 untyped ES modules plus hand-bundled vendor scripts. Continuing on imperative vanilla DOM creates
 four concrete costs:
 
 1. **Full-tree demolition on every poll:** `app/ui/app.js` replaces entire DOM
@@ -47,12 +46,16 @@ dependency budget:
 | Build tool | `Vite` (static SPA output to `app/dist/`) | Official Tauri v2 recommendation; fast HMR in `tauri dev`, clean static assets for WebView |
 | Language | `TypeScript` (`strict: true`, `noUncheckedIndexedAccess: true`) | Static contract across the ~48 Tauri IPC commands and view props |
 | UI framework | `React 19` | Declarative DOM reconciliation; first-class ecosystem for all required desktop primitives; highest accuracy for AI-assisted maintenance |
-| Styling | Tailwind CSS v4 (or CSS Modules) mapped to existing dark/light CSS tokens | Preserves the exact visual token system from `app/ui/app.css` without a heavy component theme |
+| Styling | CSS with shared [desktop tokens](../../app/ui/src/styles/tokens.css) | Both themes use a neutral palette with amber for Needs you. Bold titles, quiet metadata, and filled pill selections establish hierarchy. |
 | Editor | `@tiptap/react` (+ Document, Paragraph, Text, HardBreak, History, Placeholder, Mention) | Replaces hand-bundled `vendor/composer.min.js` and manual `MutationObserver` cleanup |
 | Pane layout | `react-resizable-panels` | Replaces hand-rolled pointer/keyboard resize formulas while enforcing bounded widths |
 | Overlays & menus | `@radix-ui/react-dialog`, `@radix-ui/react-dropdown-menu` | Accessible focus trapping, `Esc` dismissal, focus return, and viewport-safe positioning |
 | Terminal | `@xterm/xterm` + `@xterm/addon-fit` | Replaces checked-in `vendor/xterm.min.js` |
 | State | Local React state + a single thin store hook (at most `zustand` if needed) | SQLite via Tauri IPC remains the single source of truth; no Redux or client cache framework |
+
+Google Sans Flex supplies the Latin UI type, with platform CJK and other script
+fallbacks and system monospace for the terminal and code. Vite packages the
+Latin WOFF2 and the SIL Open Font License together for offline use.
 
 ### Explicit refusals
 
@@ -60,8 +63,7 @@ dependency budget:
 - **No heavy opinionated UI kit** (MUI, Ant Design, Chakra): breaks Tearoom's
   restrained monochrome + amber `Needs you` visual contract.
 - **No dual parallel UIs:** per the [clean-break policy](../product.md#clean-break-policy),
-  retire the old vanilla JS files, `app/ui/vendor/`, and
-  `scripts/build-composer.mjs` in the same cutover once parity holds.
+  retire the old vanilla JS files and their temporary hosts before merging the cutover.
 - **No `tauri-specta` or Rust codegen macros in the initial migration:** define
   explicit TypeScript types in `transport.ts` first; reopen codegen only if
   IPC schema drift becomes a recurring defect.
@@ -147,14 +149,18 @@ local dev, browser checks, CI, and release packaging stay green:
 
 ## Recommended execution sequence
 
-Execute the migration in clean, reviewable commits on one branch (no half-migrated
-dual UI on `main`):
+Execute the migration in reviewable checkpoints on one branch. There is one Vite
+entry and one renderer. During the cutover, React mounts the shell around the
+remaining imperative feature hosts so the browser suite can run at each
+checkpoint. Remove those hosts with their final React replacements before
+merging the cutover.
 
 1. **Scaffold toolchain:** initialize `app/ui/` with `pnpm`, Vite, strict
    TypeScript, React 19, and `transport.ts` / `types.ts`; wire `Makefile`,
    `app/tauri.conf.json`, `check-line-budget.sh`, and CI.
-2. **Shell, layout, and navigation:** build the app shell, dark/light tokens,
-   `react-resizable-panels` layout, rail, empty home, and workspace error notice.
+2. **Shell, layout, and navigation:** migrate the shell, token stylesheet, rail,
+   and terminal first. Move the splitters to `react-resizable-panels` alongside
+   the workspace state that controls the pane lifecycle.
 3. **Core surfaces:** port Bot Direct Chat (with `@tiptap/react` Composer,
    attachments, replies, recovery menu, and `session_reset` divider), Project
    Task Board + Wakes, Task Side Peek (active-only Worker bar, Decisions,

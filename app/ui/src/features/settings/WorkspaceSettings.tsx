@@ -1,0 +1,227 @@
+// Workspace Settings owns appearance, Worker access, recovery, and local workspace controls.
+// It is mounted through the legacy view boundary until the workspace route moves into React.
+import { useEffect, useRef, useState } from "react";
+import type { AgentDto, WorkerPolicy } from "../../ipc/types";
+import { transport } from "../../ipc/transport";
+import { appearancePreference, setAppearance } from "../../../appearance.js";
+import { runtimeRecoverySection } from "../../../runtime-recovery.js";
+
+const DEFAULT_POLICY: WorkerPolicy = {
+  defaultAgent: "pi",
+  allowCustomCommand: false,
+  agents: { pi: { allowed: true, model: null } },
+};
+
+interface WorkspaceSettingsProps {
+  path: string;
+  agents?: AgentDto[];
+  policy?: WorkerPolicy;
+  onSave?: (policy: WorkerPolicy) => Promise<{ policy?: WorkerPolicy } | void>;
+  onRecovered?: () => void | Promise<void>;
+}
+
+export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, onSave, onRecovered }: WorkspaceSettingsProps) {
+  const [appearance, setPreferredAppearance] = useState(appearancePreference());
+  const [appearanceFeedback, setAppearanceFeedback] = useState("");
+  const [copyFeedback, setCopyFeedback] = useState("");
+
+  async function copyPath(input: HTMLInputElement) {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopyFeedback("Path copied.");
+    } catch {
+      input.focus();
+      input.select();
+      setCopyFeedback("Path selected. Copy it with your keyboard.");
+    }
+  }
+
+  return (
+    <>
+      <header className="f6-head"><h1 className="room-title" tabIndex={-1}>Settings</h1></header>
+      <label className="settings-row">
+        <span className="settings-label">Appearance</span>
+        <select
+          className="text-input"
+          name="appearance"
+          value={appearance}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setPreferredAppearance(value);
+            setAppearanceFeedback(setAppearance(value) ? "" : "Appearance changed for this session.");
+          }}
+        >
+          <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+        </select>
+      </label>
+      <p className="helper-text settings-feedback" role="status">{appearanceFeedback}</p>
+      <RuntimeRecovery onRecovered={onRecovered} />
+      <WorkerAccess initialAgents={agents} policy={policy || DEFAULT_POLICY} onSave={onSave} />
+      <div className="settings-row settings-workspace">
+        <label className="settings-label" htmlFor="workspace-path">Workspace location</label>
+        <div className="settings-path">
+          <input className="text-input mono" id="workspace-path" name="workspace_path" value={path} readOnly />
+          <button className="secondary" type="button" onClick={(event) => {
+            const input = event.currentTarget.parentElement?.querySelector<HTMLInputElement>("input");
+            if (input) void copyPath(input);
+          }}>
+            Copy path
+          </button>
+        </div>
+        <p className="helper-text settings-feedback" role="status">{copyFeedback}</p>
+      </div>
+    </>
+  );
+}
+
+function RuntimeRecovery({ onRecovered }: Pick<WorkspaceSettingsProps, "onRecovered">) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!host) return;
+    const section = runtimeRecoverySection({ onRecovered });
+    host.replaceChildren(section);
+    return () => { host.replaceChildren(); };
+  }, [host, onRecovered]);
+  return <div ref={setHost} />;
+}
+
+interface WorkerAccessProps {
+  initialAgents: AgentDto[];
+  policy: WorkerPolicy;
+  onSave?: WorkspaceSettingsProps["onSave"];
+}
+
+function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
+  const [draft, setDraft] = useState<WorkerPolicy>(() => structuredClone(policy || DEFAULT_POLICY));
+  const [catalog, setCatalog] = useState(initialAgents);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const picker = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    setScanning(true);
+    void transport.agents().then((result) => {
+      if (active) setCatalog(result.agents);
+    }).catch(() => {}).finally(() => {
+      if (active) setScanning(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const detected = catalog.filter((agent) => agent.kind !== "template" && (agent.installed || agent.configured));
+  const allowed = Object.keys(draft.agents).filter((id) => draft.agents[id]?.allowed);
+  const updateRule = (id: string, rule: { allowed: boolean; model: string | null }) =>
+    setDraft((current) => ({ ...current, agents: { ...current.agents, [id]: rule } }));
+
+  async function save() {
+    setSaving(true);
+    setFeedback("");
+    try {
+      const next: WorkerPolicy = {
+        ...draft,
+        agents: Object.fromEntries(Object.entries(draft.agents).map(([id, rule]) => [
+          id, { ...rule, model: rule.model?.trim() || null },
+        ])),
+      };
+      const result = onSave ? await onSave(next) : await transport.workerPolicyUpdate({ policy: next });
+      setDraft(result?.policy ?? next);
+      setFeedback("Worker access saved.");
+    } catch (error) {
+      setFeedback(String(error instanceof Error ? error.message : error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="settings-worker-policy">
+      <h2 className="settings-section-title">Workers / Agents</h2>
+      <p className="helper-text">Runtimes Bots and Wakes may use. Interactive Bot choices are unaffected; an empty model keeps the Agent default.</p>
+      <div className="settings-worker-toolbar">
+        <span className="helper-text">Allowed Agents</span>
+        <details className="menu worker-add" ref={picker}>
+          <summary aria-label="Add Agents allowed for Workers">+ Add Agent</summary>
+          <div className="menu-panel worker-add-panel">
+            <p className="helper-text worker-scan-status" role="status">
+              {scanning ? "Scanning local Agents…" : "Select detected Agents to allow for Workers."}
+            </p>
+            {detected.filter((agent) => !draft.agents[agent.id]?.allowed).map((agent) => (
+              <label className="worker-agent-option" key={agent.id}>
+                <input
+                  type="checkbox"
+                  name={`worker_add_${agent.id}`}
+                  checked={checked.includes(agent.id)}
+                  onChange={(event) => {
+                    const selected = event.currentTarget.checked;
+                    setChecked((ids) => selected
+                      ? [...ids, agent.id] : ids.filter((id) => id !== agent.id));
+                  }}
+                />
+                <span>{agent.name || agent.id}</span>
+              </label>
+            ))}
+            {!scanning && detected.every((agent) => draft.agents[agent.id]?.allowed) &&
+              <p className="helper-text">Every detected Agent is already allowed.</p>}
+            <button
+              className="primary worker-add-selected"
+              type="button"
+              disabled={!checked.length}
+              onClick={() => {
+                setDraft((current) => ({
+                  ...current,
+                  agents: Object.fromEntries([
+                    ...Object.entries(current.agents),
+                    ...checked.map((id) => [id, { allowed: true, model: null }] as const),
+                  ]),
+                }));
+                setChecked([]);
+                if (picker.current) picker.current.open = false;
+              }}
+            >Add selected</button>
+          </div>
+        </details>
+      </div>
+      <div className="settings-worker-rows">
+        {allowed.length ? allowed.map((id, index) => {
+          const agent = catalog.find((candidate) => candidate.id === id);
+          const rule = draft.agents[id]!;
+          return (
+            <div className="settings-row settings-worker-row" data-agent-id={id} key={id}>
+              <span className="settings-worker-identity"><span className="settings-label">{agent?.name || id}</span><code className="settings-worker-id">{id}</code></span>
+              <span className="settings-worker-controls">
+                <input
+                  className="text-input mono"
+                  type="text"
+                  value={rule.model || ""}
+                  placeholder="Default model"
+                  list={`worker-models-${index}`}
+                  name={`worker_model_${id}`}
+                  aria-label={`Worker model for ${agent?.name || id}`}
+                  onChange={(event) => updateRule(id, { allowed: true, model: event.currentTarget.value || null })}
+                />
+                <datalist id={`worker-models-${index}`}>
+                  {(agent?.models || []).map((model) => <option value={model} key={model} />)}
+                </datalist>
+                <button className="secondary worker-remove" type="button" aria-label={`Remove ${agent?.name || id} from Worker Agents`}
+                  onClick={() => updateRule(id, { ...rule, allowed: false })}>Remove</button>
+              </span>
+            </div>
+          );
+        }) : <p className="helper-text settings-worker-empty">No Agents are allowed for Workers.</p>}
+      </div>
+      <label className="settings-custom-command">
+        <input type="checkbox" name="worker_allow_custom_command" checked={draft.allowCustomCommand}
+          onChange={(event) => {
+            const allow = event.currentTarget.checked;
+            setDraft((current) => ({ ...current, allowCustomCommand: allow }));
+          }} />
+        Allow arbitrary custom Worker commands (unsafe; wrappers can bypass Agent rules)
+      </label>
+      <button className="primary" type="button" disabled={saving} onClick={() => void save()}>Save Worker access</button>
+      <p className="helper-text settings-feedback" role="status">{feedback}</p>
+    </section>
+  );
+}

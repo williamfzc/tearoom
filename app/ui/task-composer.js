@@ -1,7 +1,17 @@
 // Task creation modal with optional Project selection, criteria, and Bot assignees.
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 import { element } from "./ui.js";
 
+/**
+ * @param {HTMLElement} container
+ * @param {import("./src/ipc/types").ProjectSummary[]} projects
+ * @param {{
+ *   bots?: import("./src/ipc/types").BotSummary[],
+ *   projectId?: string,
+ *   onCancel: () => void,
+ *   onCreated: (projectId: string, task: Pick<import("./src/ipc/types").TaskSummary, "id">) => Promise<void>,
+ * }} options
+ */
 export function renderTaskComposer(container, projects, { bots = [], projectId, onCancel, onCreated }) {
   const form = element("form", "modal-form");
   form.id = "task-composer";

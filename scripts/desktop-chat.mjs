@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { browserOptions, loadChromium, startUiServer } from "./browser-support.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const UI = resolve(process.argv[2] || join(here, "..", "app", "ui"));
+const UI = resolve(process.argv[2] || join(here, "..", "app", "dist"));
 const chromium = await loadChromium("desktop-chat");
 const browserLaunch = browserOptions(chromium);
 const { server, baseUrl } = await startUiServer(UI);
@@ -773,6 +773,13 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
   const filesTab = page.getByRole("tab", { name: /^Files(?: \d+)?$/ });
   check("Task detail opens on Activity", await activityTab.getAttribute("aria-selected") === "true");
   check("Task detail keeps Files in a separate tab", await filesTab.count() === 1);
+  check("the desktop title loads its bundled font without a remote request", await page.evaluate(async () => {
+    const family = getComputedStyle(document.querySelector(".peek-title")).fontFamily.split(",")[0];
+    const faces = await document.fonts.load(`800 26px ${family}`, "Tearoom");
+    return faces.length === 1 && performance.getEntriesByType("resource").some((entry) =>
+      /\.woff2$/.test(entry.name) && new URL(entry.name).origin === location.origin)
+      && performance.getEntriesByType("resource").every((entry) => new URL(entry.name).origin === location.origin);
+  }));
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-task-layout-light.png" });
   await activityTab.press("ArrowRight");
   check("Files tab becomes active without changing the Task", await filesTab.getAttribute("aria-selected") === "true"
@@ -965,6 +972,13 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
       && getComputedStyle(document.querySelector(".project-composer [name='project_message']")).resize === "none"
       && !["auto", "scroll"].includes(getComputedStyle(questions).overflowY);
   }));
+  await page.locator("#rail-projects .rail-project-item").first().click();
+  const filter = page.getByRole("searchbox", { name: "Filter Tasks" });
+  const rows = page.locator("#workspace-view .task-row");
+  await filter.fill("no-matching-task");
+  check("Project Task search filters out unmatched rows", await rows.count() === 0);
+  await filter.fill("");
+  check("Clearing Project Task search restores matching rows", await rows.count() > 0);
 }, { viewport: { width: 1440, height: 820 }, colorScheme: "dark" });
 
 await runScenario("Resizable navigation, board, and Task panes", async (page) => {

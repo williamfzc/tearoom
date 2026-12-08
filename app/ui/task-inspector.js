@@ -2,7 +2,7 @@
 import { renderTaskContent, renderTaskOverview } from "./task-detail-content.js";
 import { renderTaskComposerBar, renderTaskDecisions } from "./task-timeline.js";
 import { renderActiveWorkers } from "./task-workers.js";
-import { idempotency, transport } from "./transport.js";
+import { idempotency, transport } from "./src/ipc/transport.ts";
 import { copyText, element, icon, taskStatusLabels } from "./ui.js";
 
 const editOpen = new Set();

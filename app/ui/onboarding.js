@@ -1,6 +1,6 @@
 // Empty workspace entry and first Bot creation modal.
 import { renderBotForm } from "./bot-form.js";
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 import { element } from "./ui.js";
 
 export function renderEmptyHome(openCreate) {

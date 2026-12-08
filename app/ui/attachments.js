@@ -1,6 +1,6 @@
 // Browser-side attachment lifecycle shared by Project and Task composers.
 // Bytes are uploaded once; Records keep the returned hash-bound reference.
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 import { openLightbox } from "./media-preview.js";
 import { element } from "./ui.js";
 

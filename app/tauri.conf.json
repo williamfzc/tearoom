@@ -4,7 +4,10 @@
   "version": "0.3.0",
   "identifier": "app.tearoom.desktop",
   "build": {
-    "frontendDist": "./ui"
+    "beforeDevCommand": "pnpm dev --host 127.0.0.1",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "./dist"
   },
   "app": {
     "withGlobalTauri": true,
@@ -20,7 +23,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
+      "devCsp": "default-src 'self'; connect-src 'self' ws://127.0.0.1:1420; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     }
   },
   "bundle": {

@@ -1,0 +1,108 @@
+// Workspace navigation in the Outside UI layer.
+// Owns keyed Project and Bot rows and the controls that change the active view.
+import { useLayoutEffect, useRef } from "react";
+import { summarizeBot } from "../../../bot-form.js";
+import { botLiveState } from "../../../live-state.js";
+import { icon, needsYouLabel } from "../../../ui.js";
+import type { AgentDto, BotSummary, ProjectSummary, WorkspaceSnapshot } from "../../ipc/types";
+
+interface RailProps {
+  snapshot: WorkspaceSnapshot;
+  selected: { kind: string; id: string | null };
+  agents: AgentDto[];
+  onNavigate: (kind: "project" | "bot" | "settings", id: string | null) => void;
+  onCreate: (kind: "project" | "bot") => void;
+}
+
+function ProjectRow({ project, current, onSelect }: {
+  project: ProjectSummary;
+  current: boolean;
+  onSelect: () => void;
+}) {
+  const counts = project.counts;
+  const attention = counts?.needsYou ?? 0;
+  const running = counts?.activeWorkers ?? 0;
+  const open = (counts?.todo ?? 0) + (counts?.inProgress ?? 0) + (counts?.waiting ?? 0);
+  const badge = attention > 0
+    ? { count: attention, tone: "warn", dot: "needs", label: `${attention} need your attention` }
+    : running > 0
+      ? { count: running, tone: "live", dot: "working", label: `${running} worker${running > 1 ? "s" : ""} running` }
+      : { count: open, tone: "muted", dot: "", label: `${open} open tasks` };
+
+  return (
+    <button type="button" className="rail-item rail-project-item" data-project-id={project.id}
+      aria-current={current ? "page" : undefined} onClick={onSelect}
+      aria-label={badge.count > 0 ? `${project.title}, ${badge.label}` : undefined}>
+      <span className="rail-item-title">{project.title}</span>
+      {badge.dot && <span className={`live-dot is-${badge.dot}`} aria-hidden="true" />}
+      {badge.count > 0 && <span className={`rail-count-${badge.tone}`}>{badge.count}</span>}
+    </button>
+  );
+}
+
+function BotRow({ bot, agents, current, onSelect }: {
+  bot: BotSummary;
+  agents: AgentDto[];
+  current: boolean;
+  onSelect: () => void;
+}) {
+  const live = botLiveState(bot);
+  return (
+    <button type="button" className="rail-item rail-bot-item" data-bot-id={bot.id}
+      title={`${summarizeBot(bot, agents)} · ${live.label}`} aria-current={current ? "page" : undefined} onClick={onSelect}>
+      <span className={`live-dot is-${live.tone}`} role="img" aria-label={live.label} title={live.label} />
+      <span className="rail-bot-meta">
+        <span className="rail-bot-name">{bot.name}</span>
+        {bot.openAskCount > 0
+          ? <span className="rail-bot-ask">{needsYouLabel("ask")} ({bot.openAskCount})</span>
+          : live.live && <span className={`rail-bot-status is-${live.tone}`}>
+            {live.detail ? `${live.label} · ${live.detail}` : live.label}
+          </span>}
+      </span>
+    </button>
+  );
+}
+
+export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate }: RailProps) {
+  const settingsIcon = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => { settingsIcon.current?.replaceChildren(icon("settings", 15)); }, []);
+  return (
+    <>
+      <header className="rail-head" data-tauri-drag-region="deep">
+        <span className="rail-brand">Tearoom</span>
+      </header>
+      <div id="rail-scroll" className="rail-scroll">
+        <section className="rail-group" aria-label="Projects">
+          <div className="rail-group-head">
+            <span className="rail-section">Projects</span>
+            <button id="add-project-btn" className="rail-add" type="button" aria-label="New Project"
+              title="New Project" onClick={() => onCreate("project")}>+</button>
+          </div>
+          <div id="rail-projects" className="rail-list">
+            {snapshot.projects.map((project) => <ProjectRow key={project.id} project={project}
+              current={selected.kind === "project" && selected.id === project.id}
+              onSelect={() => onNavigate("project", project.id)} />)}
+          </div>
+        </section>
+        <section className="rail-bots-section" aria-label="Bots">
+          <div className="rail-group-head">
+            <span className="rail-section">Bots</span>
+            <button id="add-bot-btn" className="rail-add" type="button" aria-label="New Bot"
+              title="New Bot" onClick={() => onCreate("bot")}>+</button>
+          </div>
+          <div id="rail-bots" className="rail-list">
+            {snapshot.bots.map((bot) => <BotRow key={bot.id} bot={bot} agents={agents}
+              current={selected.kind === "bot" && selected.id === bot.id}
+              onSelect={() => onNavigate("bot", bot.id)} />)}
+          </div>
+        </section>
+      </div>
+      <footer className="rail-footer">
+        <button id="workspace-settings-button" className="rail-item" type="button"
+          aria-current={selected.kind === "settings" ? "page" : undefined} onClick={() => onNavigate("settings", null)}>
+          <span className="rail-icon" ref={settingsIcon} aria-hidden="true" />Settings
+        </button>
+      </footer>
+    </>
+  );
+}

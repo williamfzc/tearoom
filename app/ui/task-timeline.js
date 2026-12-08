@@ -2,7 +2,7 @@
 import { createComposer } from "./composer.js";
 import { jumpToRecord } from "./reply.js";
 import { dayKey, renderRecordNode } from "./task-timeline-events.js";
-import { idempotency, transport } from "./transport.js";
+import { idempotency, transport } from "./src/ipc/transport.ts";
 import { element, renderRichText } from "./ui.js";
 
 function botName(bots, id) {

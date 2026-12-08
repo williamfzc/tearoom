@@ -1,6 +1,6 @@
 // Agent compatibility hint, one-click `herdr-core` quiet template opt-in, and
 // live `agent_probe` test control for the Bot create/edit modal.
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 import { element, formatCommandArgv, parseCommandArgv } from "./ui.js";
 
 const READINESS_HINT = {

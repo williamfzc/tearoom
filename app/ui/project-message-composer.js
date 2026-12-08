@@ -1,6 +1,6 @@
 // Bot Direct Chat composer: Project-specific recipient routing and mutation feedback.
 import { createComposer } from "./composer.js";
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 
 export function projectComposer(project, members, act) {
   const { id } = project;

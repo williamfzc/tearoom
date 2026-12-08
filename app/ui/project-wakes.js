@@ -1,5 +1,5 @@
 // Lightweight Wakes projection over Project Wake Records (cron/every/at/command waits).
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 import { element } from "./ui.js";
 
 const btn = (text, cls, action) => {

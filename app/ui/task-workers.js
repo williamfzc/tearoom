@@ -1,6 +1,6 @@
 // Active Task Worker bar: the only top-of-peek Worker surface; settled runs stay in Activity.
 import { ACTIVE_WORKER_STATES, liveDot, liveElapsed, workerStateInfo } from "./live-state.js";
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 import { agentDisplayName, element, icon } from "./ui.js";
 
 function button(text, className, action) {

@@ -3,6 +3,8 @@
 bin/
 target/
 /scripts/node_modules/
+app/dist/
+app/ui/node_modules/
 
 # Tauri codegen writes JSON schemas here at build time; `app/capabilities/`
 # is the checked-in source they describe.

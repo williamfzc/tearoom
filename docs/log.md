@@ -8,6 +8,15 @@ timestamp: 2026-12-08
 
 # Change log
 
+## 2026-12-08 — Start the desktop renderer cutover
+
+The [desktop frontend](architecture/desktop-frontend.md) now builds one offline
+renderer with pnpm and Vite. The first migration checkpoint introduces a typed
+Tauri boundary, React-owned workspace surfaces, and package-managed TipTap and
+xterm. It also replaces the desktop typography and palette with the shared
+tokens defined in the architecture. The status page tracks the remaining
+imperative hosts and acceptance evidence.
+
 ## 2026-12-08 — Make Activity the canonical Worker history
 
 The Task Side Peek exposed the same Workers in the expandable Workers drawer,

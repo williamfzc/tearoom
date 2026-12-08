@@ -1,6 +1,6 @@
 // Task deliverable previews for bounded media, text/Markdown, and sandboxed HTML.
 import { onAppearanceChange, resolvedAppearance } from "./appearance.js";
-import { transport } from "./transport.js";
+import { transport } from "./src/ipc/transport.ts";
 import { element, renderRichText } from "./ui.js";
 
 const PREVIEW_EXT_RE = /\.(png|jpe?g|gif|webp|svg|html?|md|markdown|txt|log|json|mp4|webm)$/i;

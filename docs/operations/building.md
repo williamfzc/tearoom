@@ -51,33 +51,27 @@ boundary.
 
 ## Desktop development
 
-Run `make app-dev` from the repository root with Rust, Zig 0.16, and Node.js
-with npm installed. Tauri's built-in development server reloads the
-desktop webview when HTML, CSS, or JavaScript changes. Rust edits rebuild
-the desktop and its companion CLI, then restart the development window.
-The pinned Tauri CLI is fetched through npm on first use.
-An already running collaboration service keeps its current process.
+Use Rust, Zig 0.16, Node.js 24 with npm, and the pnpm version pinned in
+[`app/ui/package.json`](../../app/ui/package.json). Run `make app-dev` from
+the repository root. Vite serves the renderer at `127.0.0.1:1420` with HMR.
+Rust edits rebuild the desktop and companion CLI and restart the window.
+The pinned Tauri CLI is fetched through npm on first use. An already running
+collaboration service keeps its current process.
 
 The development window uses the configured Tearoom workspace (see
-[storage layout](../reference/storage-layout.md)). Use `make app-build` to
-build the desktop executable with its UI assets embedded.
+[storage layout](../reference/storage-layout.md)). `make app-build` builds
+the renderer into `app/dist/` and embeds it in the desktop executable.
+The [desktop frontend architecture](../architecture/desktop-frontend.md)
+owns the toolchain and asset contracts.
 
 ## Focused checks
 
-Use Node.js 24 and the locked browser tools for the desktop and phone UI.
-From the repository root, set them up once per checkout:
+Install the locked browser tools once per checkout:
 
 ```bash
 npm ci --prefix scripts
 ./scripts/node_modules/.bin/playwright install chromium
 ```
-
-The composer's offline TipTap/ProseMirror ESM bundle is checked in at
-`app/ui/vendor/composer.min.js`, with attribution in
-`app/ui/vendor/composer.LICENSES.txt`. After changing its locked dependencies in
-`scripts/package.json`, regenerate both with `node scripts/build-composer.mjs`
-(or `npm run build:composer --prefix scripts`). The bundle has no runtime CDN
-imports, matching the desktop CSP; do not edit the minified file by hand.
 
 On Linux, add `--with-deps` to the browser install command if the host lacks
 Chromium's system libraries. The [Test workflow](../../.github/workflows/test.yml)
@@ -90,7 +84,7 @@ runs `make check-browser` in a separate job.
 | Wakes, plan takeover, the firing envelope, or the Bot guide | `make journeys`; `cargo test --locked --test service known_gap_ -- --ignored` to watch a known gap fail |
 
 `make check-browser` serves the production UI in headless Chromium with
-controlled desktop command or LAN responses. Pair it with `make app-test`,
+controlled Tauri IPC responses. Pair it with `make app-test`,
 which uses Tauri's mock runtime to exercise the real desktop command
 handlers without opening a window. A browser failure writes a screenshot and
 details under `target/browser-tests/`, which the browser job uploads.

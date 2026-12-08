@@ -1,19 +1,20 @@
 // Bot Direct Chat workspace and decoupled Bot Settings modal (Agent, Model, Role, Delete).
-import { renderBotForm, summarizeBot } from "./bot-form.js";
-import { botLiveState, statePill } from "./live-state.js";
+import { renderBotForm } from "./bot-form.js";
+import { createElement } from "react";
 import { renderProjectThread } from "./project-thread.js";
-import { transport } from "./transport.js";
-import { element, icon } from "./ui.js";
+import { transport } from "./src/ipc/transport.ts";
+import { element } from "./ui.js";
+import { BotDirectPage } from "./src/features/bots/BotDirectPage.tsx";
+import { mountLegacyView } from "./src/mountLegacyView.ts";
 
 let cachedAgents = null;
-const recoveryFeedback = new Map();
-const recoveryTimers = new Map();
+let page;
 
-function button(text, classes = "secondary", action = null) {
-  const btn = element("button", classes, text);
-  btn.type = "button";
-  if (action) btn.addEventListener("click", action);
-  return btn;
+function button(text, classes, action) {
+  const node = element("button", classes, text);
+  node.type = "button";
+  action && node.addEventListener("click", action);
+  return node;
 }
 
 export function renderBotPage(bot, directProject, options) {
@@ -22,112 +23,19 @@ export function renderBotPage(bot, directProject, options) {
     onRefresh, onError, onOpenSettings, onAddBot,
   } = options;
   if (agents.length) cachedAgents = agents;
-  const page = element("section", "f6-canvas project-workspace is-thread bot-direct-page");
-
-  if (!bot) {
-    const head = element("header", "f6-head");
-  head.setAttribute("data-tauri-drag-region", "deep");
-    head.append(element("div", "f6-head-left", ""), element("div", "head-actions"));
-    page.append(head);
-    const empty = element("div", "empty-panel");
-    empty.append(
-      element("p", "muted", "No bots yet. Create a Bot to connect an Agent CLI."),
-      button("+ New Bot", "primary", () => onAddBot?.()),
-    );
-    page.append(empty);
-    return page;
-  }
-
-  const head = element("header", "f6-head");
-  head.setAttribute("data-tauri-drag-region", "deep");
-  const left = element("div", "f6-head-left");
-  const live = botLiveState(bot, directProject?.botSessions?.[0]);
-  left.append(
-    element("h1", "room-title", bot.name),
-    statePill(live.tone, live.label, { title: live.detail || live.label }),
-    element("span", "bot-model-badge", summarizeBot(bot, cachedAgents || agents)),
-  );
-  const actions = element("div", "head-actions");
-  if (bot.directProjectId) {
-    const term = button(">_ Terminal", "secondary", () => onTerminal?.(bot.directProjectId, bot.id, bot.name));
-    actions.append(term);
-  }
-  const settings = button("Settings", "secondary", () => onOpenSettings?.(bot));
-  actions.append(settings);
-  if (bot.directProjectId) {
-    actions.append(botRecoveryMenu(bot, bot.directProjectId, { onRefresh, onError }));
-  }
-  const feedback = recoveryFeedback.get(bot.id);
-  if (feedback) {
-    const status = element("span", "bot-recovery-feedback", feedback);
-    status.dataset.botFeedback = bot.id;
-    status.setAttribute("role", "status");
-    actions.append(status);
-  }
-  head.append(left, actions);
-  page.append(head);
-
-  const syntheticProject = directProject || {
-    id: bot.directProjectId,
-    title: bot.name,
-    bots: [bot.id],
-    botSessions: [],
-    openAsks: [],
-    openWakes: [],
-  };
-  page.append(renderProjectThread(syntheticProject, records, {
-    bots: [bot],
-    tasks,
-    onTask,
-    onTerminal,
-    onWakeTerminal,
-    onRefresh,
-    onError,
+  if (!page) page = element("section", "f6-canvas project-workspace is-thread bot-direct-page");
+  const syntheticProject = bot && (directProject || {
+    id: bot.directProjectId, title: bot.name, bots: [bot.id],
+    botSessions: [], openAsks: [], openWakes: [],
+  });
+  const thread = bot ? renderProjectThread(syntheticProject, records, {
+    bots: [bot], tasks, onTask, onTerminal, onWakeTerminal, onRefresh, onError,
+  }) : null;
+  mountLegacyView(page, createElement(BotDirectPage, {
+    bot, directProject, agents: cachedAgents || agents, thread,
+    onTerminal, onOpenSettings, onAddBot, onRefresh, onError,
   }));
   return page;
-}
-
-function botRecoveryMenu(bot, project, { onRefresh, onError }) {
-  const menu = element("details", "menu");
-  const summary = Object.assign(element("summary", "icon-button"), { title: "Bot recovery" });
-  summary.setAttribute("aria-label", "Bot recovery menu");
-  summary.append(icon("more", 16));
-  const panel = element("div", "menu-panel");
-  const item = (label, action, name) => {
-    const node = button(label, "menu-item", action);
-    node.dataset.action = name;
-    panel.append(node);
-    return node;
-  };
-  const run = async (operation, message) => {
-    menu.open = false;
-    onError?.(null);
-    try {
-      await operation();
-      recoveryFeedback.set(bot.id, message);
-      clearTimeout(recoveryTimers.get(bot.id));
-      recoveryTimers.set(bot.id, setTimeout(() => {
-        recoveryFeedback.delete(bot.id);
-        for (const node of document.querySelectorAll("[data-bot-feedback]")) {
-          if (node.dataset.botFeedback === bot.id) node.remove();
-        }
-      }, 5000));
-      await onRefresh?.();
-    } catch (error) {
-      onError?.(error);
-    }
-  };
-  item("New session", () => run(() => transport.projectNewSession({
-    project, bot: bot.id, confirm: true,
-  }), "New session started"), "new-session");
-  item("Restart Bot session", () => run(() => transport.projectRestart({
-    project, bot: bot.id, confirm: true,
-  }), "Bot session restarted"), "restart-bot");
-  item("Retry / reset delivery", () => run(() => transport.resetKnock({
-    project, bot: bot.id,
-  }), "Delivery retry reset"), "reset-delivery");
-  menu.append(summary, panel);
-  return menu;
 }
 
 export async function renderBotSettingsModal(container, bot, { onSaved, onDeleted, onCancel }) {

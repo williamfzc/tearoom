@@ -3,11 +3,12 @@ BIN     := bin
 RUST_MANIFEST := Cargo.toml
 APP_MANIFEST := app/Cargo.toml
 TAURI_CLI_VERSION := 2.12.6
+PNPM ?= pnpm
 RELEASE_TAG ?= v0.0.0-dev
 RELEASE_DIR ?= dist/releases/$(RELEASE_TAG)
 RELEASE_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 RELEASE_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
-.PHONY: all build cli app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
+.PHONY: all build cli frontend-install frontend-typecheck frontend-build app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
 
 all: build
 
@@ -33,24 +34,33 @@ test:
 journeys:
 	$(CARGO) test --locked --manifest-path $(RUST_MANIFEST) --test service -- --ignored --skip known_gap_
 
-# The desktop app is an Outside face over the same Store; its command-layer
-# tests join the check chain like the CLI's.
-app-build:
+# Vite owns the static bundle embedded by Tauri and shared by browser checks.
+frontend-install:
+	$(PNPM) --dir app/ui install --frozen-lockfile
+
+frontend-typecheck: frontend-install
+	$(PNPM) --dir app/ui typecheck
+
+frontend-build: frontend-typecheck
+	$(PNPM) --dir app/ui build
+
+# The desktop app is an Outside face over the same Store; build its UI first.
+app-build: frontend-build
 	$(CARGO) build --locked --manifest-path $(APP_MANIFEST)
 
-app-dev:
+app-dev: frontend-install
 	cd app && TEAROOM_DEV_CARGO="$(CARGO)" npm exec --yes --package=@tauri-apps/cli@$(TAURI_CLI_VERSION) -- tauri dev --runner ../scripts/app-dev-cargo.sh $(APP_DEV_ARGS) -- --locked
 
 # The desktop app is an Outside face over the same Store; its command-layer
 # tests join the check chain like the CLI's. They drive the real `tearoom`
 # binary, so it is built first and they exercise this tree, not the last build.
-app-test: cli
+app-test: cli frontend-build
 	$(CARGO) test --locked --manifest-path $(APP_MANIFEST)
 
 app-fmt:
 	$(CARGO) fmt --manifest-path $(APP_MANIFEST) -- --check
 
-app-vet:
+app-vet: frontend-build
 	$(CARGO) clippy --locked --manifest-path $(APP_MANIFEST) --all-targets -- -D warnings
 
 # The evaluation set must stay a bidirectional story<->proof map: a marker
@@ -77,8 +87,9 @@ target-replay: cli
 	@./scripts/target-replay.sh
 
 # The browser checks use Playwright and Chromium in a separate CI job. Pass
-# UI=<dir>/app/ui to check an exported commit instead of the checkout.
+# UI=<dir>/app/dist to check an exported commit instead of the checkout.
 desktop-chat:
+	$(MAKE) frontend-build
 	node scripts/desktop-chat.mjs "$(UI)"
 
 check-browser: desktop-chat

@@ -1,63 +1,6 @@
-/* Tearoom tokens, application shell, minimal navigation rail, and gate surfaces. */
+/* Tearoom application shell, navigation rail, control defaults, and gate surfaces. */
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-:root {
-  color-scheme: dark;
-  --bg: #0F0F0E;
-  --rail-bg: #141413;
-  --surface: #1A1A18;
-  --sheet-bg: #181816;
-  --surface-subtle: #20201E;
-  --hover: #242422;
-  --active-tint: #2B2A27;
-  --border: rgba(250, 249, 245, 0.08);
-  --border-strong: rgba(250, 249, 245, 0.16);
-  --ink: #F2F0EA;
-  --muted: #A5A29A;
-  --faint: #969289;
-  --btn-primary-bg: #F2F0EA;
-  --btn-primary-hover: #FFFFFF;
-  --btn-primary-ink: #141312;
-  --accent: #D97757;
-  --accent-soft: rgba(217, 119, 87, 0.12);
-  --warn: #E5A93B;
-  --warn-bg: rgba(229, 169, 59, 0.10);
-  --ok: #58C27D;
-  --danger: #F07A72;
-  --danger-bg: rgba(240, 122, 114, 0.10);
-  --shadow-md: 0 12px 30px rgba(0, 0, 0, 0.42);
-  --shadow-sheet: -14px 0 36px rgba(0, 0, 0, 0.36);
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
-}
-:root[data-appearance="light"] {
-  color-scheme: light;
-  --bg: #FCFCFD;
-  --rail-bg: var(--bg);
-  --surface: #FFFFFF;
-  --sheet-bg: var(--bg);
-  --surface-subtle: #F2F4F7;
-  --hover: #EDF0F4;
-  --active-tint: #E3EBF2;
-  --border: rgba(33, 49, 66, 0.11);
-  --border-strong: rgba(33, 49, 66, 0.24);
-  --ink: #191E25;
-  --muted: #4D5764;
-  --faint: #5F6975;
-  --btn-primary-bg: #315F87;
-  --btn-primary-hover: #264E74;
-  --btn-primary-ink: #FFFFFF;
-  --accent: #315F87;
-  --accent-soft: rgba(49, 95, 135, 0.10);
-  --warn: #9A5B08;
-  --warn-bg: rgba(180, 83, 9, 0.08);
-  --ok: #1F7A46;
-  --danger: #B4211A;
-  --danger-bg: rgba(180, 33, 26, 0.08);
-  --shadow-md: 0 10px 26px rgba(26, 24, 20, 0.08);
-  --shadow-sheet: -14px 0 32px rgba(26, 24, 20, 0.06);
-}
-
 html, body { height: 100%; }
 body {
   margin: 0; color: var(--ink); background: var(--bg);
@@ -79,7 +22,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 svg { flex: none; }
 
 .primary, .secondary, .danger-btn {
-  border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 500; cursor: pointer;
+  border-radius: 999px; padding: 6px 13px; font-size: 13px; font-weight: 700; cursor: pointer;
   white-space: nowrap; flex: none;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 80ms ease;
 }
@@ -114,25 +57,25 @@ svg { flex: none; }
   display: flex; align-items: center; min-height: 62px;
   padding: 36px 14px 6px 16px; -webkit-app-region: drag;
 }
-.rail-brand { font-size: 13.5px; font-weight: 600; letter-spacing: 0.01em; }
+.rail-brand { font-size: 21px; font-weight: 800; letter-spacing: -0.045em; }
 .rail-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 6px 10px 12px; }
 .rail-group { margin-top: 6px; }
 .rail-group-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 8px; }
-.rail-section { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint); }
+.rail-section { font-size: 12px; font-weight: 750; color: var(--muted); }
 .rail-add {
   border: 0; background: transparent; color: var(--faint); width: 22px; height: 22px; border-radius: 6px;
   cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1;
 }
 .rail-add:hover { background: var(--hover); color: var(--ink); }
-.rail-list { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; }
+.rail-list { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
 .rail-item {
   width: 100%; display: flex; align-items: center; gap: 8px; text-align: left;
-  border: 0; background: transparent; padding: 7px 9px; border-radius: 7px; cursor: pointer;
+  border: 0; background: transparent; padding: 8px 10px; border-radius: 13px; cursor: pointer;
   font-size: 13px; color: var(--muted);
   transition: background-color 120ms ease, color 120ms ease;
 }
 .rail-item:hover { background: var(--hover); color: var(--ink); }
-.rail-item[aria-current="page"] { background: var(--active-tint); color: var(--ink); font-weight: 500; }
+.rail-item[aria-current="page"] { background: var(--active-tint); color: var(--ink); font-weight: 700; }
 .rail-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-count-warn { font-size: 11px; font-weight: 600; color: var(--warn); font-variant-numeric: tabular-nums; flex: none; font-family: var(--font-mono); }
 .rail-count-live { font-size: 11px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; flex: none; font-family: var(--font-mono); }
@@ -156,7 +99,7 @@ svg { flex: none; }
   width: min(540px, 100%); background: var(--surface); border: 1px solid var(--border);
   border-radius: 14px; padding: 28px 30px; box-shadow: var(--shadow-md);
 }
-.hero-title { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 6px; text-wrap: balance; }
+.hero-title { font-size: 30px; font-weight: 800; letter-spacing: -0.045em; margin: 0 0 6px; text-wrap: balance; }
 .gate-card > .muted { margin: 0 0 18px; }
 .field-label { display: block; margin: 14px 0 5px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .text-input, .text-area {
