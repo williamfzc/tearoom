@@ -159,7 +159,7 @@ impl Runtime for HcRuntime {
         if let Some(workspace) = &self.workspace_label {
             labels["tearoom.workspace"] = json!(workspace);
         }
-        let mut argv = bot.command.clone();
+        let mut argv = super::ensure_pi_lifecycle(&bot.command)?;
         if matches!(prog, "traecli" | "trae-cli" | "traex" | "trae")
             && !argv.iter().any(|a| a == "--add-dir")
         {

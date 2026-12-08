@@ -30,6 +30,8 @@ impl WorkerRuntime for HcRuntime {
         let labels = json!({"tearoom.workspace": launch.workspace_label, "tearoom.task": launch.task_id, "tearoom.worker": launch.worker_id});
         let mut env = super::agent_env(self.client.socket())
             .map_err(|error| WorkerLaunchFailure::Refused(error.to_string()))?;
+        let command = super::ensure_pi_lifecycle(&launch.command)
+            .map_err(|error| WorkerLaunchFailure::Refused(error.to_string()))?;
         env.extend(
             [
                 ("TEAROOM_ACTOR", String::new()),
@@ -42,7 +44,7 @@ impl WorkerRuntime for HcRuntime {
             .into_iter()
             .map(|(k, v)| (k.into(), Value::String(v))),
         );
-        let value = self.client.call("terminal.run", json!({"argv": launch.command, "cwd": launch.cwd, "name": launch.panel, "labels": labels, "env": env, "no_parent": true}), self.timeout).map_err(classify_launch)?;
+        let value = self.client.call("terminal.run", json!({"argv": command, "cwd": launch.cwd, "name": launch.panel, "labels": labels, "env": env, "no_parent": true}), self.timeout).map_err(classify_launch)?;
         let address = value["address"]
             .as_str()
             .context("hc launch returned no exact terminal address")

@@ -82,6 +82,59 @@ fn env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Materialize the bundled Pi lifecycle extension in Tearoom's service state.
+/// Worker commands can then refer to one absolute path without depending on a
+/// Bot home or on the source checkout being present at runtime.
+pub fn ensure_pi_lifecycle(command: &[String]) -> Result<Vec<String>> {
+    ensure_pi_lifecycle_at(command, &service_dir()?)
+}
+
+pub fn ensure_pi_lifecycle_at(command: &[String], state_dir: &Path) -> Result<Vec<String>> {
+    let Some(program) = command
+        .first()
+        .and_then(|value| Path::new(value).file_name())
+    else {
+        return Ok(command.to_vec());
+    };
+    if !matches!(program.to_str(), Some("pi" | "pi-real")) {
+        return Ok(command.to_vec());
+    }
+    let extension = state_dir.join("pi-hc-status.ts");
+    let bundled = include_str!("../scripts/pi-hc-status.ts");
+    // Index of the `--extension` value (the flag occupies the preceding slot).
+    let extension_value = command
+        .windows(2)
+        .position(|pair| pair[0] == "--extension")
+        .map(|flag_index| flag_index + 1);
+    let existing = extension_value.map(|index| Path::new(&command[index]));
+    // Pre-cutover builds materialized the adapter inside each Bot home as
+    // `tearoom-pi-status.ts` and persisted that argv. It is Tearoom-owned
+    // legacy state, not an owner extension: redirect it to the one state-dir
+    // copy so adapter fixes reach Bots created by the older build.
+    let legacy_managed = existing
+        .and_then(|path| path.file_name())
+        .is_some_and(|name| name == "tearoom-pi-status.ts");
+    if existing.is_some_and(|path| path == extension) {
+        fs::create_dir_all(state_dir)?;
+        if fs::read_to_string(&extension).ok().as_deref() != Some(bundled) {
+            fs::write(&extension, bundled)?;
+        }
+        return Ok(command.to_vec());
+    }
+    if existing.is_some() && !legacy_managed {
+        // An explicit owner extension is never replaced or refreshed.
+        return Ok(command.to_vec());
+    }
+    fs::create_dir_all(state_dir)?;
+    fs::write(&extension, bundled)?;
+    let mut resolved = command.to_vec();
+    match extension_value {
+        Some(index) => resolved[index] = extension.display().to_string(),
+        None => resolved.extend(["--extension".into(), extension.display().to_string()]),
+    }
+    Ok(resolved)
+}
+
 /// Resolve the per-user service state directory used by both the CLI and
 /// copied recipes.
 pub fn service_dir() -> Result<PathBuf> {
@@ -184,4 +237,79 @@ pub fn task_join_recipe(root: &Path, number: u64, task_id: &str) -> String {
          tearoom task show --task {reference}"
     ));
     recipe
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pi_worker_commands_get_one_bundled_extension_and_keep_other_commands_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let pi =
+            ensure_pi_lifecycle_at(&["pi".into(), "--model".into(), "fast".into()], dir.path())
+                .unwrap();
+        assert_eq!(pi[0], "pi");
+        assert_eq!(pi[1..3], ["--model", "fast"]);
+        assert_eq!(pi[3], "--extension");
+        assert!(Path::new(&pi[4]).is_file());
+        assert!(fs::read_to_string(&pi[4])
+            .unwrap()
+            .contains("agent_settled"));
+        assert_eq!(ensure_pi_lifecycle_at(&pi, dir.path()).unwrap(), pi);
+        let user_extension = dir.path().join("user.ts");
+        fs::write(&user_extension, "user extension").unwrap();
+        let user_command = vec![
+            "pi".into(),
+            "--extension".into(),
+            user_extension.display().to_string(),
+        ];
+        assert_eq!(
+            ensure_pi_lifecycle_at(&user_command, dir.path()).unwrap(),
+            user_command
+        );
+        assert_eq!(
+            fs::read_to_string(user_extension).unwrap(),
+            "user extension"
+        );
+        assert_eq!(
+            ensure_pi_lifecycle_at(&["opencode".into()], dir.path()).unwrap(),
+            ["opencode"]
+        );
+    }
+
+    #[test]
+    fn legacy_bot_home_pi_extension_is_redirected_to_the_state_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("bots/pi-old/tearoom-pi-status.ts");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        fs::write(&legacy, "stale pre-cutover adapter").unwrap();
+        let legacy_command = vec![
+            "/Users/me/.tearoom/bots/pi-old/bin/pi".into(),
+            "--model".into(),
+            "ark/kuka-t".into(),
+            "--extension".into(),
+            legacy.display().to_string(),
+        ];
+
+        let migrated = ensure_pi_lifecycle_at(&legacy_command, dir.path()).unwrap();
+        assert_eq!(migrated.len(), legacy_command.len());
+        assert_eq!(migrated[0], legacy_command[0]);
+        assert_eq!(migrated[1..3], ["--model", "ark/kuka-t"]);
+        assert_eq!(migrated[3], "--extension");
+        let canonical = dir.path().join("pi-hc-status.ts");
+        assert_eq!(migrated[4], canonical.display().to_string());
+        let refreshed = fs::read_to_string(&canonical).unwrap();
+        assert!(refreshed.contains("agent_settled"));
+        // The orphaned Bot-home file is left untouched but no longer referenced.
+        assert_eq!(
+            fs::read_to_string(&legacy).unwrap(),
+            "stale pre-cutover adapter"
+        );
+        // Normalizing the migrated argv again is a no-op.
+        assert_eq!(
+            ensure_pi_lifecycle_at(&migrated, dir.path()).unwrap(),
+            migrated
+        );
+    }
 }

@@ -264,6 +264,17 @@ mod tests {
         assert!(!tracker.report_settles(false));
         assert!(tracker.report_settles(true));
     }
+
+    #[test]
+    fn adapter_error_then_idle_is_not_a_clean_end() {
+        let mut tracker = WorkerEventTracker::default();
+        tracker.reset_before_submit();
+        tracker.observe(&json!({"params":{"type":"status","data":{"status":{"state":"working"}}}}));
+        tracker.observe(&json!({"params":{"type":"status","data":{"status":{"state":"error"}}}}));
+        tracker.observe(&json!({"params":{"type":"status","data":{"status":{"state":"idle"}}}}));
+        assert!(!tracker.clean_end());
+        assert!(!tracker.report_settles(false));
+    }
     #[test]
     fn clean_end_requires_an_armed_working_to_idle_edge() {
         let mut tracker = WorkerEventTracker::default();

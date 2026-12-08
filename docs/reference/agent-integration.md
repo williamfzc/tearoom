@@ -54,15 +54,26 @@ Codex launches (detected from `command[0]`) must include `--no-daemon` in
 
 ### Pi lifecycle status
 
-Pi does not emit OSC 7501 by default; pass the bundled
+Pi does not emit OSC 7501 by default; the bundled
 [`scripts/pi-hc-status.ts`](../../scripts/pi-hc-status.ts) extension (printed
-by `tearoom skill --pi-extension`) via `--extension` in the Bot or Worker
-`command` argv. On `tool_execution_start`, it emits OSC 7501 `state=working`
-with a bounded one-line `msg` (`<toolName>: <preview>`, 64 chars preview / 80
-total). `herdr-core` requires `msg` and `title` to be base64-encoded while
-`state`, `kind`, and `progress` stay plain `key=value` words — a plain-text
-`msg` voids the entire OSC 7501 record. Pi 0.73.1 exposes no
-question/permission/sign-in event and its `agent_error` handler does not fire.
+by `tearoom skill --pi-extension`) supplies it. Every Pi spawn — a Bot panel
+from its stored `command` or a Worker preset launch — normalizes the argv at
+the shared launch boundary and materializes the current extension in
+Tearoom's service state (`$TEAROOM_SERVICE_DIR/pi-hc-status.ts`), so launches
+do not depend on a Bot home or the source checkout. A command without
+`--extension` gets the state copy appended; a command naming the pre-cutover
+managed path `bots/<bot-id>/tearoom-pi-status.ts` is redirected to the refreshed
+state copy (the old file is left on disk); any other explicit `--extension`
+path is an owner extension and is preserved untouched.
+On `tool_execution_start`, it emits OSC 7501 `state=working` with a bounded
+one-line `msg` (`<toolName>: <preview>`, 64 chars preview / 80 total).
+`herdr-core` requires `msg` and `title` to be base64-encoded while `state`,
+`kind`, and `progress` stay plain `key=value` words — a plain-text `msg` voids
+the entire OSC 7501 record. Failed Pi attempts report `error`, and a retry
+returns to `working`. When Pi emits `agent_settled` after a failed final
+attempt, a one-shot Worker prints the failure reason and exits nonzero. The
+Bot session stays available for inspection. Older Pi builds without that
+event retain the error status for inspection.
 
 ### Antigravity CLI
 

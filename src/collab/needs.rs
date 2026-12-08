@@ -8,8 +8,8 @@ use crate::store::knocks::BotMailbox;
 use serde_json::{json, Value};
 
 /// Why a Task needs its owner: the Task's open asks, a live `blocked` or
-/// `error` terminal on each active Worker, and every `unconfirmed`/`lost`
-/// Worker run awaiting review. `panel_state` maps a panel name to its
+/// `error` terminal on each active Worker, and each `unconfirmed`/`lost`
+/// run without a recorded stop request. `panel_state` maps a panel name to its
 /// observed `hc` state; an unobserved panel raises nothing — no Needs you
 /// derived from silence (docs/domain/open-questions.md).
 pub fn task_reasons<'a>(
@@ -19,7 +19,9 @@ pub fn task_reasons<'a>(
 ) -> Vec<Value> {
     let mut reasons: Vec<Value> = asks.iter().map(ask_reason).collect();
     for worker in workers {
-        if matches!(worker.state, WorkerState::Unconfirmed | WorkerState::Lost) {
+        if !worker.stop_requested
+            && matches!(worker.state, WorkerState::Unconfirmed | WorkerState::Lost)
+        {
             reasons.push(json!({
                 "reason": "attention",
                 "worker": worker.id,
@@ -190,9 +192,12 @@ mod tests {
 
     #[test]
     fn lost_and_unconfirmed_workers_need_review() {
+        let mut stopped = worker("w3", "t1", WorkerState::Unconfirmed);
+        stopped.stop_requested = true;
         let workers = [
             worker("w1", "t1", WorkerState::Lost),
             worker("w2", "t1", WorkerState::Unconfirmed),
+            stopped,
         ];
         assert_eq!(
             task_reasons(&[], &workers, nothing),

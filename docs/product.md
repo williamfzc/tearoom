@@ -167,7 +167,8 @@ reserved in amber and CLI/admin mechanics kept beneath the UI.
   terminal** (`blocked`: live `blocked`/`error` Bot or Worker `hc` terminal,
   cleared only in the terminal), and **Runtime attention** (`attention`: a Bot
   session that repeatedly failed to launch or acknowledge its inbox past retry
-  budget, or an `unconfirmed`/`lost` Worker run awaiting review).
+  budget, or an `unconfirmed`/`lost` Worker run awaiting review). A recorded
+  stop request clears the review indicator for that run.
 
 ## Concept budget
 
