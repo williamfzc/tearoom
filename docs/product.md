@@ -3,7 +3,7 @@ type: product
 title: Product definition
 description: Authoritative definition of Tearoom's Bots, Projects, Tasks, Workers, Record logs, push-hook delivery, and completion standard.
 tags: [product, scope, authority]
-timestamp: 2026-12-07
+timestamp: 2026-12-08
 ---
 
 # Product definition
@@ -152,9 +152,10 @@ reserved in amber and CLI/admin mechanics kept beneath the UI.
 - **High-signal Task Side Peek & assignee wakeups:** selecting a Task from any
   Project board or Bot chat chip slides open a focused **Task Side Peek**
   (**Layer 1**) showing title + completion criteria, a compact single-row
-  **Status + Assignees + Workers** strip (`>_` expands live Worker controls),
-  any embedded **Decision card** (`ask.options`), a unified chronological
-  **Timeline** (Worker runs, deliverables, Bot reasoning, owner comments), and
+  **Status + Assignees** strip, a conditional active-Worker bar (`>_` terminal
+  and **Stop**), any embedded **Decision card** (`ask.options`), a unified
+  chronological **Timeline** (Worker runs, deliverables, Bot reasoning, owner
+  comments), and
   a docked bottom comment box (`Comment · wakes @assignee…`) that wakes all
   assigned Bots (plus any explicit `@Bot`). Dismissing a peek restores focus
   to the Task row or chat chip that opened it.

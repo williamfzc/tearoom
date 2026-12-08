@@ -2,7 +2,7 @@
 import { initMentionInput, mentionedNames } from "./mention.js";
 import { createAttachmentController } from "./attachments.js";
 import { jumpToRecord, replyChip, replyTarget } from "./reply.js";
-import { dayKey, renderLiveWorkersStrip, renderRecordNode } from "./task-timeline-events.js";
+import { dayKey, renderRecordNode } from "./task-timeline-events.js";
 import { idempotency, transport } from "./transport.js";
 import { element, formatRelativeTime, renderRichText } from "./ui.js";
 
@@ -101,12 +101,11 @@ export function renderTaskDecisions(task, bots, mutate) {
   return wrap;
 }
 
-export function renderTaskTimeline(task, records = [], workers = [], bots = [], onTerminal = null, mutate = null, onReply = null) {
+export function renderTaskTimeline(task, records = [], workers = [], bots = [], onReply = null) {
   const section = element("section", "timeline-section");
-  const liveStrip = renderLiveWorkersStrip(workers, onTerminal, mutate);
   const openAsks = new Set((task.openAsks || []).map((ask) => ask.seq));
   const activity = records.filter((record) => !openAsks.has(record.seq));
-  if (!activity.length && !liveStrip) {
+  if (!activity.length) {
     section.append(element("p", "muted timeline-empty", "No activity yet."));
     return section;
   }
@@ -128,7 +127,6 @@ export function renderTaskTimeline(task, records = [], workers = [], bots = [], 
     }
     list.append(renderRecordNode(rec, bots, workerById, replyContext, task.id));
   }
-  if (liveStrip) list.append(liveStrip);
   section.append(list);
   return section;
 }

@@ -1,9 +1,7 @@
-// Causal Task timeline event renderers: day-grouped HH:MM audit stream with
-// exact woke badges, collapsible Worker prompts, and live running Worker cards.
-import { ACTIVE_WORKER_STATES, liveElapsed, statePill, workerStateInfo } from "./live-state.js";
+// Causal Task timeline event renderers: day-grouped audit stream, exact woke badges,
+// collapsible prompts/reports, concise Worker endings, and collapsed diagnostics.
 import { renderAttachmentLinks } from "./attachments.js";
 import { replyReference } from "./reply.js";
-import { transport } from "./transport.js";
 import {
   agentDisplayName, element, formatClockTime, formatDayLabel, formatDuration,
   formatFullTime, initials, renderRichText, taskStatusLabels,
@@ -32,6 +30,25 @@ const reviewLabel = (text) => {
   const match = String(text || "").trim().match(/^(pass|fail|approved|rejected)(?=\s*[:—-]|\s*$)/i);
   return match ? match[1].toUpperCase() : "";
 };
+
+function appendTimelineText(body, text, rec, expandedLabel) {
+  if (text.length <= 300 && text.split("\n").length <= 5) {
+    renderRichText(body, text);
+    return;
+  }
+  const key = `${rec.scope_id || rec.scope}:${rec.seq}`;
+  const details = element("details", "timeline-message-details");
+  details.open = expandedMessages.has(key);
+  details.append(element("summary", null, expandedLabel));
+  const full = element("div", "timeline-message-full");
+  renderRichText(full, text);
+  details.append(full);
+  details.addEventListener("toggle", () => {
+    if (details.open) expandedMessages.add(key);
+    else expandedMessages.delete(key);
+  });
+  body.append(element("p", "timeline-excerpt", firstLine(text)), details);
+}
 
 function compactEvent(rec, dotClass, text, extraNodes = []) {
   const row = element("div", "timeline-event");
@@ -108,31 +125,41 @@ function renderWorkerDone(rec, c, bots, workerById) {
   const item = element("article", `timeline-item is-worker is-ending-${ending}`);
   item.dataset.seq = String(rec.seq);
   const head = element("div", "timeline-head");
-  head.append(
-    element("span", "timeline-author", `${agent} (${c.worker_id || "worker"})`),
-    element("span", `timeline-outcome is-${ending}`, {
-      done: "Completed", failed: "Failed", canceled: "Canceled", lost: "Needs review",
-    }[ending] || ending),
-  );
-  if (typeof c.duration_ms === "number") head.append(element("span", "timeline-meta-chip", formatDuration(0, c.duration_ms)));
-  if (c.exit_code != null) head.append(element("span", "timeline-meta-chip", `exit ${c.exit_code}`));
+  const outcome = { done: "completed", failed: "failed", empty: "empty", canceled: "canceled", lost: "lost", unconfirmed: "unconfirmed" }[ending] || ending;
+  const started = w?.started_ms ?? w?.startedMs;
+  const finished = w?.finished_ms ?? w?.finishedMs;
+  const duration = typeof c.duration_ms === "number" ? c.duration_ms
+    : typeof started === "number" && typeof finished === "number" ? Math.max(0, finished - started) : null;
+  const tail = c.diagnostic_tail || w?.diagnostic_tail || w?.diagnosticTail || w?.error || "";
+  const lastLine = String(tail).split("\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+  const reason = String(c.error || w?.error || lastLine).replace(/\s+/g, " ").slice(0, 180);
+  const summary = `${agent} run ${outcome}${duration == null ? "" : ` · ${formatDuration(0, duration)}`}`
+    + (ending !== "done" && reason ? ` — ${reason}` : "");
+  head.append(element("span", `timeline-run-summary is-${ending}`, summary));
+  const verdict = reviewLabel(c.text || "");
+  if (verdict) head.append(element("span", `timeline-verdict is-${verdict.toLowerCase()}`, verdict));
   const woke = wokeBadge(bots, c.woke);
   if (woke) head.append(woke);
   else if (c.notify_suppressed) head.append(element("span", "timeline-quiet", `Quiet (${c.notify_suppressed})`));
   head.append(stampNode(rec.at));
   item.append(head);
+
   const text = c.text || "";
   if (text) {
-    const verdict = reviewLabel(text);
-    const result = element("div", "timeline-result-label", verdict ? "Verdict" : "Worker result");
-    if (verdict) result.append(element("span", `timeline-verdict is-${verdict.toLowerCase()}`, verdict));
     const body = element("div", "timeline-body");
-    renderRichText(body, text);
-    item.append(result, body);
-  } else if (c.diagnostic_tail || w?.diagnostic_tail || w?.error) {
-    const tail = c.diagnostic_tail || w?.diagnostic_tail || w?.error;
-    const raw = element("details", "diagnostic");
-    raw.append(element("summary", "", "Diagnostic output"), element("pre", "", tail));
+    appendTimelineText(body, text, rec, "Show full report");
+    item.append(body);
+  }
+
+  const exitCode = c.exit_code ?? w?.exit_code;
+  const signal = c.signal ?? w?.signal;
+  const diagnostics = [];
+  if (exitCode != null) diagnostics.push(`exit_code: ${exitCode}`);
+  if (signal != null) diagnostics.push(`signal: ${signal}`);
+  if (tail) diagnostics.push(String(tail));
+  if (diagnostics.length) {
+    const raw = element("details", "diagnostic timeline-diagnostics");
+    raw.append(element("summary", "", "Diagnostics"), element("pre", "", diagnostics.join("\n")));
     item.append(raw);
   }
   return item;
@@ -198,64 +225,13 @@ export function renderRecordNode(rec, bots, workerById, replyContext = {}, taskI
   const text = typeof c === "string" ? c : (c.text || c.note || "");
   if (text) {
     const body = element("div", "timeline-body");
-    if (!owner && typeof text === "string" && (text.length > 300 || text.split("\n").length > 5)) {
-      const key = `${rec.scope_id || rec.scope}:${rec.seq}`;
-      const details = element("details", "timeline-message-details");
-      details.open = expandedMessages.has(key);
-      details.append(element("summary", null, "Show details"));
-      const full = element("div", "timeline-message-full");
-      renderRichText(full, text);
-      details.append(full);
-      details.addEventListener("toggle", () => {
-        if (details.open) expandedMessages.add(key);
-        else expandedMessages.delete(key);
-      });
-      body.append(element("p", "timeline-excerpt", firstLine(text)), details);
-    } else {
-      renderRichText(body, text);
-    }
+    if (!owner && typeof text === "string") appendTimelineText(body, text, rec, "Show details");
+    else renderRichText(body, text);
     item.append(body);
   }
   const attachmentLinks = taskId && renderAttachmentLinks("task", taskId, c.attachments);
   if (attachmentLinks) item.append(attachmentLinks);
   return item;
-}
-
-export function renderLiveWorkersStrip(workers, onTerminal, mutate) {
-  const live = workers.filter((w) => ACTIVE_WORKER_STATES.has(w.state));
-  if (!live.length) return null;
-  const anyNeeds = live.some((w) => ["blocked", "error"].includes(w.panelStatus));
-  const box = element("div", `live-activity-card timeline-live ${anyNeeds ? "is-needs" : "is-working"}`);
-  for (const w of live) {
-    const row = element("div", "timeline-live-row");
-    const info = workerStateInfo(w);
-    const agent = agentOf(w.command, w);
-    const act = w.panelActivity || firstLine(w.prompt) || "";
-    const elapsed = liveElapsed(w.started_ms ?? w.startedMs, "timeline-time");
-    row.append(
-      statePill(info.tone, info.label, { compact: true }),
-      element("span", "timeline-live-text", act ? `${agent} · ${act}` : agent),
-    );
-    if (elapsed) row.append(elapsed);
-    if (onTerminal) {
-      const btn = element("button", "terminal-trigger", ">_");
-      btn.type = "button";
-      btn.setAttribute("aria-label", "Open Worker terminal");
-      btn.addEventListener("click", () => onTerminal(w.id, `${agent} · ${w.id}`));
-      row.append(btn);
-    }
-    if (mutate && !w.stop_requested) {
-      const stop = element("button", "danger-btn", "Stop");
-      stop.type = "button";
-      stop.addEventListener("click", async () => {
-        stop.disabled = true;
-        if (!await mutate(() => transport.workerStop({ worker: w.id }))) stop.disabled = false;
-      });
-      row.append(stop);
-    }
-    box.append(row);
-  }
-  return box;
 }
 
 export function dayKey(iso) {

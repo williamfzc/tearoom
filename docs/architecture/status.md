@@ -19,8 +19,8 @@ The main Rust crate and [desktop app](../reference/app.md) use the Format-6
 Bot, Project, Task, and Worker contracts. The desktop uses the same Store and
 CLI and presents decoupled Projects (pure Task boards in the upper rail), Bots
 Direct Chat (lower rail + decoupled Settings modal), and a Task Side Peek with
-Completion criteria, inline `Status`/`Assignees`/`Workers` controls, Decision
-cards, and a unified chronological Timeline.
+Completion criteria, inline `Status`/`Assignees` controls, a conditional
+active-Worker bar, Decision cards, and a unified chronological Timeline.
 
 | Boundary | Automated proof | Remaining acceptance |
 |---|---|---|

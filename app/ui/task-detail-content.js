@@ -34,13 +34,13 @@ export function renderTaskOverview(task, records) {
   return overview;
 }
 
-export function renderTaskContent(task, records, workers, bots, onTerminal, mutate, onError, onReply) {
+export function renderTaskContent(task, records, workers, bots, onError, onReply) {
   const content = element("div", "task-content");
   const bar = element("div", "task-tabs");
   bar.setAttribute("role", "tablist");
   bar.setAttribute("aria-label", "Task details");
   const activities = element("div", "task-tab-panel");
-  activities.append(renderTaskTimeline(task, records, workers, bots, onTerminal, mutate, onReply));
+  activities.append(renderTaskTimeline(task, records, workers, bots, onReply));
   const files = element("div", "task-tab-panel files-section");
   const entries = (task.files || []).filter(fileName);
   if (entries.length) {

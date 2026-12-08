@@ -3,10 +3,27 @@ type: log
 title: Change log
 description: Dated record of product decisions and structural changes, newest first.
 tags: [log, history]
-timestamp: 2026-12-07
+timestamp: 2026-12-08
 ---
 
 # Change log
+
+## 2026-12-08 — Make Activity the canonical Worker history
+
+The Task Side Peek exposed the same Workers in the expandable Workers drawer,
+the live Activity footer, and the durable Record stream. Settled runs and raw
+process diagnostics crowded out Goal, Progress, and owner decisions.
+
+**Choice:** remove the Workers toggle, drawer, Past runs list, and duplicate
+timeline live footer. Show only pending/launching/running Workers in one compact
+top bar with activity, elapsed time, terminal/stop controls, and any blocked
+terminal action. Keep every spawn, transition, and settlement in Activity:
+successful reports remain readable and expandable, failed or empty endings get
+one concise line, and exit/signal/tail evidence stays under **Diagnostics**.
+Project-level Needs-you aggregation still retains lost and unconfirmed review.
+
+**Refused:** maintaining a second settled-Worker list or showing raw exit and
+terminal output inline in the primary Task hierarchy.
 
 ## 2026-12-07 — Durable causal Task event log and timeline visibility
 

@@ -1,9 +1,7 @@
-// Task Workers section: flat status rows with elapsed duration and live terminal/stop controls.
-import { ACTIVE_WORKER_STATES, liveDot, liveElapsed, statePill, workerStateInfo } from "./live-state.js";
+// Active Task Worker bar: the only top-of-peek Worker surface; settled runs stay in Activity.
+import { ACTIVE_WORKER_STATES, liveDot, liveElapsed, workerStateInfo } from "./live-state.js";
 import { transport } from "./transport.js";
-import { agentDisplayName, element, formatDuration } from "./ui.js";
-
-const openHistory = new Set();
+import { agentDisplayName, element, icon } from "./ui.js";
 
 function button(text, className, action) {
   const node = element("button", className, text);
@@ -12,77 +10,64 @@ function button(text, className, action) {
   return node;
 }
 
-function workerLabel(worker) {
-  const firstLine = String(worker.prompt || "").split("\n").find((l) => l.trim());
-  return firstLine ? firstLine.trim() : worker.id;
-}
+const firstLine = (text) => String(text || "").split("\n").map((line) => line.trim()).find(Boolean) || "";
 
-export function renderWorkersPanel(task, workers = [], onTerminal, mutate) {
-  const section = element("section", "workers-section");
-  if (!workers.length) {
-    section.append(element("p", "muted workers-empty", "No workers yet."));
-    return section;
-  }
+export function renderActiveWorkers(task, workers = [], onTerminal, mutate) {
+  const active = workers.filter((worker) => ACTIVE_WORKER_STATES.has(worker.state));
+  if (!active.length) return null;
 
-  const list = element("div", "worker-list");
-  const history = element("details", "worker-history");
-  const past = element("div", "worker-list");
-  history.open = openHistory.has(task.id);
-  history.addEventListener("toggle", () => {
-    if (history.open) openHistory.add(task.id);
-    else openHistory.delete(task.id);
-  });
-  for (const worker of [...workers].reverse()) {
-    const active = ACTIVE_WORKER_STATES.has(worker.state);
-    const row = element("div", "worker-row");
-    row.dataset.workerId = worker.id;
-    const state = worker.panelStatus || worker.state;
+  const activeIds = new Set(active.map((worker) => worker.id));
+  const blockedEntry = (task.needsYou || []).find((item) => item?.reason === "blocked" && activeIds.has(item.worker));
+  const blockedWorker = active.find((worker) => ["blocked", "error"].includes(worker.panelStatus));
+  const blockedId = blockedEntry?.worker || blockedWorker?.id;
+  const box = element("section", `active-workers${blockedId ? " is-needs" : ""}`);
+
+  for (const worker of active) {
     const info = workerStateInfo(worker);
-    const agent = agentDisplayName(worker.command);
-    const startedMs = worker.started_ms ?? worker.startedMs;
-    const finishedMs = worker.finished_ms ?? worker.finishedMs;
-    const duration = active ? liveElapsed(startedMs, "worker-duration") : formatDuration(startedMs, finishedMs);
-
+    const agent = agentDisplayName(worker.command) || "worker";
+    const row = element("div", "active-worker-row");
+    row.dataset.workerId = worker.id;
     row.append(liveDot(info.tone, info.label));
-    const title = element("span", "worker-summary", workerLabel(worker));
-    title.title = worker.id;
-    row.append(title);
-    if (duration) row.append(typeof duration === "string" ? element("span", "worker-duration", duration) : duration);
-    row.append(statePill(info.tone, info.label, { compact: true }));
+    const name = element("span", "active-worker-name", agent);
+    name.title = worker.id;
+    const summary = element("span", "active-worker-summary", worker.panelActivity || firstLine(worker.prompt) || info.label);
+    summary.title = worker.prompt || worker.id;
+    row.append(name, summary);
+    const elapsedSince = worker.started_ms ?? worker.startedMs ?? Date.parse(worker.created);
+    const elapsed = liveElapsed(elapsedSince, "worker-duration");
+    if (elapsed) row.append(elapsed);
 
-    if (active) {
-      const attach = button(">_", "terminal-trigger", () => onTerminal(worker.id, agent ? `${agent} · ${worker.id}` : worker.id));
+    if (onTerminal) {
+      const attach = button(">_", "terminal-trigger", () => onTerminal(worker.id, `${agent} · ${worker.id}`));
       attach.setAttribute("aria-label", "Open Worker terminal");
+      row.append(attach);
+    }
+    if (mutate) {
       const stop = button("Stop", "danger-btn", async () => {
         stop.disabled = true;
         if (!await mutate(() => transport.workerStop({ worker: worker.id }))) stop.disabled = false;
       });
       stop.disabled = Boolean(worker.stop_requested);
-      row.append(attach, stop);
-      if (["blocked", "error"].includes(state)) {
-        const banner = element("div", "attention-banner", state === "error" ? "Worker terminal reported an error" : "Worker terminal is blocked");
-        banner.append(button("Open terminal", "secondary", () => onTerminal(worker.id, agent ? `${agent} · ${worker.id}` : worker.id)));
-        row.append(banner);
-      }
+      row.append(stop);
     }
-    if (worker.error) row.append(element("span", "error", worker.error));
-    if (worker.exit_code != null || worker.signal != null) {
-      const exit = worker.exit_code == null ? "" : `Exit ${worker.exit_code}`;
-      const signal = worker.signal == null ? "" : `Signal ${worker.signal}`;
-      row.append(element("span", "muted worker-state", [exit, signal].filter(Boolean).join(" · ")));
-    }
-    const tail = worker.diagnostic_tail ?? worker.diagnosticTail;
-    if (tail) {
-      const raw = element("details", "diagnostic");
-      raw.append(element("summary", "", "Diagnostic tail"), element("pre", "", tail));
-      row.append(raw);
-    }
-    (active ? list : past).append(row);
+    box.append(row);
   }
-  if (list.childElementCount) section.append(list);
-  if (past.childElementCount) {
-    history.append(element("summary", "", `Past runs (${past.childElementCount})`), past);
-    section.append(history);
+
+  if (blockedId) {
+    const state = blockedEntry?.state || blockedWorker?.panelStatus;
+    const strip = element("div", "needs-strip active-worker-needs");
+    const info = element("div", "needs-strip-info");
+    info.append(icon("alert", 15), element("span", "needs-strip-text",
+      `Needs you · ${state === "error" ? "Worker terminal error" : "Blocked terminal"}`));
+    strip.append(info);
+    if (onTerminal) {
+      strip.append(button("Open terminal", "secondary", () => {
+        const worker = active.find((item) => item.id === blockedId);
+        const agent = agentDisplayName(worker?.command) || "worker";
+        onTerminal(blockedId, `${agent} · ${blockedId}`);
+      }));
+    }
+    box.append(strip);
   }
-  return section;
+  return box;
 }

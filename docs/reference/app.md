@@ -52,19 +52,28 @@ Task workspaces) from **Bots** (direct conversational command centers):
   board or a `#number` chip in Bot Direct Chat slides out a focused **Task Side
   Peek** (`Esc`/`×` dismisses and restores focus). It holds `#number` + `⋯`
   (**Copy CLI link**, **Edit title & criteria**, **Delete Task**) + `×`, the
-  owning Project and title, a compact
-  single-row **Status + Assignees + Workers** bar (inline `Status` select,
-  clickable `@assignee` pills + `+ Assign` toggle, and expandable `Workers`
-  controls with `>_` attach / `Stop` and collapsible **Past runs** with diagnostics), and aligned **Goal**
+  owning Project and title, a compact single-row **Status + Assignees** bar
+  (inline `Status` select and clickable `@assignee` pills + `+ Assign` toggle),
+  and aligned **Goal**
   and **Progress** rows when those values are available. Progress comes from
-  recorded status reasons, Bot notes, and Worker results. **Hand off** on an
+  recorded status reasons, Bot notes, and Worker results. Active Workers
+  (`pending`, `launching`, or `running`) appear only in a compact bar directly
+  below the assignees: one line per Agent with current activity, elapsed time,
+  `>_` terminal attach, and **Stop**. A `blocked` / `error` active terminal also
+  raises an amber **Needs you** strip with **Open terminal**. Tasks with no
+  active Workers show no Worker-specific control above the tabs. Lost or
+  unconfirmed runs remain in Activity and project-level Needs-you triage.
+  **Hand off** on an
   open Task queues it for the chosen Bot and shows the handoff in **Activity**.
   **Assigned** lists the responsible Bots; Workers are temporary execution
   records and do not change that list.
-  A live `Needs you`
-  terminal banner appears for `blocked` / `attention`. The **Activity** tab
+  The **Activity** tab
   shows a unified chronological stream (Worker runs, status transitions, Bot
-  reports, owner comments) with expandable long Bot updates. Open **Decision**
+  reports, owner comments) with expandable long Bot updates and Worker reports.
+  Settled Worker runs use one concise Agent/outcome/duration line; failure and
+  empty-run reasons are truncated to that line, while exit codes, signals, and
+  raw diagnostic tails stay inside a collapsed **Diagnostics** disclosure.
+  Open **Decision**
   cards sit above the Task's progress and tabs and accept a choice or a written
   reply. Replies to Task comments carry the original note into the composer
   and include its Bot author in the wake recipients. The **Files** tab lists regular files in `TEAROOM_TASK_FILES`
@@ -132,12 +141,13 @@ Task workspaces) from **Bots** (direct conversational command centers):
 - **Task Side Peek timeline & board live signal:** renders the atomic Task
   event log ([collaboration.md](../architecture/collaboration.md#durable-task-event-log-and-causal-audit))
   grouped by day with exact local `HH:MM` timestamps, showing creation, edits,
-  `from → to` transitions, collapsible Worker launch prompts, settlement
-  outcomes with duration/exit codes and who was woken (`woke`). Comments that
-  wake no Bots appear as ordinary comments. The timeline also has a live
-  footer card for currently running Workers (elapsed time, OSC 7501 activity,
-  terminal/stop controls). Project Task rows surface the latest live Worker
-  activity or most recent timeline update directly on the board.
+  `from → to` transitions, collapsible Worker launch prompts and reports, and
+  settled outcomes with duration, concise failure reasons, collapsed process
+  diagnostics, and who was woken (`woke`). Comments that wake no Bots appear as
+  ordinary comments. Activity is the canonical home for Worker history; only
+  the conditional top bar shows currently active Workers.
+  Project Task rows surface the latest live Worker activity or most recent
+  timeline update directly on the board.
 - **Needs you (live-derived):** amber indicator naming `ask` (Project or Task
   decision asks), `blocked`, and `attention` separately. The definitions live in
   [product.md](../product.md#desktop-workspace).

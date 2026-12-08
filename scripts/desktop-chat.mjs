@@ -1,5 +1,5 @@
 // Format-6 desktop browser checks: decoupled Projects, lower-rail Bots Direct Chat,
-// Bot Settings modal, Task Side Peek (Assignees, Decision card, Timeline, Workers drawer), and Split View terminal.
+// Bot Settings modal, Task Side Peek (Assignees, Decision card, Timeline, active Workers), and Split View terminal.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -150,11 +150,13 @@ async function runScenario(name, body, options = {}) {
         item.startedMs = end - durationMs; item.started_ms = item.startedMs;
         item.finishedMs = end; item.finished_ms = end;
         item.state = workerState; item.diagnosticTail = diagnosticTail; item.diagnostic_tail = diagnosticTail;
+        item.exit_code ??= workerState === "failed" ? 1 : 0;
+        item.exitCode = item.exit_code;
         if (reportText) {
           const rec = addRecord("task", item.taskId, workerId, { type: "worker_report", text: reportText });
           item.resultSeq = rec.seq; item.result_seq = rec.seq;
         }
-        addRecord("task", item.taskId, "tearoom", { type: "worker_done", worker_id: workerId, state: workerState, text: reportText, diagnostic_tail: diagnosticTail });
+        addRecord("task", item.taskId, "tearoom", { type: "worker_done", worker_id: workerId, state: workerState, text: reportText, diagnostic_tail: diagnosticTail, exit_code: item.exit_code, signal: item.signal ?? null });
       },
       setPanel(key, stateName, reason = "", live = true) { state.panels.set(key, { state: stateName, reason, live }); },
       addNeedsYou(taskId, reason) { addReason(task(taskId), reason); },
@@ -442,8 +444,8 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   await page.evaluate(async (tid) => {
     const invoke = window.__TAURI_INTERNALS__.invoke;
     const old = await invoke("worker_spawn", { task: tid, agent: "pi", prompt: "Earlier attempt" });
+    old.exit_code = 1; old.signal = 9;
     window.__MOCK__.settleWorker(old.id, "failed", "Earlier error");
-    await invoke("worker_spawn", { task: tid, agent: "pi", prompt: "Verify the current change" });
   }, taskId);
   await page.locator(`#rail-bots .rail-bot-item[data-bot-id="${botId}"]`).click();
   await page.waitForSelector(`#workspace-view .task-card[data-task-id="${taskId}"]`);
@@ -451,6 +453,38 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   await page.waitForSelector("#side-peek:not([hidden])");
   check("clicking #N Task card inside Bot Direct Chat opens Task Side Peek cleanly",
     (await page.locator("#side-peek .peek-title").textContent()).includes("Ship decoupled UI"));
+  check("settled-only Task shows no Worker control above Goal or tabs",
+    await page.locator("#side-peek .active-workers").count() === 0
+    && await page.locator("#side-peek .workers-toggle-pill, #side-peek .workers-drawer").count() === 0);
+  const failedRun = page.locator("#side-peek .timeline-item").filter({ hasText: "pi run failed" });
+  await failedRun.waitFor();
+  check("failed Worker history is one concise summary with diagnostics collapsed",
+    (await failedRun.locator(".timeline-run-summary").textContent()).includes("12m 6s")
+    && (await failedRun.locator(".timeline-run-summary").textContent()).includes("Earlier error")
+    && await failedRun.locator("details.diagnostic").getAttribute("open") === null
+    && !(await failedRun.locator("pre").isVisible()));
+  await failedRun.locator("details.diagnostic summary").click();
+  check("collapsed Worker diagnostics retain exit, signal, and raw tail",
+    await failedRun.locator("pre").isVisible()
+    && (await failedRun.locator("pre").textContent()).includes("exit_code: 1")
+    && (await failedRun.locator("pre").textContent()).includes("signal: 9")
+    && (await failedRun.locator("pre").textContent()).includes("Earlier error"));
+  await failedRun.locator("details.diagnostic summary").click();
+
+  await page.evaluate((tid) => window.__TAURI_INTERNALS__.invoke("worker_spawn", {
+    task: tid, agent: "pi", prompt: "Verify the current change",
+  }), taskId);
+  const activeBar = page.locator("#side-peek .active-workers");
+  await activeBar.waitFor();
+  await activeBar.locator(".worker-duration").waitFor();
+  check("active Worker gets one compact top bar with elapsed, terminal, and Stop",
+    (await activeBar.textContent()).includes("pi")
+    && (await activeBar.textContent()).includes("Verify the current change")
+    && /\d+s/.test(await activeBar.locator(".worker-duration").textContent())
+    && await activeBar.getByRole("button", { name: "Open Worker terminal" }).isVisible()
+    && await activeBar.getByRole("button", { name: "Stop", exact: true }).isVisible()
+    && await page.locator("#side-peek .timeline-live").count() === 0
+    && await page.locator("#side-peek .workers-drawer").count() === 0);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-bot-chat-dark.png" });
   const questionSeq = await page.evaluate(async ([id, bot]) => {
     const seq = window.__MOCK__.ask(id, "Which task should we ship first?");
@@ -469,12 +503,9 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   await plan.locator("summary").click();
   check("the complete plan remains readable on demand", await plan.locator(".record-text").isVisible());
   await plan.locator("summary").click();
-  await page.locator("#side-peek .workers-toggle-pill").click();
-  const drawer = page.locator("#side-peek .workers-drawer");
-  check("currently running Worker is shown above folded past runs",
-    await drawer.locator(".worker-row").filter({ hasText: "Verify the current change" }).isVisible()
-    && !await drawer.getByText("Earlier attempt").isVisible()
-    && !await page.locator("#side-peek .timeline-live").isVisible());
+  check("active Worker stays in the single top bar while the owner handles a Decision",
+    await page.locator("#side-peek .active-worker-row").filter({ hasText: "Verify the current change" }).isVisible()
+    && await page.locator("#side-peek .timeline-live, #side-peek .workers-drawer").count() === 0);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-question-focus.png" });
   await pending.getByRole("button", { name: "Reply", exact: true }).click();
   const reply = page.getByRole("textbox", { name: "Direct message" });
@@ -720,13 +751,13 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.waitForFunction((tid) => window.__STATE__.calls.some((c) => c.cmd === "task_status" && c.args.task === tid && c.args.set === "delivered"), taskId);
   check("Delivered confirmation writes only after the reason is submitted", true);
 
-  // Expand collapsible Workers drawer & open Split View terminal
-  await page.locator("#side-peek .workers-toggle-pill").click();
-  const history = page.locator("#side-peek .workers-drawer .worker-history");
-  await history.waitFor();
-  check("past runs stay folded when opening Workers", !await history.locator(".worker-row").isVisible());
-  await history.locator("summary").click();
-  check("past Worker run is still readable", await history.locator(".worker-row").isVisible());
+  // Completed Worker output remains in Activity without a Workers drawer.
+  const completedRun = page.locator("#side-peek .timeline-item").filter({ hasText: "codex run completed" });
+  await completedRun.scrollIntoViewIfNeeded();
+  check("past Worker report stays readable in canonical Activity history",
+    await completedRun.isVisible()
+    && (await completedRun.textContent()).includes("Verified 500 appends cleanly.")
+    && await page.locator("#side-peek .workers-drawer, #side-peek .worker-history").count() === 0);
 });
 
 await runScenario("Split View Bot terminal + HTML deliverable preview + Light canvas", async (page) => {
@@ -805,8 +836,7 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
   await page.waitForTimeout(350);
   await page.locator(`#workspace-view .task-card[data-task-id="${taskId}"]`).click();
   await page.waitForSelector("#side-peek:not([hidden])");
-  await page.locator("#side-peek .workers-toggle-pill").click();
-  const workerTerminal = page.locator("#side-peek button[aria-label='Open Worker terminal']").first();
+  const workerTerminal = page.locator("#side-peek .active-worker-row button[aria-label='Open Worker terminal']").first();
   await workerTerminal.waitFor();
   await workerTerminal.click();
   await page.waitForFunction(() => document.querySelector("#drawer-title")?.textContent.includes("worker-1"));
@@ -816,6 +846,14 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
   check("switching targets detaches the previous terminal session",
     switchCalls.some(({ cmd }) => cmd === "detach_panel")
       && switchCalls.some(({ cmd, args }) => cmd === "attach_panel" && args.worker === "worker-1"));
+  await page.evaluate(([task, worker]) => window.__MOCK__.addNeedsYou(task, {
+    reason: "blocked", worker, state: "blocked",
+  }), [taskId, "worker-1"]);
+  const blockedStrip = page.locator("#side-peek .active-worker-needs");
+  await blockedStrip.waitFor();
+  check("blocked active Worker raises a concise Needs you action in the top bar",
+    (await blockedStrip.textContent()).includes("Needs you")
+    && await blockedStrip.getByRole("button", { name: "Open terminal" }).isVisible());
 
   await page.evaluate(() => localStorage.setItem("tearoom.drawerWidth", "2000px"));
   await workerTerminal.click();

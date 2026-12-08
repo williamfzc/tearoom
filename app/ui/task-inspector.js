@@ -1,13 +1,11 @@
-// Focused Task Side Peek: Criteria, single-row Status/Assignees/Workers strip, Decisions, Timeline, and Comment bar.
-import { ACTIVE_WORKER_STATES, liveDot } from "./live-state.js";
+// Focused Task Side Peek: Status/Assignees, conditional active Worker bar, Decisions, Timeline, and Comment bar.
 import { renderTaskContent, renderTaskOverview } from "./task-detail-content.js";
 import { renderTaskComposerBar, renderTaskDecisions } from "./task-timeline.js";
-import { renderWorkersPanel } from "./task-workers.js";
+import { renderActiveWorkers } from "./task-workers.js";
 import { idempotency, transport } from "./transport.js";
-import { copyText, element, icon, needsYouLabel, taskStatusLabels } from "./ui.js";
+import { copyText, element, icon, taskStatusLabels } from "./ui.js";
 
 const editOpen = new Set();
-const workersOpen = new Set();
 
 const button = (text, className, action) => {
   const node = element("button", className, text);
@@ -54,24 +52,20 @@ export function renderTaskInspector(task, options) {
   if (editOpen.has(task.id)) hero.append(editForm(task, mutate));
   scroll.append(hero);
 
-  scroll.append(metaStrip(task, bots, workers, onTerminal, mutate));
+  scroll.append(metaStrip(task, bots, mutate));
+  const activeWorkers = renderActiveWorkers(task, workers, onTerminal, mutate);
+  if (activeWorkers) scroll.append(activeWorkers);
   const decisions = renderTaskDecisions(task, bots, mutate);
   if (decisions) scroll.append(decisions);
-  renderWorkerAttentionStrip(scroll, task, onTerminal);
   scroll.append(renderTaskOverview(task, records));
-  if (workersOpen.has(task.id)) {
-    const box = element("div", "workers-drawer");
-    box.append(renderWorkersPanel(task, workers, onTerminal, mutate));
-    scroll.append(box);
-  }
 
   const composer = renderTaskComposerBar(task, bots, mutate);
-  scroll.append(renderTaskContent(task, records, workers, bots, onTerminal, mutate, onError, composer.replyTo));
+  scroll.append(renderTaskContent(task, records, workers, bots, onError, composer.replyTo));
   host.append(scroll, composer.dock);
   return host;
 }
 
-function metaStrip(task, bots, workers, _onTerminal, mutate) {
+function metaStrip(task, bots, mutate) {
   const strip = element("div", "task-meta-strip");
   strip.append(statusControl(task, mutate));
 
@@ -117,29 +111,7 @@ function metaStrip(task, bots, workers, _onTerminal, mutate) {
     assignees.append(element("span", "muted", "Unassigned"));
   }
 
-  const running = workers.filter((w) => w.state === "running").length;
-  const starting = workers.filter((w) => ACTIVE_WORKER_STATES.has(w.state)).length - running;
-  const workerStatus = [running && `${running} running`, starting && `${starting} starting`].filter(Boolean).join(" · ");
-  const workersBtn = button("", `workers-toggle-pill${workerStatus ? " is-active" : ""}`, () => {
-    if (workersOpen.has(task.id)) workersOpen.delete(task.id);
-    else workersOpen.add(task.id);
-    const panel = workersBtn.closest(".peek-panel");
-    const drawer = panel?.querySelector(".workers-drawer");
-    if (drawer) drawer.remove();
-    else {
-      const box = element("div", "workers-drawer");
-      box.append(renderWorkersPanel(task, workers, _onTerminal, mutate));
-      panel.querySelector(".task-overview").after(box);
-    }
-    workersBtn.setAttribute("aria-expanded", String(workersOpen.has(task.id)));
-  });
-  if (workerStatus) workersBtn.append(liveDot(running ? "working" : "waking"), document.createTextNode(workerStatus));
-  else workersBtn.textContent = "Workers";
-  workersBtn.setAttribute("aria-label", workerStatus ? `Workers, ${workerStatus}` : "Workers");
-  workersBtn.setAttribute("aria-expanded", String(workersOpen.has(task.id)));
-
   strip.append(assignees);
-  if (workers.length) strip.append(workersBtn);
   return strip;
 }
 
@@ -217,23 +189,6 @@ function statusReasonForm(set, waitingWakeSeq, saveStatus, restoreFocus) {
     else reason.readOnly = cancel.disabled = submit.disabled = false;
   });
   return form;
-}
-
-function renderWorkerAttentionStrip(host, task, onTerminal) {
-  const entries = (task.needsYou || []).filter((item) => item?.reason && item.reason !== "ask");
-  if (!entries.length) return;
-  const labels = [...new Set(entries.map((item) => (
-    item.reason === "blocked" ? "Blocked terminal — needs input" : `${needsYouLabel(item.reason)}${item.state ? ` (${item.state})` : ""}`
-  )))];
-  const strip = element("div", "needs-strip");
-  const text = element("span", "needs-strip-text", labels.join(" · "));
-  text.title = entries.map((item) => [needsYouLabel(item.reason), item.worker, item.state].filter(Boolean).join(" · ")).join(" | ");
-  const info = element("div", "needs-strip-info");
-  info.append(icon("alert", 15), text);
-  strip.append(info);
-  const blocked = entries.find((entry) => entry.reason === "blocked" && entry.worker);
-  if (blocked) strip.append(button("Open terminal", "secondary", () => onTerminal(blocked.worker, blocked.worker)));
-  host.append(strip);
 }
 
 function taskMenu(task, mutate, onDelete, onError, onCopyCli) {
