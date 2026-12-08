@@ -2,11 +2,12 @@ CARGO   ?= cargo
 BIN     := bin
 RUST_MANIFEST := Cargo.toml
 APP_MANIFEST := app/Cargo.toml
+TAURI_CLI_VERSION := 2.12.6
 RELEASE_TAG ?= v0.0.0-dev
 RELEASE_DIR ?= dist/releases/$(RELEASE_TAG)
 RELEASE_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 RELEASE_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
-.PHONY: all build cli app-build app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
+.PHONY: all build cli app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
 
 all: build
 
@@ -36,6 +37,9 @@ journeys:
 # tests join the check chain like the CLI's.
 app-build:
 	$(CARGO) build --locked --manifest-path $(APP_MANIFEST)
+
+app-dev:
+	cd app && TEAROOM_DEV_CARGO="$(CARGO)" npm exec --yes --package=@tauri-apps/cli@$(TAURI_CLI_VERSION) -- tauri dev --runner ../scripts/app-dev-cargo.sh $(APP_DEV_ARGS) -- --locked
 
 # The desktop app is an Outside face over the same Store; its command-layer
 # tests join the check chain like the CLI's. They drive the real `tearoom`

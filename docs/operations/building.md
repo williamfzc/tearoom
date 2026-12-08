@@ -49,6 +49,19 @@ ignored tests (`tests/cli_hc.rs`, `tests/hc_rpc.rs`, `tests/panel_attach.rs`)
 each start an isolated hc core; run them explicitly when validating that
 boundary.
 
+## Desktop development
+
+Run `make app-dev` from the repository root with Rust, Zig 0.16, and Node.js
+with npm installed. Tauri's built-in development server reloads the
+desktop webview when HTML, CSS, or JavaScript changes. Rust edits rebuild
+the desktop and its companion CLI, then restart the development window.
+The pinned Tauri CLI is fetched through npm on first use.
+An already running collaboration service keeps its current process.
+
+The development window uses the configured Tearoom workspace (see
+[storage layout](../reference/storage-layout.md)). Use `make app-build` to
+build the desktop executable with its UI assets embedded.
+
 ## Focused checks
 
 Use Node.js 24 and the locked browser tools for the desktop and phone UI.
@@ -69,10 +82,14 @@ runs `make check-browser` in a separate job.
 | Dispatch decisions | `cargo test --locked --lib collab::dispatch` for the decisions and `make journeys` for the service carrying them out at process level |
 | Wakes, plan takeover, the firing envelope, or the Bot guide | `make journeys`; `cargo test --locked --test service known_gap_ -- --ignored` to watch a known gap fail |
 
-`make check-browser` runs both browser checks. They serve the production UI
-in Chromium with controlled desktop command or LAN responses. A desktop
-failure writes a screenshot and details under `target/browser-tests/`, which
-the browser job uploads. The
+`make check-browser` serves the production UI in headless Chromium with
+controlled desktop command or LAN responses. Pair it with `make app-test`,
+which uses Tauri's mock runtime to exercise the real desktop command
+handlers without opening a window. A browser failure writes a screenshot and
+details under `target/browser-tests/`, which the browser job uploads.
+For platform-specific automation that needs the native WebView, run
+[Tauri's WebDriver setup](https://v2.tauri.app/develop/tests/webdriver/) in a
+separate desktop session. The
 [evaluation set](../evaluations.md#acceptance-journeys) defines the
 separate journeys that require real Agents.
 
