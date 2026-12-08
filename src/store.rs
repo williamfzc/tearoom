@@ -1,6 +1,7 @@
 //! Format-6 workspace seam: the one per-user directory, the format gate on
 //! `tearoom.sqlite`, and SQLite transactions plus durable artifact paths.
 //! Domain operations live in the focused Store extension modules.
+pub mod attachments;
 pub mod bots;
 pub mod inbox;
 pub mod knocks;

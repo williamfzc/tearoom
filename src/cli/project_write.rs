@@ -7,6 +7,7 @@ use crate::collab::wake_payload::check_payload;
 use crate::collab::wake_records::project_open_wakes;
 use crate::collab::wake_validation::validate_wake_clause;
 use crate::core::{AppendRequest, Project, OWNER_AUTHOR};
+use crate::store::attachments;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map, Value};
@@ -22,10 +23,11 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
             "to",
             "reply-to",
             "idempotency-key",
+            "attachment",
         ],
         &["quiet", "cancel"],
     )?;
-    if a.help("Usage: tearoom project send --project <project> (--text <text> | --json <json>) [--as <author>] [--to @<bot|owner>,...] [--quiet] [--reply-to <seq> [--cancel]] [--idempotency-key <key>]") {
+    if a.help("Usage: tearoom project send --project <project> (--text <text> | --json <json>) [--as <author>] [--to @<bot|owner>,...] [--quiet] [--reply-to <seq> [--cancel]] [--attachment <json>] [--idempotency-key <key>]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -46,18 +48,20 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
         Some(seq)
     };
     if !text_form {
-        for flag in ["to", "reply-to", "quiet", "cancel"] {
+        for flag in ["to", "reply-to", "quiet", "cancel", "attachment"] {
             let given = if matches!(flag, "quiet" | "cancel") {
                 a.switches.contains(flag)
             } else {
-                a.values.contains_key(flag)
+                a.values.contains_key(flag) || a.repeated.contains_key(flag)
             };
             if given {
                 bail!("--json cannot be combined with --{flag}");
             }
         }
     } else {
-        require(a.get("text"), "--text")?;
+        if a.get("text").trim().is_empty() && !a.repeated.contains_key("attachment") {
+            require(a.get("text"), "--text")?;
+        }
         if cancel && reply.is_none() {
             bail!("--cancel needs --reply-to naming the wake it ends");
         }
@@ -107,6 +111,15 @@ fn text_form_content(
     let text = a.get("text");
     let mut object = Map::new();
     object.insert("text".into(), json!(text));
+    let refs = attachments::parse_references(
+        a.repeated
+            .get("attachment")
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
+    )?;
+    if !refs.is_empty() {
+        object.insert("attachments".into(), serde_json::to_value(refs)?);
+    }
     if let Some(seq) = reply {
         object.insert("reply_to".into(), json!(seq));
     }

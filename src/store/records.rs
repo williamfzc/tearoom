@@ -3,6 +3,7 @@
 //! inbox rows for the Bots it addresses, the Task-side of a wake — so an event
 //! and its notification can never land apart. Reads are pure and bounded by
 //! the caller.
+use super::attachments;
 use super::bots::{ensure_direct_project_tx, resolve_bot_tx};
 use super::inbox::{enqueue_tx, Source};
 use super::projects::resolve_project_tx;
@@ -35,10 +36,23 @@ impl Store {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let project = resolve_project_tx(&tx, project_ref)?;
+        let value: Value = serde_json::from_str(req.content)?;
+        let refs = attachments::from_content(&value)?;
+        let replay = !req.idempotency_key.is_empty()
+            && used_key_tx(
+                &tx,
+                Stream::Project,
+                &project.id,
+                req.author,
+                req.idempotency_key,
+            )?
+            .is_some();
+        if !replay {
+            attachments::validate(&self.project_files_dir(&project.id), &refs)?;
+        }
         let author = req.author;
         let appended = append_tx(&tx, Stream::Project, &project.id, req)?;
         if appended.fresh {
-            let value: Value = serde_json::from_str(appended.record.content.get())?;
             validate_project_mentions(&value, &project.bots)?;
             // A firing resumes Tasks; only the runtime may write one.
             if value["type"].as_str() == Some(WAKE_EVENT_TYPE) && author != RUNTIME_AUTHOR {
@@ -68,6 +82,13 @@ impl Store {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let task = resolve_task_tx(&tx, task_ref)?;
+        let value: Value = serde_json::from_str(req.content)?;
+        let refs = attachments::from_content(&value)?;
+        let replay = !req.idempotency_key.is_empty()
+            && used_key_tx(&tx, Stream::Task, &task.id, req.author, req.idempotency_key)?.is_some();
+        if !replay {
+            attachments::validate(&self.task_files_dir(&task.id), &refs)?;
+        }
         let mut seen: Vec<(String, String)> = Vec::new();
         for bot_ref in notify_bots {
             let bot = resolve_bot_tx(&tx, bot_ref)?;

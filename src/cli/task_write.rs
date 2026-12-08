@@ -5,6 +5,7 @@ use super::{
     author, open_store, parse, parse_seq, print_json, require, split_refs, worker_identity,
 };
 use crate::core::{AppendRequest, WorkerState, OWNER_AUTHOR};
+use crate::store::attachments;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map};
@@ -20,17 +21,20 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
             "reply-to",
             "ask-option",
             "idempotency-key",
+            "attachment",
         ],
         &["quiet"],
     )?;
     if a.help(
-        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--reply-to <seq>] [--ask-option <label>...] [--idempotency-key <key>]",
+        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--reply-to <seq>] [--ask-option <label>...] [--attachment <json>] [--idempotency-key <key>]",
     ) {
         return Ok(());
     }
     a.no_positional()?;
     require(a.get("task"), "--task")?;
-    require(a.get("text"), "--text")?;
+    if a.get("text").trim().is_empty() && !a.repeated.contains_key("attachment") {
+        require(a.get("text"), "--text")?;
+    }
     let store = open_store()?;
     let task = store.resolve_task(a.get("task"))?;
     let is_worker;
@@ -67,6 +71,15 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
 
     let mut obj = Map::new();
     obj.insert("text".into(), json!(a.get("text")));
+    let refs = attachments::parse_references(
+        a.repeated
+            .get("attachment")
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
+    )?;
+    if !refs.is_empty() {
+        obj.insert("attachments".into(), serde_json::to_value(refs)?);
+    }
     if !a.get("reply-to").is_empty() {
         let seq = parse_seq(a.get("reply-to"))?;
         if seq == 0 {
