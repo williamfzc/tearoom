@@ -19,7 +19,7 @@
   </div>
 
   <div id="app" class="app desktop-face" hidden>
-    <aside class="rail" aria-label="Workspace navigation">
+    <aside id="workspace-rail" class="rail" aria-label="Workspace navigation">
       <header class="rail-head" data-tauri-drag-region="deep">
         <span class="rail-brand">Tearoom</span>
       </header>
@@ -37,11 +37,13 @@
         <button id="workspace-settings-button" class="rail-item" type="button">Settings</button>
       </footer>
     </aside>
+    <div id="rail-resize" class="pane-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize navigation" aria-controls="workspace-rail"></div>
 
     <main id="main" class="conversation">
       <p id="workspace-notice" class="error workspace-notice" role="alert" hidden></p>
       <div class="workspace-stage">
         <section id="workspace-view" class="format-view" hidden></section>
+        <div id="peek-resize" class="pane-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize task detail" aria-controls="side-peek"></div>
         <aside id="side-peek" class="side-peek" role="dialog" aria-labelledby="peek-title" hidden></aside>
       </div>
     </main>
@@ -57,6 +59,7 @@
 
   <script src="vendor/xterm.min.js"></script>
   <script src="vendor/addon-fit.min.js"></script>
+  <script type="module" src="workspace-resize.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -215,7 +215,7 @@ function renderPeek(force) {
     const body = peek.querySelector(".peek-scroll") || peek.firstElementChild;
     const scroll = body?.scrollTop || 0;
     const close = '[aria-label="Close Task"]', active = document.activeElement;
-    const nextControl = { task_comment: '[name="task_comment"]', status_reason: '[name="status"]' };
+    const nextControl = { task_comment: '[name="task_comment"]', status_reason: '[name="status"]', task_activity: '[name="task_activity"]', task_files: '[name="task_files"]' };
     const focus = peek.dataset.taskId !== peekId || !peek.querySelector(close) || peek.querySelector(close) === active
       ? close : (peek.contains(active) ? nextControl[active.name] : null);
     peek.replaceChildren(inspector(peekId));

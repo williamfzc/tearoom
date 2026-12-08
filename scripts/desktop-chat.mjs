@@ -438,6 +438,13 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
 
   await page.waitForSelector("#side-peek .decision-card");
   await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "Saved progress", bot, true), [taskId, piId]);
+  await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "80/100 checks verified", bot, true), [taskId, piId]);
+  await page.waitForTimeout(3100);
+  const taskProgress = page.locator("#side-peek .task-progress");
+  check("Task overview surfaces the latest named Bot progress",
+    await taskProgress.count() === 1
+    && (await taskProgress.textContent()).includes("80/100 checks verified")
+    && !(await taskProgress.textContent()).includes("You"));
   const progress = page.locator("#side-peek .timeline-item").filter({ hasText: "Saved progress" });
   check("Task progress shows the Bot author without a Quiet badge",
     (await progress.locator(".timeline-author").textContent()) === "@pi"
@@ -550,18 +557,30 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
   await createTask(page, "Check walkthrough deliverable", "Confirm sandboxed HTML preview survives poll.");
   const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
 
+  const activityTab = page.getByRole("tab", { name: /^Activity$/ });
+  const filesTab = page.getByRole("tab", { name: /^Files(?: \d+)?$/ });
+  check("Task detail opens on Activity", await activityTab.getAttribute("aria-selected") === "true");
+  check("Task detail keeps Files in a separate tab", await filesTab.count() === 1);
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-task-layout-light.png" });
+  await activityTab.press("ArrowRight");
+  check("Files tab becomes active without changing the Task", await filesTab.getAttribute("aria-selected") === "true"
+    && (await page.locator("#side-peek .peek-title").textContent()).includes("Check walkthrough deliverable"));
   await page.getByRole("button", { name: /walkthrough\.html/ }).click();
   await page.waitForSelector("iframe.preview-html-frame");
   check("HTML deliverable preview is sandboxed", (await page.locator("iframe.preview-html-frame").getAttribute("sandbox")) === "");
   await page.evaluate((t) => window.__MOCK__.noteTask(t, "poll check"), taskId);
   await page.waitForTimeout(3300);
-  check("deliverable preview stays open across 3-second poll", await page.locator("#side-peek iframe.preview-html-frame").isVisible());
+  check("deliverable preview stays open across 3-second poll", await page.locator("#side-peek iframe.preview-html-frame").isVisible()
+    && await filesTab.getAttribute("aria-selected") === "true");
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-deliverable-light.png" });
   const hidePreview = page.getByRole("button", { name: /walkthrough\.html Hide/ });
   check("the deliverable uses one expanded preview control", await hidePreview.count() === 1
     && await page.getByRole("button", { name: "Hide", exact: true }).count() === 0);
   await hidePreview.press("Enter");
   check("the file button collapses its preview from the keyboard", !await page.locator("#side-peek iframe.preview-html-frame").isVisible());
+  await activityTab.click();
+  check("Activity tab restores the Task timeline", await activityTab.getAttribute("aria-selected") === "true"
+    && (await page.locator("#side-peek .timeline-section").count()) === 1);
 
   await page.locator("#rail-bots .rail-bot-item").first().click();
   await page.waitForSelector("#workspace-view .bot-direct-page");
@@ -570,6 +589,77 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
   const rects = await page.evaluate(() => ({ main: document.getElementById("main").getBoundingClientRect().toJSON(), drawer: document.getElementById("drawer").getBoundingClientRect().toJSON() }));
   check("Bot terminal opens in true Split View beside Direct Chat", rects.main.width > 360 && rects.drawer.width > 300 && rects.main.right <= rects.drawer.left + 1);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-light.png" });
+}, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
+
+await runScenario("Resizable navigation, board, and Task panes", async (page) => {
+  await openWorkspace(page);
+  await createBotViaRail(page, "GLM-5.3-Flash");
+  await createZeroBotProject(page, "Resizable workspace");
+  await createTask(page, "Check pane sizing", "Resize the navigation and Task panes without losing the Task.");
+
+  const railResize = page.locator("#rail-resize");
+  const peekResize = page.locator("#peek-resize");
+  check("Desktop panes expose keyboard and pointer resize handles",
+    await railResize.count() === 1 && await peekResize.count() === 1
+    && await railResize.getAttribute("role") === "separator"
+    && await peekResize.getAttribute("role") === "separator"
+    && await railResize.getAttribute("aria-orientation") === "vertical"
+    && await peekResize.getAttribute("aria-orientation") === "vertical");
+
+  const widths = () => page.evaluate(() => ({
+    rail: document.querySelector(".rail")?.getBoundingClientRect().width || 0,
+    peek: document.querySelector(".side-peek")?.getBoundingClientRect().width || 0,
+  }));
+  const initial = await widths();
+  await railResize.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction((before) => (document.querySelector(".rail")?.getBoundingClientRect().width || 0) > before, initial.rail);
+  const afterRail = await widths();
+  check("Navigation pane responds to ArrowRight", afterRail.rail > initial.rail);
+
+  await peekResize.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction((before) => (document.querySelector(".side-peek")?.getBoundingClientRect().width || 0) < before, initial.peek);
+  const afterKeyboard = await widths();
+  check("Task pane responds to ArrowRight", afterKeyboard.peek < initial.peek);
+
+  const handle = await peekResize.boundingBox();
+  if (!handle) throw new Error("Task pane resize handle has no box");
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x - 90, handle.y + handle.height / 2);
+  await page.mouse.up();
+  await page.waitForFunction((before) => (document.querySelector(".side-peek")?.getBoundingClientRect().width || 0) > before, afterKeyboard.peek);
+  check("Task pane responds to pointer drag", (await widths()).peek > afterKeyboard.peek);
+  check("Resizing keeps the selected Task open", await page.locator("#side-peek .peek-title").textContent() === "Check pane sizing");
+  check("Pane widths are remembered", await page.evaluate(() =>
+    Number(localStorage.getItem("tearoom.workspace-rail.width")) === Math.round(document.querySelector(".rail").getBoundingClientRect().width)
+    && Number(localStorage.getItem("tearoom.side-peek.width")) === Math.round(document.querySelector(".side-peek").getBoundingClientRect().width)));
+  await peekResize.press("End");
+  check("The board retains a usable width at the resize limit",
+    (await page.locator("#workspace-view").boundingBox()).width >= 315);
+  for (let step = 0; step < 7; step++) await peekResize.press("ArrowRight");
+  await railResize.press("ArrowLeft");
+  await page.evaluate(async () => {
+    const task = window.__STATE__.tasks[0];
+    const bot = window.__STATE__.bots[0];
+    await window.__TAURI_INTERNALS__.invoke("task_update", { task: task.id, assignBots: [bot.id] });
+    await window.__TAURI_INTERNALS__.invoke("task_status", { task: task.id, set: "waiting", text: "Waiting for a decision" });
+    window.__MOCK__.noteTask(task.id, "First batch verified.\n\n" + "Failure logs are available for review. ".repeat(8), bot.id, true);
+    window.__MOCK__.noteTask(task.id, "80/100 checked · 72 passed · 7 failed · 1 for review.", bot.id, true);
+    window.__MOCK__.noteTask(task.id, "Please keep the failure logs.");
+    window.__MOCK__.taskAsk(task.id, "How should we handle the remaining checks?", ["Summarize the 80 checks", "Run the remaining 20"], bot.id);
+  });
+  await page.waitForSelector("#side-peek .decision-card");
+  check("Owner and Bot comments have distinct presentation",
+    await page.locator(".timeline-message.is-owner").filter({ hasText: "Please keep the failure logs." }).count() === 1
+    && await page.locator(".timeline-message:not(.is-owner)").filter({ hasText: "80/100 checked" }).count() === 1);
+  const report = page.locator(".timeline-message-details");
+  await report.locator("summary").click();
+  check("Long Bot updates can be expanded", await report.locator(".timeline-message-full").isVisible());
+  await report.locator("summary").click();
+  await page.locator("#side-peek .peek-title").click();
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-resizable-light.png" });
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
 
 await runScenario("Agent picker + workspace Settings at the minimum desktop width", async (page) => {

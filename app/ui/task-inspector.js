@@ -1,10 +1,10 @@
 // Focused Task Side Peek: Criteria, single-row Status/Assignees/Workers strip, Decisions, Timeline, and Comment bar.
 import { ACTIVE_WORKER_STATES, liveDot } from "./live-state.js";
-import { renderPreviewTrigger, fileName } from "./media-preview.js";
-import { renderTaskComposerBar, renderTaskDecisions, renderTaskTimeline } from "./task-timeline.js";
+import { renderTaskContent, renderTaskOverview } from "./task-detail-content.js";
+import { renderTaskComposerBar } from "./task-timeline.js";
 import { renderWorkersPanel } from "./task-workers.js";
 import { idempotency, transport } from "./transport.js";
-import { copyText, element, icon, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
+import { copyText, element, icon, needsYouLabel, taskStatusLabels } from "./ui.js";
 
 const editOpen = new Set();
 const workersOpen = new Set();
@@ -51,44 +51,19 @@ export function renderTaskInspector(task, options) {
   const title = element("h1", "peek-title", task.title);
   title.id = "peek-title";
   hero.append(title);
-  if (task.statusNote) {
-    hero.append(element("p", "task-status-note", `${taskStatusLabels[task.status] || task.status}: ${task.statusNote}`));
-  }
   if (editOpen.has(task.id)) hero.append(editForm(task, mutate));
-  if (task.description) {
-    const criteria = element("section", "criteria-box");
-    criteria.append(element("span", "section-title", "Completion criteria"));
-    const body = element("div", "task-description");
-    renderRichText(body, task.description);
-    criteria.append(body);
-    hero.append(criteria);
-  }
   scroll.append(hero);
 
   scroll.append(metaStrip(task, bots, workers, onTerminal, mutate));
-  renderWorkerAttentionStrip(scroll, task, onTerminal);
-
-  const decisions = renderTaskDecisions(task, bots, mutate);
-  if (decisions) scroll.append(decisions);
-
   if (workersOpen.has(task.id)) {
     const box = element("div", "workers-drawer");
     box.append(renderWorkersPanel(task, workers, onTerminal, mutate));
     scroll.append(box);
   }
 
-  if (task.files?.length) {
-    const filesSec = element("section", "files-section");
-    const filesHead = element("div", "section-heading");
-    const openFiles = button("Open folder", "secondary", () => transport.taskFilesOpen({ task: task.id }).catch(onError));
-    openFiles.title = "Open the Task files folder";
-    filesHead.append(element("h2", "section-title", `Files ${task.files.length}`), openFiles);
-    filesSec.append(filesHead);
-    for (const file of task.files) if (fileName(file)) filesSec.append(renderPreviewTrigger(task.id, file));
-    scroll.append(filesSec);
-  }
-
-  scroll.append(renderTaskTimeline(task, records, workers, bots, onTerminal, mutate));
+  scroll.append(renderTaskOverview(task, records));
+  renderWorkerAttentionStrip(scroll, task, onTerminal);
+  scroll.append(renderTaskContent(task, records, workers, bots, onTerminal, mutate, onError));
   host.append(scroll, renderTaskComposerBar(task, bots, mutate));
   return host;
 }

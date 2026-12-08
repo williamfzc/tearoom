@@ -18,7 +18,7 @@ function actorLabel(bots, author) {
   return `@${botName(bots, author)}`;
 }
 
-export function renderTaskDecisions(task, bots, mutate) {
+function renderTaskDecisions(task, bots, mutate) {
   const wrap = element("div", "task-decisions");
   const asks = task.openAsks || [];
   if (!asks.length) return null;
@@ -30,7 +30,7 @@ export function renderTaskDecisions(task, bots, mutate) {
     head.append(
       element("span", "status-dot needs-you"),
       element("span", "decision-author", actorLabel(bots, ask.author)),
-      element("span", "decision-tag", "Decision"),
+      element("span", "decision-tag", "Needs you"),
     );
     card.append(head);
 
@@ -100,30 +100,32 @@ export function renderTaskDecisions(task, bots, mutate) {
 
 export function renderTaskTimeline(task, records = [], workers = [], bots = [], onTerminal = null, mutate = null) {
   const section = element("section", "timeline-section");
-  section.append(element("h2", "section-title", "Timeline"));
   const liveStrip = renderLiveWorkersStrip(workers, onTerminal, mutate);
-  if (!records.length && !liveStrip) {
+  if (!records.length && !liveStrip && !task.openAsks?.length) {
     section.append(element("p", "muted timeline-empty", "No activity yet."));
     return section;
   }
 
   const workerById = new Map(workers.map((w) => [w.id, w]));
   const list = element("div", "timeline-list");
-  const openAskSeqs = new Set((task?.openAsks || []).map((ask) => ask.seq));
+  const decisionCards = new Map(Array.from(renderTaskDecisions(task, bots, mutate)?.children || [])
+    .map((card) => [Number(card.dataset.askSeq), card]));
   const shownResults = new Map(records
     .filter(({ content }) => content?.type === "worker_done" && content.result_seq && content.text)
     .map(({ content }) => [content.result_seq, content.text]));
   let currentDay = "";
   for (const rec of records) {
-    if (openAskSeqs.has(rec.seq)) continue;
     if (rec.content?.type === "worker_report" && shownResults.get(rec.seq) === rec.content.text) continue;
     const day = dayKey(rec.at);
     if (day && day !== currentDay) {
       currentDay = day;
       list.append(element("div", "timeline-day", day));
     }
-    list.append(renderRecordNode(rec, bots, workerById));
+    const decision = decisionCards.get(rec.seq);
+    list.append(decision || renderRecordNode(rec, bots, workerById));
+    decisionCards.delete(rec.seq);
   }
+  list.append(...decisionCards.values());
   if (liveStrip) list.append(liveStrip);
   section.append(list);
   return section;

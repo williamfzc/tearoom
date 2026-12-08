@@ -25,7 +25,7 @@ export function renderProjectWorkspace(project, options) {
     titleWrap.append(statePill("working", `${project.counts.activeWorkers} running`, { compact: true }));
   }
   const actions = element("div", "head-actions");
-  actions.append(btn("+ New task", "secondary", () => onCreateTask?.(project.id)), projectMenu(project, onDelete, onError, onCopyCli));
+  actions.append(btn("+ New task", "primary", () => onCreateTask?.(project.id)), projectMenu(project, onDelete, onError, onCopyCli));
   head.append(titleWrap, actions);
   host.append(head);
   host.append(board(project, tasks, bots, activeTaskId, onTask, onCreateTask, onCopyCli));
@@ -107,6 +107,11 @@ function board(project, tasks, bots, activeTaskId, onTask, onCreateTask, onCopyC
     ["delivered", "Done", doneRows, !hasOpenTasks],
     ["canceled", taskStatusLabels.canceled, canceledRows, false],
   ];
+  if (visible.length) {
+    const columns = element("div", "task-board-columns");
+    columns.append(element("span", null, "Task"), element("span", "task-row-side", "Status"));
+    host.append(columns);
+  }
   for (const [key, label, rows, defaultOpen] of groups) {
     if (rows.length) host.append(taskGroup(`${project.id}:${key}`, label, rows, bots, activeTaskId, onTask, defaultOpen));
   }
@@ -270,6 +275,11 @@ function taskRow(task, bots, activeTaskId, onTask) {
   if (summary) main.append(element("span", "task-row-note", summary));
   row.append(taskGlyph(task, reasons), main);
   const signal = rowSignal(task, bots, reasons);
-  if (signal.textContent) row.append(signal);
+  const side = element("span", "task-row-side");
+  if (reasons.length || !(task.workers?.active > 0)) {
+    side.append(element("span", "task-row-state", taskStatusLabels[status(task)] || status(task)));
+  }
+  if (signal.textContent) side.append(signal);
+  row.append(side);
   return row;
 }

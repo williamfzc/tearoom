@@ -42,21 +42,27 @@ Task workspaces) from **Bots** (direct conversational command centers):
   board or a `#number` chip in Bot Direct Chat slides out a focused **Task Side
   Peek** (`Esc`/`×` dismisses and restores focus). It holds `#number` + `⋯`
   (**Copy CLI link**, **Edit title & criteria**, **Delete Task**) + `×`, the
-  owning Project, title + **Completion criteria** (`description`), a live
-  `Needs you` terminal banner when `blocked` / `attention`, a compact
+  owning Project and title, a compact
   single-row **Status + Assignees + Workers** bar (inline `Status` select,
   clickable `@assignee` pills + `+ Assign` toggle, and expandable `Workers`
-  controls with `>_` attach / `Stop` / diagnostic tail), an embedded
+  controls with `>_` attach / `Stop` / diagnostic tail), and aligned **Goal**
+  and **Progress** rows when those values are available. Progress comes from
+  recorded status reasons, Bot notes, and Worker results. A live `Needs you`
+  terminal banner appears for `blocked` / `attention`. The **Activity** tab
+  shows a unified chronological stream (Worker runs, status transitions, Bot
+  reports, owner comments) with expandable long Bot updates and an embedded
   **Decision card** for open Task-scoped asks (an explicit choice or written
-  reply before sending), **Files** listing regular files in `TEAROOM_TASK_FILES`
+  reply before sending). The **Files** tab lists regular files in `TEAROOM_TASK_FILES`
   with inline previews for images, video, sandboxed HTML, and bounded
-  text/Markdown (or `Open folder`), a unified chronological **Timeline** (Worker
-  runs, status transitions, Bot reports, owner comments), and a docked
+  text/Markdown (or `Open folder`). A docked
   **Comment** composer with `@Bot` autocomplete and a live recipient summary. A
   comment wakes the assignees plus Bots mentioned in the submitted comment.
   Status transitions that require a reason prompt for one in the pane.
   Delivering or canceling explains the effect on active Workers and any linked
-  waiting Wake before applying the change.
+  waiting Wake before applying the change. On wide windows the navigation and
+  Task detail separators can be dragged or adjusted with arrow keys. Their
+  widths are remembered locally. Task detail overlays the workspace on narrow
+  windows.
 - **Layer 2 (Terminal Split View):** clicking `>_ Terminal` in Bot Direct Chat
   or on an active Worker attaches its live `hc` terminal beside the main canvas
   (`tearoom::hc::attach`; overlay on narrow windows with macOS titlebar

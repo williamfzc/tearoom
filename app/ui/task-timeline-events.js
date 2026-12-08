@@ -4,7 +4,7 @@ import { ACTIVE_WORKER_STATES, liveElapsed, statePill, workerStateInfo } from ".
 import { transport } from "./transport.js";
 import {
   agentDisplayName, element, formatClockTime, formatDayLabel, formatDuration,
-  formatFullTime, renderRichText, taskStatusLabels,
+  formatFullTime, initials, renderRichText, taskStatusLabels,
 } from "./ui.js";
 
 const botName = (bots, id) => bots.find((b) => b.id === id)?.name || id;
@@ -14,6 +14,7 @@ const actorLabel = (bots, author) => {
   return `@${botName(bots, author)}`;
 };
 const firstLine = (text) => String(text || "").split("\n").map((s) => s.trim()).find(Boolean) || "";
+const expandedMessages = new Set();
 const stampNode = (iso) => {
   const node = element("span", "timeline-time", formatClockTime(iso));
   if (iso) node.title = formatFullTime(iso);
@@ -154,13 +155,19 @@ export function renderRecordNode(rec, bots, workerById) {
   }
   if (kind === "worker_done") return renderWorkerDone(rec, c, bots, workerById);
 
-  const item = element("article", `timeline-item${kind === "worker_report" ? " is-worker" : ""}`);
+  const owner = rec.author === "owner";
+  const item = element("article", `timeline-item ${kind === "worker_report" ? "is-worker" : "timeline-message"}${owner ? " is-owner" : ""}`);
   item.dataset.seq = String(rec.seq);
   const head = element("div", "timeline-head");
   const who = kind === "worker_report"
     ? `Report · ${agentOf(null, workerById.get(c.worker_id))} (${c.worker_id || rec.author})`
     : actorLabel(bots, rec.author);
-  head.append(element("span", `timeline-author${rec.author === "owner" ? " is-owner" : ""}`, who));
+  if (kind !== "worker_report") {
+    const avatar = element("span", "timeline-avatar", initials(who.replace(/^@/, "")));
+    avatar.setAttribute("aria-hidden", "true");
+    head.append(avatar);
+  }
+  head.append(element("span", "timeline-author", who));
   if (Array.isArray(c.mentions) && c.mentions.length) {
     head.append(element("span", "timeline-route", c.mentions.map((id) => `@${botName(bots, id)}`).join(" ")));
   }
@@ -172,7 +179,22 @@ export function renderRecordNode(rec, bots, workerById) {
   const text = typeof c === "string" ? c : (c.text || c.note || "");
   if (text) {
     const body = element("div", "timeline-body");
-    renderRichText(body, text);
+    if (!owner && typeof text === "string" && (text.length > 300 || text.split("\n").length > 5)) {
+      const key = `${rec.scope_id || rec.scope}:${rec.seq}`;
+      const details = element("details", "timeline-message-details");
+      details.open = expandedMessages.has(key);
+      details.append(element("summary", null, "Show details"));
+      const full = element("div", "timeline-message-full");
+      renderRichText(full, text);
+      details.append(full);
+      details.addEventListener("toggle", () => {
+        if (details.open) expandedMessages.add(key);
+        else expandedMessages.delete(key);
+      });
+      body.append(element("p", "timeline-excerpt", firstLine(text)), details);
+    } else {
+      renderRichText(body, text);
+    }
     item.append(body);
   }
   return item;

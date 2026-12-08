@@ -32,23 +32,23 @@
 }
 :root[data-appearance="light"] {
   color-scheme: light;
-  --bg: #FAF9F6;
-  --rail-bg: #F3F1EC;
+  --bg: #FCFCFD;
+  --rail-bg: var(--bg);
   --surface: #FFFFFF;
-  --sheet-bg: #FFFFFF;
-  --surface-subtle: #F4F2EC;
-  --hover: #ECE9E1;
-  --active-tint: #E6E2D7;
-  --border: rgba(26, 24, 20, 0.08);
-  --border-strong: rgba(26, 24, 20, 0.16);
-  --ink: #1B1A17;
-  --muted: #5F5D57;
-  --faint: #625F57;
-  --btn-primary-bg: #1B1A17;
-  --btn-primary-hover: #33322E;
-  --btn-primary-ink: #FAF9F5;
-  --accent: #C6613F;
-  --accent-soft: rgba(198, 97, 63, 0.10);
+  --sheet-bg: var(--bg);
+  --surface-subtle: #F2F4F7;
+  --hover: #EDF0F4;
+  --active-tint: #E3EBF2;
+  --border: rgba(33, 49, 66, 0.11);
+  --border-strong: rgba(33, 49, 66, 0.24);
+  --ink: #191E25;
+  --muted: #4D5764;
+  --faint: #5F6975;
+  --btn-primary-bg: #315F87;
+  --btn-primary-hover: #264E74;
+  --btn-primary-ink: #FFFFFF;
+  --accent: #315F87;
+  --accent-soft: rgba(49, 95, 135, 0.10);
   --warn: #9A5B08;
   --warn-bg: rgba(180, 83, 9, 0.08);
   --ok: #1F7A46;
@@ -92,12 +92,18 @@ svg { flex: none; }
 .danger-btn { border: 1px solid transparent; background: transparent; color: var(--danger); }
 .danger-btn:hover:not(:disabled) { background: var(--danger-bg); }
 
-.app { --rail-width: 232px; display: flex; height: 100vh; background: var(--bg); }
+.app { --rail-width: clamp(164px, var(--rail-preference, 218px), min(320px, 30vw)); display: flex; height: 100vh; background: var(--bg); }
 .rail {
   width: var(--rail-width); min-width: var(--rail-width);
   display: flex; flex-direction: column; min-height: 0;
-  background: var(--rail-bg); border-right: 1px solid var(--border);
+  background: var(--rail-bg);
 }
+.pane-resize { position: relative; z-index: 5; flex: 0 0 1px; width: 1px; background: var(--border-strong); cursor: col-resize; touch-action: none; }
+.pane-resize::before { content: ""; position: absolute; inset: 0 -5px; }
+.pane-resize::after { content: ""; position: absolute; top: calc(50% - 8px); left: -3px; width: 7px; height: 16px; border-inline: 2px solid var(--faint); pointer-events: none; }
+.pane-resize:hover, .pane-resize:focus-visible, .pane-resize.dragging { background: var(--accent); }
+.pane-resize:hover::after, .pane-resize:focus-visible::after, .pane-resize.dragging::after { border-color: var(--accent); }
+#peek-resize:has(+ .side-peek[hidden]) { display: none; }
 .rail-head {
   display: flex; align-items: center; min-height: 62px;
   padding: 36px 14px 6px 16px; -webkit-app-region: drag;
