@@ -64,6 +64,7 @@ fn generated_guide(bot: &Bot) -> String {
 - This Bot runs from `bots/{id}/` with `TEAROOM_ACTOR={id}`.
 - At the start of a new session, read `SOUL.md` in this directory for your role and boundaries before acting (and `MEMORY.md` when relevant).
 - In the commands below use `"$TEAROOM_CLI"` for `tearoom` to select the workspace's CLI binary.
+- When writing Records from outside this Bot home, pass `--as {id}` to keep authorship if the shell drops `TEAROOM_ACTOR`.
 - Keep task scratch and evidence in `$TEAROOM_TASK_FILES` and shared context in `$TEAROOM_PROJECT_FILES`.
 
 ## Project mailbox
@@ -107,6 +108,7 @@ mod tests {
         );
         let agents = fs::read_to_string(home.join("AGENTS.md")).unwrap();
         assert!(agents.contains("TEAROOM_ACTOR=builder-12345678"));
+        assert!(agents.contains("--as builder-12345678"));
         assert!(agents.contains("SOUL.md"));
         assert!(agents.contains("project inbox ack"));
     }

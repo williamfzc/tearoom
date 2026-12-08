@@ -76,6 +76,10 @@ tearoom skill [--pi-extension | --opencode-plugin | --osc-adapter]
 tearoom --version
 ```
 
+For writes that accept `--as`, the CLI resolves the author from `--as`, then
+`TEAROOM_ACTOR`, then the registered Bot home containing the current directory.
+Otherwise it uses `owner`.
+
 ## Bots
 
 - `bot create` inserts the Bot (`id`, unique `name`, non-empty `command` argv)
@@ -125,7 +129,6 @@ tearoom --version
   Records, `bot_inbox`, and `files/` directories (stopping active Workers/wakes
   on the next tick); requires `--confirm`.
 - `project send` appends a Record to `project_records`:
-  - `--as` defaults to `TEAROOM_ACTOR`, else `owner`.
   - `--to @<bot|owner>,...` resolves explicit `mentions` on write: each Bot
     target atomically inserts an unread item into `bot_inbox` and activates the
     service on demand. Addressing `owner` delivers an informational message

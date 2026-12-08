@@ -181,8 +181,7 @@ fn env(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// Who a write is signed by: `--as`, else `TEAROOM_ACTOR`, else the owner.
-/// A Bot is named by id or name; the runtime's own name is refused.
+/// Sign writes as an explicit author, the managed Bot, or the owner.
 pub(super) fn author(store: &Store, flag: Option<&str>) -> Result<String> {
     let named = match flag.map(str::trim) {
         Some("") => bail!("--as cannot be empty"),
@@ -190,7 +189,11 @@ pub(super) fn author(store: &Store, flag: Option<&str>) -> Result<String> {
         None => env("TEAROOM_ACTOR"),
     };
     match named.as_deref() {
-        None | Some(OWNER_AUTHOR) => Ok(OWNER_AUTHOR.to_owned()),
+        None => match std::env::current_dir() {
+            Ok(cwd) => Ok(store.bot_id_at_path(&cwd)?.unwrap_or(OWNER_AUTHOR.into())),
+            Err(_) => Ok(OWNER_AUTHOR.into()),
+        },
+        Some(OWNER_AUTHOR) => Ok(OWNER_AUTHOR.to_owned()),
         Some(RUNTIME_AUTHOR) => {
             bail!("author \"tearoom\" is reserved for runtime state events")
         }

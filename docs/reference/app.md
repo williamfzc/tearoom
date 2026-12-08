@@ -97,7 +97,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
   event log ([collaboration.md](../architecture/collaboration.md#durable-task-event-log-and-causal-audit))
   grouped by day with exact local `HH:MM` timestamps, showing creation, edits,
   `from → to` transitions, collapsible Worker launch prompts, settlement
-  outcomes with duration/exit codes and who was woken (`woke`), plus a live
+  outcomes with duration/exit codes and who was woken (`woke`). Comments that
+  wake no Bots appear as ordinary comments. The timeline also has a live
   footer card for currently running Workers (elapsed time, OSC 7501 activity,
   terminal/stop controls). Project Task rows surface the latest live Worker
   activity or most recent timeline update directly on the board.

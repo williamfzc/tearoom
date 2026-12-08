@@ -167,7 +167,6 @@ export function renderRecordNode(rec, bots, workerById) {
   if (c.reply_to) head.append(element("span", "timeline-reply", `Reply e${c.reply_to}`));
   const woke = wokeBadge(bots, c.woke);
   if (woke) head.append(woke);
-  else if (c.quiet) head.append(element("span", "timeline-quiet", "Quiet"));
   head.append(stampNode(rec.at));
   item.append(head);
   const text = typeof c === "string" ? c : (c.text || c.note || "");

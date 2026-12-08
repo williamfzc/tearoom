@@ -62,6 +62,85 @@ fn id(row: &Value) -> String {
 }
 
 #[test]
+fn bot_home_preserves_authorship_when_the_shell_drops_the_actor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, owner_task, bot) = seed(root);
+    let bot_home = root.join("workspace/bots").join(&bot);
+    let run_in = |cwd: &Path, args: &[&str]| {
+        let output = cli(root).current_dir(cwd).args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let task = id(&run_in(
+        &bot_home,
+        &[
+            "task",
+            "create",
+            "--project",
+            &project,
+            "--title",
+            "Bot task",
+        ],
+    ));
+    run_in(
+        &bot_home,
+        &[
+            "task",
+            "status",
+            "--task",
+            &task,
+            "--set",
+            "in_progress",
+            "--text",
+            "Started",
+        ],
+    );
+    let note = [
+        "task", "note", "--task", &task, "--quiet", "--text", "Progress",
+    ];
+    assert_eq!(run_in(&bot_home.join("memory"), &note)["author"], bot);
+    let forced_owner = [&note[..], &["--as", "owner"]].concat();
+    assert_eq!(run_in(&bot_home, &forced_owner)["author"], "owner");
+    let other_home = root.join("workspace/bots/lead");
+    fs::create_dir(&other_home).unwrap();
+    assert_eq!(run_in(&other_home, &note)["author"], "owner");
+    let sent = run_in(
+        &bot_home,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--quiet",
+            "--text",
+            "Update",
+        ],
+    );
+    assert_eq!(sent["author"], bot);
+
+    let conn = db(root);
+    for (task, seq, expected) in [
+        (&task, 1, bot.as_str()),
+        (&task, 2, bot.as_str()),
+        (&owner_task, 1, "owner"),
+    ] {
+        let author: String = conn
+            .query_row(
+                "SELECT author FROM task_records WHERE task_id = ?1 AND seq = ?2",
+                rusqlite::params![task, seq],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(author, expected);
+    }
+}
+
+#[test]
 fn refuses_missing_and_old_workspaces_without_rewriting_them() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

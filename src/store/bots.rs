@@ -5,11 +5,27 @@ use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 impl Store {
     pub fn bot_home_dir(&self, bot_id: &str) -> PathBuf {
         self.root.join("bots").join(bot_id)
+    }
+
+    pub(crate) fn bot_id_at_path(&self, path: &Path) -> Result<Option<String>> {
+        let (Ok(path), Ok(homes)) = (path.canonicalize(), self.root.join("bots").canonicalize())
+        else {
+            return Ok(None);
+        };
+        let id = path
+            .strip_prefix(homes)
+            .ok()
+            .and_then(|relative| relative.iter().next())
+            .and_then(|id| id.to_str());
+        match id {
+            Some(id) => Ok(self.get_bot(id)?.map(|bot| bot.id)),
+            None => Ok(None),
+        }
     }
     pub fn create_bot(&self, name: &str, command: &[String]) -> Result<Bot> {
         let name = name.trim();

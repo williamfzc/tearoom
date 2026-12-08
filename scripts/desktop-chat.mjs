@@ -154,7 +154,7 @@ async function runScenario(name, body, options = {}) {
       },
       setPanel(key, stateName, reason = "", live = true) { state.panels.set(key, { state: stateName, reason, live }); },
       addNeedsYou(taskId, reason) { addReason(task(taskId), reason); },
-      noteTask(taskId, text, author = "owner") { addRecord("task", taskId, author, { text }); },
+      noteTask(taskId, text, author = "owner", quiet = false) { addRecord("task", taskId, author, { text, quiet }); },
       stallNext(command, ms = 3500, message = "mutation refused") { state.stall = { command, ms, message }; },
       failNextSend() { state.failNextProjectSend = true; },
     };
@@ -437,6 +437,11 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-project-dark.png" });
 
   await page.waitForSelector("#side-peek .decision-card");
+  await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "Saved progress", bot, true), [taskId, piId]);
+  const progress = page.locator("#side-peek .timeline-item").filter({ hasText: "Saved progress" });
+  check("Task progress shows the Bot author without a Quiet badge",
+    (await progress.locator(".timeline-author").textContent()) === "@pi"
+    && await progress.locator(".timeline-quiet").count() === 0);
   check("Task Side Peek shows Completion criteria, Decision card, and chronological Timeline",
     (await page.locator("#side-peek .criteria-box").textContent()).includes("500 concurrent")
     && (await page.locator("#side-peek .decision-card").textContent()).includes("Approve merging PR #159")
