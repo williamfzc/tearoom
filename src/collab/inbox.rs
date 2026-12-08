@@ -78,7 +78,7 @@ impl InboxPump {
         runtime: &impl Runtime,
         project: &str,
         bot: &str,
-        _: bool,
+        confirm: bool,
     ) -> Result<String> {
         if !store
             .resolve_project(project)?
@@ -90,8 +90,8 @@ impl InboxPump {
         }
         let name = panel_name(store.root(), project, bot)?;
         if let Some((address, status)) = runtime.bot_terminal(&name, project, bot)? {
-            if status == PanelStatus::Working {
-                bail!("Bot session is working");
+            if status == PanelStatus::Working && !confirm {
+                bail!("Bot session is working; repeat with --confirm to replace it");
             }
             runtime.stop(&address)?;
         }
@@ -272,7 +272,7 @@ fn doorbell(m: &BotMailbox, items: &[InboxItem], first: bool) -> String {
         format!(" ({summary})")
     };
     let startup = if first {
-        "Session start: read SOUL.md before acting. For ongoing work, recover the latest applicable Project Plan.\n"
+        "Session start: read SOUL.md before acting. Treat Records after your latest `session_reset` for this Bot as the active conversation; older history is reference only. Recover the latest applicable Project Plan and referenced open work when newer Records do not state the current step.\n"
     } else {
         ""
     };

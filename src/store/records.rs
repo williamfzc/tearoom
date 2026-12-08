@@ -6,6 +6,7 @@
 use super::attachments;
 use super::bots::{ensure_direct_project_tx, resolve_bot_tx};
 use super::inbox::{enqueue_tx, Source};
+use super::knocks::reset_knock_tx;
 use super::projects::resolve_project_tx;
 use super::record_effects::{apply_wake_effects, apply_wake_firing, enqueue_mentions};
 use super::streams::{append_tx, used_key_tx, Stream};
@@ -14,8 +15,8 @@ use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{AppendRequest, Record, RUNTIME_AUTHOR, WAKE_EVENT_TYPE};
 use anyhow::{bail, Result};
-use rusqlite::TransactionBehavior;
-use serde_json::Value;
+use rusqlite::{params, TransactionBehavior};
+use serde_json::{json, Value};
 
 impl Store {
     /// A replay still goes through append_project, which compares fingerprints.
@@ -65,6 +66,52 @@ impl Store {
         let record = appended.record;
         tx.commit()?;
         Ok(record)
+    }
+
+    /// Start one fresh conversation slice: append the owner-authored boundary,
+    /// acknowledge every inbox item that existed before it, and clear knock
+    /// backoff in the same write transaction. Later inbox rows stay unread.
+    pub fn start_new_session(&self, project_ref: &str, bot_ref: &str) -> Result<(Record, u64)> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let project = resolve_project_tx(&tx, project_ref)?;
+        let bot = resolve_bot_tx(&tx, bot_ref)?;
+        if !project.bots.contains(&bot.id) {
+            bail!("Bot {:?} is not on Project roster", bot.name);
+        }
+        let inbox_through: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(inbox_seq),0) FROM bot_inbox
+             WHERE project_id=?1 AND bot_id=?2",
+            params![project.id, bot.id],
+            |row| row.get(0),
+        )?;
+        let content = json!({
+            "type": "session_reset",
+            "bot": bot.id,
+            "text": "Started a new session",
+            "inbox_through": inbox_through,
+        })
+        .to_string();
+        let record = append_tx(
+            &tx,
+            Stream::Project,
+            &project.id,
+            AppendRequest {
+                author: crate::core::OWNER_AUTHOR,
+                content: &content,
+                idempotency_key: "",
+                allow_runtime_author: false,
+            },
+        )?
+        .record;
+        let acknowledged = tx.execute(
+            "UPDATE bot_inbox SET acked_at=?3
+             WHERE project_id=?1 AND bot_id=?2 AND acked_at IS NULL",
+            params![project.id, bot.id, chrono::Utc::now().to_rfc3339()],
+        )? as u64;
+        reset_knock_tx(&tx, &project.id, &bot.id)?;
+        tx.commit()?;
+        Ok((record, acknowledged))
     }
 
     pub fn append_task(&self, task_ref: &str, req: AppendRequest<'_>) -> Result<Record> {

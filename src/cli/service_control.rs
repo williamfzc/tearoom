@@ -6,7 +6,7 @@ use super::{
 };
 use crate::cli::{open_store, parse, print_json};
 use anyhow::{bail, Context, Result};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -18,23 +18,7 @@ pub(in crate::cli) fn activate(root: &Path) -> Result<()> {
     register(root)
 }
 
-pub(in crate::cli) fn restart(root: &Path, project: &str, bot: &str, confirm: bool) -> Result<()> {
-    let _operation = operation_lock()?;
-    ensure_running()?;
-    register(root)?;
-    let result = call(&json!({
-        "action": "restart",
-        "root": fs::canonicalize(root)?,
-        "project": project,
-        "bot": bot,
-        "confirm": confirm,
-    }))?;
-    println!("restarted {}", result["panel"].as_str().unwrap_or("panel"));
-    println!("the next message starts a fresh conversation");
-    Ok(())
-}
-
-fn register(root: &Path) -> Result<()> {
+pub(in crate::cli) fn register(root: &Path) -> Result<()> {
     let root = fs::canonicalize(root)?;
     let identity = identity(&root)?;
     let client = crate::hc::HcClient::from_env()?;
@@ -48,11 +32,21 @@ fn register(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn ensure_running() -> Result<()> {
+pub(in crate::cli) fn ensure_running() -> Result<()> {
+    ensure_running_mode(false)
+}
+
+/// Explicit restart/recovery may start the service even when automatic
+/// activation is disabled for ordinary writes.
+pub(in crate::cli) fn ensure_running_explicit() -> Result<()> {
+    ensure_running_mode(true)
+}
+
+fn ensure_running_mode(explicit: bool) -> Result<()> {
     if UnixStream::connect(socket()?).is_ok() {
         return Ok(());
     }
-    if std::env::var("TEAROOM_HC_AUTOSTART").ok().as_deref() == Some("0") {
+    if !explicit && std::env::var("TEAROOM_HC_AUTOSTART").ok().as_deref() == Some("0") {
         bail!("local Tearoom service is not running and TEAROOM_HC_AUTOSTART=0; workspace records remain saved");
     }
     secure_state_dir()?;
@@ -77,6 +71,33 @@ fn ensure_running() -> Result<()> {
         }
         None => bail!("local Tearoom service did not start; workspace records remain saved"),
     }
+}
+
+/// Restart through a running service without starting one merely for this
+/// operation. `None` means no service socket answered; the caller may then
+/// stop the panel directly.
+pub(in crate::cli) fn restart_if_running(
+    root: &Path,
+    project: &str,
+    bot: &str,
+    confirm: bool,
+) -> Result<Option<Value>> {
+    if UnixStream::connect(socket()?).is_err() {
+        return Ok(None);
+    }
+    let _operation = operation_lock()?;
+    if UnixStream::connect(socket()?).is_err() {
+        return Ok(None);
+    }
+    register(root)?;
+    call(&json!({
+        "action": "restart",
+        "root": fs::canonicalize(root)?,
+        "project": project,
+        "bot": bot,
+        "confirm": confirm,
+    }))
+    .map(Some)
 }
 
 fn start_hc_service_terminal() -> Result<bool> {
@@ -134,7 +155,7 @@ fn start_hc_service_terminal() -> Result<bool> {
 }
 
 pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
-    let usage = "Usage: tearoom service <start|status|stop|inbox|reset-knock>";
+    let usage = "Usage: tearoom service <start|status|stop|restart|restart-hc|inbox|reset-knock>";
     let Some((action, rest)) = args.split_first() else {
         bail!("{usage}")
     };
@@ -143,24 +164,21 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let parsed = match action.as_str() {
-        "start" | "status" | "stop" => parse(rest, &[], &[])?,
+        "start" | "status" | "stop" | "restart" => parse(rest, &[], &[])?,
+        "restart-hc" => parse(rest, &[], &["confirm"])?,
         "inbox" => parse(rest, &["project", "bot"], &[])?,
         "reset-knock" => parse(rest, &["project", "bot"], &[])?,
         _ => bail!("unknown service command {action:?}"),
     };
     if parsed.help(
-        "Usage: tearoom service <start|status|stop|inbox|reset-knock>\n       \
+        "Usage: tearoom service <start|status|stop|restart|restart-hc|inbox|reset-knock>\n       \
+         tearoom service restart-hc --confirm\n       \
          tearoom service inbox [--project <project>] [--bot <bot>]\n       \
          tearoom service reset-knock --project <project> --bot <bot>",
     ) {
         return Ok(());
     }
     parsed.no_positional()?;
-    let _operation = if action == "stop" {
-        Some(operation_lock()?)
-    } else {
-        None
-    };
     match action.as_str() {
         "start" => {
             let store = open_store()?;
@@ -168,43 +186,39 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
             println!("local collaboration service is running");
             Ok(())
         }
-        "status" => match call(&json!({"action": "status"})) {
-            Ok(status) => print_json(&status),
-            Err(_) => {
-                let state = read_state()?;
-                print_json(&json!({
-                    "running": false,
-                    "stopping": state.stopping,
-                    "workspace": state.workspace,
-                }))
-            }
-        },
+        "status" => {
+            let status = match call(&json!({"action": "status"})) {
+                Ok(status) => status,
+                Err(_) => {
+                    let state = read_state()?;
+                    json!({
+                        "running": false,
+                        "stopping": state.stopping,
+                        "workspace": state.workspace,
+                    })
+                }
+            };
+            print_json(&super::recovery::status_with_hc(status))
+        }
         "stop" => {
-            if UnixStream::connect(socket()?).is_err() {
-                let mut state = read_state()?;
-                if state.workspace.is_none() && !state.stopping {
-                    return print_json(&json!({"running": false, "stopped": true}));
-                }
-                // No service answers: finish its cleanup from here, so a dead
-                // service is never started just to be stopped.
-                let errors = super::shutdown::stop(&mut state)?;
-                let stopped = errors.is_empty();
-                print_json(&json!({
-                    "stopping": !stopped,
-                    "stopped": stopped,
-                    "cleanup_errors": errors,
-                }))?;
-                if !stopped {
-                    bail!("service stop did not finish cleanly; retry 'tearoom service stop'");
-                }
-                return Ok(());
-            }
-            let result = call(&json!({"action": "stop"}))?;
+            let result = super::recovery::stop()?;
+            let stopped = result["stopped"] == true;
             print_json(&result)?;
-            if result["stopped"] != true {
+            if !stopped {
                 bail!("service stop did not finish cleanly; retry 'tearoom service stop'");
             }
             Ok(())
+        }
+        "restart" => {
+            let store = open_store()?;
+            let result = super::recovery::restart(store.root())?;
+            print_json(&result)
+        }
+        "restart-hc" => {
+            let store = open_store()?;
+            let result =
+                super::recovery::restart_hc(store.root(), parsed.switches.contains("confirm"))?;
+            print_json(&result)
         }
         "inbox" => {
             let store = open_store()?;

@@ -74,6 +74,17 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
   for (const record of records) {
     const content = record.content;
     const body = typeof content === "string" ? content : content?.text;
+    if (content?.type === "session_reset") {
+      const divider = element("div", "session-reset-divider");
+      divider.dataset.seq = record.seq;
+      divider.dataset.sessionResetBot = content.bot || "";
+      divider.setAttribute("aria-label", "New session");
+      const label = multiBot && content.bot ? `New session · ${nameOf(content.bot)}` : "New session";
+      divider.append(element("span", "", label));
+      if (record.at) divider.title = formatFullTime(record.at);
+      scroll.append(divider);
+      continue;
+    }
     const card = element("article", "record-card");
     card.dataset.seq = record.seq;
     const isPlan = Boolean(body && /^##\s+Plan\b/.test(body.trimStart()));

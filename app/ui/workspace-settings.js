@@ -2,6 +2,7 @@
 import { appearancePreference, setAppearance } from "./appearance.js";
 import { element } from "./ui.js";
 import { transport } from "./transport.js";
+import { runtimeRecoverySection } from "./runtime-recovery.js";
 
 const DEFAULT_POLICY = {
   defaultAgent: "pi",
@@ -171,7 +172,7 @@ function workerPolicySection(initialAgents, policy, onSave) {
   return section;
 }
 
-export function renderWorkspaceSettings(path, { agents = [], policy = DEFAULT_POLICY, onSave } = {}) {
+export function renderWorkspaceSettings(path, { agents = [], policy = DEFAULT_POLICY, onSave, onRecovered } = {}) {
   const page = element("section", "f6-canvas workspace-settings");
   const header = element("header", "f6-head");
   const heading = element("h1", "room-title", "Settings");
@@ -190,6 +191,7 @@ export function renderWorkspaceSettings(path, { agents = [], policy = DEFAULT_PO
   });
   appearance.append(element("span", "settings-label", "Appearance"), theme);
   page.append(appearance, feedback);
+  page.append(runtimeRecoverySection({ onRecovered }));
   page.append(workerPolicySection(agents, policy, onSave));
 
   const workspace = element("div", "settings-row settings-workspace");

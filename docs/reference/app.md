@@ -3,7 +3,7 @@ type: reference
 title: App contract
 description: Authoritative contract for the optional Tauri desktop window under the Format-6 Bot, Project, Task, and Worker model.
 tags: [reference, app, desktop, contract]
-timestamp: 2026-12-07
+timestamp: 2026-12-08
 ---
 
 # App contract
@@ -36,12 +36,18 @@ Task workspaces) from **Bots** (direct conversational command centers):
     activity and advances its relative time without a full board refresh.
   - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
     implicit direct Project (`direct_bot_id`): a clean single-row header (Bot
-    name, `Agent · Model`, live status dot, `>_ Terminal`, `Settings`), clean
+    name, `Agent · Model`, live status dot, `>_ Terminal`, `Settings`, and a
+    compact `⋯` recovery menu with **New session**, **Restart Bot session**,
+    and **Retry / reset delivery**), clean
     owner ↔ Bot Markdown stream with clickable cross-project `#number` Task
     cards, inline `is working…` status, and a docked `Enter`-to-send composer.
     Open questions stay above the composer with their reply controls. Reply
     to a message to see its context while writing, and use **View original**
     to jump back from a reply. Plan records are collapsed in the conversation.
+    **New session** appends a subtle **New session** divider, preserves older
+    Records, acknowledges the old inbox backlog, resets delivery retries, and
+    replaces the PTY after confirmation; **Restart Bot session** replaces only
+    the PTY process and **Retry / reset delivery** clears knock backoff.
 - **Layer 1 (High-Signal Task Side Peek):** selecting a Task from a Project
   board or a `#number` chip in Bot Direct Chat slides out a focused **Task Side
   Peek** (`Esc`/`×` dismisses and restores focus). It holds `#number` + `⋯`
@@ -96,8 +102,13 @@ Task workspaces) from **Bots** (direct conversational command centers):
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
   macOS). **Appearance** applies System, Light, or Dark to the workspace and
   terminal and remembers the selection locally. **Workers / Agents** shows
-  the Agents currently allowed for Task and Wake execution. Opening Settings
-  scans local CLIs; **+ Add Agent** opens a checkbox list of detected Agents,
+  the Agents currently allowed for Task and Wake execution. A **Runtime &
+  recovery** section reports live Tearoom service and hc reachability/socket
+  state, offers **Restart service**, and guards **Restart hc core** behind an
+  inline second confirmation warning that active terminals will close. A
+  non-empty workspace `serviceError` also adds a **Runtime & recovery** shortcut
+  to the error notice. Opening Settings scans local CLIs; **+ Add Agent** opens
+  a checkbox list of detected Agents,
   and added rows can carry a forced model or be removed. These permissions do
   not change interactive Bot runtimes. The page also shows the active
   workspace path and lets the owner copy it.
@@ -147,10 +158,13 @@ refusals verbatim.
   `panel_info`.
 - **CLI-backed mutations:** `bot_create`, `bot_update`, `bot_delete`,
   `project_create` (optional `bots`), `project_update`, `project_delete`,
-  `project_restart`, `project_send`, `task_create` (optional `assign_bots`),
+  `project_restart` (optional `new_session`), `project_new_session`,
+  `project_send`, `task_create` (optional `assign_bots`),
   `task_update` (`assign_bots` / `unassign_bots`), `task_status`, `task_note`
   (`to` / `reply_to` / `quiet`), `task_delete`, `worker_spawn`, `worker_stop`,
-  `reset_knock`, `wake_pause`, `wake_resume`, `wake_trigger`, `wake_cancel`.
+  `reset_knock`, `runtime_status`, `service_restart`, `hc_restart`
+  (requires `confirm: true`), `wake_pause`, `wake_resume`, `wake_trigger`,
+  `wake_cancel`.
 - **Scoped files & terminal drawer:** `bot_files_list`, `bot_file_read`,
   `bot_file_write` (`bots/<id>/` containment; generated guides read-only),
   `project_files_open`, `task_files_open`, `task_file_preview`

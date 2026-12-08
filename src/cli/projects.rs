@@ -1,13 +1,14 @@
 //! Format-6 Project commands: membership, read-side views, inbox, and immutable Records.
 use super::views::{project_row, project_summary, Live};
 use super::{open_store, parse, parse_seq, print_json, refuse_worker, require, split_refs};
+use crate::collab::inbox::InboxPump;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
 
 pub(super) fn project_command(args: &[String]) -> Result<()> {
     let Some((action, rest)) = args.split_first() else {
-        bail!("Usage: tearoom project <create|update|list|show|delete|restart|send|read|inbox>")
+        bail!("Usage: tearoom project <create|update|list|show|delete|restart|new-session|send|read|inbox>")
     };
     match action.as_str() {
         "create" => create(rest),
@@ -16,6 +17,7 @@ pub(super) fn project_command(args: &[String]) -> Result<()> {
         "show" => show(rest),
         "delete" => delete(rest),
         "restart" => restart(rest),
+        "new-session" => new_session(rest),
         "send" => super::project_write::send(rest),
         "read" => read(rest),
         "inbox" => inbox(rest),
@@ -115,21 +117,72 @@ fn delete(raw: &[String]) -> Result<()> {
 }
 
 fn restart(raw: &[String]) -> Result<()> {
-    let a = parse(raw, &["project", "bot"], &["confirm"])?;
-    if a.help("Usage: tearoom project restart --project <project> --bot <bot> [--confirm]") {
+    restart_mode(raw, false)
+}
+
+fn new_session(raw: &[String]) -> Result<()> {
+    restart_mode(raw, true)
+}
+
+fn restart_mode(raw: &[String], dedicated: bool) -> Result<()> {
+    let switches: &[&str] = if dedicated {
+        &["confirm"]
+    } else {
+        &["confirm", "new-session"]
+    };
+    let a = parse(raw, &["project", "bot"], switches)?;
+    let usage = if dedicated {
+        "Usage: tearoom project new-session --project <project> --bot <bot> --confirm"
+    } else {
+        "Usage: tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session]"
+    };
+    if a.help(usage) {
         return Ok(());
     }
     a.no_positional()?;
     refuse_worker("restart Bot sessions")?;
     require(a.get("project"), "--project")?;
     require(a.get("bot"), "--bot")?;
+    let new_session = dedicated || a.switches.contains("new-session");
+    let confirm = a.switches.contains("confirm");
+    if new_session && !confirm {
+        bail!("repeat with --confirm to start a new session and acknowledge its old inbox");
+    }
     let store = open_store()?;
     let p = store.resolve_project(a.get("project"))?;
     let bot = store.resolve_bot(a.get("bot"))?;
     if !p.bots.contains(&bot.id) {
         bail!("Bot {:?} is not on Project roster", bot.name)
     }
-    super::service::restart(store.root(), &p.id, &bot.id, a.switches.contains("confirm"))
+    let reset = if new_session {
+        Some(store.start_new_session(&p.id, &bot.id)?)
+    } else {
+        None
+    };
+    let root = store.root().to_path_buf();
+    let panel = match super::service::restart_if_running(&root, &p.id, &bot.id, confirm)? {
+        Some(result) => result["panel"].as_str().unwrap_or("panel").to_owned(),
+        None => {
+            // A stopped service must not make the durable boundary depend on
+            // starting one. Stop an existing panel directly when hc is reachable.
+            let runtime = super::hc_runtime(&store)?;
+            InboxPump::default().restart(&store, &runtime, &p.id, &bot.id, confirm)?
+        }
+    };
+    if let Some((record, acknowledged)) = reset {
+        print_json(&json!({
+            "project": p.id,
+            "bot": bot.id,
+            "new_session": true,
+            "seq": record.seq,
+            "acknowledged": acknowledged,
+            "panel": panel,
+        }))
+    } else {
+        println!("restarted {panel}");
+        println!("the next message starts a fresh conversation");
+        Ok(())
+    }
 }
 
 fn read(raw: &[String]) -> Result<()> {

@@ -3,7 +3,7 @@ type: domain
 title: Collaboration journeys
 description: The ten user-facing journeys (S1–S10) and acceptance criteria for Bots, Projects, Tasks, Workers, push-hook delivery, Wakes, and Plan takeover.
 tags: [user-stories, collaboration, acceptance]
-timestamp: 2026-12-07
+timestamp: 2026-12-08
 ---
 
 # Collaboration journeys
@@ -236,7 +236,8 @@ notification ([wakes.md](../architecture/wakes.md)).
 ## S10: A fresh Bot session takes the Plan over
 
 **When** a `(Project, Bot)` session is replaced mid-plan — it went idle, the
-service restarted, or the owner ran `Fresh restart` — **the next session can**
+service restarted, or the owner replaced the session with **Restart Bot
+session**, **Fresh restart**, or **New session** — **the next session can**
 pick the plan up from durable Project and Task state alone, apply the owner's
 latest constraint, and finish without repeating dispatched work.
 

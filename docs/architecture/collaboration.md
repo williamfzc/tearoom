@@ -3,7 +3,7 @@ type: architecture
 title: Project Bot sessions and mailbox push-hook delivery
 description: Per-(Project, Bot) herdr core sessions, read-only bot_inbox with explicit ack, aggregated doorbell push hooks, the Plan Record, idle release, and local service.
 tags: [architecture, collaboration, hc, inbox, hooks]
-timestamp: 2026-12-07
+timestamp: 2026-12-08
 ---
 
 # Project Bot sessions and mailbox push-hook delivery
@@ -127,9 +127,24 @@ knocks**:
 ## Continuity, idle release, and explicit replacement
 
 A live `(Project, Bot)` session keeps one conversation across knocks until the
-idle limit releases it. Any heavy session can be reset cleanly via
-`tearoom project restart --project <p> --bot <bot>` (desktop **Fresh
-restart**), refusing while `working`.
+idle limit releases it. A plain replacement is available via
+`tearoom project restart --project <p> --bot <bot>` (desktop **Restart Bot
+session**), refusing a working process unless `--confirm` authorizes the
+replacement. The attention banner retains its **Fresh restart** action.
+
+For a confused context or wedged delivery, **new session**
+(`tearoom project new-session --project <p> --bot <b> --confirm`, equivalent to
+`project restart --new-session`) extends replacement with a durable
+`session_reset` Project Record authored by `owner` and scoped by `bot`. One
+Store transaction appends that boundary, acknowledges all pre-existing unread
+inbox rows for the pair, and resets knock state; later inbox arrivals are left
+untouched. The older Project stream remains immutable. The desktop renders the
+Record as a subtle **New session** divider. Generated Bot instructions and the
+first fresh-session doorbell prompt define Records after the latest boundary
+for that Bot as active conversation context, while older Records and the latest
+applicable Plan/open Tasks remain available for explicit durable recovery.
+With no running service, the boundary and inbox transaction still commits and
+the CLI stops a reachable panel directly.
 
 - **Idle Bot session release:** when every Bot session of a Project has been
   observed `idle` or `done` with zero unread `bot_inbox` items and no knock in
@@ -229,7 +244,14 @@ flowchart TD
   Wake terminals carrying this workspace's owner label, marks interrupted
   `running` Workers `lost`, clears `active_bot_panels` and in-flight knock
   state (preserving all unacknowledged `bot_inbox` rows for the next start),
-  and always exits.
+  and always exits. Idle self-exit takes the same operation lock as explicit
+  activation and restart, so it cannot close between a socket check and
+  workspace registration. `service restart` repeats that cleanup and re-registers the
+  current workspace. Confirmed `service restart-hc` additionally restarts the
+  embedded core through hc's documented `server.restart` RPC, explicitly
+  starts it if no holder hands it back, polls `server.status`, retries missed
+  workspace cleanup, and starts the service again. It never scans for or kills
+  unrelated processes; automatic hc crash recovery remains a separate gap.
 
 ## Related
 

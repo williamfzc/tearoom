@@ -598,6 +598,39 @@ fn causal_task_event_chain_end_to_end_via_real_cli_and_service() {
 
 #[test]
 #[ignore = "starts an isolated service and hc"]
+fn service_and_hc_restart_recover_the_registered_workspace() {
+    let sb = ServiceSandbox::new();
+    let (_project, _bot) = sb.project("quiet");
+    sb.success(&["service", "start"]);
+
+    let restarted = json(&sb.success(&["service", "restart"]));
+    assert_eq!(restarted["restarted"], true, "{restarted}");
+    assert_eq!(restarted["service"]["running"], true, "{restarted}");
+    assert_eq!(
+        restarted["service"]["workspace"]["root"].as_str(),
+        Some(sb.home.canonicalize().unwrap().to_str().unwrap())
+    );
+
+    let refused = sb.output(&["service", "restart-hc"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--confirm"));
+
+    let before = json(&sb.success(&["hc", "server", "status", "--json"]));
+    let recovered = json(&sb.success(&["service", "restart-hc", "--confirm"]));
+    assert_eq!(recovered["restarted"], true, "{recovered}");
+    assert_eq!(recovered["hc"]["reachable"], true, "{recovered}");
+    assert_eq!(recovered["service"]["running"], true, "{recovered}");
+    let after = json(&sb.success(&["hc", "server", "status", "--json"]));
+    assert_ne!(before["pid"], after["pid"], "hc core was restarted");
+
+    let status = json(&sb.success(&["service", "status"]));
+    assert_eq!(status["running"], true, "{status}");
+    assert_eq!(status["hc"]["reachable"], true, "{status}");
+    assert_eq!(status["workspace"]["error"], "", "{status}");
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
 fn worker_spawn_agent_model_passthrough_end_to_end() {
     let mut sb = ServiceSandbox::new();
     let scripts = sb._temp.path().join("bin");

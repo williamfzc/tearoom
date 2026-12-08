@@ -18,7 +18,10 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
 - Resolve `--project` and `--task` by immutable id, bare number, quoted
   `'#number'`, or unique title. Quote `#` in shells.
 - Read immutable history without a cursor: `tearoom project read --project
-  <project> [--after e<seq>] [--tail <n>]`.
+  <project> [--after e<seq>] [--tail <n>]`. After a `session_reset` for your
+  Bot, treat Records after the latest boundary as active conversation context;
+  older Records remain available when explicitly needed. Still recover the
+  latest applicable Plan and open Tasks for durable work continuity.
 - Send through the CLI: `tearoom project send --project <project> --text
   "..." [--to @<bot|owner>]`. Text containing `@name` is not addressing.
 - Read the durable mailbox: `tearoom project inbox --project <project>`;
@@ -78,7 +81,9 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
 - `tearoom agent probe --command <prog> [--arg ...]` checks OSC 7501 readiness;
   `tearoom skill --pi-extension | --opencode-plugin | --osc-adapter` prints
   status adapters for interactive CLIs.
-- `tearoom service start|status|stop` controls the per-user service.
+- `tearoom service start|status|stop|restart` controls the per-user service;
+  `service restart-hc --confirm` restarts the embedded hc core and re-registers
+  the workspace after stopping the service and its Tearoom-owned terminals.
 - `tearoom service inbox [--project <project>]` shows unread work and knock
   state; `service reset-knock --project <project> --bot <bot>` re-arms a Bot.
 - `tearoom hc [args...]` passes through to the embedded terminal runtime;

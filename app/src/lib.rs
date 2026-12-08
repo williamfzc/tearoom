@@ -14,6 +14,8 @@ pub mod dashboard;
 #[cfg(not(target_os = "ios"))]
 pub mod project_commands;
 #[cfg(not(target_os = "ios"))]
+pub mod runtime_commands;
+#[cfg(not(target_os = "ios"))]
 pub mod scoped_files;
 #[cfg(not(target_os = "ios"))]
 pub mod task_commands;
@@ -36,8 +38,8 @@ pub fn run() {
 #[cfg(not(target_os = "ios"))]
 mod desktop {
     use super::{
-        agent_discovery, bot_commands, dashboard, project_commands, scoped_files, task_commands,
-        terminal, worker_commands,
+        agent_discovery, bot_commands, dashboard, project_commands, runtime_commands, scoped_files,
+        task_commands, terminal, worker_commands,
     };
     use std::sync::Arc;
     use tauri::Manager;
@@ -58,10 +60,14 @@ mod desktop {
             project_commands::project_update,
             project_commands::project_delete,
             project_commands::project_restart,
+            project_commands::project_new_session,
             project_commands::project_send,
             project_commands::project_detail,
             project_commands::project_records,
             project_commands::reset_knock,
+            runtime_commands::runtime_status,
+            runtime_commands::service_restart,
+            runtime_commands::hc_restart,
             project_commands::wake_pause,
             project_commands::wake_resume,
             project_commands::wake_trigger,

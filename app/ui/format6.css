@@ -240,3 +240,18 @@ details.task-group[open] > summary::after { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) {
   .is-reply-target { animation: none; background: var(--hover); }
 }
+
+/* Explicit conversation and local-runtime recovery controls. */
+.session-reset-divider { display: flex; align-items: center; gap: 10px; margin: 18px 0 10px; color: var(--faint); font-size: 11px; letter-spacing: .02em; }
+.session-reset-divider::before, .session-reset-divider::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+.bot-recovery-feedback { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.runtime-recovery { padding: 8px 0 18px; border-bottom: 1px solid var(--border); }
+.runtime-status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 12px; }
+.runtime-status-card { display: flex; min-width: 0; flex-direction: column; gap: 4px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 9px; }
+.runtime-status-line { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; }
+.runtime-status-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font: 10.5px var(--font-mono); }
+.runtime-status-error { color: var(--danger); font-size: 11.5px; line-height: 1.4; }
+.runtime-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.runtime-hc-confirm { display: flex; flex-basis: 100%; align-items: center; gap: 8px; color: var(--danger); font-size: 12px; }
+.workspace-notice-action { margin-left: 10px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+@media (max-width: 700px) { .runtime-status-grid { grid-template-columns: 1fr; } .bot-recovery-feedback { display: none; } }

@@ -130,13 +130,7 @@ impl Store {
         if !member {
             bail!("Bot is not on this Project");
         }
-        conn.execute(
-            "UPDATE bot_knocks
-             SET in_flight=0,launch_fails=0,knock_retries=0,next_retry_ms=0,attention=''
-             WHERE project_id=?1 AND bot_id=?2",
-            params![project_id, bot_id],
-        )?;
-        Ok(())
+        reset_knock_tx(&conn, project_id, bot_id)
     }
 
     /// hc confirmed this `(Project, Bot)` terminal is gone.
@@ -159,4 +153,20 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+/// Clear retry state inside the caller's Store transaction. Membership is
+/// checked by the caller because callers such as session reset resolve it.
+pub(crate) fn reset_knock_tx(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+    bot_id: &str,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE bot_knocks
+         SET in_flight=0,launch_fails=0,knock_retries=0,next_retry_ms=0,attention=''
+         WHERE project_id=?1 AND bot_id=?2",
+        params![project_id, bot_id],
+    )?;
+    Ok(())
 }

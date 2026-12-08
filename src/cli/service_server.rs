@@ -86,18 +86,25 @@ pub(super) fn serve() -> Result<()> {
 
         if !state.stopping {
             match pulse(&mut state, &mut pump, idle_seconds) {
-                Ok(true) => {
-                    super::append_log("INFO", "idle timeout reached; stopping service");
-                    let errors = stop(&mut state)?;
-                    if !errors.is_empty() {
-                        super::append_log(
-                            "ERROR",
-                            &format!("idle cleanup errors: {}", errors.join("; ")),
-                        );
+                Ok(true) => match super::try_operation_lock() {
+                    Ok(Some(_operation)) => {
+                        super::append_log("INFO", "idle timeout reached; stopping service");
+                        let errors = stop(&mut state)?;
+                        if !errors.is_empty() {
+                            super::append_log(
+                                "ERROR",
+                                &format!("idle cleanup errors: {}", errors.join("; ")),
+                            );
+                        }
+                        let _ = fs::remove_file(&socket);
+                        return report_cleanup(errors);
                     }
-                    let _ = fs::remove_file(&socket);
-                    return report_cleanup(errors);
-                }
+                    Ok(None) => {}
+                    Err(error) => super::append_log(
+                        "WARN",
+                        &format!("could not acquire operation lock for idle stop: {error:#}"),
+                    ),
+                },
                 Ok(false) => {
                     if last_pump_error.take().is_some() {
                         super::append_log("INFO", "workspace pump recovered");

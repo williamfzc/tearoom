@@ -3,7 +3,7 @@ type: architecture
 title: Persistence direction
 description: Single-workspace Format-6 hybrid SQLite and filesystem persistence, explicit Task status with atomic audit Records, and clean-break cutover discipline.
 tags: [architecture, persistence, sqlite, migration]
-timestamp: 2026-12-05
+timestamp: 2026-12-08
 ---
 
 # Persistence direction
@@ -59,6 +59,13 @@ Every Project or Task Record append executes inside one SQLite
 3. Resolves any idempotency key per `(scope_type, scope_id, author, key)`;
 4. Assigns the next dense `seq` for that stream and commits `*_records` and
    `idempotency` atomically.
+
+`Store::start_new_session` extends that transaction for the Project stream:
+when the Record type is `session_reset`, the same `BEGIN IMMEDIATE` writes the
+owner boundary, acknowledges every unread row that existed before it for the
+resolved `(Project, Bot)`, and clears that pair's knock retry columns. The
+Record carries `inbox_through` as the highest inbox sequence at the boundary;
+rows committed by later transactions remain unread.
 
 ### Explicit `tasks.status` with atomic audit
 

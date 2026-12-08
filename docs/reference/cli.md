@@ -4,7 +4,7 @@ title: CLI reference
 description: Authoritative command contract for the tearoom CLI under the Format-6 Bot, Project, Task, and Worker model.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-12-07
+timestamp: 2026-12-08
 ---
 
 # CLI reference
@@ -33,7 +33,8 @@ tearoom project update --project <project> [--title <new-title>] [--add-bot <bot
 tearoom project list [--bot <bot>]
 tearoom project show --project <project> [--observe]
 tearoom project delete --project <project> [--confirm]
-tearoom project restart --project <project> --bot <bot> [--confirm]
+tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session]
+tearoom project new-session --project <project> --bot <bot> --confirm
 tearoom project send --project <project> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--reply-to <seq> [--cancel]] [--idempotency-key <key>]
 tearoom project send --project <project> --json <json> [--as <author>] [--idempotency-key <key>]
 tearoom project read --project <project> [--after e<seq>] [--tail <n>]
@@ -70,6 +71,8 @@ tearoom agent probe --command <program> [--arg <arg>...]
 tearoom service start
 tearoom service status
 tearoom service stop
+tearoom service restart
+tearoom service restart-hc --confirm
 tearoom service inbox [--project <project>]
 tearoom service reset-knock --project <project> --bot <bot>
 
@@ -125,8 +128,17 @@ Otherwise it uses `owner`.
   (`blocked`). The copied recipe exports the absolute workspace path and the
   resolved service and hc addresses for use in another shell.
 - `project restart --project <p> --bot <bot> [--confirm]` stops that
-  `(Project, Bot)` `hc` session cleanly (refusing while `working`) and resets
-  its knock backoff so the next doorbell knock starts a fresh process.
+  `(Project, Bot)` `hc` session cleanly and resets its knock backoff so the next
+  doorbell knock starts a fresh process. It refuses a `working` session unless
+  `--confirm` explicitly authorizes replacement. Add `--new-session` (or use
+  the equivalent `project new-session --project <p> --bot <b> --confirm`) to
+  also append an owner-authored `session_reset` Record with `bot`, `text`, and
+  `inbox_through`, acknowledge every inbox item that existed before the
+  boundary, and clear knock retries in the same Store transaction. Records
+  committed after that transaction remain unread. With no running service, the
+  durable reset still commits and a reachable panel is stopped directly; an
+  absent hc core is a no-op rather than an autostart request. The command returns
+  JSON for a new session and human status lines for a plain restart.
 - `project delete --project <p> [--confirm]` removes the Project, its Tasks,
   Records, `bot_inbox`, and `files/` directories (stopping active Workers/wakes
   on the next tick); requires `--confirm`.
@@ -266,7 +278,23 @@ adds no entity and no side ledger:
   against a CLI command and reports OSC 7501 capability, resting state
   (`idle` vs `done` vs silent), and whether a second guarded knock is accepted
   ([agent-integration.md](agent-integration.md#onboarding-custom-models-and-unsupported-clis)).
-- `service start | status | stop` manages the single per-user workspace service.
+- `service start | status | stop | restart` manages the single per-user
+  workspace service. `status` also reports a nested `service` view and
+  `hc.reachable`, the resolved
+  `hc.socket`, and any hc connection error without starting either runtime;
+  `last_error` carries the registered workspace cleanup/pump error. `restart`
+  performs stop cleanup, starts the service through hc, and re-registers the
+  current workspace. Explicit `restart` / `restart-hc` may start the runtime
+  even when `TEAROOM_HC_AUTOSTART=0`; ordinary write-triggered activation still
+  honors that refusal.
+- `service restart-hc --confirm` first stops the service and its
+  Tearoom-owned workspace terminals, then asks the embedded core to restart
+  through `server.restart`; if no holder can hand the core back, explicit
+  recovery starts it again. It polls `server.status` until hc answers, retries
+  unfinished workspace cleanup, starts and re-registers the service, and
+  returns nested `service` and `hc` status. It never kills processes by name
+  or scans for unrelated user terminals. Confirmation is required because
+  terminal sessions can close during recovery.
 - `service inbox [--project <p>]` prints unacknowledged `bot_inbox` summaries
   and per-session knock/backoff status as JSON.
 - `service reset-knock --project <p> --bot <bot>` clears an exhausted knock

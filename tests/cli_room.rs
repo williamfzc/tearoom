@@ -342,6 +342,106 @@ fn explicit_ack_is_recipient_scoped_and_cannot_swallow_later_items() {
 }
 
 #[test]
+fn new_session_appends_a_boundary_and_drains_only_the_old_inbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, _, bot) = seed(root);
+    let store = tearoom::store::Store::open(root.join("workspace")).unwrap();
+    for (key, text) in [("old-1", "First old ask"), ("old-2", "Second old ask")] {
+        store
+            .append_project(
+                &project,
+                tearoom::core::AppendRequest {
+                    author: tearoom::core::OWNER_AUTHOR,
+                    content: &serde_json::json!({"text": text, "mentions": [bot]}).to_string(),
+                    idempotency_key: key,
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+    }
+    assert_eq!(store.inbox(&project, &bot, false).unwrap().len(), 2);
+    db(root).execute(
+        "INSERT INTO bot_knocks(project_id,bot_id,panel,in_flight,launch_fails,knock_retries,next_retry_ms,attention)
+         VALUES(?1,?2,'tr-test',1,3,3,99,'stuck')",
+        rusqlite::params![project, bot],
+    ).unwrap();
+
+    let refused = run(
+        root,
+        &[
+            "project",
+            "new-session",
+            "--project",
+            &project,
+            "--bot",
+            &bot,
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--confirm"));
+    assert_eq!(store.inbox(&project, &bot, false).unwrap().len(), 2);
+
+    let reset = ok(
+        root,
+        &[
+            "project",
+            "new-session",
+            "--project",
+            &project,
+            "--bot",
+            &bot,
+            "--confirm",
+        ],
+    );
+    assert_eq!(reset["new_session"], true);
+    assert_eq!(reset["acknowledged"], 2);
+    assert_eq!(reset["seq"], 3);
+    let records = store.read_project(&project, 0, None).unwrap();
+    assert_eq!(records.len(), 3);
+    let boundary: Value = serde_json::from_str(records[2].content.get()).unwrap();
+    assert_eq!(records[2].author, "owner");
+    assert_eq!(boundary["type"], "session_reset");
+    assert_eq!(boundary["bot"], bot);
+    assert_eq!(boundary["text"], "Started a new session");
+    assert_eq!(boundary["inbox_through"], 2);
+    assert!(store.inbox(&project, &bot, false).unwrap().is_empty());
+    let knock = db(root)
+        .query_row(
+            "SELECT in_flight,launch_fails,knock_retries,next_retry_ms,attention
+         FROM bot_knocks WHERE project_id=?1 AND bot_id=?2",
+            rusqlite::params![project, bot],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(knock, (0, 0, 0, 0, String::new()));
+
+    store
+        .append_project(
+            &project,
+            tearoom::core::AppendRequest {
+                author: tearoom::core::OWNER_AUTHOR,
+                content: &serde_json::json!({"text": "After boundary", "mentions": [bot]})
+                    .to_string(),
+                idempotency_key: "new-1",
+                allow_runtime_author: false,
+            },
+        )
+        .unwrap();
+    let unread = store.inbox(&project, &bot, false).unwrap();
+    assert_eq!(unread.len(), 1, "a later event must survive the reset");
+    assert_eq!(unread[0].inbox_seq, 3);
+}
+
+#[test]
 fn closing_a_task_races_safely_with_worker_spawn() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

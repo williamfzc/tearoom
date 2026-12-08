@@ -598,6 +598,79 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
 }
 
 #[test]
+fn desktop_ipc_new_session_and_runtime_status_share_the_cli_contract() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let sandbox = Sandbox::new();
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let invoke = |cmd, args| invoke_json(&webview, cmd, args);
+
+    let bot: Value = serde_json::from_slice(
+        &sandbox
+            .cli(&["bot", "create", "--name", "Lead", "--command", "/bin/false"])
+            .stdout,
+    )
+    .unwrap();
+    let bot = identifier(&bot).to_owned();
+    let project: Value = serde_json::from_slice(
+        &sandbox
+            .cli(&["project", "create", "--title", "Recovery", "--bot", &bot])
+            .stdout,
+    )
+    .unwrap();
+    let project = identifier(&project).to_owned();
+    let store = Store::open(&sandbox.root).unwrap();
+    store
+        .append_project(
+            &project,
+            tearoom::core::AppendRequest {
+                author: tearoom::core::OWNER_AUTHOR,
+                content: &json!({"text": "Stuck", "mentions": [bot]}).to_string(),
+                idempotency_key: "stuck",
+                allow_runtime_author: false,
+            },
+        )
+        .unwrap();
+
+    let status = invoke("runtime_status", json!({})).unwrap();
+    assert_eq!(status["running"], false, "{status}");
+    assert_eq!(status["service"]["running"], false, "{status}");
+    assert_eq!(status["hc"]["reachable"], false, "{status}");
+    assert!(status["hc"]["socket"].as_str().is_some());
+    let refused = invoke(
+        "project_new_session",
+        json!({"project": project, "bot": bot}),
+    )
+    .unwrap_err();
+    assert!(refused.contains("--confirm"), "{refused}");
+    let refused_hc = invoke("hc_restart", json!({"confirm": false})).unwrap_err();
+    assert!(refused_hc.contains("confirmation"), "{refused_hc}");
+
+    let reset = invoke(
+        "project_new_session",
+        json!({"project": project, "bot": bot, "confirm": true}),
+    )
+    .unwrap();
+    assert_eq!(reset["acknowledged"], 1, "{reset}");
+    assert_eq!(reset["seq"], 2, "{reset}");
+    assert!(store.inbox(&project, &bot, false).unwrap().is_empty());
+
+    let again = invoke(
+        "project_restart",
+        json!({"project": project, "bot": bot, "confirm": true, "newSession": true}),
+    )
+    .unwrap();
+    assert_eq!(again["seq"], 3, "{again}");
+    let records = store.read_project(&project, 0, None).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(records[2].content.get()).unwrap()["type"],
+        "session_reset"
+    );
+}
+
+#[test]
 fn snapshot_keeps_an_empty_home_empty_and_refuses_a_retired_workspace() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let sandbox = Sandbox::new();

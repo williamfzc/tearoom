@@ -36,6 +36,7 @@ async function runScenario(name, body, options = {}) {
       bots: [], projects: [], tasks: [], workers: [], projectRecords: new Map(),
       taskRecords: new Map(), files: new Map(), calls: [], panels: new Map(), idempotency: new Map(),
       failNextProjectSend: false, failNextUpload: false, uploads: new Map(), stall: null,
+      serviceError: "", runtime: { serviceRunning: true, hcReachable: true, hcSocket: "/tmp/tearoom-hc.sock" },
       workerPolicy: { defaultAgent: "pi", allowCustomCommand: false, agents: { pi: { allowed: true, model: null } } },
     };
     const callbacks = new Map();
@@ -97,7 +98,7 @@ async function runScenario(name, body, options = {}) {
         return { ...b, status: panel ? { state: panel.state } : null, openAskCount: project(b.directProjectId)?.openAsks.length || 0, activeCount: state.workers.filter((w) => w.callerBotId === b.id && w.state === "running").length };
       }),
       projects: state.projects.filter((p) => !p.directBotId).map((p) => { syncProject(p); return { ...p, tasks: projectTasks(p.id).map((t) => ({ ...t })), bots: [...p.bots] }; }),
-      workerPolicy: state.workerPolicy,
+      workerPolicy: state.workerPolicy, serviceError: state.serviceError || null,
     });
     const detailProject = (id) => {
       const item = project(id);
@@ -227,6 +228,29 @@ async function runScenario(name, body, options = {}) {
         }
         if (command === "project_delete") { state.projects = state.projects.filter((p) => p.id !== args.project); return { id: args.project, deleted: true }; }
         if (command === "project_detail") return detailProject(args.project);
+        if (command === "project_new_session" || (command === "project_restart" && args.newSession)) {
+          const item = project(args.project);
+          const rec = addRecord("project", item.id, "owner", {
+            type: "session_reset", bot: args.bot, text: "Started a new session",
+          });
+          item.attention = null;
+          item.projectNeeds = (item.projectNeeds || []).filter((reason) => reason?.reason !== "attention");
+          syncProject(item);
+          return { seq: rec.seq, acknowledged: 1, panel: `panel-${args.bot}` };
+        }
+        if (command === "project_restart") return { panel: `panel-${args.bot}`, status: "idle" };
+        if (command === "runtime_status") return {
+          running: state.runtime.serviceRunning, stopping: false,
+          workspace: { root: "/tmp/tearoom-format6" },
+          hc: { reachable: state.runtime.hcReachable, socket: state.runtime.hcSocket },
+          last_error: state.serviceError || null,
+        };
+        if (command === "service_restart") { state.runtime.serviceRunning = true; return { restarted: true }; }
+        if (command === "hc_restart") {
+          if (args.confirm !== true) throw new Error("confirmation is required");
+          state.runtime.hcReachable = true;
+          return { restarted: true };
+        }
         if (command === "project_records") return { records: records("project", args.project).filter((e) => e.seq > (args.after || 0)) };
         if (command === "project_send") {
           const item = project(args.project);
@@ -305,7 +329,15 @@ async function runScenario(name, body, options = {}) {
           return worker;
         }
         if (command === "worker_stop") { const item = state.workers.find((x) => x.id === args.worker); item.state = "canceled"; return item; }
-        if (command === "reset_knock") { const p = [...state.panels.values()][0]; if (p) p.state = "ready"; return { ok: true }; }
+        if (command === "reset_knock") {
+          const item = project(args.project);
+          if (item) {
+            item.attention = null;
+            item.projectNeeds = (item.projectNeeds || []).filter((reason) => reason?.reason !== "attention");
+            syncProject(item);
+          }
+          const p = [...state.panels.values()][0]; if (p) p.state = "ready"; return { ok: true };
+        }
         if (command === "panel_info") {
           const key = args.worker ? `worker:${args.worker}` : `${args.project}:${args.bot}`;
           const info = state.panels.get(key) || { panel: "demo", live: true, state: "ready" };
@@ -889,6 +921,64 @@ await runScenario("Resizable navigation, board, and Task panes", async (page) =>
   await page.locator("#side-peek .peek-title").click();
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-resizable-light.png" });
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
+
+await runScenario("Bot session escape hatches and workspace runtime recovery", async (page) => {
+  await openWorkspace(page);
+  await createBotViaRail(page);
+  const directId = await page.evaluate(() => window.__STATE__.bots[0].directProjectId);
+  const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
+  await page.evaluate(([project, bot]) => window.__TAURI_INTERNALS__.invoke("project_send", {
+    project, text: "A stuck prompt", to: [bot],
+  }), [directId, botId]);
+  await page.getByText("A stuck prompt", { exact: true }).waitFor();
+
+  const menuSummary = page.locator(".bot-direct-page [aria-label='Bot recovery menu']");
+  await menuSummary.click();
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await page.waitForSelector(".session-reset-divider");
+  check("New session appends and renders a subtle boundary without hiding durable history",
+    (await page.locator(".session-reset-divider").textContent()).includes("New session")
+    && await page.getByText("A stuck prompt", { exact: true }).count() === 1);
+  const newSessionCall = await page.evaluate(() => window.__STATE__.calls.find((call) => call.cmd === "project_new_session"));
+  check("New session IPC explicitly confirms the destructive context boundary",
+    newSessionCall?.args?.confirm === true && newSessionCall?.args?.project === directId);
+
+  await menuSummary.click();
+  await page.getByRole("button", { name: "Restart Bot session", exact: true }).click();
+  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "project_restart"));
+  check("Restart Bot session uses the confirmed project restart command",
+    await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "project_restart" && call.args.confirm === true)));
+  await menuSummary.click();
+  await page.getByRole("button", { name: "Retry / reset delivery", exact: true }).click();
+  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "reset_knock"));
+  check("Reset delivery is available beside the other Bot recovery actions",
+    await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "reset_knock")));
+
+  await page.evaluate(() => { window.__STATE__.serviceError = "cleanup failed: hc unavailable"; });
+  await page.waitForSelector("#workspace-notice [data-action='open-runtime-recovery']");
+  await page.locator("#workspace-notice").getByRole("button", { name: "Runtime & recovery" }).click();
+  await page.waitForSelector(".workspace-settings .runtime-recovery");
+  await page.waitForSelector(".runtime-status-card[data-runtime='service'][data-state='live']");
+  await page.waitForSelector(".runtime-status-card[data-runtime='hc'][data-state='live']");
+  check("Settings shows live service and hc status with the workspace error",
+    (await page.locator(".runtime-status-card[data-runtime='service']").textContent()).includes("Running")
+    && (await page.locator(".runtime-status-card[data-runtime='hc']").textContent()).includes("Reachable")
+    && (await page.locator(".runtime-recovery [role='alert']").textContent()).includes("cleanup failed"));
+
+  await page.getByRole("button", { name: "Restart service", exact: true }).click();
+  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "service_restart"));
+  check("Restart service is wired to the runtime IPC surface",
+    await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "service_restart")));
+
+  await page.getByRole("button", { name: "Restart hc core", exact: true }).click();
+  check("hc restart requires an inline second confirmation and warns about terminals",
+    await page.getByText("Active terminals will close. Confirm to restart hc.").isVisible()
+    && !(await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "hc_restart"))));
+  await page.getByRole("button", { name: "Confirm restart hc core", exact: true }).click();
+  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "hc_restart"));
+  check("Confirmed hc restart sends explicit confirmation",
+    await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "hc_restart" && call.args.confirm === true)));
+}, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
 await runScenario("Agent picker + workspace Settings at the minimum desktop width", async (page) => {
   await openWorkspace(page);

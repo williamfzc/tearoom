@@ -11,7 +11,9 @@ import { renderRail } from "./rail.js";
 import { startLiveClock } from "./live-state.js";
 import { copyText } from "./ui.js";
 import { renderWorkspaceSettings } from "./workspace-settings.js";
+import { bindWorkspaceNotice } from "./workspace-notice.js";
 const byId = (id) => document.getElementById(id);
+const showNotice = bindWorkspaceNotice(() => navigate("settings", null));
 const app = byId("app");
 const view = byId("workspace-view");
 const peek = byId("side-peek");
@@ -28,9 +30,7 @@ const bot = (id) => data?.bots.find((row) => row.id === id);
 
 function reportMutation(error) {
   mutationError = error ? String(error?.message || error) : "";
-  const notice = byId("workspace-notice");
-  notice.textContent = mutationError;
-  notice.hidden = !mutationError;
+  showNotice(mutationError);
 }
 
 function showError(error) {
@@ -168,7 +168,7 @@ function render(force = false) {
     const prevScrollTop = prevScroller?.scrollTop || 0;
     const restoreComposer = view.querySelector('[name="project_message"]:focus');
     const nearBottom = prevScroller ? prevScroller.scrollHeight - prevScroller.scrollTop - prevScroller.clientHeight < 120 : true;
-    const content = kind === "settings" ? renderWorkspaceSettings(data.home, { agents, policy: data.workerPolicy }) : kind === "bot"
+    const content = kind === "settings" ? renderWorkspaceSettings(data.home, { agents, policy: data.workerPolicy, onRecovered: () => refresh(true) }) : kind === "bot"
       ? renderBotPage(selected, relevant?.detail, {
         records: relevant?.records || [], tasks: allTasks(), agents,
         onTask: openTask,
@@ -264,7 +264,7 @@ async function refresh(force = false) {
     if (token !== request) return;
     if (projectResult) projectRead = { id: activeProjectId, detail: projectResult[0], records: projectResult[1].records };
     if (taskResult) taskRead = { id: peekId, detail: taskResult[0], records: taskResult[1].records, workers: taskResult[2].workers };
-    if (!mutationError) { const notice = byId("workspace-notice"); notice.textContent = data.serviceError || ""; notice.hidden = !data.serviceError; }
+    if (!mutationError) showNotice(data.serviceError || "", { recovery: Boolean(data.serviceError) });
     render(force);
   } catch (error) {
     if (token === request) showError(error);

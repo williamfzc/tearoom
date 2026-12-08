@@ -52,6 +52,25 @@ pub async fn project_restart(
     project: String,
     bot: String,
     confirm: Option<bool>,
+    new_session: Option<bool>,
+) -> Result<Value, String> {
+    restart_project(project, bot, confirm, new_session.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn project_new_session(
+    project: String,
+    bot: String,
+    confirm: Option<bool>,
+) -> Result<Value, String> {
+    restart_project(project, bot, confirm, true).await
+}
+
+async fn restart_project(
+    project: String,
+    bot: String,
+    confirm: Option<bool>,
+    new_session: bool,
 ) -> Result<Value, String> {
     let mut args = vec![
         "project".into(),
@@ -63,6 +82,9 @@ pub async fn project_restart(
     ];
     if confirm.unwrap_or(false) {
         args.push("--confirm".into());
+    }
+    if new_session {
+        args.push("--new-session".into());
     }
     cli_json(args).await
 }

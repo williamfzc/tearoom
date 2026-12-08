@@ -66,16 +66,34 @@ fn state_path() -> Result<PathBuf> {
 }
 
 #[cfg(unix)]
-pub(super) fn operation_lock() -> Result<std::fs::File> {
-    use fs2::FileExt;
+fn operation_file() -> Result<std::fs::File> {
     secure_state_dir()?;
-    let file = fs::OpenOptions::new()
+    Ok(fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir()?.join("operation.lock"))?;
+        .open(dir()?.join("operation.lock"))?)
+}
+
+#[cfg(unix)]
+pub(super) fn operation_lock() -> Result<std::fs::File> {
+    use fs2::FileExt;
+    let file = operation_file()?;
     file.lock_exclusive()?;
     Ok(file)
+}
+
+/// Idle self-exit uses the same lock as explicit CLI operations, but never
+/// blocks the service loop while an activation or restart is in flight.
+#[cfg(unix)]
+pub(super) fn try_operation_lock() -> Result<Option<std::fs::File>> {
+    use fs2::FileExt;
+    let file = operation_file()?;
+    match file.try_lock_exclusive() {
+        Ok(()) => Ok(Some(file)),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[cfg(unix)]
@@ -245,6 +263,9 @@ pub(super) fn read_line(stream: &mut UnixStream, timeout: std::time::Duration) -
 #[path = "service_control.rs"]
 mod control;
 #[cfg(unix)]
+#[path = "service_recovery.rs"]
+mod recovery;
+#[cfg(unix)]
 #[path = "service_server.rs"]
 mod server;
 #[cfg(unix)]
@@ -252,7 +273,7 @@ mod server;
 mod shutdown;
 
 #[cfg(unix)]
-pub(super) use control::{activate, restart, run_service, service_command};
+pub(super) use control::{activate, restart_if_running, run_service, service_command};
 
 #[cfg(not(unix))]
 pub(super) fn activate(_root: &Path) -> Result<()> {

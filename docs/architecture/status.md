@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-07
+timestamp: 2026-12-08
 ---
 
 # Implementation status
@@ -41,8 +41,10 @@ Automated checks and historical Format-5 evidence are indexed in
   Worker, and live `cron` + isolated `worker` Wake routine) remains open;
   unit, Tauri IPC, and embedded-`hc` service integration proofs pass.
 - LAN, iOS, and multi-machine remote execution remain deferred.
-- Linux service/runtime verification, hc-server crash recovery, detached
-  child process cleanup, and signed/notarized desktop bundles remain open.
+- Linux service/runtime verification, automatic hc-server crash recovery,
+  detached child process cleanup, and signed/notarized desktop bundles remain
+  open. Confirmed manual hc restart is available through
+  `tearoom service restart-hc --confirm` and Settings → **Runtime & recovery**.
 - The Format-6 desktop has not been walked in the native Tauri window: its IPC
   runs in Tauri's test runtime and its renderer in Chromium against controlled
   IPC. The [IPC suite](../../app/tests/app_commands.rs) attaches and detaches

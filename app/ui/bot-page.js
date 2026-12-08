@@ -3,9 +3,11 @@ import { renderBotForm, summarizeBot } from "./bot-form.js";
 import { botLiveState, statePill } from "./live-state.js";
 import { renderProjectThread } from "./project-thread.js";
 import { transport } from "./transport.js";
-import { element } from "./ui.js";
+import { element, icon } from "./ui.js";
 
 let cachedAgents = null;
+const recoveryFeedback = new Map();
+const recoveryTimers = new Map();
 
 function button(text, classes = "secondary", action = null) {
   const btn = element("button", classes, text);
@@ -52,6 +54,16 @@ export function renderBotPage(bot, directProject, options) {
   }
   const settings = button("Settings", "secondary", () => onOpenSettings?.(bot));
   actions.append(settings);
+  if (bot.directProjectId) {
+    actions.append(botRecoveryMenu(bot, bot.directProjectId, { onRefresh, onError }));
+  }
+  const feedback = recoveryFeedback.get(bot.id);
+  if (feedback) {
+    const status = element("span", "bot-recovery-feedback", feedback);
+    status.dataset.botFeedback = bot.id;
+    status.setAttribute("role", "status");
+    actions.append(status);
+  }
   head.append(left, actions);
   page.append(head);
 
@@ -73,6 +85,49 @@ export function renderBotPage(bot, directProject, options) {
     onError,
   }));
   return page;
+}
+
+function botRecoveryMenu(bot, project, { onRefresh, onError }) {
+  const menu = element("details", "menu");
+  const summary = Object.assign(element("summary", "icon-button"), { title: "Bot recovery" });
+  summary.setAttribute("aria-label", "Bot recovery menu");
+  summary.append(icon("more", 16));
+  const panel = element("div", "menu-panel");
+  const item = (label, action, name) => {
+    const node = button(label, "menu-item", action);
+    node.dataset.action = name;
+    panel.append(node);
+    return node;
+  };
+  const run = async (operation, message) => {
+    menu.open = false;
+    onError?.(null);
+    try {
+      await operation();
+      recoveryFeedback.set(bot.id, message);
+      clearTimeout(recoveryTimers.get(bot.id));
+      recoveryTimers.set(bot.id, setTimeout(() => {
+        recoveryFeedback.delete(bot.id);
+        for (const node of document.querySelectorAll("[data-bot-feedback]")) {
+          if (node.dataset.botFeedback === bot.id) node.remove();
+        }
+      }, 5000));
+      await onRefresh?.();
+    } catch (error) {
+      onError?.(error);
+    }
+  };
+  item("New session", () => run(() => transport.projectNewSession({
+    project, bot: bot.id, confirm: true,
+  }), "New session started"), "new-session");
+  item("Restart Bot session", () => run(() => transport.projectRestart({
+    project, bot: bot.id, confirm: true,
+  }), "Bot session restarted"), "restart-bot");
+  item("Retry / reset delivery", () => run(() => transport.resetKnock({
+    project, bot: bot.id,
+  }), "Delivery retry reset"), "reset-delivery");
+  menu.append(summary, panel);
+  return menu;
 }
 
 export async function renderBotSettingsModal(container, bot, { onSaved, onDeleted, onCancel }) {

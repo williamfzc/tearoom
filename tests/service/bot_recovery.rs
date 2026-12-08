@@ -323,6 +323,51 @@ fn project_restart_is_refused_while_working_and_the_next_message_gets_a_fresh_pr
 
 #[test]
 #[ignore = "starts an isolated service and hc"]
+fn new_session_acks_old_mail_and_replaces_a_working_bot_after_confirmation() {
+    let sb = ServiceSandbox::new();
+    let (project, bot) = sb.project("hold");
+    let files = sb.files_dir(&project);
+    let held_pid = || fs::read_to_string(files.join("held-pid")).ok();
+
+    sb.send_to(&project, "@lead", "Hold this turn open");
+    sb.wait_for("the Bot holds the turn open", || held_pid().is_some());
+    let first_pid = held_pid().unwrap();
+
+    let reset = json(&sb.success(&[
+        "project",
+        "new-session",
+        "--project",
+        &project,
+        "--bot",
+        &bot,
+        "--confirm",
+    ]));
+    assert_eq!(reset["acknowledged"], 1, "{reset}");
+    sb.wait_for("the confirmed new session stopped the old PTY", || {
+        !sb.bot_live(&project, &bot)
+    });
+    let old_mail = sb.inbox(&project, &bot, true);
+    assert_eq!(old_mail.len(), 1, "{old_mail:?}");
+    assert!(!old_mail[0]["acked_at"].is_null());
+    let records = jsonl(&sb.success(&["project", "read", "--project", &project]));
+    assert_eq!(
+        records.last().unwrap()["content"]["type"],
+        "session_reset",
+        "{records:?}"
+    );
+
+    sb.send_to(&project, "@lead", "Start from the new boundary");
+    sb.wait_for("the next message launched a replacement process", || {
+        held_pid().as_deref().is_some_and(|pid| pid != first_pid)
+    });
+    fs::write(files.join("release"), "").unwrap();
+    sb.wait_for("the replacement acknowledged the new message", || {
+        sb.inbox(&project, &bot, false).is_empty()
+    });
+}
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
 fn a_done_bot_accepts_the_next_record_on_the_same_session() {
     let sb = ServiceSandbox::new();
     let (project, bot) = sb.project("done");

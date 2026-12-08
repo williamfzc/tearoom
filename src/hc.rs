@@ -104,6 +104,13 @@ impl HcClient {
         client.call(method, params, timeout)
     }
 
+    /// Explicit recovery may start a stopped core even when automatic
+    /// startup is disabled; ordinary calls still honor that switch.
+    #[cfg(unix)]
+    pub fn start(&self, timeout: Duration) -> Result<(), HcError> {
+        start_hc(timeout)
+    }
+
     /// The caller chooses a timeout appropriate to the method; no retry occurs here.
     #[cfg(unix)]
     pub fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, HcError> {
@@ -179,6 +186,8 @@ fn start_hc(timeout: Duration) -> Result<(), HcError> {
     let mut child =
         Command::new(std::env::current_exe().map_err(|error| HcError::Startup(error.to_string()))?)
             .args(["hc", "ls", "--json"])
+            // An explicit recovery start has already passed its own confirmation.
+            .env_remove("TEAROOM_HC_AUTOSTART")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

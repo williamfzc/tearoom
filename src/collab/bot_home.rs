@@ -69,7 +69,8 @@ fn generated_guide(bot: &Bot) -> String {
 
 ## Project mailbox
 - Start with unread work: `tearoom project inbox --project <project>`. Use the inbox references to find the relevant Project Records, Task handoffs, Task notes, or Worker results.
-- Read history as needed: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]`. Recover ongoing work from the latest `## Plan` written by you or `owner` and newer relevant Records.
+- Read history as needed: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]`. A `session_reset` Record for your Bot starts a new conversation boundary: treat Records after the latest one as active context and read older Records only when needed. Durable Plans, open Tasks, and Worker results still supply work continuity; recover the latest applicable Plan when the new context does not.
+- Recover ongoing work from the latest `## Plan` written by you or `owner` and newer relevant Records.
 - After handling a batch, acknowledge its exact bound: `tearoom project inbox ack --project <project> --up-to <inbox-seq>`.
 - Send a message or wake: `tearoom project send --project <project> --text "..." [--to @<bot|owner>]`.
 - A body `@name` is text; use `--to` for explicit addressing. Use `--json` for asks and wakes.
