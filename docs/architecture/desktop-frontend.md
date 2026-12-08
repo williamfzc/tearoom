@@ -1,0 +1,182 @@
+---
+type: architecture
+title: Desktop frontend architecture
+description: Target pnpm, Vite, TypeScript, and React architecture for the Tauri desktop UI, replacing the unbundled vanilla JS renderer.
+resource: app/tauri.conf.json
+tags: [architecture, desktop, frontend, tauri, typescript, react, vite]
+timestamp: 2026-12-08
+---
+
+# Desktop frontend architecture
+
+This document defines the target architecture for Tearoom's Tauri desktop UI
+under `app/` and serves as the self-contained migration blueprint for any Agent
+or maintainer executing the cutover. Product behavior stays governed by
+[../product.md](../product.md) and [../reference/app.md](../reference/app.md);
+this change stays strictly inside the Outside UI layer ([layers.md](layers.md))
+and adds no entity, Store schema change, or desktop-only backend capability.
+
+## Why replace the current vanilla JS renderer
+
+The desktop UI began as a small prototype embedded straight from `app/ui/` with
+no build step. It has since grown to ~5,200 lines across 30 untyped ES modules
+plus hand-bundled vendor scripts. Continuing on imperative vanilla DOM creates
+four concrete costs:
+
+1. **Full-tree demolition on every poll:** `app/ui/app.js` replaces entire DOM
+   subtrees on refresh, forcing brittle focus guards, scroll-restoration logic,
+   side-table `Map`/`Set` caches, and a global `MutationObserver` to dispose
+   editor instances.
+2. **Untyped Rust ↔ UI boundary:** IPC payloads have no static TypeScript
+   contract, producing defensive multi-alias field reads (`started_ms ??
+   startedMs`, `last_error || lastError`) across views.
+3. **Friction adopting mature UI primitives:** integrating TipTap required a
+   bespoke esbuild vendor script (`scripts/build-composer.mjs`); layout panes,
+   dialogs, and menus are still hand-rolled.
+4. **No real zero-Node benefit left:** `make app-dev`, `make check-browser`,
+   and vendor bundling already require Node.js.
+
+## Target stack (Tauri v2 recommended baseline)
+
+Use Tauri v2's standard static-SPA toolchain with a deliberately restrained
+dependency budget:
+
+| Concern | Choice | Rationale |
+|---|---|---|
+| Package manager | `pnpm` (Corepack / locked `pnpm-lock.yaml`) | Fast, strict lockfile, first-class Tauri support |
+| Build tool | `Vite` (static SPA output to `app/dist/`) | Official Tauri v2 recommendation; fast HMR in `tauri dev`, clean static assets for WebView |
+| Language | `TypeScript` (`strict: true`, `noUncheckedIndexedAccess: true`) | Static contract across the ~48 Tauri IPC commands and view props |
+| UI framework | `React 19` | Declarative DOM reconciliation; first-class ecosystem for all required desktop primitives; highest accuracy for AI-assisted maintenance |
+| Styling | Tailwind CSS v4 (or CSS Modules) mapped to existing dark/light CSS tokens | Preserves the exact visual token system from `app/ui/app.css` without a heavy component theme |
+| Editor | `@tiptap/react` (+ Document, Paragraph, Text, HardBreak, History, Placeholder, Mention) | Replaces hand-bundled `vendor/composer.min.js` and manual `MutationObserver` cleanup |
+| Pane layout | `react-resizable-panels` | Replaces hand-rolled pointer/keyboard resize formulas while enforcing bounded widths |
+| Overlays & menus | `@radix-ui/react-dialog`, `@radix-ui/react-dropdown-menu` | Accessible focus trapping, `Esc` dismissal, focus return, and viewport-safe positioning |
+| Terminal | `@xterm/xterm` + `@xterm/addon-fit` | Replaces checked-in `vendor/xterm.min.js` |
+| State | Local React state + a single thin store hook (at most `zustand` if needed) | SQLite via Tauri IPC remains the single source of truth; no Redux or client cache framework |
+
+### Explicit refusals
+
+- **No SSR meta-framework** (Next.js, Remix, etc.): Tauri serves static assets.
+- **No heavy opinionated UI kit** (MUI, Ant Design, Chakra): breaks Tearoom's
+  restrained monochrome + amber `Needs you` visual contract.
+- **No dual parallel UIs:** per the [clean-break policy](../product.md#clean-break-policy),
+  retire the old vanilla JS files, `app/ui/vendor/`, and
+  `scripts/build-composer.mjs` in the same cutover once parity holds.
+- **No `tauri-specta` or Rust codegen macros in the initial migration:** define
+  explicit TypeScript types in `transport.ts` first; reopen codegen only if
+  IPC schema drift becomes a recurring defect.
+- **No runtime CDN requests:** preserve the strict offline CSP in
+  `app/tauri.conf.json`.
+
+## Target directory layout
+
+Keep Rust in `app/src/` and the TypeScript/React source in `app/ui/`:
+
+```text
+app/
+  Cargo.toml
+  tauri.conf.json          # frontendDist: "./dist", devUrl: "http://127.0.0.1:1420"
+  src/                     # unchanged Rust Tauri command handlers
+  tests/                   # unchanged Tauri IPC integration tests
+  dist/                    # gitignored Vite build output embedded by Tauri
+  ui/
+    package.json           # pnpm scripts: dev, build, typecheck
+    pnpm-lock.yaml
+    tsconfig.json
+    vite.config.ts         # base: "./", build.outDir: "../dist", server.port: 1420
+    index.html
+    src/
+      main.tsx
+      styles/tokens.css    # dark/light CSS custom properties
+      ipc/
+        types.ts           # typed DTOs matching app/src/ JSON responses
+        transport.ts       # thin wrapper over window.__TAURI_INTERNALS__ / createChannel
+      state/
+        workspace.ts       # polling, selection/route, draft preservation, mutation notice
+      components/          # Composer, TerminalDrawer, MediaPreview, Attachments, Reply, LiveDot
+      features/
+        rail/              # Projects + Bots rail
+        projects/          # Project Task Board, filters, Wakes, Project composer
+        tasks/             # Task Side Peek, ActiveWorkersBar, Decisions, Activity Timeline, Files
+        bots/              # Bot Direct Chat, Bot recovery menu, Bot Settings modal
+        settings/          # Appearance, Worker access policy, Runtime & recovery, Workspace path
+```
+
+Every source file under `app/ui/src/` must open with a concise two-line module
+header and stay within the 300-line production budget (`AGENTS.md`,
+`scripts/check-line-budget.sh`).
+
+## Boundary & build-pipeline touchpoints
+
+Any Agent executing this migration must update every boundary below together so
+local dev, browser checks, CI, and release packaging stay green:
+
+1. **Tauri config (`app/tauri.conf.json`):**
+   - Set `build.frontendDist` to `"./dist"`.
+   - Set `build.devUrl` to `"http://127.0.0.1:1420"`.
+   - Wire `beforeDevCommand` / `beforeBuildCommand` (or `Makefile` targets) so
+     `make app-dev` runs Vite HMR alongside the Rust runner and `make app-build`
+     builds `app/dist/` before compiling `app/Cargo.toml`.
+   - Update `.gitignore` to ignore `app/dist/` and `app/ui/node_modules/`.
+   - Keep `.taurignore` ignoring `/app/ui/` and `/app/dist/` during `tauri dev`
+     so frontend edits reload via Vite without restarting Rust.
+2. **IPC compatibility (`app/ui/src/ipc/transport.ts`):**
+   - Preserve exact command names and argument shapes from `app/src/lib.rs`
+     (zero Rust IPC renames required).
+   - Keep `invoke` and `createChannel` compatible with both Tauri runtime
+     globals (`window.__TAURI_INTERNALS__`, `window.__TAURI__`) and the mocked
+     globals injected by `scripts/desktop-chat.mjs`.
+3. **Browser harness (`scripts/desktop-chat.mjs` & `Makefile`):**
+   - `make desktop-chat` builds `app/dist/` and serves it via `startUiServer`
+     (extending `scripts/browser-support.mjs` MIME types for `.svg`, `.woff2`,
+     `.png` if emitted by Vite).
+   - Preserve all existing accessible labels, roles, and stable `name` /
+     `aria-label` / `data-*` contracts exercised by `scripts/desktop-chat.mjs`
+     so the full Playwright suite acts as the regression oracle across the
+     rewrite.
+4. **Line budget (`scripts/check-line-budget.sh`):**
+   - Include `.ts` and `.tsx` in `FRONTEND`.
+   - Scan `app/ui/src` (and `app/ui/index.html`) rather than `node_modules/` or
+     generated `app/dist/`.
+5. **CI & releases (`.github/workflows/test.yml`, `scripts/release-package.sh`, `Makefile`):**
+   - Ensure `pnpm --dir app/ui install --frozen-lockfile && pnpm --dir app/ui build`
+     and `pnpm --dir app/ui typecheck` run before `cargo test`/`cargo build` on
+     `app/Cargo.toml` in CI (`check` and `browser` jobs) and release builds.
+   - Update [../operations/building.md](../operations/building.md) and
+     [../reference/app.md](../reference/app.md) with the new build prerequisites.
+
+## Recommended execution sequence
+
+Execute the migration in clean, reviewable commits on one branch (no half-migrated
+dual UI on `main`):
+
+1. **Scaffold toolchain:** initialize `app/ui/` with `pnpm`, Vite, strict
+   TypeScript, React 19, and `transport.ts` / `types.ts`; wire `Makefile`,
+   `app/tauri.conf.json`, `check-line-budget.sh`, and CI.
+2. **Shell, layout, and navigation:** build the app shell, dark/light tokens,
+   `react-resizable-panels` layout, rail, empty home, and workspace error notice.
+3. **Core surfaces:** port Bot Direct Chat (with `@tiptap/react` Composer,
+   attachments, replies, recovery menu, and `session_reset` divider), Project
+   Task Board + Wakes, Task Side Peek (active-only Worker bar, Decisions,
+   Activity timeline with collapsed diagnostics, Files preview, shared Composer),
+   Settings (Appearance, Worker access, Runtime & recovery), and `@xterm/xterm`
+   Terminal drawer.
+4. **Clean break & verification:** delete the retired vanilla JS modules,
+   `app/ui/vendor/`, and `scripts/build-composer.mjs`; update
+   `docs/reference/app.md`, `docs/operations/building.md`, `docs/architecture/status.md`,
+   `docs/log.md`, and `docs/evaluations.md`.
+
+## Acceptance criteria
+
+The cutover is complete only when all of the following pass on the merged tree:
+
+- `pnpm --dir app/ui typecheck` passes with zero errors under `strict: true`.
+- `pnpm --dir app/ui build` emits a self-contained offline bundle in `app/dist/`.
+- `make check` passes (`fmt`, `vet`, Rust tests, `app-test`, `journeys`, E1/E2,
+  `check-evals`, `line-budget`, `docs`, `release-test`).
+- `make check-browser` passes all existing desktop scenarios against `app/dist/`
+  with zero page errors across desktop and minimum widths.
+- Manual smoke check in `make app-dev` verifies native macOS overlay titlebar,
+  live Terminal attach/detach, real CJK IME input in the TipTap composer, and
+  Workspace Settings recovery controls (recorded in
+  [../evaluations.md](../evaluations.md)).

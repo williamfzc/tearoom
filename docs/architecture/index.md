@@ -18,6 +18,7 @@ proof lives in [../evaluations.md](../evaluations.md).
 | [workers.md](workers.md) | Task-bound stateless Workers — instantiation, turn-counter settlement, 2-minute warm grace & follow-up, callback hooks, crash reconciliation |
 | [wakes.md](wakes.md) | Standing Wake Records that let a Bot park on a command or time and be woken with the result |
 | [persistence.md](persistence.md) | Single-workspace Format-6 SQLite + filesystem persistence, atomic `tasks.status` + audit Records, clean-break discipline |
+| [desktop-frontend.md](desktop-frontend.md) | Target `pnpm` + Vite + TypeScript + React desktop UI architecture and clean-break migration blueprint |
 | [status.md](status.md) | Sole implementation-gap source ([Format-6 cutover](status.md#format-6-cutover)) |
 
 ## Open-source references
