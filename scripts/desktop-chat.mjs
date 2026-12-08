@@ -1,6 +1,7 @@
 // Format-6 desktop browser checks: decoupled Projects, lower-rail Bots Direct Chat,
 // Bot Settings modal, Task Side Peek (Assignees, Decision card, Timeline, Workers drawer), and Split View terminal.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserOptions, loadChromium, startUiServer } from "./browser-support.mjs";
@@ -34,7 +35,8 @@ async function runScenario(name, body, options = {}) {
       initialized: false, nextProject: 1, nextTask: 1, nextWorker: 1,
       bots: [], projects: [], tasks: [], workers: [], projectRecords: new Map(),
       taskRecords: new Map(), files: new Map(), calls: [], panels: new Map(), idempotency: new Map(),
-      failNextProjectSend: false, stall: null,
+      failNextProjectSend: false, failNextUpload: false, uploads: new Map(), stall: null,
+      workerPolicy: { defaultAgent: "pi", allowCustomCommand: false, agents: { pi: { allowed: true, model: null } } },
     };
     const callbacks = new Map();
     let callbackSeq = 1;
@@ -95,6 +97,7 @@ async function runScenario(name, body, options = {}) {
         return { ...b, status: panel ? { state: panel.state } : null, openAskCount: project(b.directProjectId)?.openAsks.length || 0, activeCount: state.workers.filter((w) => w.callerBotId === b.id && w.state === "running").length };
       }),
       projects: state.projects.filter((p) => !p.directBotId).map((p) => { syncProject(p); return { ...p, tasks: projectTasks(p.id).map((t) => ({ ...t })), bots: [...p.bots] }; }),
+      workerPolicy: state.workerPolicy,
     });
     const detailProject = (id) => {
       const item = project(id);
@@ -169,7 +172,7 @@ async function runScenario(name, body, options = {}) {
         }
         if (command === "available_agents") {
           const fixture = (id, name, installed, configured, model, baseCommand = [id]) => ({
-            id, name, installed, configured, detectedModel: model,
+            id, name, kind: "cli", installed, configured, detectedModel: model,
             models: [model, `${id}-fast`], baseCommand,
             command: [...baseCommand, "--model", model],
           });
@@ -185,6 +188,10 @@ async function runScenario(name, body, options = {}) {
           return { agents: [...installed, ...notInstalled] };
         }
         if (command === "workspace_snapshot") return snapshot();
+        if (command === "worker_policy_update") {
+          state.workerPolicy = args.policy;
+          return { policy: state.workerPolicy };
+        }
         if (command === "bot_create") {
           state.initialized = true;
           const id = `${String(args.name).toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${state.bots.length + 1}`;
@@ -224,7 +231,7 @@ async function runScenario(name, body, options = {}) {
         if (command === "project_send") {
           const item = project(args.project);
           const to = args.to || (args.quiet ? [] : item.bots.length === 1 ? [item.bots[0]] : []);
-          const content = typeof args.json === "string" ? JSON.parse(args.json) : (args.json || { text: args.text, mentions: to });
+          const content = typeof args.json === "string" ? JSON.parse(args.json) : (args.json || { text: args.text, mentions: to, reply_to: args.replyTo, attachments: args.attachments });
           if (args.idempotencyKey && state.idempotency.has(args.idempotencyKey)) return state.idempotency.get(args.idempotencyKey);
           const rec = addRecord("project", item.id, args.as || "owner", content);
           if (content.wake?.cancel && args.replyTo != null) item.openWakes = (item.openWakes || []).filter((w) => w.seq !== Number(args.replyTo));
@@ -251,8 +258,13 @@ async function runScenario(name, body, options = {}) {
         if (command === "task_update") {
           const item = task(args.task);
           Object.assign(item, { title: args.title || item.title, description: args.description ?? item.description, updated: now() });
+          const assigned = (args.assignBots || []).filter((id) => !item.assignees.includes(id));
           for (const b of args.assignBots || []) if (!item.assignees.includes(b)) item.assignees.push(b);
           if (args.unassignBots?.length) item.assignees = item.assignees.filter((b) => !args.unassignBots.includes(b));
+          if (args.handoff && args.assignBots?.length) {
+            const record = addRecord("task", item.id, "owner", { type: "task_updated", assigned, handoff: args.assignBots, woke: args.assignBots });
+            item.latestActivity = { kind: "task_updated", author: "owner", at: record.at, text: "" };
+          }
           syncProject(project(item.projectId));
           return item;
         }
@@ -267,7 +279,7 @@ async function runScenario(name, body, options = {}) {
         }
         if (command === "task_note") {
           const item = task(args.task);
-          const content = { text: args.text, mentions: args.to || [], reply_to: args.replyTo };
+          const content = { text: args.text, mentions: args.to || [], reply_to: args.replyTo, attachments: args.attachments };
           const rec = addRecord("task", args.task, args.as || "owner", content);
           if (args.replyTo != null) {
             item.openAsks = (item.openAsks || []).filter((a) => a.seq !== Number(args.replyTo));
@@ -300,6 +312,16 @@ async function runScenario(name, body, options = {}) {
           return { panel: info.panel || "demo", live: info.live !== false, status: info.state || "ready", reason: info.reason || "", session: key };
         }
         if (command === "attach_panel") return { session: 1, panel: "tr-demo" };
+        if (command === "project_attachment_upload" || command === "task_attachment_upload") {
+          if (state.failNextUpload) { state.failNextUpload = false; throw new Error("Fixture upload failed"); }
+          const file = `attachment-${state.uploads.size}-${args.name}`;
+          state.uploads.set(file, args.data);
+          return { file, name: args.name, mime: args.mime, size: atob(args.data).length, sha256: "fixture" };
+        }
+        if (state.uploads.has(args.file) && ["project_file_preview", "task_file_preview"].includes(command)) {
+          return { kind: args.mime.startsWith("image/") ? "image" : "download", file: args.file, mime: args.mime,
+            dataUrl: `data:${args.mime};base64,${state.uploads.get(args.file)}` };
+        }
         if (command === "task_file_preview") return args.file?.endsWith(".html") ? { kind: "html", file: args.file, html: "<h2>Walkthrough</h2>" } : { kind: "unsupported", file: args.file };
         return {};
       },
@@ -385,6 +407,12 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
   const taskId = await page.evaluate(async (pid) => (await window.__TAURI_INTERNALS__.invoke("task_create", { project: pid, title: "Ship decoupled UI", description: "Match design plates" })).id, projectId);
   await page.evaluate(([did, b]) => window.__TAURI_INTERNALS__.invoke("project_send", { project: did, as: b, text: "Working on #1 now." }), [directId, botId]);
+  await page.evaluate(async (tid) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const old = await invoke("worker_spawn", { task: tid, agent: "pi", prompt: "Earlier attempt" });
+    window.__MOCK__.settleWorker(old.id, "failed", "Earlier error");
+    await invoke("worker_spawn", { task: tid, agent: "pi", prompt: "Verify the current change" });
+  }, taskId);
   await page.locator(`#rail-bots .rail-bot-item[data-bot-id="${botId}"]`).click();
   await page.waitForSelector(`#workspace-view .task-card[data-task-id="${taskId}"]`);
   await page.locator(`#workspace-view .task-card[data-task-id="${taskId}"]`).click();
@@ -392,10 +420,77 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   check("clicking #N Task card inside Bot Direct Chat opens Task Side Peek cleanly",
     (await page.locator("#side-peek .peek-title").textContent()).includes("Ship decoupled UI"));
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-bot-chat-dark.png" });
-  await page.evaluate((id) => window.__MOCK__.ask(id, "Is the task ready?", ["Yes"]), directId);
+  const questionSeq = await page.evaluate(async ([id, bot]) => {
+    const seq = window.__MOCK__.ask(id, "Which task should we ship first?");
+    await window.__TAURI_INTERNALS__.invoke("project_send", { project: id, as: bot, text: "## Plan\n\n" + "Long internal plan. ".repeat(60) });
+    return seq;
+  }, [directId, botId]);
   const askBadge = page.locator("#rail-bots .rail-bot-ask");
   await askBadge.waitFor();
   check("Bot rail names unanswered Direct Chat questions", (await askBadge.textContent()).includes("Needs your answer (1)"));
+  const pending = page.getByRole("region", { name: "Needs your answer" });
+  const plan = page.locator(".record-plan");
+  await pending.waitFor();
+  check("older unanswered question stays beside the composer while a newer plan is folded",
+    await pending.getByText("Which task should we ship first?").isVisible()
+    && !await plan.locator(".record-text").isVisible());
+  await plan.locator("summary").click();
+  check("the complete plan remains readable on demand", await plan.locator(".record-text").isVisible());
+  await plan.locator("summary").click();
+  await page.locator("#side-peek .workers-toggle-pill").click();
+  const drawer = page.locator("#side-peek .workers-drawer");
+  check("currently running Worker is shown above folded past runs",
+    await drawer.locator(".worker-row").filter({ hasText: "Verify the current change" }).isVisible()
+    && !await drawer.getByText("Earlier attempt").isVisible()
+    && !await page.locator("#side-peek .timeline-live").isVisible());
+  await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-question-focus.png" });
+  await pending.getByRole("button", { name: "Reply", exact: true }).click();
+  const reply = page.getByRole("textbox", { name: "Direct message" });
+  check("reply from the visible question focuses the composer", await reply.evaluate((input) => input === document.activeElement));
+  await reply.fill("Ship the first task.");
+  await reply.press("Enter");
+  await pending.waitFor({ state: "detached" });
+  check("reply is addressed to the asking Bot with the exact question reference",
+    await page.evaluate(([seq, bot]) => window.__STATE__.calls.some(({ cmd, args }) =>
+      cmd === "project_send" && args.replyTo === seq && args.to?.[0] === bot), [questionSeq, botId]));
+  const answered = page.locator(".record-card").filter({ hasText: "Ship the first task." });
+  await answered.getByRole("button", { name: "View original" }).click();
+  const original = page.locator(`.record-card[data-seq="${questionSeq}"]`);
+  check("Direct Chat links the answer back to the original question",
+    await original.evaluate((node) => node.classList.contains("is-reply-target")));
+  await original.getByRole("button", { name: "Reply", exact: true }).click();
+  check("ordinary replies show who and what will receive the reply", await page.getByText("Replying to @pi", { exact: true }).isVisible());
+  await page.getByRole("button", { name: "Cancel reply" }).click();
+  check("reply context can be cleared before sending", await page.locator(".reply-target").count() === 0);
+  await page.evaluate(() => { window.__STATE__.failNextUpload = true; });
+  await page.locator(".project-composer input[type=file]").setInputFiles({
+    name: "diagram.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/veUAAAAASUVORK5CYII=", "base64"),
+  });
+  const projectSend = page.locator(".project-composer").getByRole("button", { name: "Send", exact: true });
+  const retryUpload = page.locator(".project-composer").getByRole("button", { name: "Retry" });
+  await retryUpload.waitFor();
+  check("a failed upload stays in the draft and offers retry", await projectSend.isDisabled());
+  await retryUpload.click();
+  await projectSend.click();
+  await page.getByRole("button", { name: "diagram.png", exact: true }).click();
+  await page.getByRole("img", { name: "diagram.png" }).waitFor();
+  check("Direct Chat can send and open an image without a caption", true);
+  await page.locator(".preview-lightbox").getByRole("button", { name: "Close" }).click();
+  await reply.evaluate((input) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["image bytes"], "pasted.png", { type: "image/png" }));
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: transfer }));
+  });
+  await page.getByRole("button", { name: "Remove pasted.png" }).click();
+  check("pasted images can be removed before sending", await projectSend.isDisabled());
+  await reply.fill("请确认@p");
+  await reply.press("ArrowDown");
+  await reply.press("Enter");
+  await reply.press("Enter");
+  await page.waitForFunction((bot) => window.__STATE__.calls.some(({ cmd, args }) =>
+    cmd === "project_send" && args.text === "请确认@pi" && args.to?.includes(bot)), botId);
+  check("keyboard mention selection in Direct Chat addresses the Bot", true);
 });
 
 await runScenario("Task assignees + Decision card + Unified Timeline + Comment composer", async (page) => {
@@ -417,13 +512,36 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
 
   // Assign both Bots via inline '+' popover
   await page.locator("#side-peek .assignee-picker > summary").click();
-  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "@pi" }).click();
+  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Assign @pi", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 1);
   await page.locator("#side-peek .assignee-picker > summary").click();
-  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "@reviewer" }).click();
+  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Hand off to @reviewer" }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 2);
+  check("A handoff queues one named Bot while ordinary assignment keeps ownership only",
+    await page.locator("#side-peek").getByText("→ Handoff queued for @reviewer", { exact: true }).count() === 1
+    && await page.evaluate(() => window.__STATE__.calls.filter((c) => c.cmd === "task_update" && c.args.assignBots).map((c) => Boolean(c.args.handoff)).join(",") === "false,true"));
   check("Task meta strip adds Assignee pills and updates Comment wake hint",
     (await page.locator("#side-peek .task-comment-hint").textContent()).includes("@pi, @reviewer"));
+  await page.locator("#side-peek .assignee-picker > summary").click();
+  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Hand off to @pi" }).click();
+  await page.getByText(/handed off to @pi/).waitFor();
+  check("An existing assignee can receive another explicit handoff",
+    await page.locator("#side-peek .assignee-pill").count() === 2
+    && await page.evaluate(() => window.__STATE__.calls.some((c) => c.cmd === "task_update" && c.args.handoff && c.args.assignBots?.[0] === window.__STATE__.bots[0].id)));
+  await page.waitForFunction((id) => {
+    const records = window.__STATE__.taskRecords.get(`task:${id}`);
+    const at = records?.at(-1)?.at;
+    return at && document.querySelector(`.task-row[data-task-id="${id}"] .task-row-relative`)?.dataset.relativeTime === at;
+  }, taskId);
+  check("Task list time follows the latest activity record", true);
+  const filter = page.getByRole("searchbox", { name: "Filter Tasks" });
+  await filter.focus();
+  await page.locator(`.task-row[data-task-id="${taskId}"] .task-row-relative`).evaluate((node) => {
+    node.dataset.relativeTime = new Date(Date.now() - 120000).toISOString();
+  });
+  await page.waitForFunction((id) => document.querySelector(`.task-row[data-task-id="${id}"] .task-row-relative`)?.textContent === "2m", taskId);
+  check("Task list relative time advances without a board refresh", true);
+  await filter.blur();
 
   // Seed a Task-scoped Decision + Worker run + status change, then answer Decision card.
   const askSeq = await page.evaluate(async ([tid, pId]) => {
@@ -437,6 +555,9 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-project-dark.png" });
 
   await page.waitForSelector("#side-peek .decision-card");
+  await page.getByRole("tab", { name: /^Files/ }).click();
+  check("open Task question stays visible on the Files tab", await page.locator("#side-peek .decision-card").isVisible());
+  await page.getByRole("tab", { name: /^Activity$/ }).click();
   await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "Saved progress", bot, true), [taskId, piId]);
   await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "80/100 checks verified", bot, true), [taskId, piId]);
   await page.waitForTimeout(3100);
@@ -524,6 +645,29 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   });
   check("a sent Task comment clears the composer and keeps typing focus", true);
 
+  const replySeq = Number(await progress.getAttribute("data-seq"));
+  await progress.getByRole("button", { name: "Reply", exact: true }).click();
+  check("Task follow-ups show the original note and the wake route",
+    (await page.locator(".task-reply-bar").textContent()).includes("Saved progress")
+    && (await wakeHint.textContent()).includes("@pi"));
+  await commentBoxAgain.fill("Following up on the saved progress");
+  await commentBoxAgain.press("Enter");
+  await page.waitForFunction(([tid, seq, author]) => window.__STATE__.calls.some(({ cmd, args }) =>
+    cmd === "task_note" && args.task === tid && args.replyTo === seq && args.to?.includes(author)), [taskId, replySeq, piId]);
+  check("Task follow-up stays attached to the exact note", true);
+  await commentBoxAgain.evaluate((input) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array([0, 42, 255])], "sample.bin", { type: "application/octet-stream" }));
+    input.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: transfer }));
+  });
+  await page.locator("#side-peek").getByRole("button", { name: "Send comment" }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "sample.bin", exact: true }).click(),
+  ]);
+  check("a file dropped onto a Task can be sent and downloaded byte-for-byte",
+    download.suggestedFilename() === "sample.bin" && (await readFile(await download.path())).equals(Buffer.from([0, 42, 255])));
+
   const status = page.locator("#side-peek select[name='status']");
   const statusCalls = await page.evaluate(() => window.__STATE__.calls.filter((c) => c.cmd === "task_status").length);
   await status.selectOption("delivered");
@@ -546,8 +690,11 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
 
   // Expand collapsible Workers drawer & open Split View terminal
   await page.locator("#side-peek .workers-toggle-pill").click();
-  await page.waitForSelector("#side-peek .workers-drawer .worker-row");
-  check("Workers pill expands inline Workers drawer cleanly", true);
+  const history = page.locator("#side-peek .workers-drawer .worker-history");
+  await history.waitFor();
+  check("past runs stay folded when opening Workers", !await history.locator(".worker-row").isVisible());
+  await history.locator("summary").click();
+  check("past Worker run is still readable", await history.locator(".worker-row").isVisible());
 });
 
 await runScenario("Split View Bot terminal + HTML deliverable preview + Light canvas", async (page) => {
@@ -568,6 +715,11 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
   await page.getByRole("button", { name: /walkthrough\.html/ }).click();
   await page.waitForSelector("iframe.preview-html-frame");
   check("HTML deliverable preview is sandboxed", (await page.locator("iframe.preview-html-frame").getAttribute("sandbox")) === "");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.querySelector(".preview-html-frame")?.srcdoc.includes('name="color-scheme" content="dark"'));
+  check("an open HTML preview follows the dark system appearance", true);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForFunction(() => document.querySelector(".preview-html-frame")?.srcdoc.includes('name="color-scheme" content="light"'));
   await page.evaluate((t) => window.__MOCK__.noteTask(t, "poll check"), taskId);
   await page.waitForTimeout(3300);
   check("deliverable preview stays open across 3-second poll", await page.locator("#side-peek iframe.preview-html-frame").isVisible()
@@ -591,6 +743,79 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-light.png" });
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
 
+await runScenario("Terminal target toggle, switching, and bounded scroll", async (page) => {
+  await openWorkspace(page);
+  await createZeroBotProject(page, "Terminal layout");
+  await createBotViaRail(page, "GLM-5.3-Flash");
+  await page.locator("#rail-projects .rail-project-item").first().click();
+  await page.waitForSelector("#workspace-view .task-board");
+  await createTask(page, "Switch terminal target", "Exercise the shared terminal drawer.");
+  const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
+  await page.evaluate(async ([bot, direct]) => {
+    await window.__TAURI_INTERNALS__.invoke("project_send", { project: direct, as: bot, text: "Working on #1 now." });
+  }, await page.evaluate(() => [window.__STATE__.bots[0].id, window.__STATE__.bots[0].directProjectId]));
+  await page.evaluate(async (task) => {
+    await window.__TAURI_INTERNALS__.invoke("worker_spawn", { task, agent: "pi", prompt: "Check the terminal layout" });
+  }, taskId);
+
+  await page.locator("#rail-bots .rail-bot-item").first().click();
+  await page.waitForSelector("#workspace-view .bot-direct-page");
+  const botTerminal = page.getByRole("button", { name: ">_ Terminal", exact: true });
+  await botTerminal.click();
+  await page.waitForSelector("#drawer:not([hidden])");
+  await botTerminal.click();
+  await page.waitForSelector("#drawer", { state: "hidden" });
+  check("clicking the same terminal target toggles the drawer closed", true);
+
+  await botTerminal.click();
+  await page.waitForSelector("#drawer:not([hidden])");
+  await page.waitForFunction(() => window.__STATE__.calls.some(({ cmd }) => cmd === "attach_panel"));
+  await page.waitForTimeout(350);
+  await page.locator(`#workspace-view .task-card[data-task-id="${taskId}"]`).click();
+  await page.waitForSelector("#side-peek:not([hidden])");
+  await page.locator("#side-peek .workers-toggle-pill").click();
+  const workerTerminal = page.locator("#side-peek button[aria-label='Open Worker terminal']").first();
+  await workerTerminal.waitFor();
+  await workerTerminal.click();
+  await page.waitForFunction(() => document.querySelector("#drawer-title")?.textContent.includes("worker-1"));
+  await page.waitForFunction(() => window.__STATE__.calls.some(({ cmd, args }) => cmd === "attach_panel" && args.worker === "worker-1"));
+  check("clicking a different Worker target switches the existing drawer", await page.locator("#drawer-title").textContent().then((text) => text.includes("worker-1")));
+  const switchCalls = await page.evaluate(() => window.__STATE__.calls.map(({ cmd, args }) => ({ cmd, args })));
+  check("switching targets detaches the previous terminal session",
+    switchCalls.some(({ cmd }) => cmd === "detach_panel")
+      && switchCalls.some(({ cmd, args }) => cmd === "attach_panel" && args.worker === "worker-1"));
+
+  await page.evaluate(() => localStorage.setItem("tearoom.drawerWidth", "2000px"));
+  await workerTerminal.click();
+  await page.waitForSelector("#drawer", { state: "hidden" });
+  await workerTerminal.click();
+  await page.waitForSelector("#drawer:not([hidden])");
+  await page.waitForSelector("#drawer-term .xterm-viewport");
+  const metrics = await page.evaluate(() => {
+    const app = document.getElementById("app");
+    const drawer = document.getElementById("drawer");
+    const term = document.getElementById("drawer-term");
+    const viewport = document.querySelector("#drawer-term .xterm-viewport");
+    const rail = document.querySelector(".rail");
+    const noPageOverflow = [document.documentElement, document.body].every((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight);
+    return {
+      drawer: drawer.getBoundingClientRect().width,
+      max: innerWidth - rail.getBoundingClientRect().width - 320,
+      noPageOverflow,
+      appOverflow: getComputedStyle(app).overflow,
+      drawerOverflow: getComputedStyle(drawer).overflow,
+      termOverflow: getComputedStyle(term).overflow,
+      viewportOverflowY: viewport && getComputedStyle(viewport).overflowY,
+      drawerFits: drawer.scrollHeight <= drawer.clientHeight,
+      termFits: term.scrollHeight <= term.clientHeight,
+    };
+  });
+  check("remembered width is clamped without pushing the workspace sideways", metrics.drawer <= metrics.max + 1 && metrics.drawer >= 320 && metrics.noPageOverflow && metrics.appOverflow === "hidden");
+  check("terminal content owns the only terminal scroll area", metrics.drawerOverflow === "hidden"
+    && metrics.termOverflow === "hidden" && ["auto", "scroll"].includes(metrics.viewportOverflowY)
+    && metrics.drawerFits && metrics.termFits);
+}, { viewport: { width: 1440, height: 820 }, colorScheme: "dark" });
+
 await runScenario("Resizable navigation, board, and Task panes", async (page) => {
   await openWorkspace(page);
   await createBotViaRail(page, "GLM-5.3-Flash");
@@ -605,6 +830,9 @@ await runScenario("Resizable navigation, board, and Task panes", async (page) =>
     && await peekResize.getAttribute("role") === "separator"
     && await railResize.getAttribute("aria-orientation") === "vertical"
     && await peekResize.getAttribute("aria-orientation") === "vertical");
+  await page.mouse.move(1, 1);
+  check("resize dividers stay quiet until they are in use",
+    await railResize.evaluate((node) => getComputedStyle(node, "::after").opacity === "0"));
 
   const widths = () => page.evaluate(() => ({
     rail: document.querySelector(".rail")?.getBoundingClientRect().width || 0,
@@ -699,6 +927,24 @@ await runScenario("Agent picker + workspace Settings at the minimum desktop widt
   check("Settings exposes System, Light, and Dark appearance choices",
     await appearance.locator("option").evaluateAll((nodes) => nodes.map((node) => node.value).sort().join(",")
       === "dark,light,system"));
+  const piModel = page.locator("input[name='worker_model_pi']");
+  check("Settings starts with the saved Pi Worker Agent only",
+    await piModel.isVisible()
+    && await page.locator("input[name^='worker_model_']").count() === 1
+    && await page.locator("input[name='worker_model_codex']").count() === 0);
+  await page.locator("#workspace-view .worker-add > summary").click();
+  const codexAdd = page.locator("input[name='worker_add_codex']");
+  await codexAdd.waitFor();
+  await codexAdd.check();
+  await page.getByRole("button", { name: "Add selected", exact: true }).click();
+  const codexModel = page.locator("input[name='worker_model_codex']");
+  await codexModel.waitFor();
+  await codexModel.fill("gpt-test");
+  await page.getByRole("button", { name: "Save Worker access", exact: true }).click();
+  await page.getByText("Worker access saved.").waitFor();
+  check("Worker access saves through IPC into workspace policy",
+    await page.evaluate(() => window.__STATE__.workerPolicy.agents.codex.allowed === true
+      && window.__STATE__.workerPolicy.agents.codex.model === "gpt-test"));
   const workspacePath = page.locator("#workspace-view .workspace-settings input[name='workspace_path']");
   check("Settings makes the workspace path discoverable and copyable",
     await workspacePath.inputValue() === "/tmp/tearoom-format6"

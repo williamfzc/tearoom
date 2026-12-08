@@ -1,6 +1,6 @@
 // Canonical live-state presentation, indicator primitives, and ticking elapsed clock
 // shared across the rail, Bot Direct Chat, Project Board, Task Peek, and Terminal.
-import { element, formatDuration } from "./ui.js";
+import { element, formatDuration, formatRelativeTime } from "./ui.js";
 
 export const ACTIVE_WORKER_STATES = new Set(["pending", "launching", "running"]);
 
@@ -77,6 +77,10 @@ export function startLiveClock() {
     for (const node of document.querySelectorAll("[data-live-since]")) {
       const started = Number(node.dataset.liveSince);
       if (!Number.isNaN(started)) node.textContent = formatDuration(started);
+    }
+    for (const node of document.querySelectorAll("[data-relative-time]")) {
+      const iso = node.dataset.relativeTime;
+      if (iso) node.textContent = formatRelativeTime(iso);
     }
   }, 1000);
 }

@@ -32,12 +32,16 @@ Task workspaces) from **Bots** (direct conversational command centers):
     status, tag, and `Needs your attention` when Tasks exist) and
     hairline-grouped Tasks (`Needs you`, `In progress`, `Waiting`, `To do`,
     `Done` collapsed by default when active tasks exist with `Show N more`,
-    `Canceled` collapsed).
+    `Canceled` collapsed). Each row's timestamp follows its latest Task
+    activity and advances its relative time without a full board refresh.
   - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
     implicit direct Project (`direct_bot_id`): a clean single-row header (Bot
     name, `Agent · Model`, live status dot, `>_ Terminal`, `Settings`), clean
     owner ↔ Bot Markdown stream with clickable cross-project `#number` Task
     cards, inline `is working…` status, and a docked `Enter`-to-send composer.
+    Open questions stay above the composer with their reply controls. Reply
+    to a message to see its context while writing, and use **View original**
+    to jump back from a reply. Plan records are collapsed in the conversation.
 - **Layer 1 (High-Signal Task Side Peek):** selecting a Task from a Project
   board or a `#number` chip in Bot Direct Chat slides out a focused **Task Side
   Peek** (`Esc`/`×` dismisses and restores focus). It holds `#number` + `⋯`
@@ -45,14 +49,19 @@ Task workspaces) from **Bots** (direct conversational command centers):
   owning Project and title, a compact
   single-row **Status + Assignees + Workers** bar (inline `Status` select,
   clickable `@assignee` pills + `+ Assign` toggle, and expandable `Workers`
-  controls with `>_` attach / `Stop` / diagnostic tail), and aligned **Goal**
+  controls with `>_` attach / `Stop` and collapsible **Past runs** with diagnostics), and aligned **Goal**
   and **Progress** rows when those values are available. Progress comes from
-  recorded status reasons, Bot notes, and Worker results. A live `Needs you`
+  recorded status reasons, Bot notes, and Worker results. **Hand off** on an
+  open Task queues it for the chosen Bot and shows the handoff in **Activity**.
+  **Assigned** lists the responsible Bots; Workers are temporary execution
+  records and do not change that list.
+  A live `Needs you`
   terminal banner appears for `blocked` / `attention`. The **Activity** tab
   shows a unified chronological stream (Worker runs, status transitions, Bot
-  reports, owner comments) with expandable long Bot updates and an embedded
-  **Decision card** for open Task-scoped asks (an explicit choice or written
-  reply before sending). The **Files** tab lists regular files in `TEAROOM_TASK_FILES`
+  reports, owner comments) with expandable long Bot updates. Open **Decision**
+  cards sit above the Task's progress and tabs and accept a choice or a written
+  reply. Replies to Task comments carry the original note into the composer
+  and include its Bot author in the wake recipients. The **Files** tab lists regular files in `TEAROOM_TASK_FILES`
   with inline previews for images, video, sandboxed HTML, and bounded
   text/Markdown (or `Open folder`). A docked
   **Comment** composer with `@Bot` autocomplete and a live recipient summary. A
@@ -63,6 +72,12 @@ Task workspaces) from **Bots** (direct conversational command centers):
   Task detail separators can be dragged or adjusted with arrow keys. Their
   widths are remembered locally. Task detail overlays the workspace on narrow
   windows.
+- **Message attachments:** Both Direct Chat and Task comments accept file
+  selection, file drops, and pasted images. Draft attachments show upload
+  progress and can be removed or retried. Messages can contain attachments
+  without text. A sent image opens in the same lightbox as Task previews, and
+  other attachments download with their original names. Files are stored
+  with the conversation or Task that owns the message.
 - **Layer 2 (Terminal Split View):** clicking `>_ Terminal` in Bot Direct Chat
   or on an active Worker attaches its live `hc` terminal beside the main canvas
   (`tearoom::hc::attach`; overlay on narrow windows with macOS titlebar
@@ -80,7 +95,11 @@ Task workspaces) from **Bots** (direct conversational command centers):
   Projects never appear under **Projects**.
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
   macOS). **Appearance** applies System, Light, or Dark to the workspace and
-  terminal and remembers the selection locally. The page shows the active
+  terminal and remembers the selection locally. **Workers / Agents** shows
+  the Agents currently allowed for Task and Wake execution. Opening Settings
+  scans local CLIs; **+ Add Agent** opens a checkbox list of detected Agents,
+  and added rows can carry a forced model or be removed. These permissions do
+  not change interactive Bot runtimes. The page also shows the active
   workspace path and lets the owner copy it.
 - **Bot Settings & Creation modal:** **+ New Bot** or **Settings** on a Bot's
   Direct Chat opens a modal with an **Agent** picker aligned with `herdr-core`
@@ -144,11 +163,11 @@ refusals verbatim.
 
 ## Build and verification
 
-Needs Rust and Zig 0.16 ([building.md](../operations/building.md)):
+See [building.md](../operations/building.md#desktop-development) for live
+desktop development and [focused checks](../operations/building.md#focused-checks)
+for verification.
 
 ```sh
-cargo run --manifest-path app/Cargo.toml        # desktop dev window
-cargo build --locked --manifest-path app/Cargo.toml
+make app-dev
+make app-build
 ```
-
-Automated checks are in [focused checks](../operations/building.md#focused-checks).

@@ -11,7 +11,6 @@ import { renderRail } from "./rail.js";
 import { startLiveClock } from "./live-state.js";
 import { copyText } from "./ui.js";
 import { renderWorkspaceSettings } from "./workspace-settings.js";
-
 const byId = (id) => document.getElementById(id);
 const app = byId("app");
 const view = byId("workspace-view");
@@ -148,9 +147,9 @@ function inspector(id) {
 
 function interactive(node) {
   const selected = document.activeElement;
+  if (selected.name === "project_message" && !selected.value) return false;
   return node.contains(selected) && selected.matches("input, select, textarea, [contenteditable]");
 }
-
 function render(force = false) {
   if (!data || !route) return;
   renderRail(data, route, peekId, { onNavigate: navigate, agents });
@@ -167,8 +166,9 @@ function render(force = false) {
     currentViewKey = key;
     const prevScroller = view.querySelector("[data-thread-scroll]");
     const prevScrollTop = prevScroller?.scrollTop || 0;
+    const restoreComposer = view.querySelector('[name="project_message"]:focus');
     const nearBottom = prevScroller ? prevScroller.scrollHeight - prevScroller.scrollTop - prevScroller.clientHeight < 120 : true;
-    const content = kind === "settings" ? renderWorkspaceSettings(data.home) : kind === "bot"
+    const content = kind === "settings" ? renderWorkspaceSettings(data.home, { agents, policy: data.workerPolicy }) : kind === "bot"
       ? renderBotPage(selected, relevant?.detail, {
         records: relevant?.records || [], tasks: allTasks(), agents,
         onTask: openTask,
@@ -191,12 +191,12 @@ function render(force = false) {
     view.replaceChildren(...(content ? [content] : []));
     view.scrollTop = scroll;
     view.hidden = false;
+    if (restoreComposer && !modal) view.querySelector('[name="project_message"]')?.focus({ preventScroll: true });
     const scroller = view.querySelector("[data-thread-scroll]");
     if (scroller) syncThreadScroll(scroller, targetProjectId || "", relevant?.records?.length || 0, prevScrollTop, nearBottom);
   }
   renderPeek(force);
 }
-
 function syncThreadScroll(scroller, id, count, prevScrollTop, nearBottom) {
   const scrollKey = `${id}:${count}`;
   const changed = scrollKey !== lastScrollKey;
@@ -213,7 +213,7 @@ function renderPeek(force) {
   if ((keyPeek !== currentPeekKey || force) && (force || !interactive(peek))) {
     currentPeekKey = keyPeek;
     const body = peek.querySelector(".peek-scroll") || peek.firstElementChild;
-    const scroll = body?.scrollTop || 0;
+    const scroll = peek.dataset.taskId === peekId ? body?.scrollTop || 0 : 0;
     const close = '[aria-label="Close Task"]', active = document.activeElement;
     const nextControl = { task_comment: '[name="task_comment"]', status_reason: '[name="status"]', task_activity: '[name="task_activity"]', task_files: '[name="task_files"]' };
     const focus = peek.dataset.taskId !== peekId || !peek.querySelector(close) || peek.querySelector(close) === active

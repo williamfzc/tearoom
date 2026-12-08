@@ -1,11 +1,13 @@
 // Direct Chat thread: conversation stream, live Bot working status, Asks, Wakes, and docked composer.
 import { botLiveState, liveDot } from "./live-state.js";
+import { renderAttachmentLinks } from "./attachments.js";
+import { projectComposer } from "./project-message-composer.js";
+import { jumpToRecord, replyReference } from "./reply.js";
 import { idempotency, transport } from "./transport.js";
 import { element, formatClockTime, formatFullTime, icon, initials, needsYouLabel, renderRichText, taskStatusLabels } from "./ui.js";
 
-const drafts = new Map();
+const expandedPlans = new Set();
 const reasonOf = (item) => (typeof item === "string" ? item : item?.reason);
-
 function button(text, className, action) {
   const node = element("button", className, text);
   node.type = "button";
@@ -23,7 +25,7 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
   const host = element("section", "thread-view");
   const members = project.bots.map((id) => bots.find((bot) => bot.id === id) || { id, name: id });
   const nameOf = (id) => members.find((bot) => bot.id === id)?.name || id;
-  const projectTasks = tasks?.length ? tasks : (project.tasks || []);
+  const projectTasks = tasks.length ? tasks : (project.tasks || []);
   const multiBot = members.length > 1;
 
   // Mutations report refusals to the persistent workspace notice so a poll
@@ -60,7 +62,12 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
 
   const asks = new Map((project.openAsks || []).map((ask) => [ask.seq, ask]));
   const wakes = new Map((project.openWakes || []).map((wake) => [wake.seq, wake]));
-
+  const composer = projectComposer(project, members, act);
+  const dock = element("div", "composer-dock");
+  dock.append(composer.form);
+  const questions = element("section", "thread-questions");
+  questions.setAttribute("aria-label", "Needs your answer");
+  const recordsById = new Map(records.map((record) => [record.seq, record]));
   const scroll = element("div", "thread-records");
   scroll.dataset.threadScroll = "1";
   if (!records.length) scroll.append(emptyThread(members));
@@ -70,12 +77,10 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
     const card = element("article", "record-card");
     card.dataset.seq = record.seq;
     const isPlan = Boolean(body && /^##\s+Plan\b/.test(body.trimStart()));
-    if (isPlan) card.classList.add("is-plan");
     const owner = record.author === "owner";
     const author = owner ? "You" : nameOf(record.author);
-    const head = element("div", "record-head");
+    const head = element("span", "record-head");
     head.append(element("span", `record-author${owner ? " is-owner" : ""}`, author));
-    if (isPlan) head.append(element("span", "record-plan-badge", "Plan"));
     const mentions = content?.mentions || [];
     if (multiBot && mentions.length) {
       head.append(element("span", "record-route", mentions.map((id) => `@${nameOf(id)}`).join(" ")));
@@ -85,39 +90,66 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
       time.title = formatFullTime(record.at);
       head.append(time);
     }
-    card.append(head);
+    if (content?.reply_to) {
+      head.append(replyReference(content.reply_to, recordsById.get(content.reply_to),
+        () => jumpToRecord(host, content.reply_to)));
+    }
+    const details = isPlan ? element("details", "record-plan") : null;
+    if (details) {
+      const key = `${project.id}:${record.seq}`;
+      details.open = expandedPlans.has(key);
+      details.addEventListener("toggle", () => {
+        if (details.open) expandedPlans.add(key);
+        else expandedPlans.delete(key);
+      });
+      const summary = element("summary");
+      head.insertBefore(element("span", "record-meta", "Plan"), head.firstChild);
+      summary.append(head);
+      details.append(summary);
+      card.append(details);
+    } else card.append(head);
 
     if (body) {
       const recordBody = element("div", "record-text");
       renderRichText(recordBody, body);
-      card.append(recordBody);
+      (details || card).append(recordBody);
     }
+    const attachmentLinks = renderAttachmentLinks("project", project.id, content?.attachments);
+    if (attachmentLinks) (details || card).append(attachmentLinks);
     const references = taskReferences(projectTasks, body, onTask);
-    if (references) card.append(references);
 
     const ask = asks.get(record.seq);
     if (ask) {
       const box = element("div", "ask-card");
-      const askHead = element("div", "ask-head");
-      askHead.append(icon("alert", 15), element("strong", "", "Needs your answer"));
-      box.append(askHead);
-      const options = ask.options || [];
+      box.dataset.seq = record.seq;
+      const heading = element("strong", "ask-head");
+      heading.append(icon("alert", 15), document.createTextNode("Needs your answer"));
+      const question = element("div", "record-text ask-question");
+      renderRichText(question, ask.text || body || "");
+      box.append(heading, question);
+      const options = Array.isArray(ask.options) ? ask.options : [];
       if (options.length) {
         const grid = element("div", "ask-options");
-        for (const [index, option] of options.entries()) {
-          const text = typeof option === "string" ? option : option.label || option.text;
+        for (const option of options) {
+          const text = typeof option === "string" ? option : option?.label || option?.text;
           if (!text) continue;
           const key = idempotency("ask-reply");
-          grid.append(button(`${index + 1}. ${text}`, "ask-option", () => act(grid, () => transport.projectSend({
+          grid.append(button(text, "ask-option", () => act(grid, () => transport.projectSend({
             project: project.id, text, to: [ask.author], replyTo: record.seq, idempotencyKey: key,
           }))));
         }
         box.append(grid);
-      } else {
-        box.append(button("Reply", "secondary", () => composer.replyTo(ask)));
       }
-      card.append(box);
-    } else if (content?.ask && typeof content.ask === "object" && mentions.includes("owner") && !owner) {
+      box.append(button(options.length ? "Write a reply" : "Reply", "primary", () => composer.replyTo(record, author)));
+      if (references) box.append(references);
+      questions.append(box);
+      continue;
+    }
+    if (!isPlan && !wakes.has(record.seq) && body) {
+      head.append(button("Reply", "record-reply-action", () => composer.replyTo(record, author)));
+    }
+    if (references) (details || card).append(references);
+    if (content?.ask && typeof content.ask === "object" && mentions.includes("owner") && !owner) {
       card.append(element("p", "record-meta", "Answered"));
     }
 
@@ -145,10 +177,7 @@ export function renderProjectThread(project, records, { bots, tasks = [], onTask
     scroll.append(row);
   }
   host.append(scroll);
-
-  const composer = projectComposer(project, members, act);
-  const dock = element("div", "composer-dock");
-  dock.append(composer.form);
+  if (questions.childElementCount) host.append(questions);
   host.append(dock);
   return host;
 }
@@ -214,67 +243,4 @@ function wakeCard(project, wake, act, onWakeTerminal) {
   cancel.setAttribute("aria-label", `Cancel Wake e${wake.seq}`);
   card.append(cancel);
   return card;
-}
-
-function projectComposer(project, members, act) {
-  const { id } = project;
-  if (!drafts.has(id)) drafts.set(id, { text: "", reply: undefined, key: null });
-  const draft = drafts.get(id);
-  const recipientId = members[0]?.id || null;
-  const form = element("form", "project-composer");
-  const input = element("textarea");
-  input.name = "project_message";
-  input.rows = 1;
-  input.value = draft.text;
-  input.placeholder = recipientId ? `Message @${members[0].name}…` : "Send a message…";
-  input.setAttribute("aria-label", "Direct message");
-  const resize = () => {
-    input.style.height = "auto";
-    input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
-  };
-  const send = element("button", "primary", "Send");
-  send.type = "submit";
-  send.disabled = !input.value.trim();
-  const putDraft = () => { draft.text = input.value; send.disabled = !draft.text.trim(); resize(); };
-
-  const row = element("div", "composer-row");
-  const recipient = element("div", "project-recipient");
-  const showRecipient = () => {
-    recipient.replaceChildren();
-    if (draft.reply) recipient.append(element("span", "record-meta", "Replying"));
-  };
-  input.addEventListener("keydown", (event) => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      form.requestSubmit();
-    }
-  });
-  input.addEventListener("input", putDraft);
-  showRecipient();
-  queueMicrotask(resize);
-  const entry = element("div", "composer-entry");
-  entry.append(input);
-  row.append(recipient, send);
-  form.append(entry, row);
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const text = input.value.trim();
-    if (!text || send.disabled) return;
-    const signature = JSON.stringify([text, recipientId, draft.reply]);
-    if (draft.signature !== signature || !draft.key) { draft.signature = signature; draft.key = idempotency("project-send"); }
-    const key = draft.key;
-    act(send, () => transport.projectSend({
-      project: id, text, to: recipientId ? [recipientId] : undefined,
-      quiet: !recipientId, replyTo: draft.reply, idempotencyKey: key,
-    }), () => {
-      if (draft.text === input.value && input.value.trim() === text && draft.key === key) {
-        Object.assign(draft, { text: "", reply: undefined, key: null });
-      }
-    });
-  });
-  return {
-    form,
-    replyTo(ask) { draft.reply = ask.seq; showRecipient(); input.focus(); },
-  };
 }

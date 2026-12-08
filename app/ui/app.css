@@ -98,11 +98,17 @@ svg { flex: none; }
   display: flex; flex-direction: column; min-height: 0;
   background: var(--rail-bg);
 }
-.pane-resize { position: relative; z-index: 5; flex: 0 0 1px; width: 1px; background: var(--border-strong); cursor: col-resize; touch-action: none; }
+.pane-resize { position: relative; z-index: 5; flex: 0 0 1px; width: 1px; background: var(--border); cursor: col-resize; touch-action: none; transition: background-color 120ms ease; }
 .pane-resize::before { content: ""; position: absolute; inset: 0 -5px; }
-.pane-resize::after { content: ""; position: absolute; top: calc(50% - 8px); left: -3px; width: 7px; height: 16px; border-inline: 2px solid var(--faint); pointer-events: none; }
 .pane-resize:hover, .pane-resize:focus-visible, .pane-resize.dragging { background: var(--accent); }
-.pane-resize:hover::after, .pane-resize:focus-visible::after, .pane-resize.dragging::after { border-color: var(--accent); }
+.pane-resize::after, .drawer-resize::after {
+  content: ""; position: absolute; top: calc(50% - 14px); left: 50%;
+  width: 3px; height: 28px; margin-left: -1.5px; border-radius: 2px;
+  background: var(--accent); opacity: 0; pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.pane-resize:hover::after, .pane-resize:focus-visible::after, .pane-resize.dragging::after,
+.drawer-resize:hover::after, .drawer-resize:focus-visible::after, .drawer-resize.dragging::after { opacity: 0.75; }
 #peek-resize:has(+ .side-peek[hidden]) { display: none; }
 .rail-head {
   display: flex; align-items: center; min-height: 62px;

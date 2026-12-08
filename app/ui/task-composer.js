@@ -41,15 +41,23 @@ export function renderTaskComposer(container, projects, { bots = [], projectId, 
   feedback.setAttribute("role", "status");
   const actions = element("div", "inline-form");
   const create = element("button", "primary", "Create Task");
+  const handoff = element("button", "secondary", "Create and hand off");
+  handoff.hidden = !bots.length;
+  handoff.disabled = true;
+  form.addEventListener("change", () => {
+    handoff.disabled = form.querySelectorAll('input[name="assign"]:checked').length !== 1;
+  });
   const cancel = element("button", "secondary", "Cancel");
   cancel.type = "button";
   cancel.addEventListener("click", onCancel);
-  actions.append(create, cancel);
+  actions.append(create, handoff, cancel);
   form.append(feedback, actions);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const handingOff = event.submitter === handoff;
     create.disabled = true;
+    handoff.disabled = true;
     const owner = project.value;
     const assignBots = [...new FormData(form).getAll("assign")];
     try {
@@ -58,12 +66,14 @@ export function renderTaskComposer(container, projects, { bots = [], projectId, 
         title: title.value.trim(),
         description: description.value.trim(),
         assignBots: assignBots.length ? assignBots : undefined,
+        handoff: handingOff || undefined,
       });
       await onCreated(owner, created);
     } catch (error) {
       feedback.textContent = String(error?.message || error);
     } finally {
       create.disabled = false;
+      handoff.disabled = form.querySelectorAll('input[name="assign"]:checked').length !== 1;
     }
   });
   container.replaceChildren(form);

@@ -1,5 +1,7 @@
 // Task Side Peek interactive stream: Decision cards, unified Timeline, and Comment composer.
 import { initMentionInput, mentionedNames } from "./mention.js";
+import { createAttachmentController } from "./attachments.js";
+import { jumpToRecord, replyChip, replyTarget } from "./reply.js";
 import { dayKey, renderLiveWorkersStrip, renderRecordNode } from "./task-timeline-events.js";
 import { idempotency, transport } from "./transport.js";
 import { element, formatRelativeTime, renderRichText } from "./ui.js";
@@ -18,13 +20,14 @@ function actorLabel(bots, author) {
   return `@${botName(bots, author)}`;
 }
 
-function renderTaskDecisions(task, bots, mutate) {
+export function renderTaskDecisions(task, bots, mutate) {
   const wrap = element("div", "task-decisions");
   const asks = task.openAsks || [];
   if (!asks.length) return null;
 
   for (const ask of asks) {
     const card = element("section", "decision-card");
+    card.dataset.seq = String(ask.seq);
     card.dataset.askSeq = String(ask.seq);
     const head = element("div", "decision-head");
     head.append(
@@ -98,45 +101,45 @@ function renderTaskDecisions(task, bots, mutate) {
   return wrap;
 }
 
-export function renderTaskTimeline(task, records = [], workers = [], bots = [], onTerminal = null, mutate = null) {
+export function renderTaskTimeline(task, records = [], workers = [], bots = [], onTerminal = null, mutate = null, onReply = null) {
   const section = element("section", "timeline-section");
   const liveStrip = renderLiveWorkersStrip(workers, onTerminal, mutate);
-  if (!records.length && !liveStrip && !task.openAsks?.length) {
+  const openAsks = new Set((task.openAsks || []).map((ask) => ask.seq));
+  const activity = records.filter((record) => !openAsks.has(record.seq));
+  if (!activity.length && !liveStrip) {
     section.append(element("p", "muted timeline-empty", "No activity yet."));
     return section;
   }
 
   const workerById = new Map(workers.map((w) => [w.id, w]));
+  const recordsById = new Map(records.map((record) => [record.seq, record]));
+  const replyContext = { recordsById, onReply, onJump: (seq) => jumpToRecord(section.closest(".peek-scroll"), seq) };
   const list = element("div", "timeline-list");
-  const decisionCards = new Map(Array.from(renderTaskDecisions(task, bots, mutate)?.children || [])
-    .map((card) => [Number(card.dataset.askSeq), card]));
   const shownResults = new Map(records
     .filter(({ content }) => content?.type === "worker_done" && content.result_seq && content.text)
     .map(({ content }) => [content.result_seq, content.text]));
   let currentDay = "";
-  for (const rec of records) {
+  for (const rec of activity) {
     if (rec.content?.type === "worker_report" && shownResults.get(rec.seq) === rec.content.text) continue;
     const day = dayKey(rec.at);
     if (day && day !== currentDay) {
       currentDay = day;
       list.append(element("div", "timeline-day", day));
     }
-    const decision = decisionCards.get(rec.seq);
-    list.append(decision || renderRecordNode(rec, bots, workerById));
-    decisionCards.delete(rec.seq);
+    list.append(renderRecordNode(rec, bots, workerById, replyContext, task.id));
   }
-  list.append(...decisionCards.values());
   if (liveStrip) list.append(liveStrip);
   section.append(list);
   return section;
 }
 
 export function renderTaskComposerBar(task, bots, mutate) {
-  if (!drafts.has(task.id)) drafts.set(task.id, { text: "", key: null });
+  if (!drafts.has(task.id)) drafts.set(task.id, { text: "", key: null, attachments: [] });
   const draft = drafts.get(task.id);
 
   const dock = element("div", "task-composer-dock");
   const form = element("form", "task-comment-form");
+  const replyBar = element("div", "task-reply-bar");
   const entry = element("div", "composer-entry");
   const input = element("textarea", "task-comment-input");
   input.name = "task_comment";
@@ -144,7 +147,6 @@ export function renderTaskComposerBar(task, bots, mutate) {
   input.value = draft.text;
   input.setAttribute("aria-label", "Task comment");
   input.placeholder = "Write a comment…";
-
   const list = element("ul", "mention-list");
   list.id = `task-mentions-${task.id}`;
   list.setAttribute("role", "listbox");
@@ -153,7 +155,7 @@ export function renderTaskComposerBar(task, bots, mutate) {
   const resize = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 120)}px`; };
   const explicitRecipients = () => {
     const names = mentionedNames(input.value);
-    return bots.filter((bot) => names.has(bot.name)).map((bot) => bot.id);
+    return bots.filter((bot) => names.has(bot.name) || bot.id === draft.reply?.author).map((bot) => bot.id);
   };
   const hint = element("span", "task-comment-hint");
   hint.id = `task-comment-hint-${task.id}`;
@@ -165,23 +167,41 @@ export function renderTaskComposerBar(task, bots, mutate) {
     const text = names.length ? `Wakes ${names.join(", ")}` : (bots.length ? "Type @ to wake a Bot" : "");
     if (hint.textContent !== text) hint.textContent = text;
   };
+  function showReply() {
+    replyBar.replaceChildren();
+    replyBar.hidden = !draft.reply;
+    if (draft.reply) replyBar.append(replyChip(draft.reply, () => {
+      draft.reply = null;
+      showReply();
+      updateHint();
+      input.focus();
+    }));
+  }
+  showReply();
   updateHint();
 
   const send = Object.assign(element("button", "primary", "Send comment"), { type: "submit", disabled: !input.value.trim() });
+  function updateSendState() {
+    send.disabled = draft.sending || (!input.value.trim() && !draft.attachments.some((item) => item.ref))
+      || draft.attachments.some((item) => item.status !== "ready");
+  }
+  const attachment = createAttachmentController({
+    scope: "task", id: task.id, input, items: draft.attachments, onUpdate: updateSendState,
+  });
   const suggestions = initMentionInput({
     input, list,
     candidates: () => bots.map((b) => ({ name: b.name, purpose: b.purpose || "" })),
     onChoose(name) {
       input.setRangeText(`@${name} `, input.selectionStart, input.selectionEnd, "end");
       draft.text = input.value;
-      send.disabled = !draft.text.trim();
+      updateSendState();
       updateHint();
       resize();
     },
   });
   input.addEventListener("input", () => {
     draft.text = input.value;
-    send.disabled = !draft.text.trim();
+    updateSendState();
     updateHint();
     resize();
   });
@@ -190,33 +210,46 @@ export function renderTaskComposerBar(task, bots, mutate) {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); form.requestSubmit(); }
   });
-
-  entry.append(input, list);
+  entry.append(input, list, attachment.slot, attachment.feedback, attachment.input);
   const row = element("div", "task-comment-row");
-  row.append(hint, send);
-  form.append(entry, row);
+  row.append(attachment.choose, hint, send);
+  form.append(replyBar, entry, row);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = input.value.trim();
-    if (!text || send.disabled) return;
+    if (send.disabled || draft.sending) return;
     const targets = explicitRecipients();
-    const signature = JSON.stringify([text, targets]);
+    const replyTo = draft.reply?.seq;
+    const refs = attachment.refs();
+    const signature = JSON.stringify([text, targets, replyTo, refs]);
     if (!draft.key || draft.sig !== signature) { draft.sig = signature; draft.key = idempotency("task-note"); }
     const key = draft.key;
+    draft.sending = true;
     send.disabled = true;
     input.readOnly = true;
     input.focus({ preventScroll: true });
     await mutate(async () => {
-      await transport.taskNote({ task: task.id, text, to: targets.length ? targets : undefined, idempotencyKey: key });
-      if (draft.key === key && draft.text.trim() === text) Object.assign(draft, { text: "", key: null, sig: "" });
+      await transport.taskNote({ task: task.id, text, to: targets.length ? targets : undefined, replyTo, attachments: refs, idempotencyKey: key });
+      if (draft.key === key && draft.text.trim() === text) Object.assign(draft, { text: "", key: null, sig: "", reply: null });
+      attachment.clearSent(refs);
     });
+    draft.sending = false;
     input.readOnly = false;
     input.value = draft.text;
-    send.disabled = !input.value.trim();
+    attachment.refresh();
+    showReply();
     updateHint();
     resize();
   });
   queueMicrotask(resize);
   dock.append(form);
-  return dock;
+  return {
+    dock,
+    replyTo(record) {
+      draft.reply = replyTarget(record, botName(bots, record.author));
+      showReply();
+      updateHint();
+      input.focus();
+    },
+  };
 }

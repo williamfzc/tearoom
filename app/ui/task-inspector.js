@@ -1,7 +1,7 @@
 // Focused Task Side Peek: Criteria, single-row Status/Assignees/Workers strip, Decisions, Timeline, and Comment bar.
 import { ACTIVE_WORKER_STATES, liveDot } from "./live-state.js";
 import { renderTaskContent, renderTaskOverview } from "./task-detail-content.js";
-import { renderTaskComposerBar } from "./task-timeline.js";
+import { renderTaskComposerBar, renderTaskDecisions } from "./task-timeline.js";
 import { renderWorkersPanel } from "./task-workers.js";
 import { idempotency, transport } from "./transport.js";
 import { copyText, element, icon, needsYouLabel, taskStatusLabels } from "./ui.js";
@@ -55,16 +55,19 @@ export function renderTaskInspector(task, options) {
   scroll.append(hero);
 
   scroll.append(metaStrip(task, bots, workers, onTerminal, mutate));
+  const decisions = renderTaskDecisions(task, bots, mutate);
+  if (decisions) scroll.append(decisions);
+  renderWorkerAttentionStrip(scroll, task, onTerminal);
+  scroll.append(renderTaskOverview(task, records));
   if (workersOpen.has(task.id)) {
     const box = element("div", "workers-drawer");
     box.append(renderWorkersPanel(task, workers, onTerminal, mutate));
     scroll.append(box);
   }
 
-  scroll.append(renderTaskOverview(task, records));
-  renderWorkerAttentionStrip(scroll, task, onTerminal);
-  scroll.append(renderTaskContent(task, records, workers, bots, onTerminal, mutate, onError));
-  host.append(scroll, renderTaskComposerBar(task, bots, mutate));
+  const composer = renderTaskComposerBar(task, bots, mutate);
+  scroll.append(renderTaskContent(task, records, workers, bots, onTerminal, mutate, onError, composer.replyTo));
+  host.append(scroll, composer.dock);
   return host;
 }
 
@@ -86,7 +89,8 @@ function metaStrip(task, bots, workers, _onTerminal, mutate) {
     assignees.append(pill);
   }
 
-  const available = bots.filter((b) => !(task.assignees || []).includes(b.id));
+  const open = !["delivered", "canceled"].includes(task.status);
+  const available = bots.filter((b) => open || !(task.assignees || []).includes(b.id));
   if (available.length) {
     const picker = element("details", "assignee-picker");
     const add = element("summary", "assignee-add", "+ Assign");
@@ -94,10 +98,18 @@ function metaStrip(task, bots, workers, _onTerminal, mutate) {
     add.setAttribute("aria-label", "Assign Bot");
     const menu = element("div", "menu-panel assignee-menu");
     for (const bot of available) {
-      menu.append(button(`@${bot.name}`, "menu-item", () => {
-        picker.open = false;
-        mutate(() => transport.taskUpdate({ task: task.id, assignBots: [bot.id] }));
-      }));
+      if (!(task.assignees || []).includes(bot.id)) {
+        menu.append(button(`Assign @${bot.name}`, "menu-item", () => {
+          picker.open = false;
+          mutate(() => transport.taskUpdate({ task: task.id, assignBots: [bot.id] }));
+        }));
+      }
+      if (open) {
+        menu.append(button(`Hand off to @${bot.name}`, "menu-item", () => {
+          picker.open = false;
+          mutate(() => transport.taskUpdate({ task: task.id, assignBots: [bot.id], handoff: true }));
+        }));
+      }
     }
     picker.append(add, menu);
     assignees.append(picker);
@@ -105,8 +117,10 @@ function metaStrip(task, bots, workers, _onTerminal, mutate) {
     assignees.append(element("span", "muted", "Unassigned"));
   }
 
-  const activeWorkers = workers.filter((w) => ACTIVE_WORKER_STATES.has(w.state)).length;
-  const workersBtn = button("", `workers-toggle-pill${activeWorkers ? " is-active" : ""}`, () => {
+  const running = workers.filter((w) => w.state === "running").length;
+  const starting = workers.filter((w) => ACTIVE_WORKER_STATES.has(w.state)).length - running;
+  const workerStatus = [running && `${running} running`, starting && `${starting} starting`].filter(Boolean).join(" · ");
+  const workersBtn = button("", `workers-toggle-pill${workerStatus ? " is-active" : ""}`, () => {
     if (workersOpen.has(task.id)) workersOpen.delete(task.id);
     else workersOpen.add(task.id);
     const panel = workersBtn.closest(".peek-panel");
@@ -115,15 +129,17 @@ function metaStrip(task, bots, workers, _onTerminal, mutate) {
     else {
       const box = element("div", "workers-drawer");
       box.append(renderWorkersPanel(task, workers, _onTerminal, mutate));
-      strip.after(box);
+      panel.querySelector(".task-overview").after(box);
     }
     workersBtn.setAttribute("aria-expanded", String(workersOpen.has(task.id)));
   });
-  if (activeWorkers) workersBtn.append(liveDot("working"), document.createTextNode(`${activeWorkers} running · Workers ${workers.length}`));
-  else workersBtn.textContent = `Workers ${workers.length}`;
+  if (workerStatus) workersBtn.append(liveDot(running ? "working" : "waking"), document.createTextNode(workerStatus));
+  else workersBtn.textContent = "Workers";
+  workersBtn.setAttribute("aria-label", workerStatus ? `Workers, ${workerStatus}` : "Workers");
   workersBtn.setAttribute("aria-expanded", String(workersOpen.has(task.id)));
 
-  strip.append(assignees, workersBtn);
+  strip.append(assignees);
+  if (workers.length) strip.append(workersBtn);
   return strip;
 }
 

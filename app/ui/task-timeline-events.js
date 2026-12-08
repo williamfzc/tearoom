@@ -1,6 +1,8 @@
 // Causal Task timeline event renderers: day-grouped HH:MM audit stream with
 // exact woke badges, collapsible Worker prompts, and live running Worker cards.
 import { ACTIVE_WORKER_STATES, liveElapsed, statePill, workerStateInfo } from "./live-state.js";
+import { renderAttachmentLinks } from "./attachments.js";
+import { replyReference } from "./reply.js";
 import { transport } from "./transport.js";
 import {
   agentDisplayName, element, formatClockTime, formatDayLabel, formatDuration,
@@ -20,10 +22,10 @@ const stampNode = (iso) => {
   if (iso) node.title = formatFullTime(iso);
   return node;
 };
-const wokeBadge = (bots, ids) => {
+const wokeBadge = (bots, ids, label = "Woke") => {
   if (!Array.isArray(ids) || !ids.length) return null;
   const names = ids.map((id) => `@${botName(bots, id)}`).join(", ");
-  return element("span", "timeline-woke", `→ Woke ${names}`);
+  return element("span", "timeline-woke", `→ ${label} ${names}`);
 };
 const agentOf = (cmd, worker) => agentDisplayName(cmd || worker?.command) || "worker";
 const reviewLabel = (text) => {
@@ -42,17 +44,22 @@ function compactEvent(rec, dotClass, text, extraNodes = []) {
 
 function renderTaskUpdated(rec, c, bots) {
   const parts = [];
+  const handoffIds = Array.isArray(c.handoff) ? c.handoff : [];
   if (c.title?.to) parts.push(`renamed to “${c.title.to}”`);
   if (c.description_changed) parts.push("updated criteria");
-  if (Array.isArray(c.assigned) && c.assigned.length) {
-    parts.push(`assigned ${c.assigned.map((id) => `@${botName(bots, id)}`).join(", ")}`);
+  const assigned = (c.assigned || []).filter((id) => !handoffIds.includes(id));
+  if (assigned.length) {
+    parts.push(`assigned ${assigned.map((id) => `@${botName(bots, id)}`).join(", ")}`);
   }
   if (Array.isArray(c.unassigned) && c.unassigned.length) {
     parts.push(`unassigned ${c.unassigned.map((id) => `@${botName(bots, id)}`).join(", ")}`);
   }
   if (Array.isArray(c.tags_added) && c.tags_added.length) parts.push(`+${c.tags_added.join(" +")}`);
   if (Array.isArray(c.tags_removed) && c.tags_removed.length) parts.push(`-${c.tags_removed.join(" -")}`);
-  return compactEvent(rec, "", `${actorLabel(bots, rec.author)} ${parts.join(" · ") || "updated Task"}`);
+  if (handoffIds.length) {
+    parts.push(`handed off to ${handoffIds.map((id) => `@${botName(bots, id)}`).join(", ")}`);
+  }
+  return compactEvent(rec, "", `${actorLabel(bots, rec.author)} ${parts.join(" · ") || "updated Task"}`, [wokeBadge(bots, c.woke, "Handoff queued for")]);
 }
 
 function renderTaskStatus(rec, c, bots) {
@@ -131,17 +138,20 @@ function renderWorkerDone(rec, c, bots, workerById) {
   return item;
 }
 
-export function renderRecordNode(rec, bots, workerById) {
+export function renderRecordNode(rec, bots, workerById, replyContext = {}, taskId = null) {
   const c = rec.content || {};
   const kind = c?.type;
   if (kind === "task_created") {
     const who = Array.isArray(c.assignees) && c.assignees.length
       ? ` · assigned ${c.assignees.map((id) => `@${botName(bots, id)}`).join(", ")}`
       : "";
-    return compactEvent(rec, "", `${actorLabel(bots, rec.author)} created Task${who}`);
+    return compactEvent(rec, "", `${actorLabel(bots, rec.author)} created Task${who}`, [wokeBadge(bots, c.woke, "Handoff queued for")]);
   }
   if (kind === "task_updated") return renderTaskUpdated(rec, c, bots);
   if (kind === "task_status") return renderTaskStatus(rec, c, bots);
+  if (kind === "worker_policy_denied") {
+    return compactEvent(rec, "is-warn", `Worker blocked by policy: ${c.reason || c.requested || "not allowed"}`);
+  }
   if (kind === "worker_spawn") return renderWorkerSpawn(rec, c, bots, workerById);
   if (kind === "worker_started") {
     const agent = agentOf(c.command, workerById.get(c.worker_id));
@@ -171,7 +181,16 @@ export function renderRecordNode(rec, bots, workerById) {
   if (Array.isArray(c.mentions) && c.mentions.length) {
     head.append(element("span", "timeline-route", c.mentions.map((id) => `@${botName(bots, id)}`).join(" ")));
   }
-  if (c.reply_to) head.append(element("span", "timeline-reply", `Reply e${c.reply_to}`));
+  if (c.reply_to) {
+    head.append(replyReference(c.reply_to, replyContext.recordsById?.get(c.reply_to),
+      () => replyContext.onJump?.(c.reply_to)));
+  }
+  if (kind !== "worker_report" && c.text && replyContext.onReply) {
+    const reply = element("button", "timeline-reply-action", "Reply");
+    reply.type = "button";
+    reply.addEventListener("click", () => replyContext.onReply(rec));
+    head.append(reply);
+  }
   const woke = wokeBadge(bots, c.woke);
   if (woke) head.append(woke);
   head.append(stampNode(rec.at));
@@ -197,6 +216,8 @@ export function renderRecordNode(rec, bots, workerById) {
     }
     item.append(body);
   }
+  const attachmentLinks = taskId && renderAttachmentLinks("task", taskId, c.attachments);
+  if (attachmentLinks) item.append(attachmentLinks);
   return item;
 }
 

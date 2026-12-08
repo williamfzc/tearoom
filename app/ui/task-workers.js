@@ -3,6 +3,8 @@ import { ACTIVE_WORKER_STATES, liveDot, liveElapsed, statePill, workerStateInfo 
 import { transport } from "./transport.js";
 import { agentDisplayName, element, formatDuration } from "./ui.js";
 
+const openHistory = new Set();
+
 function button(text, className, action) {
   const node = element("button", className, text);
   node.type = "button";
@@ -15,16 +17,22 @@ function workerLabel(worker) {
   return firstLine ? firstLine.trim() : worker.id;
 }
 
-export function renderWorkersPanel(_task, workers = [], onTerminal, mutate) {
+export function renderWorkersPanel(task, workers = [], onTerminal, mutate) {
   const section = element("section", "workers-section");
-  section.append(element("h2", "section-title", workers.length ? `Workers ${workers.length}` : "Workers"));
   if (!workers.length) {
     section.append(element("p", "muted workers-empty", "No workers yet."));
     return section;
   }
 
   const list = element("div", "worker-list");
-  for (const worker of workers) {
+  const history = element("details", "worker-history");
+  const past = element("div", "worker-list");
+  history.open = openHistory.has(task.id);
+  history.addEventListener("toggle", () => {
+    if (history.open) openHistory.add(task.id);
+    else openHistory.delete(task.id);
+  });
+  for (const worker of [...workers].reverse()) {
     const active = ACTIVE_WORKER_STATES.has(worker.state);
     const row = element("div", "worker-row");
     row.dataset.workerId = worker.id;
@@ -69,8 +77,12 @@ export function renderWorkersPanel(_task, workers = [], onTerminal, mutate) {
       raw.append(element("summary", "", "Diagnostic tail"), element("pre", "", tail));
       row.append(raw);
     }
-    list.append(row);
+    (active ? list : past).append(row);
   }
-  section.append(list);
+  if (list.childElementCount) section.append(list);
+  if (past.childElementCount) {
+    history.append(element("summary", "", `Past runs (${past.childElementCount})`), past);
+    section.append(history);
+  }
   return section;
 }

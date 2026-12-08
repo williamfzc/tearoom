@@ -1,9 +1,11 @@
 // Task deliverable previews for bounded media, text/Markdown, and sandboxed HTML.
+import { onAppearanceChange, resolvedAppearance } from "./appearance.js";
 import { transport } from "./transport.js";
 import { element, renderRichText } from "./ui.js";
 
 const PREVIEW_EXT_RE = /\.(png|jpe?g|gif|webp|svg|html?|md|markdown|txt|log|json|mp4|webm)$/i;
 const expandedPreviews = new Set();
+const htmlSources = new WeakMap();
 
 export function fileName(file) {
   return typeof file === "string" ? file : (file?.name || file?.path || file?.file || "");
@@ -83,6 +85,26 @@ export function renderPreviewTrigger(taskId, file) {
   return wrap;
 }
 
+function themedHtml(html) {
+  // Only set the embedded document's UA color scheme; author CSS and explicit
+  // backgrounds still win. Insert after the doctype/html/head opening so a
+  // full document keeps its standards mode and existing head order.
+  const meta = `<meta name="color-scheme" content="${resolvedAppearance()}">`;
+  const head = /<head(?:\s[^>]*)?>/i.exec(html);
+  const root = /<html(?:\s[^>]*)?>/i.exec(html);
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  const landmark = head || root || doctype;
+  const at = landmark ? landmark.index + landmark[0].length : 0;
+  return html.slice(0, at) + meta + html.slice(at);
+}
+
+onAppearanceChange(() => {
+  for (const frame of document.querySelectorAll("iframe.preview-html-frame")) {
+    const source = htmlSources.get(frame);
+    if (source != null) frame.srcdoc = themedHtml(source);
+  }
+});
+
 function buildPreviewCard(data, taskId) {
   const card = element("div", "preview-card");
   if (data.kind === "image" && data.dataUrl) {
@@ -102,7 +124,8 @@ function buildPreviewCard(data, taskId) {
     const frame = document.createElement("iframe");
     frame.className = "preview-html-frame";
     frame.setAttribute("sandbox", "");
-    frame.srcdoc = data.html;
+    frame.srcdoc = themedHtml(data.html);
+    htmlSources.set(frame, data.html);
     frame.title = data.file || "HTML preview";
     card.append(frame);
   } else if (data.kind === "text" && typeof data.text === "string") {
@@ -123,7 +146,7 @@ function buildPreviewCard(data, taskId) {
   return card;
 }
 
-function openLightbox(title, dataUrl) {
+export function openLightbox(title, dataUrl) {
   const overlay = element("div", "preview-lightbox");
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");

@@ -11,6 +11,10 @@ const theme = () => resolvedAppearance() === "light" ? LIGHT : DARK;
 const encode = (text) => btoa(Array.from(encoder.encode(text), (byte) => String.fromCharCode(byte)).join(""));
 const decode = (text) => Uint8Array.from(atob(text), (ch) => ch.charCodeAt(0));
 const element = (name) => document.getElementById(`drawer${name ? `-${name}` : ""}`);
+const sameTarget = (left, right) => left && right
+  && left.project === right.project && left.bot === right.bot
+  && left.worker === right.worker
+  && left.wake?.seq === right.wake?.seq && left.wake?.occurrence === right.wake?.occurrence;
 
 export function createTerminalDrawer() {
   return new TerminalDrawer();
@@ -31,6 +35,7 @@ class TerminalDrawer {
   #label = "";
   #previousFocus = null;
   #full = false;
+  #resizeObserver;
 
   constructor() {
     element("close").addEventListener("click", () => this.close());
@@ -47,15 +52,26 @@ class TerminalDrawer {
     onAppearanceChange(() => { if (this.#terminal) this.#terminal.options.theme = theme(); });
     const resize = element("resize");
     if (resize) wireDrawerResize(this.#drawer, resize, () => this.#fit());
+    if (window.ResizeObserver) {
+      this.#resizeObserver = new ResizeObserver(() => this.#fit());
+      this.#resizeObserver.observe(this.#drawer);
+      this.#resizeObserver.observe(this.#termHost);
+    }
   }
 
   get open() { return !this.#drawer.hidden; }
 
   show(target, label) {
-    this.close();
+    if (this.open && sameTarget(this.#target, target)) {
+      this.close();
+      return;
+    }
+    const previousFocus = this.open && this.#drawer.contains(document.activeElement)
+      ? this.#previousFocus : document.activeElement;
+    this.#hide(false);
     this.#target = target;
     this.#label = label;
-    this.#previousFocus = document.activeElement;
+    this.#previousFocus = previousFocus;
     element("title").textContent = label || "Terminal";
     this.#actionButton.hidden = Boolean(target.wake);
     this.#actionButton.textContent = target.worker ? "Stop" : "Fresh restart";
@@ -71,16 +87,20 @@ class TerminalDrawer {
   }
 
   close() {
+    this.#hide(true);
+  }
+
+  #hide(restoreFocus) {
     this.#generation += 1;
     clearTimeout(this.#timer);
-    const restoreFocus = this.#drawer.contains(document.activeElement);
+    const restoreTarget = this.#drawer.contains(document.activeElement);
     this.#clearViewer();
     this.#drawer.hidden = true;
     this.#target = null;
     this.#label = "";
     document.getElementById("app").classList.remove("drawer-open");
     this.#setFull(false);
-    if (restoreFocus && this.#previousFocus?.isConnected) this.#previousFocus.focus({ preventScroll: true });
+    if (restoreFocus && restoreTarget && this.#previousFocus?.isConnected) this.#previousFocus.focus({ preventScroll: true });
     this.#previousFocus = null;
   }
 

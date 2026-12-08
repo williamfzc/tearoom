@@ -2,7 +2,7 @@
 import { liveDot, liveElapsed, statePill } from "./live-state.js";
 import { renderProjectWakes } from "./project-wakes.js";
 import { transport } from "./transport.js";
-import { copyText, element, formatRelativeTime, icon, needsYouLabel, taskStatusLabels } from "./ui.js";
+import { copyText, element, formatFullTime, formatRelativeTime, icon, needsYouLabel, taskStatusLabels } from "./ui.js";
 
 const groupShown = new Map();
 const groupCollapsed = new Set();
@@ -252,8 +252,14 @@ function rowSignal(task, bots, reasons) {
     return pill;
   }
   const names = (task.assignees || []).slice(0, 2).map((id) => `@${botName(bots, id)}`).join(" ");
-  const time = formatRelativeTime(task.updated || task.created);
-  return element("span", "task-row-time", [names, time].filter(Boolean).join(" · "));
+  const updated = task.latestActivity?.at || task.updated || task.created;
+  const time = element("span", "task-row-time");
+  if (names) time.append(document.createTextNode(`${names} · `));
+  const relative = element("span", "task-row-relative", formatRelativeTime(updated));
+  relative.dataset.relativeTime = updated;
+  relative.title = formatFullTime(updated);
+  time.append(relative);
+  return time;
 }
 
 function taskRow(task, bots, activeTaskId, onTask) {
