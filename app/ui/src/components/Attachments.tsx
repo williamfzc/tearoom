@@ -9,14 +9,14 @@ import { transport } from "../ipc/transport";
 import { openLightbox } from "./MediaPreview";
 
 interface Item { id: number; file: File; status: "uploading" | "ready" | "error"; error?: string; ref?: AttachmentRef }
-export interface AttachmentHandle { refs(): AttachmentRef[]; clearSent(refs: AttachmentRef[]): void }
+export interface AttachmentHandle { refs(): AttachmentRef[]; clearSent(refs: AttachmentRef[]): void; trigger(): void }
 export interface AttachmentState { total: number; ready: number; waiting: number }
 interface Props { scope: "project" | "task"; id: string; name: string; editor: Editor | null; onChange(state: AttachmentState): void }
 const MAX_FILE = 16 * 1024 * 1024;
 
 export const Attachments = forwardRef<AttachmentHandle, Props>(function Attachments({ scope, id, name, editor, onChange }, ref) {
   const [items, setItems] = useState<Item[]>([]); const [feedback, setFeedback] = useState(""); const input = useRef<HTMLInputElement>(null); const nextId = useRef(1);
-  useImperativeHandle(ref, () => ({ refs: () => items.flatMap((item) => item.ref ? [item.ref] : []), clearSent: (refs) => setItems((current) => current.filter((item) => !item.ref || !refs.includes(item.ref))) }), [items]);
+  useImperativeHandle(ref, () => ({ refs: () => items.flatMap((item) => item.ref ? [item.ref] : []), clearSent: (refs) => setItems((current) => current.filter((item) => !item.ref || !refs.includes(item.ref))), trigger: () => input.current?.click() }), [items]);
   const upload = async (file: File, retry?: Item) => {
     if (!file.size) { setFeedback("Attachment is empty"); return; }
     if (file.size > MAX_FILE) { setFeedback("Attachment exceeds 16 MiB"); return; }
@@ -46,7 +46,6 @@ export const Attachments = forwardRef<AttachmentHandle, Props>(function Attachme
     </div>)}</div>
     {feedback && <span className="error" role="status">{feedback}</span>}
     <input ref={input} id={`${name}-files`} type="file" multiple hidden onChange={(event) => { add(Array.from(event.currentTarget.files || [])); event.currentTarget.value = ""; }} />
-    <button type="button" className="secondary" onClick={() => input.current?.click()}>Attach</button>
     {editor && <AttachmentEvents editor={editor} onFiles={add} />}
   </>;
 });

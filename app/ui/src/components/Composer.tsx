@@ -15,7 +15,8 @@ import Placeholder from "@tiptap/extension-placeholder";
 import Text from "@tiptap/extension-text";
 import { idempotency } from "../ipc/transport";
 import type { AttachmentRef, BotSummary, RecordDto } from "../ipc/types";
-import { Attachments, type AttachmentState } from "./Attachments";
+import { Attachments, type AttachmentHandle, type AttachmentState } from "./Attachments";
+import { Icon } from "./Icon";
 import { replyTarget, type ReplyTarget } from "./Reply";
 
 export interface ComposerHandle { replyTo(record: RecordDto, authorName?: string): void }
@@ -49,7 +50,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   candidatesRef.current = props.candidates;
   const formRef = useRef<HTMLFormElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
-  const attachmentRef = useRef<{ refs(): AttachmentRef[]; clearSent(refs: AttachmentRef[]): void }>(null);
+  const attachmentRef = useRef<AttachmentHandle>(null);
   const suggestions = useMemo(() => ["@", "＠"].map((char) => ({
     char, allowedPrefixes: null,
     items: ({ query }: { query: string }) => candidatesRef.current.filter((bot) => bot.name.toLowerCase().startsWith(query.toLowerCase())).map((bot) => ({ ...bot, label: bot.name })),
@@ -77,7 +78,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     {draft.reply && <div className="composer-reply"><span className="reply-target"><span className="reply-target-label">Replying to {draft.reply.author === "owner" ? "You" : `@${draft.reply.name}`}</span><span className="reply-target-excerpt">{draft.reply.excerpt || "Original message unavailable"}</span><button type="button" className="reply-target-cancel" aria-label="Cancel reply" onClick={() => { const next = { ...draft, reply: null }; setDraft(next); drafts.set(props.storageKey, next); }}>×</button></span></div>}
     {editor && <div className="composer-entry"><EditorContent editor={editor} /></div>}
     <Attachments ref={attachmentRef} scope={props.scope} id={props.id} name={props.name} editor={editor} onChange={setAttachments} />
-    <div className={props.rowClass}>{props.description}<button ref={submitRef} className="primary" type="submit" disabled={busy || (!draft.text.trim() && !attachments.ready) || attachments.waiting > 0}>{props.submitLabel}</button></div>
+    <div className={props.rowClass}>
+      <div className="composer-row-start">
+        <button type="button" className="icon-button composer-attach" aria-label="Attach files" title="Attach files" onClick={() => attachmentRef.current?.trigger()}><Icon name="attach" size={16} /></button>
+        {props.description}
+      </div>
+      <button ref={submitRef} className="primary" type="submit" disabled={busy || (!draft.text.trim() && !attachments.ready) || attachments.waiting > 0}>{props.submitLabel}</button>
+    </div>
   </form>;
 });
 

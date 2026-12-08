@@ -89,16 +89,21 @@
 .composer-dock { flex: none; padding: 6px 0 18px; background: var(--bg); }
 .project-composer { padding: 10px 12px 8px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
 .project-composer:focus-within { border-color: var(--muted); }
-.composer-entry { position: relative; }
+.composer-entry { position: relative; padding-top: 2px; }
 .attachment-list, .attachment-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .attachment-chip { display: inline-flex; align-items: center; gap: 7px; padding: 3px 7px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; }
 .attachment-chip.is-error { border-color: var(--danger); }
 .attachment-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-input { width: 100%; min-height: 28px; max-height: 160px; padding: 2px 0; overflow-y: auto; outline: none; resize: none; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer-input { width: 100%; min-height: 34px; max-height: 160px; padding: 2px 1px; overflow-y: auto; outline: none; resize: none; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer-input p { margin: 0; }
 .composer-input p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: var(--faint); pointer-events: none; }
 .mention-chip { padding: 1px 4px; border-radius: 5px; background: var(--active-tint); color: var(--accent); }
-.composer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.composer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 3px; }
+.composer-row-start { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.composer-attach { width: 28px; height: 28px; padding: 0; flex: none; border-radius: 7px; color: var(--faint); }
+.composer-attach:hover { background: var(--hover); color: var(--ink); }
+.composer-hint { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 11.5px; }
+.composer-recipient { color: var(--muted); }
 .live-activity-card {
   position: relative; overflow: hidden; border-radius: 10px; padding: 9px 12px;
   border: 1px solid var(--border-strong); background: var(--surface);
