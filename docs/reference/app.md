@@ -10,10 +10,34 @@ timestamp: 2026-12-08
 
 The desktop app (`app/`) is the optional visual interface over Tearoom's single
 user workspace (`~/.tearoom` / `TEAROOM_HOME`), paired with the CLI under the
-[intent-parity principle](../product.md#interfaces-app-and-cli). It adds no
-entity, identity, desktop-only capability, or remote-serving boundary.
+[intent-parity principle](../product.md#interfaces-app-and-cli). Its optional
+phone view shares those workspace operations through a separate access boundary.
 Remaining acceptance for the Format-6 desktop is tracked in
 [status.md](../architecture/status.md#format-6-cutover).
+
+## Browser remote access
+
+The desktop can share its current workspace with one phone browser on a
+trusted local network. Put the phone and desktop on the same Wi-Fi network.
+Open **Settings → Remote access → Connect phone**, then scan the QR code or
+open the link on the phone. The link goes directly to the desktop over HTTP on
+its local IPv4 address. It expires after two minutes and can be used once.
+
+Leaving Settings cancels a pending invitation. A paired phone can reload
+without scanning again. The session lasts up to eight hours and ends when the
+desktop disconnects it, the browser logs out, or the desktop app exits.
+
+The phone can read Projects, Bot chats, and Task activity, send messages and
+Task notes, answer Decisions, and change Task status. Writes use the same local
+operations as desktop writes, including retry deduplication. Terminals, local
+files, Agent and Worker configuration, and runtime recovery remain desktop-only.
+
+The listener stays off until pairing starts. **Use a custom HTTPS address**
+accepts an owner-managed HTTPS origin with a certificate trusted by the phone.
+Its proxy forwards to `http://127.0.0.1:7761` and preserves the public `Host`.
+For same-computer testing, the custom address also accepts
+`http://localhost:7761` and `http://127.0.0.1:7761`. Keep the desktop awake
+while using the phone view.
 
 ## Desktop behavior
 
@@ -35,50 +59,54 @@ Task workspaces) from **Bots** (direct conversational command centers):
     activity and advances its relative time without a full board refresh.
   - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
     implicit direct Project (`direct_bot_id`): a clean single-row header (Bot
-    name, `Agent · Model`, live status dot, `>_ Terminal`, `Settings`, and a
-    compact `⋯` recovery menu with **New session**, **Restart Bot session**,
-    and **Retry / reset delivery**), clean
-    owner ↔ Bot Markdown stream with clickable cross-project `#number` Task
-    cards, inline `is working…` status, and a docked `Enter`-to-send composer.
+    name, `Agent · Model`, live status dot, `Settings`, and a
+    compact `⋯` menu with **Open terminal**, **New session**, **Restart Bot
+    session**, and **Retry / reset delivery**), a
+    Markdown stream with inline cross-project `#number` Task links, up to nine
+    navigation dots for clicking or dragging through turns, an inline
+    `is working…` status, and a docked `Enter`-to-send composer. The status
+    surfaces **Open terminal** when the session needs attention or input.
     Open questions remain in the transcript above the composer with their
-    reply controls. Reply
-    to a message to see its context while writing, and use **View original**
-    to jump back from a reply. Plan records are collapsed in the conversation.
+    reply controls. Reply to a message to see its context while writing, and
+    use **View original** to jump back from a reply. Older messages headed
+    `## Plan` render as ordinary chat history with their attachments and Task
+    links.
     **New session** appends a subtle **New session** divider, preserves older
     Records, acknowledges the old inbox backlog, resets delivery retries, and
     replaces the PTY after confirmation; **Restart Bot session** replaces only
     the PTY process and **Retry / reset delivery** clears knock backoff.
 - **Layer 1 (High-Signal Task Side Peek):** selecting a Task from a Project
-  board or a `#number` chip in Bot Direct Chat slides out a focused **Task Side
-  Peek** (`Esc`/`×` dismisses and restores focus). It holds `#number` + `⋯`
+  board, a `#number` link in Bot Direct Chat, or a link in another Task comment
+  opens the focused **Task Side Peek** (`Esc`/`×` dismisses and restores focus).
+  Opening a Task closes the current file preview. The peek holds `#number` + `⋯`
   (**Copy CLI link**, **Edit title & criteria**, **Delete Task**) + `×`, the
   owning Project and title, a compact single-row **Status + Assignees** bar
   (inline `Status` select and clickable `@assignee` pills + `+ Assign` toggle),
   and aligned **Goal**
   and **Progress** rows when those values are available. Progress comes from
-  recorded status reasons, Bot notes, and Worker results. Active Workers
-  (`pending`, `launching`, or `running`) appear only in a compact bar directly
-  below the assignees: one line per Agent with current activity, elapsed time,
-  `>_` terminal attach, and **Stop**. A `blocked` / `error` active terminal also
-  raises an amber **Needs you** strip with **Open terminal**. Tasks with no
-  active Workers show no Worker-specific control above the tabs. Lost or
-  unconfirmed runs remain in Activity and project-level Needs-you triage.
+  recorded status reasons, Bot notes, and Worker results. Normal running Workers
+  live in the **Workers** tab (marked with a live green dot while active); above
+  the tabs, only a `blocked` / `error` active terminal raises an amber **Needs
+  you** strip with **Open terminal**. Lost or
+  unconfirmed runs remain in **Workers** and project-level Needs-you triage.
   **Hand off** on an
   open Task queues it for the chosen Bot and shows the handoff in **Activity**.
   **Assigned** lists the responsible Bots; Workers are temporary execution
   records and do not change that list.
-  The **Activity** tab
-  shows a unified chronological stream (Worker runs, status transitions, Bot
-  reports, owner comments) with expandable long Bot updates and Worker reports.
-  Settled Worker runs use one concise Agent/outcome/duration line; failure and
-  empty-run reasons are truncated to that line, while exit codes, signals, and
-  raw diagnostic tails stay inside a collapsed **Diagnostics** disclosure.
+  The scrollable **Activity** tab
+  shows human and Bot comments, status transitions, handoffs, and policy
+  denials (with expandable long updates and routine `task_created` /
+  non-handoff `task_updated` events grouped and collapsed by default).
+  The **Workers** tab lists active Workers at the top (clicking a row or `>_`
+  opens its live terminal, plus **Stop**) and settled runs below as expandable
+  items with prompt, report, duration, and collapsed **Diagnostics** (exit code,
+  signal, and raw tail).
   Open **Decision**
   cards sit above the Task's progress and tabs and accept a choice or a written
   reply. Replies to Task comments carry the original note into the composer
   and include its Bot author in the wake recipients. The **Files** tab lists regular files in `TEAROOM_TASK_FILES`
-  with inline previews for images, video, sandboxed HTML, and bounded
-  text/Markdown (or `Open folder`). A docked
+  opening images, video, sandboxed HTML, and bounded text/Markdown in the shared
+  right-hand third pane (or `Open folder`). A docked
   **Comment** composer with `@Bot` autocomplete and a live recipient summary. A
   comment wakes the assignees plus Bots mentioned in the submitted comment.
   Status transitions that require a reason prompt for one in the pane.
@@ -100,10 +128,13 @@ Task workspaces) from **Bots** (direct conversational command centers):
   contribute recipients. Per-conversation drafts retain the document, reply
   target, attachments, and idempotency key across polls and closing or
   reopening the Task while the app remains loaded.
-- **Layer 2 (Terminal Split View):** clicking `>_ Terminal` in Bot Direct Chat
-  or on an active Worker attaches its live `hc` terminal
-  (`tearoom::hc::attach`), showing an empty hint when unstarted and detaching
-  on `Esc`/`×` without stopping running processes.
+- **Layer 2 (Terminal & File Preview Split View):** the right-hand third pane
+  is shared between live `hc` terminals (`tearoom::hc::attach`) and file
+  previews. Choosing **Open terminal** from a Bot's `⋯` menu, clicking **Open
+  terminal** on a blocked session, or selecting an active Worker in the
+  **Workers** tab attaches its live terminal (`Esc`/`×` detaches without
+  stopping running processes); clicking a previewable Task file or attachment
+  opens it at full pane height with expand/fullscreen and `Esc`/`×` dismissal.
 - **Seamless macOS window chrome:** Tauri overlay titlebar
   (`titleBarStyle: "Overlay"`, `hiddenTitle: true`).
 
@@ -122,7 +153,8 @@ area.
 
 Each region has one vertical scroll owner: the workspace view for the Project
 Task Board, the transcript records for Bot messages and open questions, the
-Task Peek body outside its fixed comment dock, the shared rail scroll area for
+dot navigator beside long conversations (click or drag to jump), the Task Peek body outside its fixed
+comment dock, the shared rail scroll area for
 Projects and Bots, and the xterm viewport inside Terminal. Auto-growing
 composers have no native resize corner.
 
@@ -136,10 +168,12 @@ composers have no native resize corner.
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
   macOS). **Appearance** applies System, Light, or Dark to the workspace and
   terminal and remembers the selection locally. **Workers / Agents** shows
-  the Agents currently allowed for Task and Wake execution. A **Runtime &
-  recovery** section reports live Tearoom service and hc reachability/socket
-  state, offers **Restart service**, and guards **Restart hc core** behind an
-  inline second confirmation warning that active terminals will close. A
+  the Agents currently allowed for Task and Wake execution. An **Advanced ·
+  Runtime & recovery** disclosure stays collapsed when healthy and expands
+  automatically on runtime errors; it reports live Tearoom service and hc
+  reachability/socket state, offers **Restart service**, and guards **Restart
+  hc core** behind an inline second confirmation warning that active terminals
+  will close. A
   non-empty workspace `serviceError` also adds a **Runtime & recovery** shortcut
   to the error notice. Opening Settings scans local CLIs; **+ Add Agent** opens
   a checkbox list of detected Agents,

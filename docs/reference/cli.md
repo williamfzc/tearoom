@@ -149,8 +149,7 @@ Otherwise it uses `owner`.
     without waking Bots.
     In a **1-Bot Project**, owner messages without `--to` resolve to explicit
     `mentions: [<sole-bot-id>]` on write unless `--quiet` is passed. In a
-    multi-Bot Project, omitting `--to` writes a quiet note (used for `## Plan`
-    Records).
+    multi-Bot Project, omitting `--to` writes a quiet note.
   - `--json` writes structured asks (`"mentions":["owner"],"ask":{}`, with
     optional `ask.options`) or standing wakes (`wake`, validated before write).
     Structured asks raise `Needs you`. Explicit `mentions` must name `owner` or IDs of

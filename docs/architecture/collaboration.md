@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: Project Bot sessions and mailbox push-hook delivery
-description: Per-(Project, Bot) herdr core sessions, read-only bot_inbox with explicit ack, aggregated doorbell push hooks, the Plan Record, idle release, and local service.
+description: Per-(Project, Bot) herdr core sessions, read-only bot_inbox with explicit ack, aggregated doorbell push hooks, Task-based recovery, idle release, and local service.
 tags: [architecture, collaboration, hc, inbox, hooks]
 timestamp: 2026-12-08
 ---
@@ -66,8 +66,8 @@ knocks**:
 2. **`project inbox` is strictly read-only; acknowledgment is explicit.**
    Reading `tearoom project inbox --project <p>` never mutates state — if a Bot
    crashes right after reading 4 items, all 4 remain unacknowledged and stay
-   eligible for re-knocking. Once the Bot handles the batch (or persists next
-   steps into its `## Plan` / Tasks using idempotent `worker spawn`), it calls:
+   eligible for re-knocking. After handling the batch and recording progress
+   or delivery on the affected Tasks, the Bot calls:
    ```text
    tearoom project inbox ack --project <p> --up-to <inbox_seq>
    ```
@@ -80,7 +80,7 @@ knocks**:
    with the unread counts and the inbox and acknowledgment commands scoped to
    the Project and Bot. The Bot follows inbox references to fetch relevant
    Records on demand. A new session also gets a reminder to read its role and
-   recover ongoing work from its [Plan](#the-plan-record).
+   [recover ongoing work from Tasks](#resume-from-tasks).
 4. **Backoff and budget instead of per-message `unknown` adjudication.**
    Each retry asks the Bot to read the current mailbox:
    - Retryable `hc` launch/submit rejections retry on the next tick.
@@ -141,8 +141,8 @@ inbox rows for the pair, and resets knock state; later inbox arrivals are left
 untouched. The older Project stream remains immutable. The desktop renders the
 Record as a subtle **New session** divider. Generated Bot instructions and the
 first fresh-session doorbell prompt define Records after the latest boundary
-for that Bot as active conversation context, while older Records and the latest
-applicable Plan/open Tasks remain available for explicit durable recovery.
+for that Bot as active conversation context. Older Records and open Tasks
+remain available for recovery.
 With no running service, the boundary and inbox transaction still commits and
 the CLI stops a reachable panel directly.
 
@@ -153,26 +153,28 @@ the CLI stops a reachable panel directly.
   Working, blocked, missing, or unreporting panels are never released by
   inactivity.
 - **Clean cold start:** the next doorbell knock after idle release or restart
-  launches a fresh process that reads `project inbox` and resumes from its
-  [Plan Record](#the-plan-record).
+  launches a fresh process that reads `project inbox` and
+  [resumes from Tasks](#resume-from-tasks).
 
-### The Plan Record
+### Resume from Tasks
 
-Durable multi-step continuity lives in an ordinary unaddressed Project Record:
+Handle one-turn requests in the conversation. Create a Task when the work has
+a deliverable to track, needs a handoff, or must resume across sessions. Use
+the Task description for the goal and completion criteria. Assignees and
+status belong to the same Task. Record progress, constraints, and the next
+action in its activity. A waiting Task carries the reason and the condition
+to continue. When delivery depends on other Tasks, Workers, or a Wake, refer
+to them from the waiting Task.
 
-- **Ownership & lookup:** first trimmed line is `## Plan` or starts with
-  `## Plan ` (so `## Plan update` counts; `## Planned work` does not). In a
-  multi-Bot Project, each coordinating Bot reads the latest `## Plan` authored
-  by **itself or `owner`** (preventing two Bots from silently overwriting each
-  other's Plan). Fresh sessions read `project read --tail <n>`, widening if
-  needed, then read newer Records after the Plan plus referenced Tasks/Workers.
-- **Writing it:** unaddressed (wakes nobody). Written whenever a decision
-  changes the next step or before acknowledging an inbox batch that still has
-  Tasks, Workers, or Wakes outstanding.
-- **Four sections:** (1) stage goal & acceptance; (2) active decisions & owner
-  constraints by `seq`; (3) open batch items by Task/Worker/Wake ID; (4) next
-  step and continue condition (preventing early integration or duplicate
-  `worker spawn`).
+A fresh Bot reads its inbox, the relevant open Tasks and their activity, and
+later Project messages that change the work. It checks the state of referenced
+Tasks, Workers, and Wakes before continuing. When several Workers must finish,
+early results update progress. The last required result allows integration.
+Use the existing idempotency keys when retrying dispatches and acknowledge
+handled inbox items after recording the outcome or the next action.
+
+Reopen the design only when a real interrupted run exposes information needed
+to continue that cannot be recovered through Tasks and their records.
 
 ## Durable Task event log and causal audit
 

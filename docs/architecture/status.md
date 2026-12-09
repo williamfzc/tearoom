@@ -25,8 +25,8 @@ active-Worker bar, Decision cards, and a unified chronological Timeline.
 | Boundary | Automated proof | Remaining acceptance |
 |---|---|---|
 | Store and CLI | Format gate, entity and Record contract, status and inbox transactions, caller-controlled replay | Real-Agent journey evidence |
-| Desktop | Tauri IPC integration and Chromium renderer scenarios for first run → focused Thread composer, rail hierarchy, Task card and peek focus return, asks/Wakes, Worker lifecycle, board disclosures, and terminal overlays | Native desktop and real-Agent journey evidence |
-| Bot sessions | Mock Agents and embedded hc exercise aggregated knocks (including `done` resting sessions and opt-in `ready: quiet` templates via native `hc` env launch), explicit acknowledgment, crash recovery, idle release, and Plan takeover | Real-Agent readiness (`agy`, `opencode`, custom `hc` templates) and multi-turn walks |
+| Desktop | Tauri IPC integration and Chromium renderer scenarios for first run → focused Thread composer, rail hierarchy, inline Task links and peek focus return, historical chat records, timeline scrolling, asks/Wakes, Worker lifecycle, board disclosures, and terminal overlays | Native desktop and real-Agent journey evidence |
+| Bot sessions | Mock Agents and embedded hc exercise aggregated knocks (including `done` resting sessions and opt-in `ready: quiet` templates via native `hc` env launch), explicit acknowledgment, crash recovery, idle release, and Task-based batch recovery | Real-Agent readiness (`agy`, `opencode`, custom `hc` templates) and multi-turn walks |
 | Workers | Mock Agents and embedded hc exercise one-shot report, `{prompt}` exit-settled custom CLI Workers, `--model` passthrough, the blocked boundary, and recovery across a lost launch reply | Real-Agent and distinct-CLI reviewer walks |
 | Wakes | Project clocks (`now`/`at`/`in`/`every`/`cron`+IANA `tz`), command lifecycle, isolated `worker` wakes with `notify` restraint, `pause`/`resume`/`trigger` controls, `tearoom wake` CLI, Task wait binding, and replaced-Wake regression coverage | Real-Agent wait, release, resume, and scheduled Worker routine walk |
 
@@ -40,8 +40,9 @@ Automated checks and historical Format-5 evidence are indexed in
   plugin, custom `hc` `ready: quiet` template Bot, `{prompt}` custom CLI
   Worker, and live `cron` + isolated `worker` Wake routine) remains open;
   unit, Tauri IPC, and embedded-`hc` service integration proofs pass.
-- [Browser remote access](../domain/open-questions.md#browser-remote-access)
-  and multi-machine remote execution remain open.
+- [Browser remote access](../reference/app.md#browser-remote-access) supports
+  direct local-network pairing and an optional custom HTTPS origin. Physical
+  phone acceptance and multi-machine remote execution remain open.
 - Linux service/runtime verification, automatic hc-server crash recovery,
   detached child process cleanup, and signed/notarized desktop bundles remain
   open. Confirmed manual hc restart is available through

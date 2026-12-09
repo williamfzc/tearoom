@@ -246,12 +246,9 @@ Full delivery mechanics live in
   directly to the owner as `Needs you`; business/design questions are returned
   via `worker report` to `caller` so the Bot decides (and spawns a follow-up
   Worker) or escalates cleanly to the owner.
-- **Idle Bot session release & Plan takeover:** any `(Project, Bot)` session
-  idle with nothing in flight for `TEAROOM_IDLE_SECS` (`1800s` default) is
-  released cleanly without becoming `unknown`. The next push hook starts a
-  fresh process that resumes from Project history, active Tasks, and the latest
-  `## Plan` Record
-  ([collaboration.md](architecture/collaboration.md#the-plan-record)).
+- **Idle Bot session release and recovery:** a quiet `(Project, Bot)`
+  session is released after its idle limit. The next session
+  [resumes from Tasks and relevant conversation history](architecture/collaboration.md#resume-from-tasks).
 - **Wakes (timers, `cron`, & long commands):** a Project or Bot may park on a
   command, one-shot time, interval, or IANA-timezone `cron` schedule via a
   standing **wake** Record without holding any `hc` session open; when the wake
@@ -305,9 +302,9 @@ Task, and Worker** core:
   author authentication.
 - No repository or worktree binding required by the workspace schema.
 - No silent compatibility layer or dual Format-5/Format-6 schema.
-- No hosted control plane or remote bearer tokens until a remote trust model
-  is designed ([browser access](domain/open-questions.md#browser-remote-access),
-  [remote execution](domain/open-questions.md#serving-beyond-one-machine)).
+- No hosted control plane or remote execution targets. The owner can opt into
+  [phone browser access](reference/app.md#browser-remote-access) to the existing
+  desktop workspace.
 
 ## Completion standard
 
@@ -325,9 +322,9 @@ The product is proven only when journeys S1–S10 hold with real Agents
    unblocks live Bot and Worker terminals via `Needs you`, resumes across
    restarts or Agent swaps from durable history, and drives the same workspace
    from an external CLI assistant.
-4. **High-volume orchestration, Wakes, and Plan takeover (S8, S9, S10).** A Bot
+4. **High-volume orchestration, Wakes, and Task recovery (S8, S9, S10).** A Bot
    fans out dozens of parallel Tasks and Workers without leaking idle sessions,
-   parks on long commands or timers via Wakes, and takes over a multi-step Plan
+   parks on long commands or timers via Wakes, and resumes a waiting Task
    in a fresh session after idle release or restart.
 
 **Tearoom develops Tearoom.** From a single owner brief in the App, real Agents

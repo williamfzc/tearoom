@@ -4,7 +4,7 @@ title: Building and testing
 description: Build the single Tearoom binary and run its verification suites.
 resource: Makefile
 tags: [runbook, build, testing]
-timestamp: 2026-12-08
+timestamp: 2026-12-09
 ---
 
 # Building and testing
@@ -61,7 +61,29 @@ collaboration service keeps its current process.
 
 The development window uses the configured Tearoom workspace (see
 [storage layout](../reference/storage-layout.md)). `make app-build` builds
-the renderer into `app/dist/` and embeds it in the desktop executable.
+the renderer into `app/dist/` and compiles the debug desktop binary (without
+`custom-protocol`, expecting `devUrl` from `make app-dev`).
+
+To build a standalone release desktop executable with `app/dist/` embedded:
+
+```bash
+pnpm --dir app/ui run build
+cargo build --locked --release --manifest-path app/Cargo.toml --features tauri/custom-protocol
+strings target/release/tearoom-app | rg "index-.*\.js"
+```
+
+Verify the printed `index-*.js` hash matches `app/dist/assets/index-*.js`. When
+updating a local macOS `.app` bundle (for example
+`target/local-preview/remote/Tearoom.app`), replace its binary by rename for a
+fresh inode and re-sign ad-hoc:
+
+```bash
+cp target/release/tearoom-app <Tearoom.app>/Contents/MacOS/.tearoom-app.tmp
+mv -f <Tearoom.app>/Contents/MacOS/.tearoom-app.tmp <Tearoom.app>/Contents/MacOS/tearoom-app
+codesign --force --deep --sign - <Tearoom.app>
+codesign --verify --deep --strict <Tearoom.app>
+```
+
 The [desktop frontend architecture](../architecture/desktop-frontend.md)
 owns the toolchain and asset contracts.
 
@@ -82,17 +104,39 @@ runs `make check-browser` in a separate job.
 |---|---|
 | Desktop chat or composer | `make check-browser` for mention tokens, IME-safe Enter, multiline drafts, attachments, and focus across polls; `cargo test --locked --manifest-path app/Cargo.toml --test app_commands` for desktop command wiring |
 | Dispatch decisions | `cargo test --locked --lib collab::dispatch` for the decisions and `make journeys` for the service carrying them out at process level |
-| Wakes, plan takeover, the firing envelope, or the Bot guide | `make journeys`; `cargo test --locked --test service known_gap_ -- --ignored` to watch a known gap fail |
+| Wakes, Task recovery, the firing envelope, or the Bot guide | `make journeys`; `cargo test --locked --test service known_gap_ -- --ignored` to watch a known gap fail |
 
-`make check-browser` serves the production UI in headless Chromium with
-controlled Tauri IPC responses. Pair it with `make app-test`,
-which uses Tauri's mock runtime to exercise the real desktop command
-handlers without opening a window. A browser failure writes a screenshot and
-details under `target/browser-tests/`, which the browser job uploads.
-For platform-specific automation that needs the native WebView, run
-[Tauri's WebDriver setup](https://v2.tauri.app/develop/tests/webdriver/) in a
-separate desktop session. The
-[evaluation set](../evaluations.md#acceptance-journeys) defines the
+### Tauri v2 desktop testing tiers and non-focus-stealing rules
+
+Desktop verification follows Tauri v2's three testing layers so routine agent
+and CI checks never steal desktop focus:
+
+1. **Tier 1 — Rust IPC & backend (`make app-test`, `cargo test --locked --manifest-path app/Cargo.toml`)**:
+   uses Tauri v2's official `tauri::test::MockRuntime`
+   ([`app_commands.rs`](../../app/tests/app_commands.rs)) and `axum`/`tower`
+   remote pairing tests ([`app/src/remote/tests.rs`](../../app/src/remote/tests.rs))
+   to exercise real command handlers without spawning a window.
+2. **Tier 2 — Headless renderer & interaction (`make check-browser` / `node scripts/desktop-chat.mjs`)**:
+   serves the production `app/dist/` bundle in headless Chromium with controlled
+   Tauri IPC. Set `TEAROOM_BROWSER_FILTER="<substring>"` to run a focused
+   subset of scenarios; failures write a full-page `.png` screenshot and a
+   Playwright `.zip` trace under `target/browser-tests/`.
+3. **Tier 3 — Native WebView & platform acceptance**:
+   Apple ships no `WKWebView` WebDriver on macOS, so bare
+   [Tauri WebDriver (`tauri-driver`)](https://v2.tauri.app/develop/tests/webdriver/)
+   covers Linux (`WebKitWebDriver`) and Windows (`msedgedriver`); cross-platform
+   native E2E in Tauri v2 uses WebdriverIO (`@wdio/tauri-service` with
+   `driverProvider: 'embedded'`).
+
+**Non-focus-stealing rule for Agents:** Agents must run Tier 1 and Tier 2 by
+default and must not pop visible native windows onto the owner's foreground
+desktop during automated checks. When a native `WKWebView` or real-IPC smoke
+check is needed, launch the desktop binary with `TEAROOM_HEADLESS=1` (hides the
+main window and sets macOS `ActivationPolicy::Accessory`) against an isolated
+`TEAROOM_HOME`. Reserve visible windows for explicit visual, titlebar, or IME
+acceptance.
+
+The [evaluation set](../evaluations.md#acceptance-journeys) defines the
 separate journeys that require real Agents.
 
 For the next three comparable desktop changes, record minutes from task start

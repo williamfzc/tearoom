@@ -3,10 +3,45 @@ type: log
 title: Change log
 description: Dated record of product decisions and structural changes, newest first.
 tags: [log, history]
-timestamp: 2026-12-08
+timestamp: 2026-12-09
 ---
 
 # Change log
+
+## 2026-12-09 — Resume from the Task
+
+The owner chose [Task-based recovery](architecture/collaboration.md#resume-from-tasks)
+as the default. The earlier Plan convention duplicated the Task's status and
+progress, which could send a fresh Bot back to stale instructions. Reopen the
+decision when an interrupted run exposes a concrete gap in Task-based
+recovery. Bot instructions and the startup reminder now point to Tasks.
+The desktop removed its dedicated Plan menu and shows earlier Plan messages
+in the transcript.
+
+## 2026-12-09 — Separate Task Workers tab and shared third-pane file preview
+
+The Task Side Peek now splits execution from conversation into three tabs
+(**Activity** | **Workers** | **Files**), and shares the right-hand third pane
+between live terminals and file previews.
+
+**Choice:** move all active and settled Worker runs into the **Workers** tab
+(with a live dot on the tab while active, click-to-open terminal rows, and
+expandable settled reports + collapsed diagnostics), keep only a blocked/errored
+**Needs you** strip above tabs, and keep **Activity** focused on human/Bot
+comments, status changes, and handoffs. Reuse the resizable third pane for both
+terminals and file previews (`FilePreviewDrawer`) instead of squeezing HTML,
+Markdown, and code previews inside the narrow Task Peek column. Supersedes the
+2026-12-08 decision that kept settled Worker runs inline inside **Activity**.
+
+## 2026-12-09 — Pair a phone browser with the desktop
+
+The desktop issues a one-click QR code and URL that pairs a phone browser in
+one scan (no separate approval code). The phone view shares existing workspace
+operations and leaves execution on the Mac. The owner chose same-network
+pairing and removed the initial automatic Quick Tunnel. An owner-managed HTTPS
+address remains available for off-network access. Reopen a hosted approach
+under the conditions in [open questions](domain/open-questions.md#browser-remote-access).
+The [desktop contract](reference/app.md#browser-remote-access) owns pairing behavior.
 
 ## 2026-12-09 — Retire the native iOS target
 

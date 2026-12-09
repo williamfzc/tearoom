@@ -15,7 +15,7 @@ for implementation state, and [../evaluations.md](../evaluations.md) for proof.
 
 | Document | Concern |
 |---|---|
-| [building.md](building.md) | Build targets, the test suites, and the toolchain requirements |
+| [building.md](building.md) | Build targets, Tauri testing tiers, non-focus-stealing rules, and standalone `.app` packaging |
 | [releasing.md](releasing.md) | Public binary artifacts, installation, credentials, and rollback |
 
 ## The one thing to remember

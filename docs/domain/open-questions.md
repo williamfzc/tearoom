@@ -45,7 +45,8 @@ Dated cutover decisions live in [../log.md](../log.md).
   `ack`.** Multiple unread Project mentions, Worker callbacks, and Wake firings
   coalesce into one doorbell push hook per `(Project, Bot)` session. Reading
   never advances state; the Bot explicitly acknowledges handled items after
-  acting (or writing its `## Plan`), eliminating per-message `unknown`
+  recording the outcome or continuation on the Task, eliminating per-message
+  `unknown`
   adjudication for Bot notifications while keeping strict `unconfirmed`/`lost`
   guards for Worker execution.
 - **Explicit `tasks.status` with `waiting_wake_seq` and atomic `task_records`
@@ -97,30 +98,10 @@ Dated cutover decisions live in [../log.md](../log.md).
 
 ## Browser remote access
 
-A proposed phone browser view would control the desktop's current Tearoom
-workspace. Start with reading Project and Task activity, sending messages,
-answering Decisions, and updating Task status through the existing operations.
-Leave the terminal, local files, Agent configuration, and runtime controls
-outside the first browser surface. The desktop remains the execution host.
-
-The desktop would issue a short-lived, single-use QR invitation. The phone
-would show a confirmation code after scanning, and the owner would approve
-that code on the desktop. Redeem the invitation once and issue a separate,
-revocable browser session over HTTPS. Closing the pairing window would cancel
-pending invitations, and disconnecting a phone would end its session.
-See [RFC 10027](https://www.rfc-editor.org/rfc/rfc10027.html) for cross-device
-pairing and [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
-for browser session controls.
-
-Choose the connection path before implementation. Direct LAN access needs a
-certificate trusted by the phone and only works on the same network. A private
-overlay such as [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
-can supply trusted HTTPS if the phone already joins it. Browser-only access
-over mobile data needs a reachable HTTPS endpoint, such as a relay the desktop
-connects to outbound. That option reopens the trust decision in
-[product scope](../product.md#what-it-refuses). The first acceptance check must
-include the chosen network path, a reused or expired invitation, and desktop
-revocation of an active phone session.
+The [browser remote access contract](../reference/app.md#browser-remote-access)
+defines direct local-network pairing and owner-managed HTTPS. Reopen a hosted
+relay only if verified off-network use needs it and the design settles who can
+read workspace traffic and how the owner can revoke access.
 
 ## Shared Bot home memory across concurrent Projects
 

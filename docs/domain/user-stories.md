@@ -1,7 +1,7 @@
 ---
 type: domain
 title: Collaboration journeys
-description: The ten user-facing journeys (S1–S10) and acceptance criteria for Bots, Projects, Tasks, Workers, push-hook delivery, Wakes, and Plan takeover.
+description: The ten user-facing journeys (S1–S10) and acceptance criteria for Bots, Projects, Tasks, Workers, push-hook delivery, Wakes, and Task recovery.
 tags: [user-stories, collaboration, acceptance]
 timestamp: 2026-12-08
 ---
@@ -233,32 +233,20 @@ notification ([wakes.md](../architecture/wakes.md)).
   a linked Task closes its one-shot waits; service restart reconciles all
   `wake_runs` rows and leaves no orphan terminal behind.
 
-## S10: A fresh Bot session takes the Plan over
+## S10: A fresh Bot session resumes an open Task
 
-**When** a `(Project, Bot)` session is replaced mid-plan — it went idle, the
-service restarted, or the owner replaced the session with **Restart Bot
-session**, **Fresh restart**, or **New session** — **the next session can**
-pick the plan up from durable Project and Task state alone, apply the owner's
-latest constraint, and finish without repeating dispatched work.
+**When** a Bot session is replaced while a Task is waiting for a batch,
+**the next session can** follow the [Task recovery contract](../architecture/collaboration.md#resume-from-tasks)
+and deliver without asking the owner to restate the work.
 
 **Accept when:**
 
-- **One current Plan per Bot:** each coordinating Bot maintains its own
-  `## Plan` Record in the Project thread (first trimmed line is `## Plan` or
-  begins with `## Plan `, saved unaddressed so it wakes nobody) naming stage
-  goal/acceptance, active constraints by reference, open Task/Worker/Wake batch
-  references, and the next-step continue condition. In a multi-Bot Project,
-  each Bot reads the latest `## Plan` authored by itself or the owner so peers
-  never overwrite each other's Plan.
-- **Fresh session takeover:** woken by a doorbell hook on `bot_inbox`, a fresh
-  `(Project, Bot)` session reads `project inbox` (read-only), reads the Project
-  tail (widening as needed) to find its latest `## Plan`, reads newer Records
-  after it (including owner constraints and answered asks), inspects referenced
-  Tasks/Workers via `task show` / `worker list`, acts (using idempotency keys
-  on `worker spawn`), updates its Plan if needed, and then calls
-  `project inbox ack --up-to <inbox_seq>` without asking the owner to restate
-  anything.
-- **Batch discipline & no duplicates:** when a step waits on multiple Tasks or
-  Workers, early callbacks do not trigger premature integration; the callback
-  that satisfies the batch integrates once, and no already-spawned Worker is
-  dispatched twice.
+- The fresh Bot finds the waiting Task and its continue condition from
+  the Task activity, then applies a newer owner constraint or answered
+  question from the Project conversation.
+- An early result records progress and leaves the Task waiting. The final
+  required result lets the Bot integrate and deliver once, with evidence.
+  Already-dispatched work stays attached to its original Task and Worker.
+- The Bot acknowledges handled inbox items after the Task activity records
+  the progress or delivery. The journey succeeds with an empty history of
+  dedicated Plan records.
