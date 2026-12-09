@@ -5,6 +5,7 @@ import type { AgentDto, WorkerPolicy } from "../../ipc/types";
 import { transport } from "../../ipc/transport";
 import { appearancePreference, setAppearance, type Appearance } from "../../state/appearance";
 import { RuntimeRecovery } from "./RuntimeRecovery";
+import { RemoteAccess } from "./RemoteAccess";
 
 const DEFAULT_POLICY: WorkerPolicy = {
   defaultAgent: "pi",
@@ -20,10 +21,18 @@ interface WorkspaceSettingsProps {
   onRecovered?: () => void | Promise<void>;
 }
 
+const SETTINGS_SECTIONS = [
+  { id: "settings-general", label: "General" },
+  { id: "settings-remote", label: "Remote access" },
+  { id: "settings-agents", label: "Workers / Agents" },
+  { id: "settings-advanced", label: "Advanced" },
+] as const;
+
 export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, onSave, onRecovered }: WorkspaceSettingsProps) {
   const [appearance, setPreferredAppearance] = useState(appearancePreference());
   const [appearanceFeedback, setAppearanceFeedback] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
+  const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0].id);
 
   async function copyPath(input: HTMLInputElement) {
     try {
@@ -39,36 +48,53 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
   return (
     <>
       <header className="f6-head"><h1 className="room-title" tabIndex={-1}>Settings</h1></header>
-      <label className="settings-row">
-        <span className="settings-label">Appearance</span>
-        <select
-          className="text-input"
-          name="appearance"
-          value={appearance}
-          onChange={(event) => {
-            const value = event.currentTarget.value as Appearance;
-            setPreferredAppearance(value);
-            setAppearanceFeedback(setAppearance(value) ? "" : "Appearance changed for this session.");
-          }}
-        >
-          <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-        </select>
-      </label>
-      <p className="helper-text settings-feedback" role="status">{appearanceFeedback}</p>
-      <RuntimeRecovery onRecovered={onRecovered} />
-      <WorkerAccess initialAgents={agents} policy={policy || DEFAULT_POLICY} onSave={onSave} />
-      <div className="settings-row settings-workspace">
-        <label className="settings-label" htmlFor="workspace-path">Workspace location</label>
-        <div className="settings-path">
-          <input className="text-input mono" id="workspace-path" name="workspace_path" value={path} readOnly />
-          <button className="secondary" type="button" onClick={(event) => {
-            const input = event.currentTarget.parentElement?.querySelector<HTMLInputElement>("input");
-            if (input) void copyPath(input);
-          }}>
-            Copy path
-          </button>
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="Settings sections">
+          {SETTINGS_SECTIONS.map((section) => (
+            <button key={section.id} type="button" className="settings-nav-item"
+              aria-current={activeSection === section.id ? "location" : undefined}
+              onClick={() => {
+                setActiveSection(section.id);
+                document.getElementById(section.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}>{section.label}</button>
+          ))}
+        </nav>
+        <div className="settings-content">
+          <section id="settings-general" className="settings-group">
+            <label className="settings-row">
+              <span className="settings-label">Appearance</span>
+              <select
+                className="text-input"
+                name="appearance"
+                value={appearance}
+                onChange={(event) => {
+                  const value = event.currentTarget.value as Appearance;
+                  setPreferredAppearance(value);
+                  setAppearanceFeedback(setAppearance(value) ? "" : "Appearance changed for this session.");
+                }}
+              >
+                <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+              </select>
+            </label>
+            <p className="helper-text settings-feedback" role="status">{appearanceFeedback}</p>
+            <div className="settings-row settings-workspace" style={{ borderBottom: 0 }}>
+              <label className="settings-label" htmlFor="workspace-path">Workspace location</label>
+              <div className="settings-path">
+                <input className="text-input mono" id="workspace-path" name="workspace_path" value={path} readOnly />
+                <button className="secondary" type="button" onClick={(event) => {
+                  const input = event.currentTarget.parentElement?.querySelector<HTMLInputElement>("input");
+                  if (input) void copyPath(input);
+                }}>
+                  Copy path
+                </button>
+              </div>
+              <p className="helper-text settings-feedback" role="status">{copyFeedback}</p>
+            </div>
+          </section>
+          <div id="settings-remote"><RemoteAccess /></div>
+          <div id="settings-agents"><WorkerAccess initialAgents={agents} policy={policy || DEFAULT_POLICY} onSave={onSave} /></div>
+          <div id="settings-advanced"><RuntimeRecovery onRecovered={onRecovered} /></div>
         </div>
-        <p className="helper-text settings-feedback" role="status">{copyFeedback}</p>
       </div>
     </>
   );

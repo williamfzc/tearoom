@@ -1,0 +1,265 @@
+// Remote access owns the desktop-side one-click QR/URL phone pairing controls.
+// Pairs on the local network or through a supplied HTTPS address.
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { CommandResult } from "../../ipc/commands";
+import { invoke } from "../../ipc/transport";
+
+type RemoteStatus = CommandResult["remote_status"];
+
+interface RemoteInvite {
+  url: string;
+  qr: string;
+  expiresAt: number;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isLoopback(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "localhost" || host === "127.0.0.1";
+}
+
+function normalizeOrigin(value: string): { origin?: string; error?: string } {
+  const input = value.trim();
+  if (!input) return { error: "Enter the trusted HTTPS base URL first." };
+  try {
+    const url = new URL(input);
+    const loopbackHttp = url.protocol === "http:" && isLoopback(url.hostname) && url.port === "7761";
+    if (url.protocol !== "https:" && !loopbackHttp) {
+      return { error: "Use HTTPS. HTTP is accepted only for localhost:7761 or 127.0.0.1:7761 development." };
+    }
+    if (url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+      return { error: "Use a base URL without credentials, a path, query parameters, or a fragment." };
+    }
+    return { origin: url.origin };
+  } catch {
+    return { error: "Enter a valid HTTPS base URL." };
+  }
+}
+
+function remainingSeconds(expiresAt: number, now = Date.now()): number {
+  return Math.max(0, Math.ceil((expiresAt - now) / 1000));
+}
+
+export function RemoteAccess() {
+  const [origin, setOrigin] = useState("");
+  const [invite, setInvite] = useState<RemoteInvite | null>(null);
+  const [remaining, setRemaining] = useState(0);
+  const [status, setStatus] = useState<RemoteStatus | null>(null);
+  const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
+  const [originError, setOriginError] = useState("");
+  const [available, setAvailable] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const mounted = useRef(true);
+  const pending = useRef(false);
+  const startGeneration = useRef(0);
+  const originTouched = useRef(false);
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const next = await invoke("remote_status");
+      if (!mounted.current) return;
+      setAvailable(true);
+      setError("");
+      setStatus(next);
+      if (!originTouched.current && next.origin?.startsWith("https://")) setOrigin(next.origin);
+      if (next.connected) {
+        pending.current = false;
+        setInvite(null);
+        setRemaining(0);
+      }
+    } catch (err) {
+      if (!mounted.current) return;
+      setAvailable(false);
+      setStatus(null);
+      if (!errorMessage(err).includes("unavailable")) setError("Remote access is not available right now.");
+    }
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    void refreshStatus();
+    return () => {
+      mounted.current = false;
+      startGeneration.current += 1;
+      if (pending.current) {
+        pending.current = false;
+        void invoke("remote_cancel").catch(() => {});
+      }
+    };
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    if (!invite) return;
+    const tick = () => {
+      const next = remainingSeconds(invite.expiresAt);
+      setRemaining(next);
+      if (next === 0) {
+        pending.current = false;
+        setInvite(null);
+        void invoke("remote_cancel").catch(() => {});
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [invite]);
+
+  useEffect(() => {
+    if ((!invite && !status?.connected) || !available) return;
+    const timer = window.setInterval(() => { void refreshStatus(); }, 1500);
+    return () => window.clearInterval(timer);
+  }, [available, invite, refreshStatus, status?.connected]);
+
+  async function start(customOrigin?: string) {
+    let targetOrigin: string | undefined;
+    if (customOrigin !== undefined) {
+      const parsed = normalizeOrigin(customOrigin);
+      setOriginError(parsed.error || "");
+      if (!parsed.origin) return;
+      targetOrigin = parsed.origin;
+    } else {
+      setOriginError("");
+    }
+    setFeedback("");
+    setError("");
+    const generation = ++startGeneration.current;
+    setBusy(true);
+    pending.current = true;
+    try {
+      const result = await invoke("remote_start", targetOrigin ? { origin: targetOrigin } : {});
+      if (!mounted.current || generation !== startGeneration.current) {
+        await invoke("remote_cancel").catch(() => {});
+        return;
+      }
+      if (!result?.url || !result?.qr || !Number.isFinite(result.expiresIn)) {
+        throw new Error("Remote pairing returned an incomplete invitation.");
+      }
+      setAvailable(true);
+      setError("");
+      setInvite({ url: result.url, qr: result.qr, expiresAt: Date.now() + Math.max(1, result.expiresIn) * 1000 });
+      setRemaining(Math.max(1, Math.ceil(result.expiresIn)));
+      setStatus((current) => ({ origin: targetOrigin ?? current?.origin ?? null, connected: false }));
+      void refreshStatus();
+    } catch (err) {
+      if (pending.current) await invoke("remote_cancel").catch(() => {});
+      pending.current = false;
+      if (mounted.current) {
+        const message = errorMessage(err);
+        if (message.includes("unavailable")) {
+          setError("Remote pairing is available in the desktop app.");
+        } else {
+          setError(message || "Could not start remote pairing.");
+        }
+      }
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function cancel() {
+    startGeneration.current += 1;
+    setBusy(true);
+    setError("");
+    try {
+      await invoke("remote_cancel");
+      if (!mounted.current) return;
+      pending.current = false;
+      setInvite(null);
+      setRemaining(0);
+      setFeedback("Pairing invitation canceled.");
+    } catch {
+      if (mounted.current) setError("Could not cancel the pairing invitation.");
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function stop() {
+    startGeneration.current += 1;
+    setStopping(true);
+    setFeedback("");
+    setError("");
+    try {
+      await invoke("remote_stop");
+      if (!mounted.current) return;
+      pending.current = false;
+      setInvite(null);
+      setRemaining(0);
+      setStatus({ origin: null, connected: false });
+      setFeedback("Remote access disconnected.");
+    } catch {
+      if (mounted.current) setError("Could not disconnect remote access.");
+    } finally {
+      if (mounted.current) setStopping(false);
+    }
+  }
+
+  async function copyInvite() {
+    if (!invite) return;
+    try {
+      await navigator.clipboard.writeText(invite.url);
+      if (mounted.current) setFeedback("Pairing link copied.");
+    } catch {
+      if (mounted.current) setFeedback("Copy is unavailable here; scan the QR code instead.");
+    }
+  }
+
+  const connected = Boolean(status?.connected);
+  const activeInvite = invite && remaining > 0 ? invite : null;
+
+  return (
+    <section className="settings-worker-policy" aria-labelledby="remote-access-title">
+      <h2 className="settings-section-title" id="remote-access-title">Remote access</h2>
+      <p className="helper-text">Connect your phone and this Mac to the same trusted Wi-Fi network, then scan the QR code. Local pairing uses HTTP.</p>
+      {!available && <p className="helper-text" role="status">Remote pairing is available in the desktop app.</p>}
+      {connected ? (
+        <div className="settings-row" style={{ marginTop: "var(--space-3)" }}>
+          <span>
+            <span className="settings-label">Connected</span>
+            <span className="helper-text">{status?.origin ? `Remote access is active at ${status.origin}.` : "Remote access is active."}</span>
+          </span>
+          <button className="secondary danger" type="button" disabled={stopping} onClick={() => void stop()}>{stopping ? "Disconnecting…" : "Disconnect"}</button>
+        </div>
+      ) : (
+        <div className="runtime-actions" style={{ marginTop: "var(--space-3)" }}>
+          <button className="primary" type="button" disabled={busy || !available} onClick={() => void start()}>{busy ? "Generating link…" : "Connect phone"}</button>
+          {activeInvite && <button className="secondary" type="button" disabled={busy} onClick={() => void cancel()}>Cancel</button>}
+        </div>
+      )}
+      {error && <p className="runtime-status-error" role="alert">{error}</p>}
+      {activeInvite && (
+        <div className="settings-row" style={{ alignItems: "flex-start", marginTop: "var(--space-3)" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", minWidth: 0, width: "100%" }}>
+            <span className="settings-label">Scan QR code or open link</span>
+            <img src={activeInvite.qr} alt="QR code for remote device pairing" width={220} height={220} style={{ maxWidth: "100%", background: "white", borderRadius: "var(--radius-md)", padding: "var(--space-2)" }} />
+            <code className="helper-text" style={{ display: "block", overflowWrap: "anywhere" }}>{activeInvite.url}</code>
+            <div className="runtime-actions">
+              <button className="secondary" type="button" onClick={() => void copyInvite()}>Copy link</button>
+              <span className="helper-text">Invitation expires in {remaining}s.</span>
+            </div>
+          </div>
+        </div>
+      )}
+      {!connected && (
+        <details style={{ marginTop: "var(--space-3)" }}>
+          <summary className="helper-text" style={{ cursor: "pointer" }}>Use a custom HTTPS address</summary>
+          <p className="helper-text" style={{ marginTop: "var(--space-2)" }}>Point your HTTPS reverse proxy to <code>http://127.0.0.1:7761</code>. HTTP is accepted only for <code>localhost:7761</code> or <code>127.0.0.1:7761</code> development.</p>
+          <label className="settings-workspace" style={{ marginTop: "var(--space-2)" }}>
+            <span className="settings-label">Trusted base URL</span>
+            <input className="text-input mono" type="url" inputMode="url" autoComplete="url" spellCheck={false}
+              placeholder="https://remote.example.com" value={origin} onChange={(event) => { originTouched.current = true; setOrigin(event.currentTarget.value); setOriginError(""); }} />
+          </label>
+          <p className="helper-text settings-feedback" role="status">{originError}</p>
+          <button className="secondary" type="button" disabled={busy || !available} style={{ marginTop: "var(--space-2)" }} onClick={() => void start(origin)}>Generate custom link</button>
+        </details>
+      )}
+      <p className="helper-text settings-feedback" role="status">{feedback}</p>
+    </section>
+  );
+}

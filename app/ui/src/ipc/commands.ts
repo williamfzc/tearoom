@@ -51,6 +51,10 @@ export interface CommandArgs {
   runtime_status: undefined;
   service_restart: undefined;
   hc_restart: { confirm: boolean };
+  remote_status: undefined;
+  remote_start: { origin?: string };
+  remote_cancel: undefined;
+  remote_stop: undefined;
   wake_pause: { project: Id; wakeSeq: number };
   wake_resume: { project: Id; wakeSeq: number };
   wake_trigger: { project: Id; wakeSeq: number };
@@ -73,6 +77,10 @@ export interface CommandResult {
   worker_list: { workers: WorkerDto[] };
   worker_policy_update: { policy: WorkerPolicy };
   runtime_status: RuntimeStatus;
+  remote_status: { origin: string | null; connected: boolean };
+  remote_start: { url: string; qr: string; expiresIn: number };
+  remote_cancel: void;
+  remote_stop: void;
   panel_info: PanelStatus;
   attach_panel: { session: number; panel: string };
   terminal_write: void;

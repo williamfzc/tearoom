@@ -24,6 +24,7 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
   const [feedback, setFeedback] = useState("");
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const reading = useRef<Promise<void> | null>(null);
   const refresh = useCallback(() => {
     if (reading.current) return reading.current;
@@ -57,31 +58,37 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
   const running = status?.running ?? status?.service?.running;
   const reachable = status?.hc?.reachable;
   const runtimeError = status?.last_error || status?.workspace?.error || status?.hc?.error;
+  const hasIssue = Boolean(failure || runtimeError || reachable === false);
+  const summaryNote = !hasIssue && reachable ? (running ? " (Running)" : " (Idle)") : hasIssue ? " (Needs attention)" : "";
   return <section className="runtime-recovery" data-runtime-recovery="">
-    <h2 className="settings-section-title">Runtime &amp; recovery</h2>
-    <p className="helper-text">Inspect the local delivery service and herdr-core terminal runtime. Restarting hc closes its terminals.</p>
-    <div className="runtime-status-grid">
-      <StatusCard name="service" label="Tearoom service"
-        state={failure ? "Unavailable" : !status ? "Checking…" : running == null ? "Unknown" : running ? "Running" : "Stopped"}
-        detail={failure || status?.workspace?.root || status?.service?.workspace?.root || (status ? "Local user service" : "")}
-        tone={failure || running === false ? "stopped" : running ? "live" : "unknown"} />
-      <StatusCard name="hc" label="herdr-core (hc)"
-        state={failure ? "Unknown" : !status ? "Checking…" : reachable == null ? "Unknown" : reachable ? "Reachable" : "Unreachable"}
-        detail={failure ? "status request failed" : status?.hc?.socket || (status ? "hc socket unavailable" : "")}
-        tone={failure ? "unknown" : reachable === false ? "stopped" : reachable ? "live" : "unknown"} />
-    </div>
-    <p className="runtime-status-error" role="alert" hidden={!runtimeError}>{runtimeError}</p>
-    <div className="runtime-actions">
-      <button type="button" className="secondary" data-action="refresh-runtime" disabled={busy} onClick={() => void refresh()}>Check again</button>
-      <button type="button" className="secondary" data-action="restart-service" disabled={busy}
-        onClick={() => void operate(transport.serviceRestart, "Tearoom service restarted.")}>Restart service</button>
-      <button type="button" className={`secondary${armed ? " danger" : ""}`} data-action="restart-hc" disabled={busy}
-        onClick={() => {
-          if (!armed) { setArmed(true); return; }
-          void operate(() => transport.hcRestart({ confirm: true }), "hc core restarted. Bot sessions will start again on their next delivery.");
-        }}>{armed ? "Confirm restart hc core" : "Restart hc core"}</button>
-      {armed && <span className="runtime-hc-confirm">Active terminals will close. Confirm to restart hc.</span>}
-    </div>
-    <p className="helper-text settings-feedback" role="status">{feedback}</p>
+    <details className="runtime-recovery-details" open={hasIssue || expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary className="settings-label" style={{ cursor: "pointer" }}>Advanced · Runtime &amp; recovery{summaryNote}</summary>
+      <div style={{ marginTop: "var(--space-3)" }}>
+        <p className="helper-text">Inspect the local delivery service and herdr-core terminal runtime. Restarting hc closes its terminals.</p>
+        <div className="runtime-status-grid">
+          <StatusCard name="service" label="Tearoom service"
+            state={failure ? "Unavailable" : !status ? "Checking…" : running == null ? "Unknown" : running ? "Running" : "Idle"}
+            detail={failure || status?.workspace?.root || status?.service?.workspace?.root || (status ? "Local user service" : "")}
+            tone={failure ? "stopped" : running ? "live" : "unknown"} />
+          <StatusCard name="hc" label="herdr-core (hc)"
+            state={failure ? "Unknown" : !status ? "Checking…" : reachable == null ? "Unknown" : reachable ? "Reachable" : "Unreachable"}
+            detail={failure ? "status request failed" : status?.hc?.socket || (status ? "hc socket unavailable" : "")}
+            tone={failure ? "unknown" : reachable === false ? "stopped" : reachable ? "live" : "unknown"} />
+        </div>
+        <p className="runtime-status-error" role="alert" hidden={!runtimeError}>{runtimeError}</p>
+        <div className="runtime-actions">
+          <button type="button" className="secondary" data-action="refresh-runtime" disabled={busy} onClick={() => void refresh()}>Check again</button>
+          <button type="button" className="secondary" data-action="restart-service" disabled={busy}
+            onClick={() => void operate(transport.serviceRestart, "Tearoom service restarted.")}>Restart service</button>
+          <button type="button" className={`secondary${armed ? " danger" : ""}`} data-action="restart-hc" disabled={busy}
+            onClick={() => {
+              if (!armed) { setArmed(true); return; }
+              void operate(() => transport.hcRestart({ confirm: true }), "hc core restarted. Bot sessions will start again on their next delivery.");
+            }}>{armed ? "Confirm restart hc core" : "Restart hc core"}</button>
+          {armed && <span className="runtime-hc-confirm">Active terminals will close. Confirm to restart hc.</span>}
+        </div>
+        <p className="helper-text settings-feedback" role="status">{feedback}</p>
+      </div>
+    </details>
   </section>;
 }

@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- The phone remote entry point; Rust serves this file at the root of the remote face. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101112" />
+    <title>Tearoom Remote</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main id="app" aria-live="polite">
+      <section class="state-screen">
+        <div class="spinner" aria-hidden="true"></div>
+        <p>Opening Tearoom…</p>
+      </section>
+    </main>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

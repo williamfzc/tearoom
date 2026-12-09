@@ -6,6 +6,7 @@ pub mod bot_commands;
 pub mod cli_runner;
 pub mod dashboard;
 pub mod project_commands;
+mod remote;
 pub mod runtime_commands;
 pub mod scoped_files;
 pub mod task_commands;
@@ -16,8 +17,8 @@ pub use desktop::handler;
 
 mod desktop {
     use super::{
-        agent_discovery, bot_commands, dashboard, project_commands, runtime_commands, scoped_files,
-        task_commands, terminal, worker_commands,
+        agent_discovery, bot_commands, dashboard, project_commands, remote, runtime_commands,
+        scoped_files, task_commands, terminal, worker_commands,
     };
     use std::sync::Arc;
     use tauri::Manager;
@@ -46,6 +47,10 @@ mod desktop {
             runtime_commands::runtime_status,
             runtime_commands::service_restart,
             runtime_commands::hc_restart,
+            remote::remote_status,
+            remote::remote_start,
+            remote::remote_cancel,
+            remote::remote_stop,
             project_commands::wake_pause,
             project_commands::wake_resume,
             project_commands::wake_trigger,
@@ -77,6 +82,16 @@ mod desktop {
 
     pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         app.manage(Arc::new(super::terminal::TerminalState::new()));
+        app.manage(remote::RemoteState::default());
+        let headless =
+            std::env::var_os("TEAROOM_HEADLESS").is_some_and(|v| !v.is_empty() && v != "0");
+        if headless {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.hide();
+            }
+        }
         Ok(())
     }
 }
