@@ -8,6 +8,13 @@ timestamp: 2026-12-08
 
 # Change log
 
+## 2026-12-09 — Retire the native iOS target
+
+The desktop crate no longer carries a separate iOS entry point or build
+configuration. The pre-Format-6 LAN contract remains linked from historical
+evidence. The open phone use case is now
+[browser remote access](domain/open-questions.md#browser-remote-access).
+
 ## 2026-12-08 — Finish the React desktop renderer cutover
 
 The desktop now has one React renderer over the Vite bundle. Deleted the last
@@ -1210,14 +1217,14 @@ off until paired, speaks to a native app instead of a browser, and is
 token-gated with the pairing code single-use, five-minute, five-attempt. The
 face carries no second append implementation — sends shell out to the CLI
 `send` command, the same single-owner path the desktop app uses. Refused:
-TLS (plain HTTP is scoped to the trusted LAN in the [threat model](reference/lan-face.md#reading-contract-threat-model-and-refusals); reopening is a logged decision when the face leaves
+TLS (plain HTTP is scoped to the trusted LAN in the [threat model](https://github.com/williamfzc/tearoom/blob/0a9745ba36f8bc5d81c5e2eaf0b197f5f658e7ad/docs/reference/lan-face.md#reading-contract-threat-model-and-refusals); reopening is a logged decision when the face leaves
 that scope), mDNS discovery (the printed address is the v1 match; reopen
 when manual entry frictions real use), an SSE/push channel (the polling
 contract already exists), a phone-side dispatch subscription (the Room
 stream already is the durable outbox; a Mac-side viewer outbox would
 duplicate a caller-owned guarantee), and serving the role panel or terminal
 drawer (no PTY semantics over this face; reopen only with a concrete remote
-Agent story). The contract is in [reference/lan-face.md](reference/lan-face.md).
+Agent story). The contract is in [reference/lan-face.md](https://github.com/williamfzc/tearoom/blob/0a9745ba36f8bc5d81c5e2eaf0b197f5f658e7ad/docs/reference/lan-face.md).
 
 ## 2026-11-15 — The desktop app is a machine-wide dashboard
 

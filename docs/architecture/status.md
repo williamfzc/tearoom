@@ -40,7 +40,8 @@ Automated checks and historical Format-5 evidence are indexed in
   plugin, custom `hc` `ready: quiet` template Bot, `{prompt}` custom CLI
   Worker, and live `cron` + isolated `worker` Wake routine) remains open;
   unit, Tauri IPC, and embedded-`hc` service integration proofs pass.
-- LAN, iOS, and multi-machine remote execution remain deferred.
+- [Browser remote access](../domain/open-questions.md#browser-remote-access)
+  and multi-machine remote execution remain open.
 - Linux service/runtime verification, automatic hc-server crash recovery,
   detached child process cleanup, and signed/notarized desktop bundles remain
   open. Confirmed manual hc restart is available through

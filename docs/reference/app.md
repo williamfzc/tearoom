@@ -13,8 +13,7 @@ user workspace (`~/.tearoom` / `TEAROOM_HOME`), paired with the CLI under the
 [intent-parity principle](../product.md#interfaces-app-and-cli). It adds no
 entity, identity, desktop-only capability, or remote-serving boundary.
 Remaining acceptance for the Format-6 desktop is tracked in
-[status.md](../architecture/status.md#format-6-cutover); the pre-cutover
-iOS/LAN phone face remains deferred ([lan-face.md](lan-face.md)).
+[status.md](../architecture/status.md#format-6-cutover).
 
 ## Desktop behavior
 

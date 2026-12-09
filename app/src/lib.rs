@@ -1,41 +1,19 @@
 //! Tearoom desktop Tauri library: single-workspace IPC over the Format-6 Store and CLI.
-#[cfg(not(target_os = "ios"))]
 pub mod agent_discovery;
-#[cfg(not(target_os = "ios"))]
 mod agent_models;
-#[cfg(not(target_os = "ios"))]
 pub mod blocked_panels;
-#[cfg(not(target_os = "ios"))]
 pub mod bot_commands;
-#[cfg(not(target_os = "ios"))]
 pub mod cli_runner;
-#[cfg(not(target_os = "ios"))]
 pub mod dashboard;
-#[cfg(not(target_os = "ios"))]
 pub mod project_commands;
-#[cfg(not(target_os = "ios"))]
 pub mod runtime_commands;
-#[cfg(not(target_os = "ios"))]
 pub mod scoped_files;
-#[cfg(not(target_os = "ios"))]
 pub mod task_commands;
-#[cfg(not(target_os = "ios"))]
 pub mod terminal;
-#[cfg(not(target_os = "ios"))]
 pub mod worker_commands;
 
-#[cfg(not(target_os = "ios"))]
 pub use desktop::handler;
 
-#[cfg(target_os = "ios")]
-#[tauri::mobile_entry_point]
-pub fn run() {
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("tearoom app failed to run");
-}
-
-#[cfg(not(target_os = "ios"))]
 mod desktop {
     use super::{
         agent_discovery, bot_commands, dashboard, project_commands, runtime_commands, scoped_files,
@@ -103,7 +81,6 @@ mod desktop {
     }
 }
 
-#[cfg(not(target_os = "ios"))]
 pub fn run() {
     tauri::Builder::default()
         .setup(desktop::setup)

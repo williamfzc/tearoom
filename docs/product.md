@@ -306,7 +306,8 @@ Task, and Worker** core:
 - No repository or worktree binding required by the workspace schema.
 - No silent compatibility layer or dual Format-5/Format-6 schema.
 - No hosted control plane or remote bearer tokens until a remote trust model
-  is designed ([open-questions.md](domain/open-questions.md#serving-beyond-one-machine)).
+  is designed ([browser access](domain/open-questions.md#browser-remote-access),
+  [remote execution](domain/open-questions.md#serving-beyond-one-machine)).
 
 ## Completion standard
 
