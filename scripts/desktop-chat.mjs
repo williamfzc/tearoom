@@ -47,6 +47,9 @@ async function runScenario(name, body, options = {}) {
       failNextProjectSend: false, failNextUpload: false, uploads: new Map(), stall: null,
       serviceError: "", runtime: { serviceRunning: true, hcReachable: true, hcSocket: "/tmp/tearoom-hc.sock" },
       workerPolicy: { defaultAgent: "pi", allowCustomCommand: false, agents: { pi: { allowed: true, model: null } } },
+      // Mirrors app/src/remote/mod.rs RemoteState: one invite plus one session.
+      // suppressConnected lets a test hold the renderer's status stale until cancel.
+      remote: { origin: null, connected: false, suppressConnected: false },
     };
     const callbacks = new Map();
     let callbackSeq = 1;
@@ -199,6 +202,9 @@ async function runScenario(name, body, options = {}) {
         state.workers.push(worker);
         return workerWire(worker);
       },
+      // A phone session is live, but remote_status keeps reporting disconnected
+      // until cancel reconciles it (the renderer's pre-cancel poll is stale).
+      armConnectedRemote() { state.remote.connected = true; state.remote.suppressConnected = true; },
       setPanel(key, stateName, reason = "", live = true) { state.panels.set(key, { state: stateName, reason, live }); },
       addNeedsYou(taskId, reason) { addReason(task(taskId), reason); },
       noteTask(taskId, text, author = "owner", quiet = false) { addRecord("task", taskId, author, { text, quiet }); },
@@ -384,6 +390,31 @@ async function runScenario(name, body, options = {}) {
           return worker;
         }
         if (command === "worker_stop") { const item = state.workers.find((x) => x.id === args.worker); item.state = "canceled"; return item; }
+        if (command === "remote_status") {
+          return { origin: state.remote.origin, connected: state.remote.connected && !state.remote.suppressConnected };
+        }
+        if (command === "remote_start") {
+          state.remote.origin = args.origin || "http://127.0.0.1:7761";
+          state.remote.connected = false;
+          state.remote.suppressConnected = false;
+          return {
+            url: `${state.remote.origin}/pair?token=mock-invite`,
+            qr: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/veUAAAAASUVORK5CYII=",
+            expiresIn: 120,
+          };
+        }
+        if (command === "remote_cancel") {
+          // RemoteState::cancel drops a pending invite but returns early when a
+          // session is already connected, so the session survives.
+          state.remote.suppressConnected = false;
+          return;
+        }
+        if (command === "remote_stop") {
+          state.remote.connected = false;
+          state.remote.suppressConnected = false;
+          state.remote.origin = null;
+          return;
+        }
         if (command === "reset_knock") {
           const item = project(args.project);
           if (item) {
@@ -1406,6 +1437,29 @@ await runScenario("Agent picker + workspace Settings at the minimum desktop widt
   await page.getByRole("button", { name: "Copy path", exact: true }).click();
   check("Copy path copies the visible workspace path",
     await page.evaluate(async () => (await navigator.clipboard.readText()) === "/tmp/tearoom-format6"));
+
+  // Remote pairing: cancel must reconcile a live session, not claim the invite vanished.
+  const remote = page.locator("#settings-remote");
+  await remote.getByRole("button", { name: "Connect phone", exact: true }).click();
+  const remoteCancel = remote.getByRole("button", { name: "Cancel", exact: true });
+  await remoteCancel.waitFor();
+  await page.evaluate(() => window.__MOCK__.armConnectedRemote());
+  await remoteCancel.click();
+  const disconnect = remote.getByRole("button", { name: "Disconnect", exact: true });
+  await disconnect.waitFor();
+  check("cancel while a phone session is live reconciles to Connected and keeps the session",
+    (await remote.textContent()).includes("Connected")
+    && (await remote.getByText("Pairing invitation canceled.", { exact: true }).count()) === 0);
+  await disconnect.click();
+  await remote.getByRole("button", { name: "Connect phone", exact: true }).waitFor();
+  check("Disconnect ends the remote session and returns to pairing",
+    (await remote.getByRole("button", { name: "Disconnect", exact: true }).count()) === 0);
+  await remote.getByRole("button", { name: "Connect phone", exact: true }).click();
+  await remote.getByRole("button", { name: "Cancel", exact: true }).waitFor();
+  await remote.getByRole("button", { name: "Cancel", exact: true }).click();
+  await remote.getByText("Pairing invitation canceled.", { exact: true }).waitFor();
+  check("cancel with no connected session confirms the invitation was canceled",
+    await remote.getByRole("button", { name: "Connect phone", exact: true }).isVisible());
 
   const initialBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
   await appearance.selectOption("light");

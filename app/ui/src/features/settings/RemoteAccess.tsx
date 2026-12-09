@@ -60,10 +60,10 @@ export function RemoteAccess() {
   const startGeneration = useRef(0);
   const originTouched = useRef(false);
 
-  const refreshStatus = useCallback(async () => {
+  const refreshStatus = useCallback(async (): Promise<RemoteStatus | null> => {
     try {
       const next = await invoke("remote_status");
-      if (!mounted.current) return;
+      if (!mounted.current) return next;
       setAvailable(true);
       setError("");
       setStatus(next);
@@ -73,11 +73,13 @@ export function RemoteAccess() {
         setInvite(null);
         setRemaining(0);
       }
+      return next;
     } catch (err) {
-      if (!mounted.current) return;
+      if (!mounted.current) return null;
       setAvailable(false);
       setStatus(null);
       if (!errorMessage(err).includes("unavailable")) setError("Remote access is not available right now.");
+      return null;
     }
   }, []);
 
@@ -166,13 +168,17 @@ export function RemoteAccess() {
     startGeneration.current += 1;
     setBusy(true);
     setError("");
+    setFeedback("");
     try {
       await invoke("remote_cancel");
       if (!mounted.current) return;
       pending.current = false;
       setInvite(null);
       setRemaining(0);
-      setFeedback("Pairing invitation canceled.");
+      // remote_cancel drops a pending invite but keeps a connected session, so
+      // reconcile instead of assuming the whole pairing went away.
+      const next = await refreshStatus();
+      if (mounted.current && !next?.connected) setFeedback("Pairing invitation canceled.");
     } catch {
       if (mounted.current) setError("Could not cancel the pairing invitation.");
     } finally {
