@@ -250,7 +250,11 @@ Otherwise it uses `owner`.
   inspect Worker state, `result_seq`, optional `diagnostic_tail` (when settled
   without a report), `caller`, `cwd`, and observed `hc` terminal state.
 - `worker stop --worker <w> [--reason <text>]` persists cancellation intent and
-  stops a `pending`/`launching`/`running`/`unconfirmed` Worker.
+  stops a `pending`/`launching`/`running`/`unconfirmed` Worker. Repeated stops
+  are idempotent: a Worker that already has the stop flag returns success and
+  keeps the first reason/author without appending a second
+  `worker_stop_requested` Record; a naturally settled Worker that was never
+  stop-requested is still refused.
 
 ## Wakes
 
