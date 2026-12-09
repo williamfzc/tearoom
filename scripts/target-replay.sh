@@ -48,9 +48,11 @@ printf '%s\n' "$replay" | python3 -c '
 import json, sys
 records = [json.loads(ln) for ln in sys.stdin if ln.strip()]
 seqs = [r["seq"] for r in records]
-sys.exit(0 if seqs == [2, 3] and all(r["author"].startswith("alice-") for r in records) else 1)
+authors_match = all(r["author"].startswith("alice-") for r in records)
+text_matches = [r["content"] for r in records] == ["## Plan second", "third"]
+sys.exit(0 if seqs == [2, 3] and authors_match and text_matches else 1)
 ' || rc=$?
-check "process 2 replays records 2 and 3 from e1 boundary" "$rc"
+check "process 2 replays records 2 and 3 with their original text" "$rc"
 
 expect "process 3: alice appends record four" "$BIN" project send --project main-line --as alice --text "fourth"
 full="$("$BIN" project read --project main-line)"

@@ -20,8 +20,7 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
 - Read immutable history without a cursor: `tearoom project read --project
   <project> [--after e<seq>] [--tail <n>]`. After a `session_reset` for your
   Bot, treat Records after the latest boundary as active conversation context;
-  older Records remain available when explicitly needed. Still recover the
-  latest applicable Plan and open Tasks for durable work continuity.
+  older Records remain available when explicitly needed for recovery.
 - Send through the CLI: `tearoom project send --project <project> --text
   "..." [--to @<bot|owner>]`. Text containing `@name` is not addressing.
 - Read the durable mailbox: `tearoom project inbox --project <project>`;
@@ -38,7 +37,11 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   an inbox item referencing `task:<task_id>:<seq>`, inspect with
   `tearoom task show/read --task <task_id>` and reply with
   `tearoom task note --task <task_id> --text "..." [--to @owner [--ask-option "..."]]`.
-- Create work with `tearoom task create --project <project> --title "..." [--assign <bot>...]`.
+- Handle a one-turn request in the conversation. Create a Task when work has
+  a deliverable to track, needs a handoff, or must resume across sessions:
+  `tearoom task create --project <project> --title "..." --description "Goal and completion criteria" [--assign <bot>...]`.
+- Keep the goal and completion criteria in the Task description. Use
+  `task update --description` when the owner changes them.
 - To hand off work to another Bot, use `--assign <bot> --handoff` on
   `task create` or `task update`. Choose one assigned Bot to start the work;
   this also re-hands off to an existing assignee. Plain `--assign` records
@@ -74,8 +77,10 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   zero-LLM `run` prechecks, `--to @bot`, or isolated `--worker-*` runs.
 - A wake's command runs separately from Bot sessions. Never sleep or poll in a
   Bot terminal.
-- Keep multi-step continuity in an unaddressed `## Plan` Record. A fresh Bot
-  reads the latest Plan, then newer Records, Tasks, Workers, and Wakes.
+- Record blockers and the condition to continue on the waiting Task. Include
+  the relevant Task, Worker, or Wake references and update progress as results
+  arrive. Resume from the inbox, open Tasks and their activity, plus relevant
+  Project messages. Check the referenced work before starting it again.
 
 5. Service, agent probing, and recovery
 - `tearoom agent probe --command <prog> [--arg ...]` checks OSC 7501 readiness;

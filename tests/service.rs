@@ -19,8 +19,8 @@ mod crash;
 mod hc_autostart;
 #[path = "service/multi_bot.rs"]
 mod multi_bot;
-#[path = "service/s10_plan_takeover.rs"]
-mod s10_plan_takeover;
+#[path = "service/s10_task_recovery.rs"]
+mod s10_task_recovery;
 #[path = "service/s9_wait_and_resume.rs"]
 mod s9_wait_and_resume;
 #[path = "service/worker.rs"]

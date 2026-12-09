@@ -1,6 +1,5 @@
-//! S2, S4, and S10 across several Bots and Projects: `--to`-only addressing,
-//! one isolated session per (Project, Bot), and one Plan per Bot
-//! (docs/domain/user-stories.md).
+//! S2 and S4 across several Bots and Projects: `--to`-only addressing and
+//! one isolated session per (Project, Bot) (docs/domain/user-stories.md).
 
 use super::*;
 use serde_json::json;
@@ -271,74 +270,4 @@ fn one_bot_on_two_projects_holds_two_distinct_sessions() {
     assert_eq!(marker["files"], beta_files.display().to_string());
     assert_ne!(marker["pid"].as_u64().unwrap(), first_pid);
     assert!(sb.bot_live(&alpha, &bot), "Beta replaced Alpha's session");
-}
-
-#[test]
-#[ignore = "starts an isolated service and hc"]
-fn each_bot_keeps_its_own_plan_in_a_two_bot_project() {
-    let sb = ServiceSandbox::new();
-    let pm = sb.bot("pm", "own-plan");
-    let arch = sb.bot("arch", "own-plan");
-    let project = sb.project_with("Build", &[&pm, &arch]);
-    let files = sb.files_dir(&project);
-
-    // A Plan counts as one's own only when its author is the reading Bot or
-    // the owner (S10), so the peer woken below finds no Plan of its own.
-    fn plan_records(records: &[Value]) -> Vec<Value> {
-        records
-            .iter()
-            .filter(|r| {
-                r["content"]
-                    .as_str()
-                    .is_some_and(|text| text.starts_with("## Plan\n"))
-            })
-            .cloned()
-            .collect()
-    }
-
-    sb.send_to(&project, "@pm", "Plan the migration");
-    sb.wait_for("the author Bot saved its Plan", || {
-        files.join(format!("planned-{pm}")).exists() && sb.inbox(&project, &pm, false).is_empty()
-    });
-    let before = plan_records(&jsonl(&sb.success(&[
-        "project",
-        "read",
-        "--project",
-        &project,
-    ])));
-    assert_eq!(before.len(), 1, "{before:?}");
-    assert_eq!(before[0]["author"], pm.as_str(), "{before:?}");
-
-    sb.send_to(&project, "@arch", "Plan your shard");
-    sb.wait_for("the peer started a Plan of its own", || {
-        files.join(format!("planned-{arch}")).exists()
-            && sb.inbox(&project, &arch, false).is_empty()
-    });
-    let after = plan_records(&jsonl(&sb.success(&[
-        "project",
-        "read",
-        "--project",
-        &project,
-    ])));
-    assert_eq!(after.len(), 2, "{after:?}");
-    assert_eq!(after[0], before[0], "the first Bot's Plan Record changed");
-    assert_eq!(after[1]["author"], arch.as_str(), "{after:?}");
-    // The negative claim is scoped to the first Bot's own Plan Records: the
-    // peer's own Plan appearing is the expected outcome, not a takeover.
-    sb.hold_absent("the first Bot's Plan was taken over", || {
-        let pm_plans: Vec<Value> = plan_records(&jsonl(&sb.success(&[
-            "project",
-            "read",
-            "--project",
-            &project,
-        ])))
-        .into_iter()
-        .filter(|r| r["author"] == pm.as_str())
-        .collect();
-        let changed = pm_plans != before;
-        if changed {
-            eprintln!("pm's plans changed: before {before:?}, now {pm_plans:?}");
-        }
-        changed
-    });
 }

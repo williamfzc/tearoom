@@ -272,7 +272,7 @@ fn doorbell(m: &BotMailbox, items: &[InboxItem], first: bool) -> String {
         format!(" ({summary})")
     };
     let startup = if first {
-        "Session start: read SOUL.md before acting. Treat Records after your latest `session_reset` for this Bot as the active conversation; older history is reference only. Recover the latest applicable Project Plan and referenced open work when newer Records do not state the current step.\n"
+        "Session start: read SOUL.md before acting. Treat Records after your latest `session_reset` for this Bot as the active conversation; older history is reference only. Resume from open Tasks and their activity. Check relevant Project messages and current Worker and Wake state before acting.\n"
     } else {
         ""
     };
@@ -290,7 +290,7 @@ fn doorbell(m: &BotMailbox, items: &[InboxItem], first: bool) -> String {
 Read inbox: \"$TEAROOM_CLI\" project inbox --project {p} --bot {b}\n\
 Read referenced records as needed. Reply via CLI; terminal output is not delivered.\n\
 If a request asks you to do the work, start it or delegate to a Worker. Leave a Task in To do when the request only asks you to record it for later.\n\
-After handling or saving a Plan, acknowledge the highest contiguous handled inbox_seq, then end your turn:\n\
+After handling the work and recording any Task progress or result, acknowledge the highest contiguous handled inbox_seq, then end your turn:\n\
 \"$TEAROOM_CLI\" project inbox ack --project {p} --bot {b} --up-to INBOX_SEQ",
         m.unread
     )
@@ -344,7 +344,8 @@ mod tests {
             "[TEAROOM HOOK] 3 unread items in this Project (2 messages, 1 worker_done)\n"
         ));
         assert!(first.contains("Session start: read SOUL.md"));
-        assert!(first.contains("latest applicable Project Plan"));
+        assert!(first.contains("Resume from open Tasks and their activity"));
+        assert!(!first.contains("Project Plan"));
 
         let second = doorbell(&box_of(1), &[item(4, "wake")], false);
         assert!(second.starts_with("[TEAROOM HOOK] 1 unread item in this Project (1 wake)\n"));
@@ -357,6 +358,7 @@ mod tests {
             ));
             assert!(!prompt.contains("project read"));
             assert!(!prompt.contains("summary"));
+            assert!(!prompt.contains("saving a Plan"));
         }
     }
 

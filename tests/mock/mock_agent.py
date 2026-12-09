@@ -23,6 +23,16 @@ def cli(*args):
 def worker(mode):
     files = Path(os.environ["TEAROOM_TASK_FILES"])
     (files / "started").write_text("yes")
+    if mode == "recovery-first":
+        while not (files / "release-first").exists():
+            time.sleep(0.05)
+        cli("worker", "report", "--text", "first shard verified")
+        return
+    if mode == "recovery-last":
+        while not (files / "release-last").exists():
+            time.sleep(0.05)
+        cli("worker", "report", "--text", "final shard verified")
+        return
     if mode == "block":
         status("blocked")
         time.sleep(0.65)
@@ -50,36 +60,78 @@ def worker(mode):
         time.sleep(1)
 
 
-def plan_takeover(project):
+def task_recovery(project):
+    """Create and recover one waiting Task without a Plan Record.
+
+    The first Worker is released by the journey after the initial Bot has
+    acknowledged its owner message. The second stays parked until the fresh
+    Bot has observed the newer owner constraint. This makes the process
+    boundary and the early/final batch decisions observable from project
+    files, while all durable work uses the normal Task and Worker CLI.
+    """
     files = Path(os.environ["TEAROOM_PROJECT_FILES"])
+    actor = os.environ["TEAROOM_ACTOR"]
     records = cli("project", "read", "--project", project)
-    plans = [r for r in records if text(r).startswith("## Plan\n") and
-             r["author"] in (os.environ["TEAROOM_ACTOR"], "owner")]
-    if not plans:
-        titles = ["First shard", "Second shard"]
-        tasks = [cli("task", "create", "--project", project, "--title", title)[0]["id"]
-                 for title in titles]
-        for i, task in enumerate(tasks):
-            cli("worker", "spawn", "--task", task, "--command", "/usr/bin/python3",
-                "--arg", __file__, "--arg", "worker-exit", "--arg", binary,
-                "--prompt", titles[i], "--idempotency-key", f"batch:{i}")
-        cli("project", "send", "--project", project, "--quiet", "--text",
-            "## Plan\n" + json.dumps(tasks))
-        (files / "planned").write_text(str(os.getpid()))
+    tasks = cli("task", "list", "--project", project)
+    if not tasks:
+        task = cli(
+            "task", "create", "--project", project, "--title", "Recover the batch",
+            "--description",
+            "Goal: recover the shard batch after a Bot restart. Completion criteria: wait for both Worker results, apply owner constraints, and deliver once with the checksum.",
+        )[0]
+        task_id = task["id"]
+        first = cli("worker", "spawn", "--task", task_id, "--command", "/usr/bin/python3",
+                    "--arg", __file__, "--arg", "worker-recovery-first", "--arg", binary,
+                    "--prompt", "Collect the first shard", "--idempotency-key", "recovery:first")[0]
+        last = cli("worker", "spawn", "--task", task_id, "--command", "/usr/bin/python3",
+                   "--arg", __file__, "--arg", "worker-recovery-last", "--arg", binary,
+                   "--prompt", "Collect the final shard", "--idempotency-key", "recovery:last")[0]
+        worker_ids = [first["id"], last["id"]]
+        cli("task", "status", "--task", task_id, "--set", "waiting",
+            "--text", "Waiting for Workers " + ", ".join(worker_ids),
+            "--idempotency-key", "recovery:waiting")
+        (files / "batch-ready").write_text(json.dumps({
+            "pid": os.getpid(), "actor": actor, "task": task_id, "workers": worker_ids,
+        }))
         return
-    plan = plans[-1]
-    tasks = json.loads(text(plan).split("\n", 1)[1])
-    if not all(any(w["state"] == "done" for w in cli("worker", "list", "--task", task))
-               for task in tasks):
+
+    task = tasks[0]
+    task_id = task["id"]
+    workers = cli("worker", "list", "--task", task_id)
+    task_records = cli("task", "read", "--task", task_id)
+    constraint = next(
+        (text(r) for r in records if text(r).startswith("Revised constraint:")), None
+    )
+    has_constraint = constraint is not None
+    done = [worker for worker in workers if worker["state"] == "done"]
+    if done and len(done) < len(workers):
+        has_first_progress = any(
+            text(record) == "First Worker result recorded; waiting for the remaining Worker"
+            for record in task_records
+        )
+        if not has_first_progress:
+            cli("task", "note", "--task", task_id, "--quiet",
+                "--text", "First Worker result recorded; waiting for the remaining Worker",
+                "--idempotency-key", "recovery:first-progress")
+        if not (files / "early-result").exists():
+            (files / "early-result").write_text(str(os.getpid()))
+        if has_constraint:
+            (files / "constraint-seen").write_text(str(os.getpid()))
         return
-    if not any(text(r) == "Revised constraint" for r in records if r["seq"] > plan["seq"]):
+    if not has_constraint or len(done) != len(workers) or not workers:
         return
-    for task in tasks:
-        cli("task", "status", "--task", task, "--set", "delivered", "--text", "Review passed",
-            "--idempotency-key", f"deliver:{task}")
-    cli("project", "send", "--project", project, "--quiet", "--text", "Batch complete",
-        "--idempotency-key", "batch-complete")
-    (files / "taken-over").write_text(str(os.getpid()))
+    if task["status"] == "delivered":
+        return
+    cli("task", "note", "--task", task_id, "--quiet",
+        "--text", f"Integrated both Worker results; {constraint}",
+        "--idempotency-key", "recovery:integrated")
+    cli("task", "status", "--task", task_id, "--set", "delivered",
+        "--text", "Both Workers completed; delivered once",
+        "--idempotency-key", "recovery:delivered")
+    cli("project", "send", "--project", project, "--quiet",
+        "--text", "Batch complete: checksum included",
+        "--idempotency-key", "recovery:complete")
+    (files / "integrated").write_text(str(os.getpid()))
 
 
 def text(record):
@@ -97,22 +149,6 @@ def mark_session(project):
         "project": project,
         "files": os.environ["TEAROOM_PROJECT_FILES"],
     }))
-
-
-def own_plan(project):
-    """Start a Plan of one's own; never adopt a peer Bot's Plan. Like
-    plan_takeover, a Plan counts as one's own only when its author is
-    TEAROOM_ACTOR or the owner."""
-    actor = os.environ["TEAROOM_ACTOR"]
-    files = Path(os.environ["TEAROOM_PROJECT_FILES"])
-    records = cli("project", "read", "--project", project)
-    mine = [r for r in records if text(r).startswith("## Plan\n") and
-            r["author"] in (actor, "owner")]
-    if mine:
-        return
-    cli("project", "send", "--project", project, "--quiet", "--text",
-        "## Plan\nOwned by " + actor)
-    (files / f"planned-{actor}").write_text(str(os.getpid()))
 
 
 def relay(project, rows, mode):
@@ -161,12 +197,10 @@ def bot(mode):
             if mode == "crash-read" and not (files / "read-before-crash").exists():
                 (files / "read-before-crash").write_text(str(rows[-1]["inbox_seq"]))
                 os.kill(os.getpid(), signal.SIGKILL)
-            if mode == "plan":
-                plan_takeover(project)
+            if mode == "task-recovery":
+                task_recovery(project)
             if mode == "mark":
                 mark_session(project)
-            if mode == "own-plan":
-                own_plan(project)
             if mode == "ask" and any(row["summary"] == "Ask for a decision" for row in rows):
                 cli("project", "send", "--project", project, "--json", json.dumps({
                     "text": "Proceed?", "mentions": ["owner"], "ask": {"options": ["Yes", "No"]},

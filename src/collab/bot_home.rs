@@ -69,8 +69,8 @@ fn generated_guide(bot: &Bot) -> String {
 
 ## Project mailbox
 - Start with unread work: `tearoom project inbox --project <project>`. Use the inbox references to find the relevant Project Records, Task handoffs, Task notes, or Worker results.
-- Read history as needed: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]`. A `session_reset` Record for your Bot starts a new conversation boundary: treat Records after the latest one as active context and read older Records only when needed. Durable Plans, open Tasks, and Worker results still supply work continuity; recover the latest applicable Plan when the new context does not.
-- Recover ongoing work from the latest `## Plan` written by you or `owner` and newer relevant Records.
+- Read history as needed: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]`. A `session_reset` Record for your Bot starts a new conversation boundary: treat Records after the latest one as active context and read older Records only when needed.
+- Resume from open Tasks and their activity. Check relevant Project messages, Worker results, and Wakes before continuing.
 - After handling a batch, acknowledge its exact bound: `tearoom project inbox ack --project <project> --up-to <inbox-seq>`.
 - Send a message or wake: `tearoom project send --project <project> --text "..." [--to @<bot|owner>]`.
 - A body `@name` is text; use `--to` for explicit addressing. Use `--json` for asks and wakes.
@@ -102,6 +102,9 @@ mod tests {
         .unwrap();
         assert_eq!(extract_purpose(&home), "Builds and verifies changes.");
         fs::write(home.join("MEMORY.md"), "user note").unwrap();
+        for guide in ["AGENTS.md", "CLAUDE.md"] {
+            fs::write(home.join(guide), "Restore the latest ## Plan.").unwrap();
+        }
         ensure_bot_home(dir.path(), &bot, None).unwrap();
         assert_eq!(
             fs::read_to_string(home.join("MEMORY.md")).unwrap(),
@@ -112,5 +115,8 @@ mod tests {
         assert!(agents.contains("--as builder-12345678"));
         assert!(agents.contains("SOUL.md"));
         assert!(agents.contains("project inbox ack"));
+        assert!(agents.contains("Resume from open Tasks and their activity"));
+        assert!(!agents.contains("## Plan"));
+        assert_eq!(fs::read_to_string(home.join("CLAUDE.md")).unwrap(), agents);
     }
 }
