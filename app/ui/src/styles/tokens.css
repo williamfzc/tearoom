@@ -35,6 +35,16 @@
   --shadow-sheet: -14px 0 36px rgba(0, 0, 0, 0.36);
   --font-sans: "Google Sans Flex", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px;
+  --text-2xs: 11px; --text-xs: 12px; --text-sm: 13px; --text-base: 14px; --text-md: 16px; --text-lg: 20px; --text-xl: 24px;
+  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 14px;
+  --topbar-h: 56px; --control-h: 32px; --canvas-px: var(--space-8); --peek-px: var(--space-6);
+}
+@media (max-width: 980px) {
+  :root { --canvas-px: var(--space-5); }
+}
+@media (max-width: 760px) {
+  :root { --canvas-px: var(--space-4); --peek-px: var(--space-4); }
 }
 :root[data-appearance="light"] {
   color-scheme: light;

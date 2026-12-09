@@ -1,6 +1,6 @@
 // Task status and Bot assignment controls in the Side Peek.
 // Each mutation routes through the parent refresh and error policy.
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import type { TaskDetail, TaskSummary, BotSummary } from "../../ipc/types";
 import { taskStatusLabels } from "../../presentation";
 
@@ -83,10 +83,10 @@ function TaskAssignees({ task, bots, assign, unassign }: {
     </span>; })}
     <details className="assignee-picker" ref={picker}>
       <summary className="assignee-add" title="Assign Bot" aria-label="Assign Bot">+ Assign</summary>
-      <div className="menu-panel assignee-menu">{bots.filter((bot) => open || !task.assignees.includes(bot.id)).map((bot) => <span key={bot.id}>
+      <div className="menu-panel assignee-menu">{bots.filter((bot) => open || !task.assignees.includes(bot.id)).map((bot) => <Fragment key={bot.id}>
         {!task.assignees.includes(bot.id) && <button className="menu-item" type="button" onClick={() => choose(bot, false)}>Assign @{bot.name}</button>}
         {open && <button className="menu-item" type="button" onClick={() => choose(bot, true)}>Hand off to @{bot.name}</button>}
-      </span>)}</div>
+      </Fragment>)}</div>
     </details>
     {!task.assignees.length && <span className="muted">Unassigned</span>}
   </div>;

@@ -501,7 +501,8 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   await pending.waitFor();
   check("older unanswered question stays beside the composer while a newer plan is folded",
     await pending.getByText("Which task should we ship first?").isVisible()
-    && !await plan.locator(".record-text").isVisible());
+    && !await plan.locator(".record-text").isVisible()
+    && await plan.locator("details > summary").evaluate((node) => getComputedStyle(node).display === "flex"));
   await plan.locator("summary").click();
   check("the complete plan remains readable on demand", await plan.locator(".record-text").isVisible());
   await plan.locator("summary").click();
@@ -538,6 +539,12 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   check("a failed upload stays in the draft and offers retry", await projectSend.isDisabled());
   await retryUpload.click();
   await projectSend.click();
+  await page.getByRole("button", { name: "diagram.png", exact: true }).click();
+  await page.getByRole("img", { name: "diagram.png" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".preview-lightbox", { state: "detached" });
+  check("Escape closes the image lightbox without leaving the conversation",
+    await page.locator("#workspace-view .bot-direct-page").isVisible());
   await page.getByRole("button", { name: "diagram.png", exact: true }).click();
   await page.getByRole("img", { name: "diagram.png" }).waitFor();
   check("Direct Chat can send and open an image without a caption", true);
@@ -580,6 +587,10 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Assign @pi", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 1);
   await page.locator("#side-peek .assignee-picker > summary").click();
+  check("Task assignee menu items stack vertically", await page.evaluate(() => {
+    const items = [...document.querySelectorAll("#side-peek .assignee-menu .menu-item")].map((node) => node.getBoundingClientRect());
+    return items.length >= 2 && items[1].top >= items[0].bottom - 1;
+  }));
   await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Hand off to @reviewer" }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 2);
   check("A handoff queues one named Bot while ordinary assignment keeps ownership only",
@@ -631,7 +642,14 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   check("Task overview surfaces the latest named Bot progress",
     await taskProgress.count() === 1
     && (await taskProgress.textContent()).includes("80/100 checks verified")
-    && !(await taskProgress.textContent()).includes("You"));
+    && !(await taskProgress.textContent()).includes("You")
+    && await page.evaluate(() => {
+      const labels = [...document.querySelectorAll("#side-peek .task-overview dt")];
+      return labels.length > 0 && labels.every((dt) => {
+        const p = dt.nextElementSibling?.querySelector("p");
+        return !p || Math.abs(dt.getBoundingClientRect().top - p.getBoundingClientRect().top) <= 6;
+      });
+    }));
   const progress = page.locator("#side-peek .timeline-item").filter({ hasText: "Saved progress" });
   check("Task progress shows the Bot author without a Quiet badge",
     (await progress.locator(".timeline-author").textContent()) === "@pi"
@@ -748,6 +766,8 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
     await reason.count() === 0 && await status.evaluate((node) => node === document.activeElement));
   await status.selectOption("delivered");
   await reason.waitFor();
+  check("Status select stays uncrushed when status reason form expands",
+    await status.evaluate((node) => node.getBoundingClientRect().width >= 100));
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-delivery-dark.png" });
   await reason.fill("Verified the release candidate.");
   await page.getByRole("button", { name: "Mark delivered", exact: true }).click();
@@ -811,8 +831,17 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
   await page.waitForSelector("#workspace-view .bot-direct-page");
   await page.getByRole("button", { name: ">_ Terminal", exact: true }).click();
   await page.waitForSelector("#drawer:not([hidden])");
-  const rects = await page.evaluate(() => ({ main: document.getElementById("main").getBoundingClientRect().toJSON(), drawer: document.getElementById("drawer").getBoundingClientRect().toJSON() }));
+  const rects = await page.evaluate(() => ({
+    main: document.getElementById("main").getBoundingClientRect().toJSON(),
+    drawer: document.getElementById("drawer").getBoundingClientRect().toJSON(),
+    title: document.querySelector("#workspace-view .room-title"),
+    titleFits: (() => {
+      const node = document.querySelector("#workspace-view .room-title");
+      return Boolean(node && node.scrollWidth <= node.clientWidth);
+    })(),
+  }));
   check("Bot terminal opens in true Split View beside Direct Chat", rects.main.width > 360 && rects.drawer.width > 300 && rects.main.right <= rects.drawer.left + 1);
+  check("Short Bot title is not truncated beside Split View terminal", rects.titleFits);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-light.png" });
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
 
@@ -980,6 +1009,10 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
   check("Project Task search filters out unmatched rows", await rows.count() === 0);
   await filter.fill("");
   check("Clearing Project Task search restores matching rows", await rows.count() > 0);
+  await page.evaluate(() => window.__MOCK__.wake(window.__STATE__.projects.find((p) => !p.directBotId).id, "Verify wake row width"));
+  await page.waitForSelector("#workspace-view .wake-row");
+  check("Project Wake rows use readable main column width",
+    await page.locator("#workspace-view .wake-row .task-row-main").evaluate((node) => node.getBoundingClientRect().width >= 120));
 }, { viewport: { width: 1440, height: 820 }, colorScheme: "dark" });
 
 await runScenario("Resizable navigation, board, and Task panes", async (page) => {

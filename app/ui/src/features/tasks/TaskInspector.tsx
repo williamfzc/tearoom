@@ -12,6 +12,7 @@ import { ActiveWorkers } from "./ActiveWorkers";
 import { Composer, type ComposerHandle } from "../../components/Composer";
 import type { ReplyTarget } from "../../components/Reply";
 import { MediaPreview } from "../../components/MediaPreview";
+import { Icon } from "../../components/Icon";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 
 export interface TaskInspectorProps {
@@ -50,7 +51,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
   const files = <div className="task-files-content">{taskFiles.length ? <><button className="secondary" type="button" onClick={() => transport.taskFilesOpen({ task: task.id }).catch(onError)}>Open folder</button>{taskFiles.map((file) => <MediaPreview key={file} taskId={task.id} file={file} />)}</> : <p className="muted">No files yet.</p>}</div>;
   return <div className="peek-panel"><div className="peek-scroll">
     <header className="peek-bar" data-tauri-drag-region="deep"><div className="peek-bar-left">{projectTitle && <span className="peek-project">{projectTitle}</span>}<span className="f6-number">#{task.number || ""}</span></div>
-      <div className="head-actions"><DropdownMenu.Root><DropdownMenu.Trigger className="icon-button" aria-label="Task menu" title="Task menu">•••</DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={4}>
+      <div className="head-actions"><DropdownMenu.Root><DropdownMenu.Trigger className="icon-button" aria-label="Task menu" title="Task menu"><Icon name="more" /></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={4}>
         <DropdownMenu.Item className="menu-item" onSelect={() => void (onCopyCli ? onCopyCli(task) : copyText(task.joinRecipe)).catch(onError)}>Copy CLI link</DropdownMenu.Item>
         <DropdownMenu.Item className="menu-item" onSelect={() => setEditing((value) => !value)}>Edit title &amp; criteria</DropdownMenu.Item>
         <DropdownMenu.Item className="menu-item danger" onSelect={async () => { if (window.confirm(`Delete Task #${task.number} “${task.title}”?`)) { await transport.taskDelete({ task: task.id, confirm: true }); await onDelete(task.id); } }}>Delete Task</DropdownMenu.Item>
