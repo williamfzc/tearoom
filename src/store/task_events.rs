@@ -394,4 +394,64 @@ mod tests {
         assert_eq!(delivered.1["from"], "in_progress");
         assert_eq!(delivered.1["stopped_workers"], json!([w3.id]));
     }
+
+    #[test]
+    fn repeated_stop_is_idempotent_and_records_one_stop_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let project = store.create_project("Ops", &[]).unwrap();
+        let task = store.create_task(&project.id, "Ship", "goal", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["pi".into()],
+                cwd: "/tmp".into(),
+                prompt: "fix".into(),
+                caller_project_id: None,
+                caller_bot_id: None,
+                idempotency_key: "w1".into(),
+            })
+            .unwrap();
+
+        store.stop_worker(&worker.id, "first").unwrap();
+        // A double-click or CLI retry must not append a second audit event.
+        store.stop_worker(&worker.id, "second").unwrap();
+
+        let stop_events = records_json(&store, &task.id)
+            .into_iter()
+            .filter(|(_, content)| content["type"] == "worker_stop_requested")
+            .collect::<Vec<_>>();
+        assert_eq!(stop_events.len(), 1);
+        assert_eq!(stop_events[0].1["reason"], "first");
+        assert!(
+            store
+                .get_worker(&worker.id)
+                .unwrap()
+                .unwrap()
+                .stop_requested
+        );
+
+        // Stop after settlement remains idempotent for an already-flagged Worker.
+        store
+            .settle_worker(&worker.id, WorkerState::Canceled, None, Some(1), None)
+            .unwrap();
+        store.stop_worker(&worker.id, "late").unwrap();
+
+        // A naturally settled Worker that was never stop-requested still refuses.
+        let finished = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["pi".into()],
+                cwd: "/tmp".into(),
+                prompt: "other".into(),
+                caller_project_id: None,
+                caller_bot_id: None,
+                idempotency_key: "w2".into(),
+            })
+            .unwrap();
+        store
+            .settle_worker(&finished.id, WorkerState::Done, Some(0), None, None)
+            .unwrap();
+        assert!(store.stop_worker(&finished.id, "late").is_err());
+    }
 }

@@ -173,6 +173,12 @@ impl Store {
     pub fn stop_worker_as(&self, id: &str, reason: &str, author: &str) -> Result<()> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Stop is an intent flag: a repeated Stop (double-click, CLI retry, or
+        // the Task-close path that already set the flag) must not append a
+        // second worker_stop_requested Record.
+        if load_worker_tx(&tx, id)?.stop_requested {
+            return Ok(());
+        }
         let stopped = tx.execute(
             "UPDATE workers SET stop_requested=1,
                 error=CASE WHEN ?1='' THEN error ELSE ?1 END
