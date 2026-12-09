@@ -83,6 +83,14 @@ async function runScenario(name, body, options = {}) {
       list.push(record);
       return record;
     };
+    // Mirror app/src/worker_commands.rs: core Worker verbatim (snake_case) plus
+    // exactly the two injected camelCase panel fields, null for unknown panels.
+    const workerWire = (worker) => {
+      const panel = ["pending", "launching", "running"].includes(worker.state)
+        ? state.panels.get(worker.panel)
+        : undefined;
+      return { ...worker, panelStatus: panel?.state ?? null, panelActivity: null };
+    };
     const addReason = (item, reason) => {
       const key = typeof reason === "string" ? reason : reason.reason;
       const target = item.projectId ? (item.needsYou ||= []) : (item.projectNeeds ||= []);
@@ -104,7 +112,7 @@ async function runScenario(name, body, options = {}) {
       bots: state.bots.map((b) => {
         const key = `${b.directProjectId}:${b.id}`;
         const panel = state.panels.get(key);
-        return { ...b, status: panel ? { state: panel.state } : null, openAskCount: project(b.directProjectId)?.openAsks.length || 0, activeCount: state.workers.filter((w) => w.callerBotId === b.id && w.state === "running").length };
+        return { ...b, status: panel ? { state: panel.state } : null, openAskCount: project(b.directProjectId)?.openAsks.length || 0, activeCount: state.workers.filter((w) => w.caller_bot_id === b.id && w.state === "running").length };
       }),
       projects: state.projects.filter((p) => !p.directBotId).map((p) => { syncProject(p); return { ...p, tasks: projectTasks(p.id).map((t) => ({ ...t })), bots: [...p.bots] }; }),
       workerPolicy: state.workerPolicy, serviceError: state.serviceError || null,
@@ -123,7 +131,7 @@ async function runScenario(name, body, options = {}) {
         })),
       };
     };
-    const detailTask = (id) => ({ ...task(id), workers: state.workers.filter((x) => x.taskId === id).map((x) => ({ ...x })) });
+    const detailTask = (id) => ({ ...task(id), workers: state.workers.filter((x) => x.task_id === id).map(workerWire) });
 
     window.__STATE__ = state;
     window.__MOCK__ = {
@@ -156,16 +164,40 @@ async function runScenario(name, body, options = {}) {
       settleWorker(workerId, workerState = "empty", diagnosticTail = "permission denied\ncommand exited 1", reportText = "", durationMs = 726000) {
         const item = state.workers.find((x) => x.id === workerId);
         const end = Date.now();
-        item.startedMs = end - durationMs; item.started_ms = item.startedMs;
-        item.finishedMs = end; item.finished_ms = end;
-        item.state = workerState; item.diagnosticTail = diagnosticTail; item.diagnostic_tail = diagnosticTail;
+        item.started_ms = end - durationMs;
+        item.finished_ms = end;
+        item.state = workerState;
+        item.diagnostic_tail = diagnosticTail;
         item.exit_code ??= workerState === "failed" ? 1 : 0;
-        item.exitCode = item.exit_code;
         if (reportText) {
-          const rec = addRecord("task", item.taskId, workerId, { type: "worker_report", text: reportText });
-          item.resultSeq = rec.seq; item.result_seq = rec.seq;
+          const rec = addRecord("task", item.task_id, workerId, { type: "worker_report", text: reportText });
+          item.result_seq = rec.seq;
         }
-        addRecord("task", item.taskId, "tearoom", { type: "worker_done", worker_id: workerId, state: workerState, text: reportText, diagnostic_tail: diagnosticTail, exit_code: item.exit_code, signal: item.signal ?? null });
+        const done = {
+          type: "worker_done", worker_id: workerId, ending: workerState,
+          result_seq: item.result_seq, exit_code: item.exit_code,
+          duration_ms: durationMs, text: reportText,
+        };
+        if (item.signal != null) done.signal = item.signal;
+        // The real worker_done record carries the tail only when there is no report text.
+        if (!reportText) done.diagnostic_tail = diagnosticTail;
+        addRecord("task", item.task_id, "tearoom", done);
+      },
+      seedPendingWorker(taskId, prompt) {
+        const id = `worker-${state.nextWorker++}`;
+        const spawnRec = addRecord("task", taskId, "tearoom", {
+          type: "worker_spawn", worker_id: id, command: ["pi"], cwd: task(taskId).filesDir, prompt,
+        });
+        const worker = {
+          id, task_id: taskId, caller_project_id: null, caller_bot_id: null,
+          command: ["pi"], cwd: task(taskId).filesDir, panel: id, hc_address: null,
+          baseline_turn: null, state: "pending", stop_requested: false,
+          prompt_seq: spawnRec.seq, result_seq: null, diagnostic_tail: null,
+          exit_code: null, signal: null, error: "", created: now(),
+          started_ms: null, finished_ms: null, cleaned_up: false,
+        };
+        state.workers.push(worker);
+        return workerWire(worker);
       },
       setPanel(key, stateName, reason = "", live = true) { state.panels.set(key, { state: stateName, reason, live }); },
       addNeedsYou(taskId, reason) { addReason(task(taskId), reason); },
@@ -328,15 +360,27 @@ async function runScenario(name, body, options = {}) {
           if (item) syncProject(project(item.projectId));
           return { deleted: args.task };
         }
-        if (command === "worker_list") return { workers: state.workers.filter((x) => !args.task || x.taskId === args.task).map((x) => ({ ...x })) };
+        if (command === "worker_list") return { workers: state.workers.filter((x) => !args.task || x.task_id === args.task).map(workerWire) };
         if (command === "worker_spawn") {
           const item = task(args.task); if (item.status === "todo") item.status = "in_progress";
           item.updated = now();
+          const id = `worker-${state.nextWorker++}`;
+          const commandArg = args.command || [args.agent || "pi"];
+          const spawnRec = addRecord("task", item.id, "tearoom", {
+            type: "worker_spawn", worker_id: id, command: commandArg, cwd: args.cwd || item.filesDir, prompt: args.prompt,
+          });
           const startedMs = Date.now() - 45000;
-          const worker = { id: `worker-${state.nextWorker++}`, taskId: item.id, task_id: item.id, state: "running", command: args.command || [args.agent || "pi"], prompt: args.prompt, cwd: args.cwd || item.filesDir, startedMs, started_ms: startedMs, finishedMs: null, finished_ms: null, resultSeq: null, result_seq: null, diagnosticTail: null, diagnostic_tail: null, panel: `worker-${state.nextWorker - 1}` };
-          state.workers.push(worker); item.workers = state.workers.filter((x) => x.taskId === item.id);
-          addRecord("task", item.id, "tearoom", { type: "worker_spawn", worker_id: worker.id, prompt: args.prompt });
+          const worker = {
+            id, task_id: item.id, caller_project_id: null, caller_bot_id: null,
+            command: commandArg, cwd: args.cwd || item.filesDir, panel: id, hc_address: null,
+            baseline_turn: null, state: "running", stop_requested: false,
+            prompt_seq: spawnRec.seq, result_seq: null, diagnostic_tail: null,
+            exit_code: null, signal: null, error: "", created: now(),
+            started_ms: startedMs, finished_ms: null, cleaned_up: false,
+          };
+          state.workers.push(worker); item.workers = state.workers.filter((x) => x.task_id === item.id);
           syncProject(project(item.projectId));
+          // The spawn CLI returns the bare Worker; panel fields are injected only by worker_list.
           return worker;
         }
         if (command === "worker_stop") { const item = state.workers.find((x) => x.id === args.worker); item.state = "canceled"; return item; }
@@ -513,6 +557,23 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
     && await activeBar.getByRole("button", { name: "Stop", exact: true }).isVisible()
     && await page.locator("#side-peek .timeline-live").count() === 0
     && await page.locator("#side-peek .workers-drawer").count() === 0);
+  const wireRow = await page.evaluate(async (tid) => {
+    const res = await window.__TAURI_INTERNALS__.invoke("worker_list", { task: tid });
+    return res.workers.find((w) => w.state === "running");
+  }, taskId);
+  check("worker_list rows use the snake_case core wire with prompt_seq and injected null panels",
+    wireRow && !("prompt" in wireRow)
+    && typeof wireRow.prompt_seq === "number"
+    && typeof wireRow.started_ms === "number"
+    && wireRow.panelStatus === null && wireRow.panelActivity === null);
+  const pendingWorker = await page.evaluate((tid) =>
+    window.__MOCK__.seedPendingWorker(tid, "Cold queued prompt first line\nsecond line"), taskId);
+  const pendingId = pendingWorker.id;
+  const pendingRow = page.locator(`#side-peek .active-worker-row[data-worker-id="${pendingId}"]`);
+  await pendingRow.waitFor();
+  check("cold pending Worker renders its prompt from the spawn Record without a start time",
+    (await pendingRow.textContent()).includes("Cold queued prompt first line")
+    && (await pendingRow.locator(".worker-duration").count()) === 0);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-bot-chat-dark.png" });
   const questionSeq = await page.evaluate(async ([id, bot]) => {
     const seq = window.__MOCK__.ask(id, "Which task should we ship first?");

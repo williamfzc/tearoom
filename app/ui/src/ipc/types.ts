@@ -146,20 +146,31 @@ export interface TaskDetail extends Omit<TaskSummary, "workers" | "projectId"> {
   files: string[];
   workers?: WorkerDto[];
 }
+// Serialized verbatim from core Worker (snake_case) by worker_list, which injects
+// only panelStatus/panelActivity. The prompt text lives on the worker_spawn
+// Task Record at prompt_seq; Worker itself carries no prompt field.
 export interface WorkerDto {
   id: Id;
-  taskId: Id;
-  state: WorkerState;
+  task_id: Id;
+  caller_project_id: Id | null;
+  caller_bot_id: Id | null;
   command: string[];
-  prompt: string;
+  cwd: string;
   panel: string;
-  callerBotId: Id | null;
-  startedMs: number | null;
-  finishedMs: number | null;
-  exitCode: number | null;
-  signal: string | null;
-  diagnosticTail: string | null;
-  resultSeq: number | null;
+  hc_address: string | null;
+  baseline_turn: number | null;
+  state: WorkerState;
+  stop_requested: boolean;
+  prompt_seq: number;
+  result_seq: number | null;
+  diagnostic_tail: string | null;
+  exit_code: number | null;
+  signal: number | null;
+  error: string;
+  created: string;
+  started_ms: number | null;
+  finished_ms: number | null;
+  cleaned_up: boolean;
   panelStatus?: string | null;
   panelActivity?: string | null;
 }
