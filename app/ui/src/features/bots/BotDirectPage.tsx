@@ -4,6 +4,7 @@
  */
 import { useLayoutEffect, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Icon } from "../../components/Icon";
 import { botLiveState } from "../../state/liveState";
 import { summarizeBot } from "./botCommands";
 import { transport } from "../../ipc/transport";
@@ -55,7 +56,7 @@ function RecoveryMenu({ bot, project, onRefresh, onError }: Pick<Props, "bot" | 
   return <>
     <DropdownMenu.Root open={open} onOpenChange={setOpen}>
       <DropdownMenu.Trigger asChild><button type="button" className="icon-button" title="Bot recovery" aria-label="Bot recovery menu">
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="13" cy="8" r="1"/></svg>
+        <Icon name="more" />
       </button></DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={5}>
         {item("New session", () => void run(() => transport.projectNewSession({ project, bot: bot.id, confirm: true }), "New session started"), "new-session")}

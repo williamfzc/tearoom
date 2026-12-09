@@ -5,6 +5,20 @@ import type { CSSProperties, KeyboardEvent, ReactNode, Ref } from "react";
 import { Group, Panel, Separator, usePanelRef, type PanelImperativeHandle } from "react-resizable-panels";
 import { TerminalDrawer, type TerminalDrawerHandle } from "./TerminalDrawer";
 
+const SPLIT_BREAKPOINT = 980;
+const RAIL_MIN = 164;
+const RAIL_DEFAULT = 218;
+const RAIL_MAX = 320;
+const RAIL_MAX_RATIO = 0.3;
+const PEEK_MIN = 350;
+const PEEK_MAX = 560;
+const PEEK_DEFAULT_RATIO = 0.34;
+const TERMINAL_MIN = 320;
+const TERMINAL_DEFAULT_MAX = 520;
+const TERMINAL_DEFAULT_RATIO = 0.44;
+const MAIN_MIN = 320;
+const SEPARATOR_PX = 1;
+
 const preferences = {
   rail: "tearoom.workspace-rail.width",
   peek: "tearoom.side-peek.width",
@@ -52,19 +66,19 @@ export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef
   const width = useSyncExternalStore(subscribeWidth, () => window.innerWidth);
   const [terminalMode, setTerminalMode] = useState<"closed" | "split" | "full">("closed");
   const terminalOpen = terminalMode !== "closed";
-  const splitTerminal = width > 980 && terminalMode === "split";
-  const splitPeek = width > 980 && !terminalOpen && Boolean(taskId);
+  const splitTerminal = width > SPLIT_BREAKPOINT && terminalMode === "split";
+  const splitPeek = width > SPLIT_BREAKPOINT && !terminalOpen && Boolean(taskId);
   const railPanel = usePanelRef();
   const peekPanel = usePanelRef();
   const terminalPanel = usePanelRef();
-  const [initialRail] = useState(() => savedWidth(preferences.rail, 218));
+  const [initialRail] = useState(() => savedWidth(preferences.rail, RAIL_DEFAULT));
   const [railWidth, setRailWidth] = useState(initialRail);
   const railPreference = useRef(initialRail);
-  const railMax = Math.max(164, Math.min(320, Math.floor(width * 0.3)));
-  const peekWidth = useRef(savedWidth(preferences.peek, Math.round(width * 0.37)));
-  const terminalWidth = useRef(savedWidth(preferences.terminal, Math.min(520, Math.round(width * 0.44))));
-  const peekMax = Math.max(350, Math.min(660, width - railWidth - 319));
-  const terminalMax = Math.max(320, width - railWidth - 322);
+  const railMax = Math.max(RAIL_MIN, Math.min(RAIL_MAX, Math.floor(width * RAIL_MAX_RATIO)));
+  const peekWidth = useRef(savedWidth(preferences.peek, Math.round(width * PEEK_DEFAULT_RATIO)));
+  const terminalWidth = useRef(savedWidth(preferences.terminal, Math.min(TERMINAL_DEFAULT_MAX, Math.round(width * TERMINAL_DEFAULT_RATIO))));
+  const peekMax = Math.max(PEEK_MIN, Math.min(PEEK_MAX, width - railWidth - MAIN_MIN + SEPARATOR_PX));
+  const terminalMax = Math.max(TERMINAL_MIN, width - railWidth - MAIN_MIN - 2 * SEPARATOR_PX);
 
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => railPanel.current?.resize(Math.min(railMax, railPreference.current)));
@@ -89,7 +103,7 @@ export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef
           saveWidth(preferences.rail, railPreference.current);
         });
       }}>
-      <Panel id="rail-pane" minSize={164} maxSize={railMax}
+      <Panel id="rail-pane" minSize={RAIL_MIN} maxSize={railMax}
         defaultSize={initialRail} groupResizeBehavior="preserve-pixel-size" panelRef={railPanel}
         onResize={(size) => setRailWidth(Math.round(size.inPixels))}>
         <aside id="workspace-rail" className="rail" aria-label="Workspace navigation">{rail}</aside>
@@ -103,7 +117,7 @@ export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef
             terminalWidth.current = terminalPanel.current?.getSize().inPixels ?? terminalWidth.current;
             saveWidth(preferences.terminal, terminalWidth.current);
           }}>
-          <Panel id="main-pane" minSize={splitTerminal ? 320 : 0} style={{ overflow: "hidden" }}>
+          <Panel id="main-pane" minSize={splitTerminal ? MAIN_MIN : 0} style={{ overflow: "hidden" }}>
             <main id="main" className="conversation">
               {notice}
               <Group id="work-area" orientation="horizontal" className="workspace-stage" style={{ height: "auto" }}
@@ -112,16 +126,16 @@ export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef
                   peekWidth.current = peekPanel.current?.getSize().inPixels ?? peekWidth.current;
                   saveWidth(preferences.peek, peekWidth.current);
                 }}>
-                <Panel id="view-pane" minSize={splitPeek ? 317 : 0} style={{ overflow: "hidden" }}>
+                <Panel id="view-pane" minSize={splitPeek ? MAIN_MIN - 3 : 0} style={{ overflow: "hidden" }}>
                   <section id="workspace-view" className="format-view" inert={Boolean(taskId && width <= 760)}>
                     {children}
                   </section>
                 </Panel>
                 {splitPeek && <Separator id="peek-resize" className="pane-resize" aria-label="Resize task detail"
-                  onKeyDownCapture={(event) => resizeFromRight(event, peekPanel.current, 350, peekMax, (pixels) => {
+                  onKeyDownCapture={(event) => resizeFromRight(event, peekPanel.current, PEEK_MIN, peekMax, (pixels) => {
                     peekWidth.current = pixels; saveWidth(preferences.peek, pixels);
                   })} />}
-                <Panel id="peek-pane" minSize={splitPeek ? 350 : 0} maxSize={splitPeek ? peekMax : 0}
+                <Panel id="peek-pane" minSize={splitPeek ? PEEK_MIN : 0} maxSize={splitPeek ? peekMax : 0}
                   defaultSize={0} groupResizeBehavior="preserve-pixel-size" panelRef={peekPanel} style={{ overflow: "visible" }}>
                   <aside id="side-peek" className={`side-peek${splitPeek ? "" : " peek-overlay"}`}
                     role="dialog" aria-labelledby="peek-title" data-task-id={taskId ?? undefined} hidden={!taskId}
@@ -133,10 +147,10 @@ export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef
             </main>
           </Panel>
           {splitTerminal && <Separator id="drawer-resize" className="pane-resize" aria-label="Resize terminal"
-            onKeyDownCapture={(event) => resizeFromRight(event, terminalPanel.current, 320, terminalMax, (pixels) => {
+            onKeyDownCapture={(event) => resizeFromRight(event, terminalPanel.current, TERMINAL_MIN, terminalMax, (pixels) => {
               terminalWidth.current = pixels; saveWidth(preferences.terminal, pixels);
             })} />}
-          <Panel id="terminal-pane" minSize={splitTerminal ? 320 : 0} maxSize={splitTerminal ? terminalMax : 0}
+          <Panel id="terminal-pane" minSize={splitTerminal ? TERMINAL_MIN : 0} maxSize={splitTerminal ? terminalMax : 0}
             defaultSize={0} groupResizeBehavior="preserve-pixel-size" panelRef={terminalPanel} style={{ overflow: "visible" }}>
             <TerminalDrawer ref={drawerRef} onModeChange={setTerminalMode} />
           </Panel>

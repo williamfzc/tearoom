@@ -39,11 +39,11 @@ export const Attachments = forwardRef<AttachmentHandle, Props>(function Attachme
   const ready = items.filter((item) => item.status === "ready").length;
   useLayoutEffect(() => onChange({ total: items.length, ready, waiting: items.length - ready }), [items.length, ready, onChange]);
   return <>
-    <div className="attachment-list">{items.map((item, index) => <div className={`attachment-chip is-${item.status}`} key={item.id}>
+    {items.length > 0 && <div className="attachment-list">{items.map((item, index) => <div className={`attachment-chip is-${item.status}`} key={item.id}>
       <span className="attachment-name">{item.ref?.name || item.file.name}</span>{item.status === "uploading" && <span className="muted">Uploading…</span>}{item.error && <span className="error">{item.error}</span>}
       {item.status === "error" && <button type="button" className="secondary" onClick={() => void upload(item.file, item)}>Retry</button>}
       <button type="button" className="icon-button" aria-label={`Remove ${item.file.name}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}>×</button>
-    </div>)}</div>
+    </div>)}</div>}
     {feedback && <span className="error" role="status">{feedback}</span>}
     <input ref={input} id={`${name}-files`} type="file" multiple hidden onChange={(event) => { add(Array.from(event.currentTarget.files || [])); event.currentTarget.value = ""; }} />
     {editor && <AttachmentEvents editor={editor} onFiles={add} />}

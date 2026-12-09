@@ -48,7 +48,7 @@ function TaskGlyph({ task, reasons }: { task: BoardTask; reasons: string[] }) {
   if (glyph) return <span className={`task-row-glyph ${state.replace("_", "-")}`} aria-hidden="true">
     <Icon name={glyph} size={14} />
   </span>;
-  return <span className={`status-dot ${state.replace("_", "-")}`} aria-hidden="true" />;
+  return <span className="task-row-glyph" aria-hidden="true"><span className={`status-dot ${state.replace("_", "-")}`} /></span>;
 }
 
 function TaskSignal({ task, bots, reasons }: {
@@ -174,7 +174,7 @@ function TaskGroups({ project, tasks, bots, activeTaskId, onTask, onClear }: Pro
     <button type="button" className="secondary" onClick={onClear}>Clear filters</button>
   </div>;
   return <>
-    {visible.length > 0 && <div className="task-board-columns"><span>Task</span><span className="task-row-side">Status</span></div>}
+    {visible.length > 0 && <div className="task-board-columns"><span aria-hidden="true" /><span>Task</span><span className="task-row-side">Status</span></div>}
     {groups.filter(([, , rows]) => rows.length).map(([key, label, rows, defaultOpen]) => (
       <TaskGroup key={`${project.id}:${key}`} groupKey={`${project.id}:${key}`} label={label} rows={rows}
         bots={bots} activeTaskId={activeTaskId} onTask={onTask} defaultOpen={defaultOpen} />

@@ -41,8 +41,22 @@ function themedHtml(html: string, appearance: string) {
 }
 
 export function openLightbox(title: string, dataUrl: string) {
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const overlay = document.createElement("div"); overlay.className = "preview-lightbox"; overlay.setAttribute("role", "dialog"); overlay.setAttribute("aria-modal", "true");
   const inner = document.createElement("div"); inner.className = "preview-lightbox-inner"; const head = document.createElement("div"); head.className = "preview-bar";
-  const label = document.createElement("span"); label.className = "mono"; label.textContent = title; const close = document.createElement("button"); close.className = "secondary"; close.type = "button"; close.textContent = "Close"; close.onclick = () => overlay.remove(); head.append(label, close);
-  const image = document.createElement("img"); image.src = dataUrl; image.alt = title || "Preview"; inner.append(head, image); overlay.append(inner); overlay.addEventListener("click", (event) => { if (event.target === overlay) overlay.remove(); }); document.body.append(overlay); close.focus();
+  const label = document.createElement("span"); label.className = "mono"; label.textContent = title; const close = document.createElement("button"); close.className = "secondary"; close.type = "button"; close.textContent = "Close";
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault(); event.stopImmediatePropagation(); dismiss();
+  };
+  const dismiss = () => {
+    window.removeEventListener("keydown", onKeyDown, true);
+    overlay.remove();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+  };
+  close.onclick = dismiss; head.append(label, close);
+  const image = document.createElement("img"); image.src = dataUrl; image.alt = title || "Preview"; inner.append(head, image); overlay.append(inner);
+  overlay.addEventListener("click", (event) => { if (event.target === overlay) dismiss(); });
+  window.addEventListener("keydown", onKeyDown, true);
+  document.body.append(overlay); close.focus();
 }
