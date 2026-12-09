@@ -145,8 +145,13 @@ fn a_fresh_bot_recovers_a_waiting_task_and_finishes_once() {
     assert!(task_records
         .iter()
         .all(|record| !text(record).starts_with("## Plan")));
+    // The mock writes the integrated marker before it acks the inbox batch, so
+    // the marker gate above can win the race; wait for the ack to land.
+    sb.wait_for("every final inbox row is acked", || {
+        let inbox = sb.inbox(&project, &bot, true);
+        !inbox.is_empty() && inbox.iter().all(|item| !item["acked_at"].is_null())
+    });
     let inbox = sb.inbox(&project, &bot, true);
-    assert!(!inbox.is_empty());
     assert!(
         inbox.iter().all(|item| !item["acked_at"].is_null()),
         "{inbox:?}"
