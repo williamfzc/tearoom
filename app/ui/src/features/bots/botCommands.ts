@@ -17,6 +17,7 @@ export interface EffortSpec {
 }
 
 export const EFFORT_LABELS: Record<string, string> = {
+  none: "None",
   off: "Off",
   minimal: "Minimal",
   low: "Low",
@@ -50,7 +51,7 @@ const EFFORT_SPECS: Record<string, EffortSpec> = {
     kind: "flag",
     flag: "--effort",
     aliases: ["--effort", "-effort"],
-    levels: ["low", "medium", "high"],
+    levels: ["none", "low", "medium", "high", "xhigh", "max"],
     stripLevelSuffix: true,
   },
   pi: {
@@ -58,7 +59,7 @@ const EFFORT_SPECS: Record<string, EffortSpec> = {
     kind: "flag",
     flag: "--thinking",
     aliases: ["--thinking"],
-    levels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+    levels: ["off", "minimal", "low", "medium", "high", "xhigh"],
   },
   omp: {
     label: "Thinking level",
