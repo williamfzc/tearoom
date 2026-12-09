@@ -6,7 +6,7 @@ import { useState, type FormEvent } from "react";
 import { transport } from "../../ipc/transport";
 import type { AgentDto, BotSummary } from "../../ipc/types";
 import { formatCommandArgv, parseCommandArgv } from "../../presentation";
-import { buildBotCommand, parseBotCommand, templateNameFor } from "./botCommands";
+import { buildBotCommand, EFFORT_LABELS, effortSpecFor, parseBotCommand, templateNameFor } from "./botCommands";
 
 const readinessHints: Record<string, string> = {
   osc7501: "OSC 7501 status reporting supported.",
@@ -39,6 +39,7 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
   const [name, setName] = useState(mode === "edit" ? bot?.name || "" : preferred?.id || "");
   const [nameTouched, setNameTouched] = useState(mode === "edit");
   const [model, setModel] = useState(mode === "edit" ? parsed?.model || "" : preferred?.detectedModel || preferred?.models?.[0] || "");
+  const [effort, setEffort] = useState(mode === "edit" ? parsed?.effort || "" : "");
   const [customModel, setCustomModel] = useState("");
   const [command, setCommand] = useState(mode === "edit" ? formatCommandArgv(bot?.command || []) : formatCommandArgv(buildBotCommand(preferred, model)));
   const [soul, setSoul] = useState(mode === "edit" ? initialSoul : "");
@@ -49,6 +50,7 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const agent = agents.find((item) => item.id === selectedId) || null;
+  const effortSpec = effortSpecFor(selectedId || parsed?.argv || []);
   const tier = agent?.readiness || (agent ? "" : "quiet_opt_in");
   const canOptIn = mode === "create" && (!agent || tier === "quiet_opt_in") && !agent?.hasTemplate;
   const nameChange = (value: string) => { setName(value); setNameTouched(true); };
@@ -59,11 +61,12 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
       if (mode === "create" && (!nameTouched || !name.trim())) setName(selected.templateName || selected.id);
       const selectedModel = selected.detectedModel || selected.models[0] || "";
       setModel(selectedModel);
+      setEffort("");
       setCustomModel("");
-      setCommand(formatCommandArgv(buildBotCommand(selected, selectedModel)));
+      setCommand(formatCommandArgv(buildBotCommand(selected, selectedModel, "")));
       setQuietTemplate(selected.readiness === "quiet_opt_in");
     } else {
-      setModel(""); setCustomModel(""); setQuietTemplate(false);
+      setModel(""); setEffort(""); setCustomModel(""); setQuietTemplate(false);
       setAdvancedOpen(true);
     }
     setProbe("");
@@ -71,10 +74,14 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
   const changeModel = (value: string) => {
     setModel(value);
     if (value !== "__custom__") {
-      const next = [...(agent?.baseCommand?.length ? agent.baseCommand : agent?.command || parsed?.argv || [])].filter((arg, index, all) => arg !== "--model" && arg !== "-m" && !arg.startsWith("--model=") && all[index - 1] !== "--model" && all[index - 1] !== "-m");
-      if (value) next.push("--model", value);
-      setCommand(formatCommandArgv(next));
+      setCustomModel("");
+      setCommand(formatCommandArgv(buildBotCommand(agent || undefined, value, effort, argvText(command))));
     }
+  };
+  const changeEffort = (value: string) => {
+    setEffort(value);
+    const activeModel = model === "__custom__" ? customModel : (customModel || model);
+    setCommand(formatCommandArgv(buildBotCommand(agent || undefined, activeModel, value, argvText(command))));
   };
   async function testReadiness() {
     const argv = argvText(command);
@@ -117,9 +124,19 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
           {models.map((item) => <option key={item} value={item}>{item}{item === agent?.detectedModel ? " (default)" : ""}</option>)}
           {agent && <><option value="">Agent default</option><option value="__custom__">Custom model…</option></>}
         </select>
-        {customChoice && <input autoFocus={focusOnMount} className="text-input" name="bot_custom_model" aria-label="Custom model" autoComplete="off" spellCheck={false} placeholder="Enter model ID (e.g. gpt-6.2-sol)" value={customModel || (model !== "__custom__" ? model : "")} onChange={(event) => { setCustomModel(event.target.value); setCommand(formatCommandArgv(buildBotCommand(agent || undefined, event.target.value))); }} />}
+        {customChoice && <input autoFocus={focusOnMount} className="text-input" name="bot_custom_model" aria-label="Custom model" autoComplete="off" spellCheck={false} placeholder="Enter model ID (e.g. gpt-6.2-sol)" value={customModel || (model !== "__custom__" ? model : "")} onChange={(event) => { setCustomModel(event.target.value); setCommand(formatCommandArgv(buildBotCommand(agent || undefined, event.target.value, effort, argvText(command)))); }} />}
       </span></label>
     </div>
+    {effortSpec && (
+      <label className="bot-field">
+        <span className="field-label">{effortSpec.label}</span>
+        <select className="text-input" name="bot_effort" aria-label={effortSpec.label} value={effort} onChange={(event) => changeEffort(event.target.value)}>
+          <option value="">Agent default</option>
+          {effortSpec.levels.map((level) => <option key={level} value={level}>{EFFORT_LABELS[level] || level}</option>)}
+          {effort && !effortSpec.levels.includes(effort) && <option value={effort}>{effort}</option>}
+        </select>
+      </label>
+    )}
     <label className="bot-field"><span className="field-label">Name</span><input autoFocus={focusOnMount && !preferred} className="text-input" name="bot_name" required autoComplete="off" spellCheck={false} placeholder="e.g. builder" aria-describedby="bot-name-hint" value={name} onChange={(event) => nameChange(event.target.value)} /><span id="bot-name-hint" className="helper-text">Used in @mentions. Start with a letter or number, then use letters, numbers, hyphens or underscores.</span></label>
     <label className="bot-field"><span className="field-label">Role &amp; instructions (optional)</span><textarea className="text-area" name="bot_soul" rows={2} placeholder="What should this Bot handle?" value={soul} onChange={(event) => setSoul(event.target.value)} /></label>
     {canOptIn && <label className="bot-quiet-opt"><input type="checkbox" name="bot_hc_quiet_template" checked={quietTemplate} onChange={(event) => setQuietTemplate(event.target.checked)} /><span title={`Saves ~/.config/herdr-core/templates/${templateNameFor(agent, argvText(command))}.md`}>Let Tearoom deliver messages when this Agent is quiet</span></label>}

@@ -520,12 +520,24 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   check("Bot Settings modal omits Project membership list",
     (await page.locator("#modal-host .bot-projects-list").count()) === 0);
   await page.locator("#modal-host select[name='bot_model']").selectOption("GLM-5.3-Flash");
+  await page.locator("#modal-host select[name='bot_effort']").selectOption("high");
   await field(page, "#modal-host textarea[name='bot_soul']").fill("Lead orchestrator.");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.waitForSelector("#modal-host", { state: "hidden" });
-  await page.waitForFunction(() => document.querySelector("#workspace-view .bot-model-badge")?.textContent.includes("GLM-5.3-Flash"));
-  check("Bot Settings modal updates model badge and SOUL.md cleanly",
-    await page.evaluate(() => window.__STATE__.files.get(window.__STATE__.bots[0].id)["SOUL.md"].includes("Lead orchestrator")));
+  await page.waitForFunction(() => document.querySelector("#workspace-view .bot-model-badge")?.textContent.includes("GLM-5.3-Flash · high"));
+  check("Bot Settings modal updates model, thinking level, and SOUL.md cleanly",
+    await page.evaluate(() => {
+      const bot = window.__STATE__.bots[0];
+      const idx = bot.command.indexOf("--thinking");
+      return idx !== -1 && bot.command[idx + 1] === "high"
+        && window.__STATE__.files.get(bot.id)["SOUL.md"].includes("Lead orchestrator");
+    }));
+  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.waitForSelector("#modal-host:not([hidden]) .bot-settings-modal");
+  check("Bot Settings modal restores saved thinking level",
+    (await page.locator("#modal-host select[name='bot_effort']").inputValue()) === "high");
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.waitForSelector("#modal-host", { state: "hidden" });
 
   // Follow a cross-project inline reference from Bot Direct Chat into the Side Peek.
   const projectId = await page.evaluate(() => window.__STATE__.projects.find((p) => !p.directBotId).id);

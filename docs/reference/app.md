@@ -187,7 +187,9 @@ composers have no native resize corner.
   roster including `agy`, `claude`, `codex`, `pi`, `opencode`, `gemini`,
   `cursor`, `trae`, `omp`, `amp`, `goose`, `copilot`, `kimi`, `kiro`, `crush`,
   `grok`, `qoder`, `aider`), and **Custom command** — plus a live **Model**
-  picker, inline readiness tier hint, one-click `hc` quiet template creation
+  picker, a **Reasoning effort / Thinking level** selector for supported CLIs
+  (`claude`, `codex`, `agy`, `pi`, `omp`) serialized into `command` argv,
+  inline readiness tier hint, one-click `hc` quiet template creation
   (`hc_template_save`) for non-OSC CLIs, editable `name`, Role & instructions
   (`SOUL.md`), raw launch `command` argv + live **Test readiness**
   (`agent_probe`) under **▸ Advanced**, **Save** / **Create Bot**, and
