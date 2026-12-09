@@ -702,10 +702,50 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   await reply.evaluate((input) => {
     const transfer = new DataTransfer();
     transfer.items.add(new File(["image bytes"], "pasted.png", { type: "image/png" }));
-    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: transfer }));
+    transfer.setData("text/plain", "pasted.png");
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }));
   });
+  await page.locator(".attachment-thumb-img[src^='data:image/png;base64,']").waitFor();
+  await page.getByRole("button", { name: "Preview pasted.png" }).click();
+  await page.locator(".preview-lightbox").getByRole("img", { name: "pasted.png" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".preview-lightbox", { state: "detached" });
+  check("Finder-style image paste shows data-URL thumbnail and opens lightbox",
+    (await reply.textContent()).trim() === "");
   await page.getByRole("button", { name: "Remove pasted.png" }).click();
   check("pasted images can be removed before sending", await projectSend.isDisabled());
+  await reply.evaluate((input) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["shot bytes"], "", { type: "image/png" }));
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }));
+  });
+  await page.getByRole("button", { name: "Remove pasted-image.png" }).waitFor();
+  await page.getByRole("button", { name: "Remove pasted-image.png" }).click();
+  check("unnamed screenshot paste receives a generated filename", await projectSend.isDisabled());
+  await reply.evaluate((input) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["table image"], "table.png", { type: "image/png" }));
+    transfer.setData("text/plain", "hello table");
+    transfer.setData("text/html", "<table><tr><td>hello</td></tr></table>");
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }));
+  });
+  const richCount = await page.locator(".attachment-chip").count();
+  const richText = (await reply.textContent()) || "";
+  check("rich-text paste does not hijack fallback bitmap as attachment",
+    richCount === 0 && richText.includes("hello"),
+    `count=${richCount} text=${JSON.stringify(richText)}`);
+  await reply.fill("");
+  await reply.evaluate((input) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["hello note"], "notes.txt", { type: "text/plain" }));
+    transfer.setData("text/plain", "notes.txt");
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }));
+  });
+  await page.getByRole("button", { name: "Remove notes.txt" }).waitFor();
+  check("copied non-image file pastes as a draft attachment",
+    (await page.locator(".attachment-chip .attachment-name").textContent()) === "notes.txt"
+    && (await reply.textContent()).trim() === "");
+  await page.getByRole("button", { name: "Remove notes.txt" }).click();
   await reply.fill("请确认@p");
   await reply.press("ArrowDown");
   await reply.press("Enter");

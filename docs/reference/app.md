@@ -113,8 +113,11 @@ Task workspaces) from **Bots** (direct conversational command centers):
   Delivering or canceling explains the effect on active Workers and any linked
   waiting Wake before applying the change.
 - **Message attachments:** Both Direct Chat and Task comments accept file
-  selection, file drops, and pasted images. Draft attachments show upload
-  progress and can be removed or retried. Messages can contain attachments
+  selection, file drops, and clipboard-pasted images or files (including Finder
+  copies and unnamed screenshots, while keeping rich-text pastes as text).
+  Draft images render inline thumbnails with click-to-zoom lightbox previews;
+  all draft attachments show upload progress and can be removed or retried,
+  deduplicating identical files before send. Messages can contain attachments
   without text. A sent image opens in the same lightbox as Task previews, and
   other attachments download with their original names. Files are stored
   with the conversation or Task that owns the message.
