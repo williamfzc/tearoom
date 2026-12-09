@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-08
+timestamp: 2026-12-09
 ---
 
 # Implementation status
@@ -45,19 +45,18 @@ Automated checks and historical Format-5 evidence are indexed in
   detached child process cleanup, and signed/notarized desktop bundles remain
   open. Confirmed manual hc restart is available through
   `tearoom service restart-hc --confirm` and Settings → **Runtime & recovery**.
-- The Format-6 desktop has not been walked in the native Tauri window: its IPC
-  runs in Tauri's test runtime and its renderer in Chromium against controlled
-  IPC. The [IPC suite](../../app/tests/app_commands.rs) attaches and detaches
-  live Bot, Worker, and Wake terminal fixtures against embedded hc.
-- One renderer behavior lags the product: a Task's title, description, and
-  tags are edited through one form rather than in place.
+- The [background macOS smoke check](../evaluations.md#hand-run-evidence)
+  provides partial native desktop evidence. Visible titlebar dragging and
+  traffic-light clearance, and the real Chinese IME candidate window, remain
+  open.
+- A Task's title and Completion criteria share an edit form. Desktop tag
+  editing and in-place editing remain open.
 - The [desktop frontend cutover](desktop-frontend.md) is complete: one React
   renderer over the Vite bundle owns the shell, navigation, Project Board, Bot
   page, Task sections, Settings, Terminal, and shared editor. The vanilla JS
   modules, transition hosts, `app/ui/vendor/`, and `scripts/build-composer.mjs`
-  are deleted. `pnpm typecheck`, `pnpm build`, `make check`, and
-  `make check-browser` pass. Native acceptance in the shipping WebView remains
-  unrecorded, per the row above.
+  are deleted. Verification evidence and the current Ubuntu check failure
+  are recorded in [evaluations.md](../evaluations.md#hand-run-evidence).
 - The desktop polls full Record histories to derive open asks, including the
   direct-chat ask counts in the Bot rail. Poll cost grows with Record count.
   `task list --project` can use the Project and status index. A workspace-wide

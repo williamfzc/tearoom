@@ -189,7 +189,7 @@ The cutover is complete and stays complete only while all of the following pass:
   Workspace Settings recovery controls (recorded in
   [../evaluations.md](../evaluations.md)).
 
-The first four pass in `make check` and `make check-browser` on the 2026-12-08
-cutover. The manual native-window smoke remains open and is tracked in
-[status.md](status.md#known-open-gaps); until it is recorded, the renderer is
-proven in Chromium and Tauri's test runtime, not in the shipping WebView.
+The current verification results, including partial native WebView evidence,
+are recorded in [evaluations.md](../evaluations.md#hand-run-evidence). The
+remaining native window checks are tracked in
+[status.md](status.md#known-open-gaps).
