@@ -50,15 +50,17 @@ export function Shell() {
   }
 
   function openFile(target: PreviewTarget) {
-    setPreviewFile((current) => {
-      if (current && current.scope === target.scope && current.id === target.id && current.file === target.file) {
-        setPreviewFull(false);
-        return null;
-      }
-      drawer.current?.close();
+    // Read the current preview directly: state updaters must stay pure (React
+    // may invoke them twice in StrictMode), and the drawer side effect belongs
+    // outside the updater.
+    if (previewFile && previewFile.scope === target.scope && previewFile.id === target.id && previewFile.file === target.file) {
       setPreviewFull(false);
-      return target;
-    });
+      setPreviewFile(null);
+      return;
+    }
+    drawer.current?.close();
+    setPreviewFull(false);
+    setPreviewFile(target);
   }
 
   function navigate(kind: Route["kind"], id: string | null) {
