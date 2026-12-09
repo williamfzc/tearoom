@@ -17,5 +17,6 @@ fn watch_dir(dir: &Path) {
 
 fn main() {
     watch_dir(Path::new("ui"));
+    watch_dir(Path::new("dist"));
     tauri_build::build();
 }

@@ -99,7 +99,7 @@ export interface LatestActivity {
 }
 
 export interface RecordDto {
-  scope: Id;
+  scope_id: Id;
   seq: number;
   author: Id;
   at: string;

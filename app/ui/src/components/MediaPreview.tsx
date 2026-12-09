@@ -1,6 +1,6 @@
 /**
- * Bounded Task file previews and image lightbox used by Task Records.
- * The Task transport remains the authority for file access and preview size.
+ * Bounded file previews, third-pane file drawer, and image lightbox.
+ * The workspace transport remains the authority for file access and preview size.
  */
 import { useEffect, useState } from "react";
 import { transport } from "../ipc/transport";
@@ -8,20 +8,99 @@ import type { FilePreview } from "../ipc/types";
 import { useResolvedAppearance } from "../state/appearance";
 import { RichText } from "./RichText";
 
+export type PreviewTarget =
+  | { scope: "task" | "project"; id: string; file: string; mime?: string; title?: string }
+  | { scope: "inline"; id: string; file: string; title: string; markdown: string };
+
 const PREVIEWABLE = /\.(png|jpe?g|gif|webp|svg|html?|md|markdown|txt|log|json|mp4|webm)$/i;
 export function fileName(file: string | { name?: string; path?: string; file?: string }) { return typeof file === "string" ? file : file.name || file.path || file.file || ""; }
 export function isPreviewableFile(name: string) { return PREVIEWABLE.test(name.trim()); }
 export function findMentionedFiles(text: string, files: Array<string | { name?: string; path?: string; file?: string }>) { return files.map(fileName).filter((name) => isPreviewableFile(name) && text.includes(name)).slice(0, 4); }
 
-export function MediaPreview({ taskId, file }: { taskId: string; file: string | { name?: string; path?: string; file?: string } }) {
-  const name = fileName(file); const [open, setOpen] = useState(false); const [result, setResult] = useState<FilePreview | null>(null); const [error, setError] = useState(""); const appearance = useResolvedAppearance();
-  const previewable = isPreviewableFile(name);
-  useEffect(() => { if (!open || !previewable) return; let active = true; setResult(null); setError("");
-    transport.taskPreview({ task: taskId, file: name }).then((data) => { if (active) setResult(data); }).catch((reason) => { if (active) setError(String(reason?.message || reason)); });
+function useFilePreview(target: PreviewTarget | null, enabled: boolean) {
+  const [result, setResult] = useState<FilePreview | null>(null);
+  const [error, setError] = useState("");
+  const inlineText = target?.scope === "inline" ? target.markdown : undefined;
+  const mime = target && "mime" in target ? target.mime : undefined;
+  useEffect(() => {
+    if (!enabled || !target) return;
+    if (target.scope === "inline") {
+      setError("");
+      setResult({ kind: "text", file: target.file, text: target.markdown });
+      return;
+    }
+    let active = true;
+    setResult(null);
+    setError("");
+    const call = target.scope === "project"
+      ? transport.projectFilePreview({ project: target.id, file: target.file, mime: target.mime })
+      : transport.taskPreview({ task: target.id, file: target.file, mime: target.mime });
+    call.then((data) => { if (active) setResult(data); })
+      .catch((reason) => { if (active) setError(String(reason?.message || reason)); });
     return () => { active = false; };
-  }, [open, previewable, taskId, name]);
-  return <div className="preview-item"><button type="button" className="file-chip preview-chip" title={previewable ? `Preview ${name}` : `Open the files folder for ${name}`} aria-expanded={open} onClick={() => { if (!previewable) { transport.taskFilesOpen({ task: taskId }).catch(() => {}); return; } setOpen((value) => !value); }}><span className="mono">{name || "Unnamed file"}</span><span className="preview-chip-hint">{previewable ? (open ? "Hide" : "Preview") : "Open folder"}</span></button>
-    {open && <div className="preview-slot">{error ? <p className="error">{error}</p> : !result ? <span className="muted">Loading preview…</span> : <PreviewBody data={result} taskId={taskId} appearance={appearance} />}</div>}</div>;
+  }, [enabled, target?.scope, target?.id, target?.file, mime, inlineText]);
+  return { result, error };
+}
+
+export function MediaPreview({ taskId, file, activeFile, onOpenFile }: {
+  taskId: string;
+  file: string | { name?: string; path?: string; file?: string };
+  activeFile?: string | null;
+  onOpenFile?: (target: PreviewTarget) => void;
+}) {
+  const name = fileName(file);
+  const [open, setOpen] = useState(false);
+  const appearance = useResolvedAppearance();
+  const previewable = isPreviewableFile(name);
+  const isOpen = onOpenFile ? Boolean(activeFile && activeFile === name) : open;
+  const { result, error } = useFilePreview({ scope: "task", id: taskId, file: name }, !onOpenFile && open && previewable);
+  return <div className="preview-item">
+    <button type="button" className="file-chip preview-chip"
+      title={previewable ? `Preview ${name}` : `Open the files folder for ${name}`} aria-expanded={isOpen}
+      onClick={() => {
+        if (!previewable) { transport.taskFilesOpen({ task: taskId }).catch(() => {}); return; }
+        if (onOpenFile) onOpenFile({ scope: "task", id: taskId, file: name });
+        else setOpen((value) => !value);
+      }}>
+      <span className="mono">{name || "Unnamed file"}</span>
+      <span className="preview-chip-hint">{previewable ? (isOpen ? "Hide" : "Preview") : "Open folder"}</span>
+    </button>
+    {!onOpenFile && open && <div className="preview-slot">
+      {error ? <p className="error">{error}</p> : !result ? <span className="muted">Loading preview…</span>
+        : <PreviewBody data={result} taskId={taskId} appearance={appearance} />}
+    </div>}
+  </div>;
+}
+
+export function FilePreviewDrawer({ target, full, onToggleFull, onClose }: {
+  target: PreviewTarget | null; full: boolean; onToggleFull(): void; onClose(): void;
+}) {
+  const appearance = useResolvedAppearance();
+  const { result, error } = useFilePreview(target, Boolean(target));
+  useEffect(() => {
+    if (!target) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [target, onClose]);
+  return <aside id="file-drawer" className={`drawer file-drawer${full ? " fullscreen" : ""}`} hidden={!target} aria-label="File preview">
+    <div className="drawer-head" data-tauri-drag-region="deep">
+      <span className="drawer-name mono">{target?.title || target?.file || "Preview"}</span>
+      {target?.scope === "task" && <button type="button" className="drawer-action"
+        onClick={() => transport.taskFilesOpen({ task: target.id }).catch(() => {})}>Open folder</button>}
+      <button type="button" className="drawer-action" onClick={onToggleFull}>{full ? "Restore" : "Expand"}</button>
+      <button type="button" className="drawer-close" aria-label="Close preview" onClick={onClose}>×</button>
+    </div>
+    <div className="drawer-preview-body">
+      {target && (error ? <p className="error">{error}</p> : !result ? <span className="muted">Loading preview…</span>
+        : <PreviewBody data={result} taskId={target.id} appearance={appearance} />)}
+    </div>
+  </aside>;
 }
 
 function PreviewBody({ data, taskId, appearance }: { data: FilePreview; taskId: string; appearance: string }) {

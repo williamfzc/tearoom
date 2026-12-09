@@ -60,14 +60,19 @@ interface Props {
   peek: ReactNode;
   taskId: string | null;
   drawerRef: Ref<TerminalDrawerHandle>;
+  sidePreview?: ReactNode;
+  sidePreviewOpen?: boolean;
+  sidePreviewFull?: boolean;
 }
 
-export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef }: Props) {
+export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef, sidePreview, sidePreviewOpen, sidePreviewFull }: Props) {
   const width = useSyncExternalStore(subscribeWidth, () => window.innerWidth);
   const [terminalMode, setTerminalMode] = useState<"closed" | "split" | "full">("closed");
   const terminalOpen = terminalMode !== "closed";
-  const splitTerminal = width > SPLIT_BREAKPOINT && terminalMode === "split";
-  const splitPeek = width > SPLIT_BREAKPOINT && !terminalOpen && Boolean(taskId);
+  const sideOpen = terminalOpen || Boolean(sidePreviewOpen);
+  const sideFull = terminalMode === "full" || Boolean(sidePreviewFull);
+  const splitSide = width > SPLIT_BREAKPOINT && sideOpen && !sideFull;
+  const splitPeek = width > SPLIT_BREAKPOINT && !sideOpen && Boolean(taskId);
   const railPanel = usePanelRef();
   const peekPanel = usePanelRef();
   const terminalPanel = usePanelRef();
@@ -89,13 +94,13 @@ export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef
     return () => cancelAnimationFrame(frame);
   }, [splitPeek, peekPanel]);
   useLayoutEffect(() => {
-    const frame = requestAnimationFrame(() => terminalPanel.current?.resize(splitTerminal ? terminalWidth.current : 0));
+    const frame = requestAnimationFrame(() => terminalPanel.current?.resize(splitSide ? terminalWidth.current : 0));
     return () => cancelAnimationFrame(frame);
-  }, [splitTerminal, terminalPanel]);
+  }, [splitSide, terminalPanel]);
 
   return (
     <Group id="app" orientation="horizontal"
-      className={`app desktop-face${terminalOpen ? " drawer-open" : ""}${terminalMode === "full" ? " drawer-full" : ""}`}
+      className={`app desktop-face${sideOpen ? " drawer-open" : ""}${sideFull ? " drawer-full" : ""}`}
       onLayoutChanged={(_, meta) => {
         if (!meta.isUserInteraction) return;
         requestAnimationFrame(() => {
@@ -113,11 +118,11 @@ export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef
         <Group id="workspace-layout" orientation="horizontal"
           style={{ "--drawer-width": `${terminalWidth.current}px` } as CSSProperties}
           onLayoutChanged={(_, meta) => {
-            if (!meta.isUserInteraction || !splitTerminal) return;
+            if (!meta.isUserInteraction || !splitSide) return;
             terminalWidth.current = terminalPanel.current?.getSize().inPixels ?? terminalWidth.current;
             saveWidth(preferences.terminal, terminalWidth.current);
           }}>
-          <Panel id="main-pane" minSize={splitTerminal ? MAIN_MIN : 0} style={{ overflow: "hidden" }}>
+          <Panel id="main-pane" minSize={splitSide ? MAIN_MIN : 0} style={{ overflow: "hidden" }}>
             <main id="main" className="conversation">
               {notice}
               <Group id="work-area" orientation="horizontal" className="workspace-stage" style={{ height: "auto" }}
@@ -146,13 +151,14 @@ export function WorkspacePanes({ rail, notice, children, peek, taskId, drawerRef
               </Group>
             </main>
           </Panel>
-          {splitTerminal && <Separator id="drawer-resize" className="pane-resize" aria-label="Resize terminal"
+          {splitSide && <Separator id="drawer-resize" className="pane-resize" aria-label="Resize terminal"
             onKeyDownCapture={(event) => resizeFromRight(event, terminalPanel.current, TERMINAL_MIN, terminalMax, (pixels) => {
               terminalWidth.current = pixels; saveWidth(preferences.terminal, pixels);
             })} />}
-          <Panel id="terminal-pane" minSize={splitTerminal ? TERMINAL_MIN : 0} maxSize={splitTerminal ? terminalMax : 0}
+          <Panel id="terminal-pane" minSize={splitSide ? TERMINAL_MIN : 0} maxSize={splitSide ? terminalMax : 0}
             defaultSize={0} groupResizeBehavior="preserve-pixel-size" panelRef={terminalPanel} style={{ overflow: "visible" }}>
             <TerminalDrawer ref={drawerRef} onModeChange={setTerminalMode} />
+            {sidePreview}
           </Panel>
         </Group>
       </Panel>

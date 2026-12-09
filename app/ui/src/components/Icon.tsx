@@ -8,6 +8,8 @@ const paths: Record<string, string> = {
   waiting: "M8 12h8",
   done: "M8.5 12.5l2.2 2.2L15.5 9.8",
   attach: "m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48",
+  send: "M12 19V5m-6 6 6-6 6 6",
+  reply: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H13",
 };
 const circles: Record<string, [number, number, number][]> = {
   settings: [[14, 7, 2], [10, 17, 2]],

@@ -6,7 +6,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import type { AttachmentRef } from "../ipc/types";
 import type { Editor } from "@tiptap/core";
 import { transport } from "../ipc/transport";
-import { openLightbox } from "./MediaPreview";
+import { openLightbox, type PreviewTarget } from "./MediaPreview";
 
 interface Item { id: number; file: File; status: "uploading" | "ready" | "error"; error?: string; ref?: AttachmentRef }
 export interface AttachmentHandle { refs(): AttachmentRef[]; clearSent(refs: AttachmentRef[]): void; trigger(): void }
@@ -73,13 +73,14 @@ function dataUrlBlob(dataUrl: string, mime: string) {
   return new Blob([Uint8Array.from(binary, (char) => char.charCodeAt(0))], { type: mime || "application/octet-stream" });
 }
 
-export function AttachmentLinks({ scope, id, refs }: { scope: "project" | "task"; id: string; refs: AttachmentRef[] }) {
+export function AttachmentLinks({ scope, id, refs, onOpenFile }: { scope: "project" | "task"; id: string; refs: AttachmentRef[]; onOpenFile?: (target: PreviewTarget) => void }) {
   if (!refs.length) return null;
   return <div className="attachment-links">{refs.map((ref) => <button type="button" className="file-chip attachment-link" key={`${ref.name}:${ref.file}`} onClick={async (event) => {
     const button = event.currentTarget; button.disabled = true;
     try { const result: any = scope === "project" ? await transport.projectFilePreview({ project: id, file: ref.file, mime: ref.mime }) : await transport.taskPreview({ task: id, file: ref.file, mime: ref.mime });
       if (result.kind === "download" && result.dataUrl) downloadBlob(dataUrlBlob(result.dataUrl, result.mime || ref.mime), ref.name);
       else if (result.dataUrl) openLightbox(ref.name, result.dataUrl);
+      else if ((result.text || result.html) && onOpenFile) onOpenFile({ scope, id, file: ref.file, mime: ref.mime, title: ref.name });
       else if (result.text || result.html) downloadBlob(new Blob([result.text || result.html], { type: ref.mime || "text/plain" }), ref.name);
       else throw new Error(result.reason || "Preview unavailable");
     } catch (error) { button.title = String((error as Error).message || error); } finally { button.disabled = false; }

@@ -11,20 +11,22 @@ import { TaskMeta } from "./TaskMeta";
 import { ActiveWorkers } from "./ActiveWorkers";
 import { Composer, type ComposerHandle } from "../../components/Composer";
 import type { ReplyTarget } from "../../components/Reply";
-import { MediaPreview } from "../../components/MediaPreview";
+import { MediaPreview, type PreviewTarget } from "../../components/MediaPreview";
 import { Icon } from "../../components/Icon";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 
 export interface TaskInspectorProps {
   task: TaskSummary | TaskDetail | null; projectTitle?: string; bots: BotSummary[];
+  tasks: TaskSummary[]; onTask(id: string): void;
   records: RecordDto[]; workers: WorkerDto[]; onClose(): void;
+  activeFile?: string | null; onOpenFile?(target: PreviewTarget): void;
   onTerminal(workerId: string, label: string): void; onDelete(taskId: string): Promise<void>;
   onRefresh(): Promise<void>; onError(error: unknown | null): void;
   onCopyCli?(task: TaskSummary | TaskDetail): Promise<void>;
 }
 
 export function TaskInspector(props: TaskInspectorProps): ReactNode {
-  const { task, bots, records, workers, onClose, onTerminal, onDelete, onRefresh, onError, projectTitle, onCopyCli } = props;
+  const { task, tasks, onTask, bots, records, workers, activeFile, onOpenFile, onClose, onTerminal, onDelete, onRefresh, onError, projectTitle, onCopyCli } = props;
   const [editing, setEditing] = useState(false);
   const [typedNames, setTypedNames] = useState<Set<string>>(() => new Set());
   const composer = useRef<ComposerHandle>(null);
@@ -48,7 +50,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     return saved;
   };
   const assign = (botId: string, handoff = false) => mutate(() => transport.taskUpdate({ task: task.id, assignBots: [botId], handoff: handoff || undefined }));
-  const files = <div className="task-files-content">{taskFiles.length ? <><button className="secondary" type="button" onClick={() => transport.taskFilesOpen({ task: task.id }).catch(onError)}>Open folder</button>{taskFiles.map((file) => <MediaPreview key={file} taskId={task.id} file={file} />)}</> : <p className="muted">No files yet.</p>}</div>;
+  const files = <div className="task-files-content">{taskFiles.length ? <><button className="secondary" type="button" onClick={() => transport.taskFilesOpen({ task: task.id }).catch(onError)}>Open folder</button>{taskFiles.map((file) => <MediaPreview key={file} taskId={task.id} file={file} activeFile={activeFile} onOpenFile={onOpenFile} />)}</> : <p className="muted">No files yet.</p>}</div>;
   return <div className="peek-panel"><div className="peek-scroll">
     <header className="peek-bar" data-tauri-drag-region="deep"><div className="peek-bar-left">{projectTitle && <span className="peek-project">{projectTitle}</span>}<span className="f6-number">#{task.number || ""}</span></div>
       <div className="head-actions"><DropdownMenu.Root><DropdownMenu.Trigger className="icon-button" aria-label="Task menu" title="Task menu"><Icon name="more" /></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={4}>
@@ -63,7 +65,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     <ActiveWorkers task={task} workers={workers} onTerminal={onTerminal} mutate={mutate} />
     <TaskDecisions task={task} bots={bots} mutate={mutate} />
     <TaskOverview task={task} records={records} />
-    <TaskDetailSections task={task} records={records} workers={workers} bots={bots} onReply={onReply} renderFiles={() => files} />
+    <TaskDetailSections task={task} links={{ tasks, onTask }} records={records} workers={workers} bots={bots} onReply={onReply} onOpenFile={onOpenFile} onTerminal={onTerminal} mutate={mutate} renderFiles={() => files} />
   </div><div className="task-composer-dock"><Composer ref={composer} scope="task" id={task.id} storageKey={`task:${task.id}`} name="task_comment" formClass="task-comment-form" rowClass="task-comment-row" ariaLabel="Task comment" submitLabel="Send comment" placeholder="Write a comment…" candidates={bots} recipients={recipients}
     description={<span className="task-comment-hint" id={`task-comment-hint-${task.id}`}>{wakeHint}</span>}
     onChange={({ names }) => setTypedNames(names)}

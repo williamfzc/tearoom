@@ -5,6 +5,7 @@ import type { BotSummary, TaskSummary } from "./ipc/types";
 import { transport } from "./ipc/transport";
 import { WorkspacePanes } from "./components/WorkspacePanes";
 import { WorkspaceDialog } from "./components/WorkspaceDialog";
+import { FilePreviewDrawer, type PreviewTarget } from "./components/MediaPreview";
 import type { TerminalDrawerHandle } from "./components/TerminalDrawer";
 import { WorkspaceRail } from "./features/rail/WorkspaceRail";
 import { CreateModal, type CreateKind } from "./features/createModal";
@@ -26,6 +27,8 @@ export function Shell() {
   const { snapshot, agents, route, taskId, projectRead, taskRead, readError, select, refresh } = useWorkspace();
   const [modal, setModal] = useState<Modal | null>(null);
   const [actionError, setActionError] = useState("");
+  const [previewFile, setPreviewFile] = useState<PreviewTarget | null>(null);
+  const [previewFull, setPreviewFull] = useState(false);
   const modalFocus = useRef<HTMLElement | null>(null);
   const drawer = useRef<TerminalDrawerHandle>(null);
   const taskOrigin = useRef<HTMLElement | null>(null);
@@ -46,9 +49,21 @@ export function Shell() {
     setActionError(error instanceof Error ? error.message : error ? String(error) : "");
   }
 
+  function openFile(target: PreviewTarget) {
+    setPreviewFile((current) => {
+      if (current && current.scope === target.scope && current.id === target.id && current.file === target.file) {
+        setPreviewFull(false);
+        return null;
+      }
+      drawer.current?.close();
+      setPreviewFull(false);
+      return target;
+    });
+  }
+
   function navigate(kind: Route["kind"], id: string | null) {
     const changed = route.kind !== kind || route.id !== id;
-    if (changed) { drawer.current?.close(); setActionError(""); }
+    if (changed) { drawer.current?.close(); setPreviewFile(null); setPreviewFull(false); setActionError(""); }
     setModal(null);
     select({ kind, id }, changed ? null : taskId);
     if (kind !== "settings") void refresh().then(() => {
@@ -59,7 +74,8 @@ export function Shell() {
   }
 
   function openModal(next: Modal) {
-    modalFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const origin = document.activeElement;
+    modalFocus.current = origin instanceof HTMLElement ? origin : null;
     setModal(next);
   }
 
@@ -68,14 +84,18 @@ export function Shell() {
   }
 
   function openTask(id: string) {
-    taskOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const origin = document.activeElement;
+    if (origin instanceof HTMLElement && !origin.closest("#side-peek")) taskOrigin.current = origin;
     setModal(null);
+    setPreviewFile(null);
+    setPreviewFull(false);
     setActionError("");
     select(route, id);
     void refresh();
   }
 
   function closeTask() {
+    if (previewFile?.scope === "task") { setPreviewFile(null); setPreviewFull(false); }
     select(route, null);
     setActionError("");
     queueMicrotask(() => {
@@ -85,7 +105,7 @@ export function Shell() {
 
   const visibleTaskId = activeTask?.id;
   useLayoutEffect(() => {
-    if (visibleTaskId && !drawer.current?.open) focus('#side-peek [aria-label="Close Task"]');
+    if (visibleTaskId && !drawer.current?.open && !previewFile) focus('#side-peek [aria-label="Close Task"]');
   }, [visibleTaskId]);
 
   useLayoutEffect(() => {
@@ -107,7 +127,8 @@ export function Shell() {
         event.preventDefault();
         openCreate("task", route.kind === "project" ? route.id : snapshot.projects[0]?.id);
       } else if (event.key === "Escape") {
-        if (drawer.current?.open) drawer.current.close();
+        if (previewFile) { setPreviewFile(null); setPreviewFull(false); }
+        else if (drawer.current?.open) drawer.current.close();
         else if (taskId) closeTask();
       }
     };
@@ -125,6 +146,11 @@ export function Shell() {
   const notice = actionError || readError || snapshot.serviceError;
   return <>
     <WorkspacePanes drawerRef={drawer} taskId={taskId}
+      sidePreview={<FilePreviewDrawer target={previewFile} full={previewFull}
+        onToggleFull={() => setPreviewFull((value) => !value)}
+        onClose={() => { setPreviewFile(null); setPreviewFull(false); }} />}
+      sidePreviewOpen={Boolean(previewFile)}
+      sidePreviewFull={previewFull}
       rail={<WorkspaceRail snapshot={snapshot} selected={route} agents={agents} onNavigate={navigate} onCreate={openCreate} />}
       notice={<p id="workspace-notice" className="error workspace-notice" role="alert" hidden={!notice}>
         {notice}
@@ -134,7 +160,9 @@ export function Shell() {
       peek={activeTask && <TaskInspector key={activeTask.id} task={activeTask}
         projectTitle={projects.find((project) => project.id === taskProjectId)?.title}
         bots={bots} records={currentTaskRead?.records ?? []} workers={currentTaskRead?.workers ?? []}
-        onClose={closeTask} onTerminal={(worker, name) => drawer.current?.show({ worker }, name)}
+        activeFile={previewFile?.scope === "task" && previewFile.id === activeTask.id ? previewFile.file : null}
+        onOpenFile={openFile} tasks={tasks} onTask={openTask}
+        onClose={closeTask} onTerminal={(worker, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ worker }, name); }}
         onDelete={async () => { closeTask(); await refresh(); }}
         onCopyCli={async (target) => copyText(target.joinRecipe || (await transport.taskDetail({ task: target.id })).joinRecipe)}
         onRefresh={refresh} onError={reportError} />}>
@@ -142,9 +170,9 @@ export function Shell() {
         <WorkspaceSettings path={snapshot.home} agents={agents} policy={snapshot.workerPolicy} onRecovered={refresh} />
       </section> : route.kind === "bot" ? <BotDirectPage key={activeBot?.id} bot={activeBot ?? null}
         directProject={currentProjectRead?.detail} records={currentProjectRead?.records ?? []}
-        tasks={tasks} agents={agents} onTask={openTask}
-        onTerminal={(project, bot, name) => drawer.current?.show({ project, bot }, name)}
-        onWakeTerminal={(project, seq, occurrence) => drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`)}
+        tasks={tasks} agents={agents} onTask={openTask} onOpenFile={openFile}
+        onTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
+        onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
         onOpenSettings={(bot) => openModal({ kind: "bot-settings", bot })}
         onAddBot={() => openCreate("bot")} onRefresh={refresh} onError={reportError} />
       : activeProject ? <ProjectWorkspace key={activeProject.id} project={activeProject}

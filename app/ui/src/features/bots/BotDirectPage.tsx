@@ -9,6 +9,7 @@ import { botLiveState } from "../../state/liveState";
 import { summarizeBot } from "./botCommands";
 import { transport } from "../../ipc/transport";
 import type { AgentDto, BotSummary, ProjectDetail, RecordDto, TaskSummary } from "../../ipc/types";
+import type { PreviewTarget } from "../../components/MediaPreview";
 import { ProjectThread } from "./ProjectThread";
 
 interface Props {
@@ -20,6 +21,7 @@ interface Props {
   onTerminal?: (project: string, bot: string, name: string) => void;
   onWakeTerminal?: (project: string, seq: number, occurrence: number) => void;
   onTask?: (id: string) => void;
+  onOpenFile?: (target: PreviewTarget) => void;
   onOpenSettings?: (bot: BotSummary) => void;
   onAddBot?: () => void;
   onRefresh?: () => Promise<unknown> | unknown;
@@ -34,7 +36,7 @@ function Status({ bot, project }: { bot: BotSummary; project?: ProjectDetail | n
   </span>;
 }
 
-function RecoveryMenu({ bot, project, onRefresh, onError }: Pick<Props, "bot" | "onRefresh" | "onError"> & { project: string }) {
+function RecoveryMenu({ bot, project, onTerminal, onRefresh, onError }: Pick<Props, "bot" | "onTerminal" | "onRefresh" | "onError"> & { project: string }) {
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -55,10 +57,11 @@ function RecoveryMenu({ bot, project, onRefresh, onError }: Pick<Props, "bot" | 
     <DropdownMenu.Item className="menu-item" data-action={name} onSelect={action}>{label}</DropdownMenu.Item>;
   return <>
     <DropdownMenu.Root open={open} onOpenChange={setOpen}>
-      <DropdownMenu.Trigger asChild><button type="button" className="icon-button" title="Bot recovery" aria-label="Bot recovery menu">
+      <DropdownMenu.Trigger asChild><button type="button" className="icon-button" title="Bot menu" aria-label="Bot recovery menu">
         <Icon name="more" />
       </button></DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={5}>
+        {item("Open terminal", () => { setOpen(false); onTerminal?.(project, bot.id, bot.name); }, "open-terminal")}
         {item("New session", () => void run(() => transport.projectNewSession({ project, bot: bot.id, confirm: true }), "New session started"), "new-session")}
         {item("Restart Bot session", () => void run(() => transport.projectRestart({ project, bot: bot.id, confirm: true }), "Bot session restarted"), "restart-bot")}
         {item("Retry / reset delivery", () => void run(() => transport.resetKnock({ project, bot: bot.id }), "Delivery retry reset"), "reset-delivery")}
@@ -69,7 +72,7 @@ function RecoveryMenu({ bot, project, onRefresh, onError }: Pick<Props, "bot" | 
 }
 
 export function BotDirectPage(props: Props) {
-  const { bot, directProject, agents, records, tasks, onTerminal, onWakeTerminal, onTask, onOpenSettings, onAddBot, onRefresh, onError } = props;
+  const { bot, directProject, agents, records, tasks, onTerminal, onWakeTerminal, onTask, onOpenFile, onOpenSettings, onAddBot, onRefresh, onError } = props;
   if (!bot) return <section className="f6-canvas project-workspace is-thread bot-direct-page">
     <header className="f6-head" data-tauri-drag-region="deep"><div className="f6-head-left" /><div className="head-actions" /></header>
     <div className="empty-panel"><p className="muted">No bots yet. Create a Bot to connect an Agent CLI.</p>
@@ -87,13 +90,12 @@ export function BotDirectPage(props: Props) {
         <span className="bot-model-badge">{summarizeBot(bot, agents)}</span>
       </div>
       <div className="head-actions">
-        {bot.directProjectId && <button type="button" className="secondary" onClick={() => onTerminal?.(bot.directProjectId, bot.id, bot.name)}>&gt;_ Terminal</button>}
         <button type="button" className="secondary" onClick={() => onOpenSettings?.(bot)}>Settings</button>
-        {bot.directProjectId && <RecoveryMenu bot={bot} project={bot.directProjectId} onRefresh={onRefresh} onError={onError} />}
+        {bot.directProjectId && <RecoveryMenu bot={bot} project={bot.directProjectId} onTerminal={onTerminal} onRefresh={onRefresh} onError={onError} />}
       </div>
     </header>
     <div className="bot-thread-host" data-bot-thread={bot.id} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
-      <ProjectThread project={project} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
+      <ProjectThread project={project} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
     </div>
   </section>;
 }
