@@ -8,6 +8,27 @@ timestamp: 2026-12-09
 
 # Change log
 
+## 2026-12-09 — Specify headless tearoom serve and multi-host client architecture
+
+Documented the proposed [remote-servers.md](architecture/remote-servers.md)
+architecture for running Tearoom on always-on servers (`tearoom serve`) and
+connecting both phone browsers and multi-host desktop clients directly.
+
+**Choice:** adopt `Host-as-Workspace` — each host owns an independent Format-6
+Store and `hc` daemon, paired via durable per-device tokens (`tearoom pair`)
+over standard HTTP JSON + SSE doorbell + `/ws/terminal` `PanelStream` bridging,
+and unified on `app/ui/` through a `WorkspaceTransport` abstraction across
+three delivery phases.
+
+**Refused:** cross-machine federated Workers, hosted cloud relays with custom
+E2EE tunnels, automated SSH binary deployment/rollback engines, and expanding
+standalone vanilla JS `app/remote/` to feature parity.
+
+**Reopen:** when direct private-network/VPN/SSH-tunnel access cannot reach
+servers, when single Tasks routinely require heterogeneous multi-machine Workers,
+or when managing many ephemeral SSH hosts makes manual binary + `systemd`
+deployment a bottleneck.
+
 ## 2026-12-09 — Resume from the Task
 
 The owner chose [Task-based recovery](architecture/collaboration.md#resume-from-tasks)

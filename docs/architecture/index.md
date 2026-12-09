@@ -3,7 +3,7 @@ type: index
 title: Architecture
 description: Layer ownership, Format-6 persistence, Project Bot sessions, task-bound Workers, Wakes, and implementation status.
 tags: [index, architecture]
-timestamp: 2026-12-05
+timestamp: 2026-12-09
 ---
 
 # Architecture
@@ -19,15 +19,17 @@ proof lives in [../evaluations.md](../evaluations.md).
 | [wakes.md](wakes.md) | Standing Wake Records that let a Bot park on a command or time and be woken with the result |
 | [persistence.md](persistence.md) | Single-workspace Format-6 SQLite + filesystem persistence, atomic `tasks.status` + audit Records, clean-break discipline |
 | [desktop-frontend.md](desktop-frontend.md) | `pnpm` + Vite + TypeScript + React desktop UI architecture and the clean-break cutover record |
+| [remote-servers.md](remote-servers.md) | Proposed Host-as-Workspace architecture for headless `tearoom serve`, HTTP/SSE/WS transport, persistent pairing, and multi-host desktop clients |
 | [status.md](status.md) | Sole implementation-gap source ([Format-6 cutover](status.md#format-6-cutover)) |
 
 ## Open-source references
 
 - **Orca** informs the clean split between persistent Bots (control-plane
   coordinators with homes and memory), task-bound temporary Workers (with a
-  short warm grace window for follow-ups and callback hand-back), and
+  short warm grace window for follow-ups and callback hand-back),
   Automations ([Wakes](wakes.md), [Workers](workers.md),
-  [Orca event & recovery study](../lessons/orca-event-restraint.md)).
+  [Orca event & recovery study](../lessons/orca-event-restraint.md)), and the
+  `Host-as-Workspace` server separation ([Remote servers](remote-servers.md)).
   [Orca source](https://github.com/stablyai/orca) · [Bots quickstart](https://orca.dev/docs/bots)
 - **Pi Durable** informs crash recovery: persist intent before calling `hc`,
   commit the outcome atomically with the event Record, and reconcile uncertain

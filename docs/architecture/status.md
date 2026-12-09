@@ -42,7 +42,8 @@ Automated checks and historical Format-5 evidence are indexed in
   unit, Tauri IPC, and embedded-`hc` service integration proofs pass.
 - [Browser remote access](../reference/app.md#browser-remote-access) supports
   direct local-network pairing and an optional custom HTTPS origin. Physical
-  phone acceptance and multi-machine remote execution remain open.
+  phone acceptance, headless `tearoom serve`, and multi-host desktop clients
+  ([remote-servers.md](remote-servers.md), proposed and unshipped) remain open.
 - Linux service/runtime verification, automatic hc-server crash recovery,
   detached child process cleanup, and signed/notarized desktop bundles remain
   open. Confirmed manual hc restart is available through

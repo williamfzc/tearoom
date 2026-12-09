@@ -3,7 +3,7 @@ type: decision
 title: Open questions
 description: Settled architectural choices and unsettled design/runtime questions under the Bot, Project, Task, and Worker model, with reopening conditions.
 tags: [domain, decision, open]
-timestamp: 2026-12-07
+timestamp: 2026-12-09
 ---
 
 # Open questions
@@ -114,9 +114,14 @@ cross-Project writes corrupt memory.
 ## Serving beyond one machine
 
 Local execution is implicit today, so Bot and Worker definitions carry no
-placeholder `device` field. When cross-machine execution is needed, design an
-explicit remote execution target, transport, remote `hc` boundary, and trust
-model without reintroducing removed v1 bearer tokens.
+placeholder `device` field. For running Tearoom on an always-on server and
+controlling multiple machines from one desktop client, see the proposed
+`Host-as-Workspace` design in
+[remote-servers.md](../architecture/remote-servers.md), which keeps each
+workspace self-contained per host and defers cross-machine federated Workers.
+Reopen cross-machine Worker execution only with an explicit remote target,
+transport, remote `hc` boundary, and scoped callback trust model without
+reintroducing removed v1 bearer tokens.
 
 ## Retention and history compaction
 
