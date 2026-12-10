@@ -5,10 +5,14 @@
 //! observed end deserves lives in `wake_settle.rs`; the launch in
 //! `wake_launch.rs`; the row-driven cleanup in `wake_reconcile.rs`.
 
-use super::super::wakes::WakeClause;
-use super::wake_runtime::{wake_terminal_name, WakeProc, WakeTermFacts};
+use super::super::wake_records::{OpenWake, WakeOutcome};
+use super::super::wakes::{WakeClause, WakeNotify, WakeWorkerSpec};
+use super::wake_runtime::{
+    resolve_cwd, wake_terminal_name, worker_prompt_with_precheck, WakeProc, WakeTermFacts,
+};
 use super::wake_sync::{Ended, Running, WakeScheduler};
-use crate::store::Store;
+use crate::core::RUNTIME_AUTHOR;
+use crate::store::{workers::WorkerSpawn, Store};
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset, Utc};
 
@@ -173,4 +177,75 @@ impl WakeScheduler {
         }
         proc.kill(facts)
     }
+}
+
+pub(super) fn spawn_wake_worker(
+    store: &Store,
+    project_id: &str,
+    wake: &OpenWake,
+    occurrence: u64,
+    spec: &WakeWorkerSpec,
+    outcome: &WakeOutcome,
+    recipients: &[String],
+) -> Result<()> {
+    let task_id = wake_worker_task(store, project_id, wake, occurrence)?;
+    let cwd = spec
+        .cwd
+        .as_deref()
+        .map(|c| resolve_cwd(store.root(), project_id, Some(&task_id), Some(c)))
+        .unwrap_or_else(|| store.task_files_dir(&task_id));
+    let prompt = match outcome.tail.as_deref().filter(|t| !t.trim().is_empty()) {
+        Some(tail) => worker_prompt_with_precheck(&spec.prompt, tail),
+        None => spec.prompt.clone(),
+    };
+    let bot = (spec.notify != WakeNotify::Never)
+        .then(|| recipients.first().cloned())
+        .flatten();
+    let on_task = wake.clause.task.is_some();
+    let (caller_project_id, caller_task_id) = match (bot.is_some(), on_task) {
+        (true, true) => (None, Some(task_id.clone())),
+        (true, false) => (Some(project_id.to_owned()), None),
+        (false, _) => (None, None),
+    };
+    let req = WorkerSpawn {
+        task: task_id,
+        command: spec.command.clone(),
+        cwd: cwd.display().to_string(),
+        prompt,
+        caller_project_id,
+        caller_task_id,
+        caller_bot_id: bot,
+        idempotency_key: format!("wake-worker:{project_id}:{}:{occurrence}", wake.seq),
+    };
+    store.spawn_worker_with_meta(
+        &req,
+        Some(spec.notify.as_str()),
+        Some((wake.seq, occurrence)),
+    )?;
+    Ok(())
+}
+
+fn wake_worker_task(store: &Store, project_id: &str, wake: &OpenWake, occ: u64) -> Result<String> {
+    if let Some(task) = wake
+        .clause
+        .task
+        .as_deref()
+        .and_then(|id| store.resolve_task(id).ok())
+        .filter(|t| !t.status.is_closed())
+    {
+        return Ok(task.id);
+    }
+    let tag = format!("wake-{}-{occ}", wake.seq);
+    if let Some(task) = store
+        .list_tasks(Some(project_id), None)?
+        .into_iter()
+        .find(|t| t.tags.contains(&tag))
+    {
+        return Ok(task.id);
+    }
+    let title = format!("{} (wake #{} run {occ})", wake.text, wake.seq);
+    let tags = ["wake".into(), tag];
+    Ok(store
+        .create_task_with_author(project_id, &title, &wake.text, &tags, &[], RUNTIME_AUTHOR)?
+        .id)
 }

@@ -5,9 +5,9 @@
 use super::hc_runtime;
 use crate::collab::dispatch::open_wake_entries;
 use crate::collab::needs::{project_reasons, task_reasons};
-use crate::collab::panel_name;
 use crate::collab::runtime::{HcRuntime, PanelStatus, Runtime};
 use crate::collab::{join_recipe, project_open_asks, task_join_recipe, task_open_asks};
+use crate::collab::{panel_name, task_panel_name};
 use crate::core::{Project, Task, Worker};
 use crate::store::Store;
 use anyhow::Result;
@@ -168,11 +168,34 @@ fn unobserved(_panel: &str) -> Option<&'static str> {
 pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Value> {
     let workers = store.list_workers(Some(&task.id))?;
     let task_asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
+    let mailboxes = store.task_bot_mailboxes(Some(&task.id))?;
     live.require_observed(&workers)?;
+    let mut bots = task.assignees.clone();
+    for mailbox in &mailboxes {
+        if !bots.contains(&mailbox.bot_id) {
+            bots.push(mailbox.bot_id.clone());
+        }
+    }
+    let mut sessions = Vec::with_capacity(bots.len());
+    for bot in bots {
+        let mailbox = mailboxes.iter().find(|row| row.bot_id == bot);
+        let panel = task_panel_name(store.root(), &task.id, &bot)?;
+        let status = live.state(&panel)?;
+        sessions.push(json!({
+            "bot": bot,
+            "panel": panel,
+            "status": status,
+            "unread": mailbox.map_or(0, |row| row.unread),
+            "inFlight": mailbox.is_some_and(|row| row.in_flight),
+            "knockRetries": mailbox.map_or(0, |row| row.knock_retries),
+            "attention": mailbox.map_or("", |row| row.attention.as_str()),
+        }));
+    }
     let needs = task_reasons(&task_asks, &workers, live.panel_state());
     let mut value = serde_json::to_value(task)?;
     value["filesDir"] = json!(store.task_files_dir(&task.id));
     value["workers"] = serde_json::to_value(&workers)?;
+    value["botSessions"] = json!(sessions);
     value["openAsks"] = json!(task_asks);
     value["needs_you"] = json!(needs);
     value["joinRecipe"] = json!(task_join_recipe(store.root(), task.number, &task.id));

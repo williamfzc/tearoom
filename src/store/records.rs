@@ -4,13 +4,14 @@
 //! and its notification can never land apart. Reads are pure and bounded by
 //! the caller.
 use super::attachments;
-use super::bots::{ensure_direct_project_tx, resolve_bot_tx};
-use super::inbox::{enqueue_tx, Source};
+use super::bots::resolve_bot_tx;
+use super::inbox::Source;
 use super::knocks::reset_knock_tx;
 use super::projects::resolve_project_tx;
 use super::record_effects::{apply_wake_effects, apply_wake_firing, enqueue_mentions};
 use super::streams::{append_tx, used_key_tx, Stream};
 use super::task_events::with_woke_recipients;
+use super::task_mail::enqueue_task_tx;
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{AppendRequest, Record, RUNTIME_AUTHOR, WAKE_EVENT_TYPE};
@@ -54,7 +55,7 @@ impl Store {
         let author = req.author;
         let appended = append_tx(&tx, Stream::Project, &project.id, req)?;
         if appended.fresh {
-            validate_project_mentions(&value, &project.bots)?;
+            validate_project_mentions(&tx, author, &value, &project.bots)?;
             // A firing resumes Tasks; only the runtime may write one.
             if value["type"].as_str() == Some(WAKE_EVENT_TYPE) && author != RUNTIME_AUTHOR {
                 bail!("a wake firing is written by Tearoom alone");
@@ -119,7 +120,7 @@ impl Store {
     }
 
     /// Append a Task Record and atomically notify assigned/mentioned Bots on
-    /// their implicit direct Project mailboxes.
+    /// their Task side-thread mailboxes when the Task is open.
     pub fn append_task_comment(
         &self,
         task_ref: &str,
@@ -136,22 +137,21 @@ impl Store {
         if !replay {
             attachments::validate(&self.task_files_dir(&task.id), &refs)?;
         }
-        let mut seen: Vec<(String, String)> = Vec::new();
-        for bot_ref in notify_bots {
-            let bot = resolve_bot_tx(&tx, bot_ref)?;
-            if seen.iter().any(|(id, _)| id == &bot.id) {
-                continue;
+        let mut seen: Vec<String> = Vec::new();
+        if !task.status.is_closed() {
+            for bot_ref in notify_bots {
+                let bot = resolve_bot_tx(&tx, bot_ref)?;
+                if !seen.contains(&bot.id) {
+                    seen.push(bot.id);
+                }
             }
-            seen.push((bot.id, bot.name));
         }
-        let woke_ids: Vec<String> = seen.iter().map(|(id, _)| id.clone()).collect();
-        let enriched = with_woke_recipients(req.content, &woke_ids);
+        let enriched = with_woke_recipients(req.content, &seen);
         let req = AppendRequest {
             content: &enriched,
             ..req
         };
         let appended = append_tx(&tx, Stream::Task, &task.id, req)?;
-        let mut direct_dirs = Vec::new();
         if appended.fresh && !seen.is_empty() {
             let value: Value = serde_json::from_str(appended.record.content.get())?;
             let text = value
@@ -168,18 +168,12 @@ impl Store {
                 task: &task.id,
                 seq: appended.record.seq,
             };
-            for (bot_id, bot_name) in &seen {
-                let direct_id = ensure_direct_project_tx(&tx, bot_id, bot_name)?;
-                enqueue_tx(&tx, &direct_id, bot_id, source, &summary)?;
-                direct_dirs.push(direct_id);
+            for bot_id in &seen {
+                enqueue_task_tx(&tx, &task.id, bot_id, source, &summary)?;
             }
         }
         let record = appended.record;
         tx.commit()?;
-        drop(conn);
-        for direct_id in direct_dirs {
-            self.ensure_project_files_dir(&direct_id)?;
-        }
         Ok(record)
     }
 }
@@ -187,20 +181,104 @@ impl Store {
 /// Every stored Project recipient is either the owner or a Bot on that
 /// Project. Keep this at the append boundary so structured CLI writes and
 /// runtime-generated Records cannot leave an undeliverable mention behind.
-fn validate_project_mentions(value: &Value, roster: &[String]) -> Result<()> {
+fn validate_project_mentions(
+    tx: &rusqlite::Transaction<'_>,
+    author: &str,
+    value: &Value,
+    roster: &[String],
+) -> Result<()> {
     let Some(mentions) = value.get("mentions") else {
         return Ok(());
     };
     let Some(mentions) = mentions.as_array() else {
         bail!("mentions must be a JSON array")
     };
+    let task_wake = value["type"].as_str() == Some(WAKE_EVENT_TYPE)
+        && value["wake_event"]["task"].as_str().is_some();
     for mention in mentions {
         let Some(recipient) = mention.as_str() else {
             bail!("mentions must contain recipient strings")
         };
-        if recipient != crate::core::OWNER_AUTHOR && !roster.iter().any(|id| id == recipient) {
+        if recipient != crate::core::OWNER_AUTHOR
+            && !roster.iter().any(|id| id == recipient)
+            && !(task_wake && (author == RUNTIME_AUTHOR || resolve_bot_tx(tx, recipient).is_ok()))
+        {
             bail!("recipient {recipient:?} is not on the Project roster")
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::TaskStatus;
+
+    #[test]
+    fn task_bound_wake_firing_routes_to_direct_inbox_on_decoupled_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("helper", &["echo".into()]).unwrap();
+        let project = store.create_project("Board", &[]).unwrap();
+        let task = store
+            .create_task(&project.id, "Wait test", "", &[])
+            .unwrap();
+        store
+            .transition_task(
+                &task.id,
+                TaskStatus::InProgress,
+                "Working",
+                crate::core::OWNER_AUTHOR,
+                "",
+            )
+            .unwrap();
+        let wake_json = json!({
+            "text": "Check external reply",
+            "wake": {"task": task.id, "to": [bot.id], "in": 60}
+        })
+        .to_string();
+        let wake_rec = store
+            .append_project(
+                &project.id,
+                AppendRequest {
+                    author: crate::core::OWNER_AUTHOR,
+                    content: &wake_json,
+                    idempotency_key: "",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            store.resolve_task(&task.id).unwrap().status,
+            TaskStatus::Waiting
+        );
+        let firing = json!({
+            "type": WAKE_EVENT_TYPE,
+            "source_seq": wake_rec.seq,
+            "mentions": [bot.id],
+            "text": "Check external reply",
+            "wake_event": {"ending": "fired", "task": task.id, "occurrence": 1}
+        })
+        .to_string();
+        store
+            .append_project(
+                &project.id,
+                AppendRequest {
+                    author: RUNTIME_AUTHOR,
+                    content: &firing,
+                    idempotency_key: "fire-1",
+                    allow_runtime_author: true,
+                },
+            )
+            .unwrap();
+        let updated = store.resolve_task(&task.id).unwrap();
+        assert_eq!(updated.status, TaskStatus::InProgress);
+        assert_eq!(updated.waiting_wake_seq, None);
+        let direct = store.bot_direct_project(&bot.id).unwrap().unwrap();
+        assert!(store.inbox(&direct, &bot.id, false).unwrap().is_empty());
+        let inbox = store.task_inbox(&task.id, &bot.id, false).unwrap();
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].kind, "wake");
+        assert_eq!(inbox[0].ref_id, wake_rec.seq.to_string());
+    }
 }

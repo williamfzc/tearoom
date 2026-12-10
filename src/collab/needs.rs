@@ -93,6 +93,7 @@ mod tests {
             id: id.into(),
             task_id: task.into(),
             caller_project_id: None,
+            caller_task_id: None,
             caller_bot_id: None,
             command: vec!["/bin/true".into()],
             cwd: String::new(),

@@ -8,7 +8,7 @@ use serde_json::json;
 
 pub(super) fn task_command(args: &[String]) -> Result<()> {
     let Some((action, rest)) = args.split_first() else {
-        bail!("Usage: tearoom task <create|update|status|list|show|delete|note|read>")
+        bail!("Usage: tearoom task <create|update|status|list|show|delete|note|read|inbox|restart|new-session>")
     };
     match action.as_str() {
         "create" => create(rest),
@@ -19,6 +19,9 @@ pub(super) fn task_command(args: &[String]) -> Result<()> {
         "delete" => delete(rest),
         "note" => super::task_write::note(rest),
         "read" => read(rest),
+        "inbox" => super::task_session::inbox(rest),
+        "restart" => super::task_session::restart(rest),
+        "new-session" => super::task_session::new_session(rest),
         _ => bail!("unknown task command {action:?}"),
     }
 }

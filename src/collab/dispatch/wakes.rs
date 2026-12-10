@@ -11,7 +11,7 @@ use super::super::wake_records::{later_than_grace, WakeEnding, WakeLife, MANUAL_
 use super::wake_launch::pending_launch;
 use super::wake_run::{Due, TickCtx, Watched};
 use super::wake_runtime::{fire, outcome, WakeProc};
-use super::wake_sync::{Ended, Running, WakeScheduler};
+use super::wake_sync::{resolve_wake_recipients, Ended, Running, WakeScheduler};
 use crate::core::Project;
 use crate::store::Store;
 use anyhow::Result;
@@ -119,8 +119,7 @@ impl WakeScheduler {
         let clause = wake.clause.clone();
         let wait = clause.life() == WakeLife::Wait;
         let attempted = t.attempted;
-        let recipients = wake.recipients(&project.bots);
-        let dormant = wake.is_dormant(&project.bots);
+        let (recipients, dormant) = resolve_wake_recipients(store, &wake, &project.bots, wait)?;
         if let Some(t) = self.tracked_mut(project_id, seq) {
             t.dormant = dormant;
         }
@@ -797,6 +796,74 @@ mod tests {
         tick(&mut f, &[], at(2));
         assert_eq!(f.store.list_wake_runs(Some(&f.project)).unwrap().len(), 5);
         assert_eq!(firings(&f), [(waits[0].seq, 1)]);
+    }
+
+    #[test]
+    fn deleted_bot_on_task_bound_wait_still_resumes_task_without_reset_loop() {
+        use crate::core::{TaskStatus, OWNER_AUTHOR};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let doomed = store.create_bot("doomed", &["pi".into()]).unwrap();
+        let survivor = store.create_bot("survivor", &["pi".into()]).unwrap();
+        let project = store.create_project("Decoupled", &[]).unwrap();
+        let t_only = store
+            .create_task(&project.id, "Only deleted", "", &[])
+            .unwrap();
+        let t_mixed = store
+            .create_task(&project.id, "Mixed bots", "", &[])
+            .unwrap();
+        for tid in [&t_only.id, &t_mixed.id] {
+            store
+                .transition_task(tid, TaskStatus::InProgress, "start", OWNER_AUTHOR, "")
+                .unwrap();
+        }
+        store
+            .append_project(
+                &project.id,
+                AppendRequest {
+                    author: OWNER_AUTHOR,
+                    content: &json!({
+                        "text": "Wait 1",
+                        "wake": {"task": t_only.id, "to": [doomed.id], "in": 60}
+                    })
+                    .to_string(),
+                    idempotency_key: "",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+        store
+            .append_project(
+                &project.id,
+                AppendRequest {
+                    author: OWNER_AUTHOR,
+                    content: &json!({
+                        "text": "Wait 2",
+                        "wake": {"task": t_mixed.id, "to": [doomed.id, survivor.id], "in": 60}
+                    })
+                    .to_string(),
+                    idempotency_key: "",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+        store.delete_bot(&doomed.id, true).unwrap();
+
+        let runtime = MockRuntime::new();
+        let mut scheduler = WakeScheduler::default();
+        scheduler.tick(&store, &runtime, at(61)).unwrap();
+
+        assert_eq!(
+            store.resolve_task(&t_only.id).unwrap().status,
+            TaskStatus::InProgress
+        );
+        assert_eq!(
+            store.resolve_task(&t_mixed.id).unwrap().status,
+            TaskStatus::InProgress
+        );
+        let survivor_mail = store.task_inbox(&t_mixed.id, &survivor.id, false).unwrap();
+        assert_eq!(survivor_mail.len(), 1);
+        assert_eq!(survivor_mail[0].kind, "wake");
     }
 
     #[test]

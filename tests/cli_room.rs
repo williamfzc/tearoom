@@ -2142,7 +2142,11 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
     let mut policy = store.worker_policy().unwrap();
     policy.allow_custom_command = true;
     store.save_worker_policy(&mut policy, "owner").unwrap();
-    let lead_assignment = store.inbox(&lead_direct, &lead_id, false).unwrap();
+    assert!(store
+        .inbox(&lead_direct, &lead_id, false)
+        .unwrap()
+        .is_empty());
+    let lead_assignment = store.task_inbox(&task_id, &lead_id, false).unwrap();
     assert_eq!(lead_assignment.len(), 1);
     assert_eq!(
         lead_assignment[0].source_key,
@@ -2172,7 +2176,8 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         ],
     );
     assert_eq!(updated["assignees"], serde_json::json!([lead_id, rev_id]));
-    let rev_assignment = store.inbox(&rev_direct, &rev_id, false).unwrap();
+    assert!(store.inbox(&rev_direct, &rev_id, false).unwrap().is_empty());
+    let rev_assignment = store.task_inbox(&task_id, &rev_id, false).unwrap();
     assert_eq!(rev_assignment.len(), 1);
     assert_eq!(
         rev_assignment[0].source_key,
@@ -2192,15 +2197,26 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         root,
         &["task", "update", "--task", &task_id, "--assign", &rev_id],
     );
-    assert_eq!(store.inbox(&rev_direct, &rev_id, false).unwrap().len(), 1);
+    assert_eq!(store.task_inbox(&task_id, &rev_id, false).unwrap().len(), 1);
 
-    // Clear the assignment handoffs so the comment assertions below only
-    // cover the task-note delivery.
+    // Clear the assignment handoffs via CLI so the comment assertions below
+    // only cover the task-note delivery.
+    ok(
+        root,
+        &[
+            "task",
+            "inbox",
+            "ack",
+            "--task",
+            &task_id,
+            "--bot",
+            &lead_id,
+            "--up-to",
+            &lead_assignment[0].inbox_seq.to_string(),
+        ],
+    );
     store
-        .ack_inbox(&lead_direct, &lead_id, lead_assignment[0].inbox_seq)
-        .unwrap();
-    store
-        .ack_inbox(&rev_direct, &rev_id, rev_assignment[0].inbox_seq)
+        .ack_task_inbox(&task_id, &rev_id, rev_assignment[0].inbox_seq)
         .unwrap();
 
     // Bot asks owner a question on the Task (`--to @owner` skips waking bots).
@@ -2235,7 +2251,7 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         1
     );
 
-    // Owner comment via Store delivers to both assignees' direct inboxes without needing live hc.
+    // Owner comment via Store delivers to both assignees' Task side-thread inboxes.
     let reply_body = serde_json::json!({"text": "Go ahead", "reply_to": ask_seq}).to_string();
     let comment_rec = store
         .append_task_comment(
@@ -2256,10 +2272,15 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
             .len(),
         0
     );
-    let lead_mail = store.inbox(&lead_direct, &lead_id, false).unwrap();
-    let rev_mail = store.inbox(&rev_direct, &rev_id, false).unwrap();
+    let lead_mail = store.task_inbox(&task_id, &lead_id, false).unwrap();
+    let rev_mail = store.task_inbox(&task_id, &rev_id, false).unwrap();
     assert_eq!(lead_mail.len(), 1);
     assert_eq!(rev_mail.len(), 1);
+    assert!(store
+        .inbox(&lead_direct, &lead_id, false)
+        .unwrap()
+        .is_empty());
+    assert!(store.inbox(&rev_direct, &rev_id, false).unwrap().is_empty());
     assert_eq!(
         lead_mail[0].source_key,
         format!("task_note:{task_id}:{}", comment_rec.seq)
@@ -2269,32 +2290,63 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         format!("task:{task_id}:{}", comment_rec.seq)
     );
 
-    // Quiet CLI comment never enqueues direct inbox items.
+    // Quiet CLI comment never enqueues Task inbox items.
     ok(
         root,
         &[
             "task", "note", "--task", &task_id, "--text", "silent", "--quiet",
         ],
     );
-    assert_eq!(store.inbox(&lead_direct, &lead_id, false).unwrap().len(), 1);
+    assert_eq!(
+        store.task_inbox(&task_id, &lead_id, false).unwrap().len(),
+        1
+    );
 
-    // Worker execution does not take ownership away from the assigned Bot.
+    // Worker spawned from a Task side-thread binds caller_task_id and calls back to Task inbox.
     let unassign = ok(
         root,
         &["task", "update", "--task", &task_id, "--unassign", &rev_id],
     );
     assert_eq!(unassign["assignees"], serde_json::json!([lead_id]));
-    store
-        .spawn_worker(&tearoom::store::workers::WorkerSpawn {
-            task: task_id.clone(),
-            caller_project_id: Some(rev_direct),
-            caller_bot_id: Some(rev_id.clone()),
-            command: vec!["/bin/true".into()],
-            cwd: "/tmp".into(),
-            prompt: "audit".into(),
-            idempotency_key: "w1".into(),
-        })
+    let task_worker_out = cli(root)
+        .env("TEAROOM_ACTOR", &rev_id)
+        .env("TEAROOM_TASK", &task_id)
+        .env("TEAROOM_PROJECT", proj["id"].as_str().unwrap())
+        .args([
+            "worker",
+            "spawn",
+            "--task",
+            &task_id,
+            "--command",
+            "/bin/true",
+            "--cwd",
+            "/tmp",
+            "--prompt",
+            "audit",
+            "--idempotency-key",
+            "w1",
+        ])
+        .output()
         .unwrap();
+    assert!(
+        task_worker_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&task_worker_out.stderr)
+    );
+    let spawned: Value = serde_json::from_slice(&task_worker_out.stdout).unwrap();
+    assert_eq!(spawned["caller_task_id"], task_id);
+    assert!(spawned["caller_project_id"].is_null());
+    store
+        .settle_worker(
+            spawned["id"].as_str().unwrap(),
+            tearoom::core::WorkerState::Done,
+            Some(0),
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(store.task_inbox(&task_id, &rev_id, false).unwrap().len(), 2);
+    assert!(store.inbox(&rev_direct, &rev_id, false).unwrap().is_empty());
     assert_eq!(
         store.resolve_task(&task_id).unwrap().assignees,
         vec![lead_id.clone()]
@@ -2302,7 +2354,7 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
 
     // An explicit handoff may ping an existing assignee without changing
     // ownership or relying on a field-level assignment diff.
-    let before = store.inbox(&lead_direct, &lead_id, false).unwrap().len();
+    let before = store.task_inbox(&task_id, &lead_id, false).unwrap().len();
     ok(
         root,
         &[
@@ -2315,7 +2367,7 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
             "--handoff",
         ],
     );
-    let inbox = store.inbox(&lead_direct, &lead_id, false).unwrap();
+    let inbox = store.task_inbox(&task_id, &lead_id, false).unwrap();
     assert_eq!(inbox.len(), before + 1);
     let seq: i64 = db(root)
         .query_row(
@@ -2328,6 +2380,26 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         inbox.last().unwrap().source_key,
         format!("task_assignment:{task_id}:{seq}")
     );
+
+    // task new-session --confirm appends session_reset and acks old Task inbox items.
+    let reset = ok(
+        root,
+        &[
+            "task",
+            "new-session",
+            "--task",
+            &task_id,
+            "--bot",
+            &lead_id,
+            "--confirm",
+        ],
+    );
+    assert_eq!(reset["new_session"], true);
+    assert_eq!(reset["acknowledged"], 2);
+    assert!(store
+        .task_inbox(&task_id, &lead_id, false)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]

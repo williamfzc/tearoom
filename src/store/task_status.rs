@@ -5,6 +5,7 @@
 //! it waited on.
 use super::streams::{append_tx, content_tx, used_key_tx, Stream};
 use super::task_events::{task_status_json, TaskStatusMeta};
+use super::task_mail::close_task_mailboxes_tx;
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{AppendRequest, Task, TaskStatus, RUNTIME_AUTHOR};
@@ -159,6 +160,7 @@ pub(crate) fn transition_task_tx(
              WHERE task_id=?1 AND state IN ('pending','launching','running','unconfirmed')",
             [&task.id],
         )?;
+        close_task_mailboxes_tx(tx, &task.id)?;
         if let Some(ended) = bound {
             end_wake_tx(tx, &task.project_id, ended)?;
         }

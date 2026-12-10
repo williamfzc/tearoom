@@ -1,6 +1,8 @@
 //! The hc runtime boundary for launching and addressing Bot terminals.
 #[path = "runtime_cleanup.rs"]
 mod cleanup;
+#[path = "runtime_launch.rs"]
+mod launch;
 use super::terminal_report;
 use crate::core::Bot;
 use crate::hc::HcClient;
@@ -54,11 +56,30 @@ pub trait Runtime {
     fn status(&self, panel: &str) -> Result<PanelStatus>;
     fn launch(&self, panel: &str, project_id: &str, bot: &Bot, workspace_root: &Path)
         -> Result<()>;
+    fn launch_task(
+        &self,
+        _panel: &str,
+        _task_id: &str,
+        _project_id: &str,
+        _bot: &Bot,
+        _workspace_root: &Path,
+    ) -> Result<()> {
+        Ok(())
+    }
     fn stop(&self, panel: &str) -> Result<()>;
     fn bot_terminal(
         &self,
         panel: &str,
         _project: &str,
+        _bot: &str,
+    ) -> Result<Option<(String, PanelStatus)>> {
+        let status = self.status(panel)?;
+        Ok((status != PanelStatus::Missing).then(|| (panel.to_owned(), status)))
+    }
+    fn task_bot_terminal(
+        &self,
+        panel: &str,
+        _task_id: &str,
         _bot: &str,
     ) -> Result<Option<(String, PanelStatus)>> {
         let status = self.status(panel)?;
@@ -122,65 +143,18 @@ impl Runtime for HcRuntime {
         bot: &Bot,
         workspace_root: &Path,
     ) -> Result<()> {
-        if bot.command.is_empty() {
-            bail!("bot {:?} has no command", bot.name);
-        }
-        let prog = Path::new(&bot.command[0])
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
-        if prog == "codex" && !bot.command.iter().any(|a| a == "--no-daemon") {
-            bail!("Codex command must include --no-daemon");
-        }
-        let mut env = super::agent_env(self.client.socket())?;
-        for (key, value) in [
-            ("TEAROOM_WORKER", String::new()),
-            ("TEAROOM_TASK", String::new()),
-            ("TEAROOM_ACTOR", bot.id.clone()),
-            ("TEAROOM_PROJECT", project_id.to_owned()),
-            (
-                "TEAROOM_PROJECT_FILES",
-                workspace_root
-                    .join("projects")
-                    .join(project_id)
-                    .join("files")
-                    .display()
-                    .to_string(),
-            ),
-            ("TEAROOM_HOME", workspace_root.display().to_string()),
-        ] {
-            env.insert(key.into(), json!(value));
-        }
-        let cwd = workspace_root.join("bots").join(&bot.id);
-        let mut labels = json!({
-            "tearoom.project": stable_label(project_id),
-            "tearoom.bot": stable_label(&bot.id)
-        });
-        if let Some(workspace) = &self.workspace_label {
-            labels["tearoom.workspace"] = json!(workspace);
-        }
-        let mut argv = super::ensure_pi_lifecycle(&bot.command)?;
-        if matches!(prog, "traecli" | "trae-cli" | "traex" | "trae")
-            && !argv.iter().any(|a| a == "--add-dir")
-        {
-            argv.push("--add-dir".into());
-            argv.push(workspace_root.display().to_string());
-        }
-        let mut params = json!({
-            "argv": argv,
-            "name": panel,
-            "cwd": cwd,
-            "env": env,
-            "no_parent": self.caller.is_none(),
-            "no_notify": true,
-            "outlive_parent": true,
-            "labels": labels
-        });
-        if let Some(caller) = &self.caller {
-            params["caller"] = json!(caller);
-        }
-        self.call("terminal.run", params)?;
-        Ok(())
+        self.launch_project_bot(panel, project_id, bot, workspace_root)
+    }
+
+    fn launch_task(
+        &self,
+        panel: &str,
+        task_id: &str,
+        project_id: &str,
+        bot: &Bot,
+        workspace_root: &Path,
+    ) -> Result<()> {
+        self.launch_task_bot(panel, task_id, project_id, bot, workspace_root)
     }
 
     fn stop(&self, panel: &str) -> Result<()> {
@@ -200,21 +174,16 @@ impl Runtime for HcRuntime {
         project: &str,
         bot: &str,
     ) -> Result<Option<(String, PanelStatus)>> {
-        let matched = self
-            .live_terminals()?
-            .into_iter()
-            .find(|term| term["name"] == panel);
-        let Some(term) = matched else { return Ok(None) };
-        if term["labels"]["tearoom.workspace"].as_str() != self.workspace_label.as_deref()
-            || term["labels"]["tearoom.project"] != stable_label(project)
-            || term["labels"]["tearoom.bot"] != stable_label(bot)
-        {
-            bail!("refusing an unrelated terminal named {panel}");
-        }
-        let address = term["address"]
-            .as_str()
-            .context("terminal without address")?;
-        Ok(Some((address.to_owned(), PanelStatus::reported(&term))))
+        self.lookup_bot_terminal(panel, "tearoom.project", project, bot)
+    }
+
+    fn task_bot_terminal(
+        &self,
+        panel: &str,
+        task_id: &str,
+        bot: &str,
+    ) -> Result<Option<(String, PanelStatus)>> {
+        self.lookup_bot_terminal(panel, "tearoom.task", task_id, bot)
     }
 
     fn stop_project(&self, project_id: &str) -> Result<Vec<String>> {

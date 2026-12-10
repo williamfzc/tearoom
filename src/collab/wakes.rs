@@ -31,6 +31,15 @@ pub enum WakeGate {
     Failure,
 }
 
+impl WakeGate {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+        }
+    }
+}
+
 /// The optional command run before a firing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WakeRun {

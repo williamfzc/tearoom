@@ -79,16 +79,22 @@ fn spawn(raw: &[String]) -> Result<()> {
         .cloned()
         .unwrap_or_else(|| store.task_files_dir(&task.id).display().to_string());
     let caller_bot_id = (actor != OWNER_AUTHOR).then_some(actor);
-    let caller_project_id = match &caller_bot_id {
-        Some(bot) => match super::env("TEAROOM_PROJECT") {
-            Some(project) => Some(project),
-            None => Some(
-                store
-                    .bot_direct_project(bot)?
-                    .ok_or_else(|| anyhow!("caller Bot has no direct Project"))?,
-            ),
+    let (caller_project_id, caller_task_id) = match &caller_bot_id {
+        Some(bot) => match super::env("TEAROOM_TASK") {
+            Some(env_task) => (None, Some(store.resolve_task(&env_task)?.id)),
+            None => match super::env("TEAROOM_PROJECT") {
+                Some(project) => (Some(project), None),
+                None => (
+                    Some(
+                        store
+                            .bot_direct_project(bot)?
+                            .ok_or_else(|| anyhow!("caller Bot has no direct Project"))?,
+                    ),
+                    None,
+                ),
+            },
         },
-        None => None,
+        None => (None, None),
     };
     let req = WorkerSpawn {
         task: task.id,
@@ -96,6 +102,7 @@ fn spawn(raw: &[String]) -> Result<()> {
         cwd,
         prompt: a.get("prompt").to_owned(),
         caller_project_id,
+        caller_task_id,
         caller_bot_id,
         idempotency_key: a.get("idempotency-key").to_owned(),
     };

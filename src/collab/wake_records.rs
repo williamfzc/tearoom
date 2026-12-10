@@ -3,7 +3,7 @@
 //! the firing envelope (docs/architecture/wakes.md). Pure over Records and
 //! instants — no processes; the scheduler in `dispatch/wakes.rs` acts on it.
 use crate::collab::wake_validation::stored_wake_clause;
-use crate::collab::wakes::{WakeClause, WakeTrigger};
+use crate::collab::wakes::{WakeClause, WakeGate, WakeTrigger};
 use crate::core::{Record, RUNTIME_AUTHOR};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use serde_json::{json, Value};
@@ -60,19 +60,20 @@ pub struct OpenWake {
 }
 
 impl OpenWake {
-    /// The recipients still on the roster — nobody when that is nobody.
+    /// The recipients still on the roster (or any Bot on a Task-bound wait).
     pub fn recipients(&self, roster: &[String]) -> Vec<String> {
+        let on_task = self.clause.task.is_some();
         self.clause
             .to
             .iter()
-            .filter(|id| roster.contains(id))
+            .filter(|id| on_task || roster.contains(id))
             .cloned()
             .collect()
     }
 
-    /// Dormant: no Worker target and `to` names nobody on the roster.
+    /// Dormant: no Worker target and `to` names nobody reachable.
     pub fn is_dormant(&self, roster: &[String]) -> bool {
-        self.clause.worker.is_none() && !self.clause.to.iter().any(|id| roster.contains(id))
+        self.clause.worker.is_none() && self.recipients(roster).is_empty()
     }
 
     /// Past its `until`; the CLI's open views stop counting it, the scheduler still closes it.
@@ -102,8 +103,9 @@ impl OpenWake {
         json!({
             "seq": self.seq, "author": &self.author, "text": &self.text,
             "life": if self.clause.life() == WakeLife::Wait { "wait" } else { "routine" },
-            "paused": self.paused, "to": &self.clause.to, "worker": worker,
-            "schedule": schedule, "run": run,
+            "task": &self.clause.task, "paused": self.paused, "to": &self.clause.to,
+            "worker": worker, "schedule": schedule, "run": run,
+            "when": self.clause.when.map(WakeGate::as_str), "once": self.clause.once,
             "until": self.clause.until.map(|t| t.to_rfc3339()), "lastFiring": self.last_firing,
         })
     }
@@ -240,6 +242,7 @@ pub fn firing_content(
         "text": firing_text(text, clause, outcome),
         "wake_event": {
             "ending": outcome.ending.as_str(),
+            "task": &clause.task,
             "scheduled_for": outcome.scheduled_for.to_rfc3339(),
             "occurrence": occurrence,
             "exit_code": outcome.exit_code,
@@ -288,13 +291,8 @@ pub fn firing_text(text: &str, clause: &WakeClause, outcome: &WakeOutcome) -> St
 
 /// `H:MM:SS` as the page's example formats a command duration.
 pub fn format_hms(duration_ms: u64) -> String {
-    let total = duration_ms / 1000;
-    format!(
-        "{:02}:{:02}:{:02}",
-        total / 3600,
-        (total % 3600) / 60,
-        total % 60
-    )
+    let t = duration_ms / 1000;
+    format!("{:02}:{:02}:{:02}", t / 3600, (t % 3600) / 60, t % 60)
 }
 
 #[cfg(test)]

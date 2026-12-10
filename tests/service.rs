@@ -23,6 +23,8 @@ mod multi_bot;
 mod s10_task_recovery;
 #[path = "service/s9_wait_and_resume.rs"]
 mod s9_wait_and_resume;
+#[path = "service/task_side_thread.rs"]
+mod task_side_thread;
 #[path = "service/worker.rs"]
 mod worker;
 
@@ -263,6 +265,29 @@ impl ServiceSandbox {
 
     fn workers(&self, task: &str) -> Vec<Value> {
         jsonl(&self.success(&["worker", "list", "--task", task]))
+    }
+
+    fn task_files_dir(&self, task: &str) -> PathBuf {
+        fs::canonicalize(&self.home)
+            .unwrap()
+            .join("tasks")
+            .join(task)
+            .join("files")
+    }
+
+    fn task_inbox(&self, task: &str, bot: &str, all: bool) -> Vec<Value> {
+        let mut args = vec!["task", "inbox", "--task", task, "--bot", bot];
+        if all {
+            args.push("--all");
+        }
+        jsonl(&self.success(&args))
+    }
+
+    fn task_bot_live(&self, task: &str, bot: &str) -> bool {
+        let panel = tearoom::collab::task_panel_name(&self.home, task, bot).unwrap();
+        self.terminals()
+            .iter()
+            .any(|terminal| terminal["state"] == "live" && terminal["name"] == panel)
     }
 
     fn bot_live(&self, project: &str, bot: &str) -> bool {

@@ -51,8 +51,23 @@ CREATE TABLE bot_knocks (project_id TEXT NOT NULL REFERENCES projects(id) ON DEL
   PRIMARY KEY(project_id, bot_id));
 CREATE TABLE active_bot_panels (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   bot_id TEXT NOT NULL, PRIMARY KEY(project_id, bot_id));
+CREATE TABLE task_bot_inbox (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, inbox_seq INTEGER NOT NULL,
+  source_key TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('message','worker_done','wake')),
+  ref_id TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, acked_at TEXT NULL,
+  PRIMARY KEY(task_id, bot_id, inbox_seq), UNIQUE(task_id, bot_id, source_key));
+CREATE INDEX idx_task_bot_inbox_unread ON task_bot_inbox(task_id, bot_id, inbox_seq) WHERE acked_at IS NULL;
+CREATE TABLE task_bot_knocks (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, panel TEXT NOT NULL,
+  in_flight INTEGER NOT NULL DEFAULT 0, last_knock_seq INTEGER NOT NULL DEFAULT 0,
+  launch_fails INTEGER NOT NULL DEFAULT 0, knock_retries INTEGER NOT NULL DEFAULT 0,
+  next_retry_ms INTEGER NOT NULL DEFAULT 0, attention TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(task_id, bot_id));
+CREATE TABLE active_task_bot_panels (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, PRIMARY KEY(task_id, bot_id));
 CREATE TABLE workers (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-  caller_project_id TEXT NULL REFERENCES projects(id) ON DELETE SET NULL, caller_bot_id TEXT NULL,
+  caller_project_id TEXT NULL REFERENCES projects(id) ON DELETE SET NULL,
+  caller_task_id TEXT NULL REFERENCES tasks(id) ON DELETE SET NULL, caller_bot_id TEXT NULL,
   command_json TEXT NOT NULL, cwd TEXT NOT NULL, panel TEXT NOT NULL, hc_address TEXT NULL,
   baseline_turn INTEGER NULL, state TEXT NOT NULL CHECK(state IN ('pending','launching','running','done','empty','failed','canceled','lost','unconfirmed')),
   stop_requested INTEGER NOT NULL DEFAULT 0, prompt_seq INTEGER NOT NULL, result_seq INTEGER NULL,

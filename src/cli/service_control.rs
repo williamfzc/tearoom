@@ -82,6 +82,25 @@ pub(in crate::cli) fn restart_if_running(
     bot: &str,
     confirm: bool,
 ) -> Result<Option<Value>> {
+    restart_scope_if_running(root, Some(project), None, bot, confirm)
+}
+
+pub(in crate::cli) fn restart_task_if_running(
+    root: &Path,
+    task: &str,
+    bot: &str,
+    confirm: bool,
+) -> Result<Option<Value>> {
+    restart_scope_if_running(root, None, Some(task), bot, confirm)
+}
+
+fn restart_scope_if_running(
+    root: &Path,
+    project: Option<&str>,
+    task: Option<&str>,
+    bot: &str,
+    confirm: bool,
+) -> Result<Option<Value>> {
     if UnixStream::connect(socket()?).is_err() {
         return Ok(None);
     }
@@ -94,6 +113,7 @@ pub(in crate::cli) fn restart_if_running(
         "action": "restart",
         "root": fs::canonicalize(root)?,
         "project": project,
+        "task": task,
         "bot": bot,
         "confirm": confirm,
     }))
@@ -125,6 +145,7 @@ fn start_hc_service_terminal() -> Result<bool> {
         "HC_SOCKET",
         "TEAROOM_HOME",
         "TEAROOM_IDLE_SECS",
+        "TEAROOM_TASK_IDLE_SECS",
         "XDG_CONFIG_HOME",
         "XDG_RUNTIME_DIR",
         "XDG_STATE_HOME",

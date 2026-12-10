@@ -2,8 +2,10 @@
 //! transaction: every Bot it addresses gets an unread inbox row, and a wake
 //! moves the Task bound to it — parking on registration, released when the
 //! wake is canceled or replaced, resumed when it fires.
+use super::bots::resolve_bot_tx;
 use super::inbox::{enqueue_tx, Source};
 use super::task_events::TaskStatusMeta;
+use super::task_mail::enqueue_task_tx;
 use super::task_status::transition_task_tx;
 use super::tasks::resolve_task_tx;
 use crate::core::{Project, Record, TaskStatus, RUNTIME_AUTHOR, WAKE_EVENT_TYPE};
@@ -20,7 +22,8 @@ pub(super) fn said(value: &Value) -> &str {
 }
 
 /// Every Bot a Record addresses gets one unread inbox row. `owner` is not a
-/// mailbox: asking the owner raises `Needs you` instead.
+/// mailbox: asking the owner raises `Needs you` instead. Task-bound wake
+/// firings on decoupled Projects route to the Bot's Task side-thread mailbox.
 pub(super) fn enqueue_mentions(
     tx: &Transaction<'_>,
     project: &Project,
@@ -31,6 +34,9 @@ pub(super) fn enqueue_mentions(
         return Ok(());
     };
     let firing = value["type"].as_str() == Some(WAKE_EVENT_TYPE);
+    let wake_task_id = firing
+        .then(|| value["wake_event"]["task"].as_str())
+        .flatten();
     let wake_seq = value["source_seq"].as_u64().unwrap_or(rec.seq);
     let occurrence = value["wake_event"]["occurrence"].as_u64().unwrap_or(1);
     let summary = said(value);
@@ -39,7 +45,8 @@ pub(super) fn enqueue_mentions(
         .filter_map(Value::as_str)
         .filter(|id| *id != "owner")
     {
-        if !project.bots.iter().any(|member| member == bot) {
+        let on_project = project.bots.iter().any(|member| member == bot);
+        if !on_project && wake_task_id.is_none() {
             continue;
         }
         let source = if firing {
@@ -54,7 +61,18 @@ pub(super) fn enqueue_mentions(
                 seq: rec.seq,
             }
         };
-        enqueue_tx(tx, &project.id, bot, source, summary)?;
+        if on_project {
+            enqueue_tx(tx, &project.id, bot, source, summary)?;
+        } else if let Some(task_id) = wake_task_id {
+            let open = resolve_task_tx(tx, task_id)
+                .map(|task| !task.status.is_closed())
+                .unwrap_or(false);
+            if open {
+                if let Ok(resolved) = resolve_bot_tx(tx, bot) {
+                    enqueue_task_tx(tx, task_id, &resolved.id, source, summary)?;
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -81,12 +99,17 @@ pub(super) fn apply_wake_firing(
     if task.waiting_wake_seq != Some(source) {
         return Ok(());
     }
+    let task_wake = value["wake_event"]["task"].as_str().is_some();
     let woke: Vec<String> = value["mentions"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|id| *id != "owner" && project.bots.iter().any(|m| m == id))
+        .filter(|id| {
+            *id != "owner"
+                && (project.bots.iter().any(|m| m == id)
+                    || (task_wake && resolve_bot_tx(tx, id).is_ok()))
+        })
         .map(str::to_owned)
         .collect();
     let meta = TaskStatusMeta {

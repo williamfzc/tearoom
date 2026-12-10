@@ -3,10 +3,12 @@ mod asks;
 pub use asks::{project_open_asks, task_open_asks};
 pub mod bot_home;
 pub mod dispatch;
+mod doorbell;
 pub mod hc_templates;
 pub mod inbox;
 pub mod needs;
 pub mod runtime;
+pub mod task_inbox;
 pub mod wake_cron;
 pub(crate) mod wake_parse;
 pub mod wake_payload;
@@ -74,6 +76,26 @@ pub fn panel_name(workspace: &Path, project_id: &str, bot_id: &str) -> Result<St
     hash.update([0]);
     hash.update(bot_id.as_bytes());
     Ok(format!("tr-{}", hex::encode(&hash.finalize()[..12])))
+}
+
+/// Deterministic `hc` panel name for an isolated `(Task, Bot)` side-thread.
+pub fn task_panel_name(workspace: &Path, task_id: &str, bot_id: &str) -> Result<String> {
+    let canonical = fs::canonicalize(workspace).context("resolve workspace root")?;
+    let mut hash = Sha256::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        hash.update(canonical.as_os_str().as_bytes());
+    }
+    #[cfg(not(unix))]
+    hash.update(canonical.to_string_lossy().as_bytes());
+    hash.update([0]);
+    hash.update(b"task");
+    hash.update([0]);
+    hash.update(task_id.as_bytes());
+    hash.update([0]);
+    hash.update(bot_id.as_bytes());
+    Ok(format!("tr-t-{}", hex::encode(&hash.finalize()[..12])))
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {

@@ -294,6 +294,7 @@ mod tests {
                     cwd: "/tmp".into(),
                     prompt: "check".into(),
                     caller_project_id: Some(project.id.clone()),
+                    caller_task_id: None,
                     caller_bot_id: Some(lead.id.clone()),
                     idempotency_key: "w1".into(),
                 },
@@ -317,6 +318,7 @@ mod tests {
                 cwd: "/tmp".into(),
                 prompt: "fix".into(),
                 caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
                 caller_bot_id: Some(lead.id.clone()),
                 idempotency_key: "w2".into(),
             })
@@ -336,6 +338,7 @@ mod tests {
                 cwd: "/tmp".into(),
                 prompt: "extra".into(),
                 caller_project_id: None,
+                caller_task_id: None,
                 caller_bot_id: None,
                 idempotency_key: "w3".into(),
             })
@@ -408,6 +411,7 @@ mod tests {
                 cwd: "/tmp".into(),
                 prompt: "fix".into(),
                 caller_project_id: None,
+                caller_task_id: None,
                 caller_bot_id: None,
                 idempotency_key: "w1".into(),
             })
@@ -445,6 +449,7 @@ mod tests {
                 cwd: "/tmp".into(),
                 prompt: "other".into(),
                 caller_project_id: None,
+                caller_task_id: None,
                 caller_bot_id: None,
                 idempotency_key: "w2".into(),
             })

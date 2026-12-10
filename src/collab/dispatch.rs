@@ -410,6 +410,7 @@ mod tests {
                 cwd: dir.path().display().to_string(),
                 prompt: "verify custom cli".into(),
                 caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
                 caller_bot_id: Some(bot.id.clone()),
                 idempotency_key: "trae-1".into(),
             })

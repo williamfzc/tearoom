@@ -2,9 +2,8 @@
 //! See `wake_hc.rs` for the process implementation and Store for launch bookkeeping.
 
 use crate::collab::wake_records::{firing_content, OpenWake, WakeEnding, WakeOutcome};
-use crate::collab::wakes::WakeNotify;
 use crate::core::{AppendRequest, RUNTIME_AUTHOR};
-use crate::store::{workers::WorkerSpawn, Store};
+use crate::store::Store;
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset};
 use sha2::{Digest, Sha256};
@@ -232,61 +231,14 @@ pub fn fire(
         },
     )?;
     if let (Some(spec), WakeEnding::Fired) = (&wake.clause.worker, outcome.ending) {
-        let task_id = wake_worker_task(store, project_id, wake, occurrence)?;
-        let cwd = spec
-            .cwd
-            .as_deref()
-            .map(|c| resolve_cwd(store.root(), project_id, Some(&task_id), Some(c)))
-            .unwrap_or_else(|| store.task_files_dir(&task_id));
-        let prompt = match outcome.tail.as_deref().filter(|t| !t.trim().is_empty()) {
-            Some(tail) => worker_prompt_with_precheck(&spec.prompt, tail),
-            None => spec.prompt.clone(),
-        };
-        let (caller_project_id, caller_bot_id) = match (spec.notify, recipients.first()) {
-            (WakeNotify::Never, _) | (_, None) => (None, None),
-            (_, Some(bot)) => (Some(project_id.to_owned()), Some(bot.clone())),
-        };
-        let req = WorkerSpawn {
-            task: task_id,
-            command: spec.command.clone(),
-            cwd: cwd.display().to_string(),
-            prompt,
-            caller_project_id,
-            caller_bot_id,
-            idempotency_key: format!("wake-worker:{project_id}:{}:{occurrence}", wake.seq),
-        };
-        let src = Some((wake.seq, occurrence));
-        store.spawn_worker_with_meta(&req, Some(spec.notify.as_str()), src)?;
+        super::wake_run::spawn_wake_worker(
+            store, project_id, wake, occurrence, spec, outcome, recipients,
+        )?;
     }
     Ok(())
 }
 
-fn wake_worker_task(store: &Store, project_id: &str, wake: &OpenWake, occ: u64) -> Result<String> {
-    if let Some(task) = wake
-        .clause
-        .task
-        .as_deref()
-        .and_then(|id| store.resolve_task(id).ok())
-        .filter(|t| !t.status.is_closed())
-    {
-        return Ok(task.id);
-    }
-    let tag = format!("wake-{}-{occ}", wake.seq);
-    if let Some(task) = store
-        .list_tasks(Some(project_id), None)?
-        .into_iter()
-        .find(|t| t.tags.contains(&tag))
-    {
-        return Ok(task.id);
-    }
-    let title = format!("{} (wake #{} run {occ})", wake.text, wake.seq);
-    let tags = ["wake".into(), tag];
-    Ok(store
-        .create_task_with_author(project_id, &title, &wake.text, &tags, &[], RUNTIME_AUTHOR)?
-        .id)
-}
-
-fn worker_prompt_with_precheck(prompt: &str, output: &str) -> String {
+pub(super) fn worker_prompt_with_precheck(prompt: &str, output: &str) -> String {
     const MAX_OUTPUT_BYTES: usize = 8 * 1024;
     let start = output.ceil_char_boundary(output.len().saturating_sub(MAX_OUTPUT_BYTES));
     let quoted = output[start..].replace('\n', "\n    ");

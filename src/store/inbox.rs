@@ -3,8 +3,11 @@
 //! Bot that crashes after reading finds every item still unacknowledged.
 use super::bots::resolve_bot_tx;
 use super::projects::resolve_project_tx;
+use super::task_mail::enqueue_task_tx;
+use super::tasks::resolve_task_tx;
 use super::Store;
-use anyhow::Result;
+use crate::core::{Worker, WorkerState};
+use anyhow::{bail, Result};
 use chrono::Utc;
 use rusqlite::{params, Transaction, TransactionBehavior};
 use serde::Serialize;
@@ -47,7 +50,7 @@ pub(crate) enum Source<'a> {
 }
 
 impl Source<'_> {
-    fn kind(&self) -> &'static str {
+    pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Message { .. } | Self::TaskComment { .. } | Self::TaskAssignment { .. } => {
                 "message"
@@ -56,7 +59,7 @@ impl Source<'_> {
             Self::Wake { .. } => "wake",
         }
     }
-    fn key(&self) -> String {
+    pub(super) fn key(&self) -> String {
         match self {
             Self::Message { project, seq } => format!("msg:{project}:{seq}"),
             Self::TaskComment { task, seq } => format!("task_note:{task}:{seq}"),
@@ -69,7 +72,7 @@ impl Source<'_> {
             } => format!("wake:{project}:{wake_seq}:{occurrence}"),
         }
     }
-    fn reference(&self) -> String {
+    pub(super) fn reference(&self) -> String {
         match self {
             Self::Message { seq, .. } | Self::Wake { wake_seq: seq, .. } => seq.to_string(),
             Self::TaskComment { task, seq } | Self::TaskAssignment { task, seq } => {
@@ -107,6 +110,90 @@ pub(super) fn enqueue_tx(
         ],
     )?;
     Ok(())
+}
+
+/// Validate a Worker's caller binding (owner, Project Bot, or Task Bot).
+pub(super) fn validate_worker_caller_tx(
+    tx: &Transaction<'_>,
+    caller_project_id: Option<&str>,
+    caller_task_id: Option<&str>,
+    caller_bot_id: Option<&str>,
+) -> Result<()> {
+    match (caller_bot_id, caller_task_id, caller_project_id) {
+        (None, None, None) => Ok(()),
+        (None, _, _) => bail!("caller Project or Task requires a caller Bot"),
+        (Some(_), None, None) => bail!("a caller names both a Project/Task and a Bot, or neither"),
+        (Some(bot), Some(task), _) => {
+            let _ = resolve_bot_tx(tx, bot)?;
+            let _ = resolve_task_tx(tx, task)?;
+            Ok(())
+        }
+        (Some(bot), None, Some(project)) => {
+            let project = resolve_project_tx(tx, project)?;
+            if !project.bots.iter().any(|member| member == bot) {
+                bail!("caller Bot is not on the Project");
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Deliver a settled Worker's callback to its caller Task side-thread or Project
+/// mailbox when still reachable and permitted by `notify_policy`.
+pub(super) fn deliver_worker_callback_tx<'a>(
+    tx: &Transaction<'_>,
+    worker: &Worker,
+    ending: WorkerState,
+    text: &str,
+    notify_policy: Option<&'a str>,
+) -> Result<(Vec<String>, Option<&'a str>)> {
+    let policy_allows = match notify_policy {
+        Some("never") => false,
+        Some("on_failure") => ending != WorkerState::Done,
+        _ => true,
+    };
+    let summary = if text.is_empty() {
+        ending.as_str()
+    } else {
+        text
+    };
+    let mut woke = Vec::new();
+    let mut suppressed = None;
+    if let (Some(task), Some(bot)) = (&worker.caller_task_id, &worker.caller_bot_id) {
+        let open_task: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND status NOT IN ('delivered','canceled'))",
+            [task],
+            |r| r.get(0),
+        )?;
+        let bot_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?1)",
+            [bot],
+            |r| r.get(0),
+        )?;
+        if open_task && bot_exists {
+            if policy_allows {
+                enqueue_task_tx(tx, task, bot, Source::Worker(&worker.id), summary)?;
+                woke.push(bot.clone());
+            } else {
+                suppressed = notify_policy;
+            }
+        }
+    } else if let (Some(project), Some(bot)) = (&worker.caller_project_id, &worker.caller_bot_id) {
+        let member: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_bots WHERE project_id=?1 AND bot_id=?2)",
+            params![project, bot],
+            |r| r.get(0),
+        )?;
+        if member {
+            if policy_allows {
+                enqueue_tx(tx, project, bot, Source::Worker(&worker.id), summary)?;
+                woke.push(bot.clone());
+            } else {
+                suppressed = notify_policy;
+            }
+        }
+    }
+    Ok((woke, suppressed))
 }
 
 /// A summary stays a summary: one line, bounded, with an ellipsis when cut.

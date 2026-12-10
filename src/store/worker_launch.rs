@@ -16,21 +16,22 @@ const TASK_SLOTS: i64 = 8;
 const WORKSPACE_SLOTS: i64 = 16;
 
 /// What `worker spawn` asks the Store for.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct WorkerSpawn {
     pub task: String,
     pub command: Vec<String>,
     pub cwd: String,
     pub prompt: String,
-    /// The `(Project, Bot)` session that spawned the Worker; both `None` for
-    /// the owner.
+    /// The `(Project, Bot)` or `(Task, Bot)` session that spawned the Worker;
+    /// all `None` for the owner.
     pub caller_project_id: Option<String>,
+    pub caller_task_id: Option<String>,
     pub caller_bot_id: Option<String>,
     pub idempotency_key: String,
 }
 
 /// The `workers` columns, in the order `read_worker` reads them.
-pub(super) const WORKER_COLUMNS: &str = "id,task_id,caller_project_id,caller_bot_id,command_json,cwd,panel,hc_address,baseline_turn,state,stop_requested,prompt_seq,result_seq,diagnostic_tail,exit_code,signal,error,created,started_ms,finished_ms,cleaned_up";
+pub(super) const WORKER_COLUMNS: &str = "id,task_id,caller_project_id,caller_task_id,caller_bot_id,command_json,cwd,panel,hc_address,baseline_turn,state,stop_requested,prompt_seq,result_seq,diagnostic_tail,exit_code,signal,error,created,started_ms,finished_ms,cleaned_up";
 
 /// The deterministic terminal name of a Worker, by which a launch whose reply
 /// was lost is adopted after a restart.
@@ -217,34 +218,35 @@ pub(super) fn load_worker_tx(conn: &rusqlite::Connection, id: &str) -> Result<Wo
 }
 
 pub(super) fn read_worker(row: &rusqlite::Row<'_>) -> rusqlite::Result<Worker> {
-    let state = WorkerState::parse(&row.get::<_, String>(9)?).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into())
+    let state = WorkerState::parse(&row.get::<_, String>(10)?).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, e.into())
     })?;
-    let command = serde_json::from_str(&row.get::<_, String>(4)?).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+    let command = serde_json::from_str(&row.get::<_, String>(5)?).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
     })?;
     Ok(Worker {
         id: row.get(0)?,
         task_id: row.get(1)?,
         caller_project_id: row.get(2)?,
-        caller_bot_id: row.get(3)?,
+        caller_task_id: row.get(3)?,
+        caller_bot_id: row.get(4)?,
         command,
-        cwd: row.get(5)?,
-        panel: row.get(6)?,
-        hc_address: row.get(7)?,
-        baseline_turn: row.get::<_, Option<i64>>(8)?.map(|turn| turn as u64),
+        cwd: row.get(6)?,
+        panel: row.get(7)?,
+        hc_address: row.get(8)?,
+        baseline_turn: row.get::<_, Option<i64>>(9)?.map(|turn| turn as u64),
         state,
-        stop_requested: row.get::<_, i64>(10)? != 0,
-        prompt_seq: row.get::<_, i64>(11)? as u64,
-        result_seq: row.get::<_, Option<i64>>(12)?.map(|seq| seq as u64),
-        diagnostic_tail: row.get(13)?,
-        exit_code: row.get(14)?,
-        signal: row.get(15)?,
-        error: row.get(16)?,
-        created: row.get(17)?,
-        started_ms: row.get(18)?,
-        finished_ms: row.get(19)?,
-        cleaned_up: row.get::<_, i64>(20)? != 0,
+        stop_requested: row.get::<_, i64>(11)? != 0,
+        prompt_seq: row.get::<_, i64>(12)? as u64,
+        result_seq: row.get::<_, Option<i64>>(13)?.map(|seq| seq as u64),
+        diagnostic_tail: row.get(14)?,
+        exit_code: row.get(15)?,
+        signal: row.get(16)?,
+        error: row.get(17)?,
+        created: row.get(18)?,
+        started_ms: row.get(19)?,
+        finished_ms: row.get(20)?,
+        cleaned_up: row.get::<_, i64>(21)? != 0,
     })
 }
 

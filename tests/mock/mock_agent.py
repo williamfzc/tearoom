@@ -139,16 +139,28 @@ def text(record):
     return content if isinstance(content, str) else content.get("text", "")
 
 
-def mark_session(project):
-    """Record which Bot and Project this process was launched for."""
+def mark_session(project, task=""):
+    """Record which Bot and Project/Task this process was launched for."""
     actor = os.environ["TEAROOM_ACTOR"]
-    files = Path(os.environ["TEAROOM_PROJECT_FILES"])
-    (files / f"ran-{actor}").write_text(json.dumps({
-        "pid": os.getpid(),
-        "actor": actor,
-        "project": project,
-        "files": os.environ["TEAROOM_PROJECT_FILES"],
-    }))
+    if task:
+        files = Path(os.environ["TEAROOM_TASK_FILES"])
+        (files / f"ran-{actor}").write_text(json.dumps({
+            "pid": os.getpid(),
+            "actor": actor,
+            "task": task,
+            "project": project,
+            "task_files": os.environ["TEAROOM_TASK_FILES"],
+            "cwd": os.getcwd(),
+        }))
+    else:
+        files = Path(os.environ["TEAROOM_PROJECT_FILES"])
+        (files / f"ran-{actor}").write_text(json.dumps({
+            "pid": os.getpid(),
+            "actor": actor,
+            "project": project,
+            "files": os.environ["TEAROOM_PROJECT_FILES"],
+            "cwd": os.getcwd(),
+        }))
 
 
 def relay(project, rows, mode):
@@ -175,7 +187,8 @@ def relay(project, rows, mode):
 
 def bot(mode):
     project = os.environ["TEAROOM_PROJECT"]
-    files = Path(os.environ["TEAROOM_PROJECT_FILES"])
+    task = os.environ.get("TEAROOM_TASK", "")
+    files = Path(os.environ["TEAROOM_TASK_FILES"] if task else os.environ["TEAROOM_PROJECT_FILES"])
     if mode == "hold-ready":
         while not (files / "ready").exists():
             time.sleep(0.05)
@@ -192,7 +205,8 @@ def bot(mode):
             (files / "held-pid").write_text(str(os.getpid()))
             while not (files / "release").exists():
                 time.sleep(0.05)
-        rows = cli("project", "inbox", "--project", project)
+        rows = (cli("task", "inbox", "--task", task) if task
+                else cli("project", "inbox", "--project", project))
         if rows:
             if mode == "crash-read" and not (files / "read-before-crash").exists():
                 (files / "read-before-crash").write_text(str(rows[-1]["inbox_seq"]))
@@ -200,7 +214,7 @@ def bot(mode):
             if mode == "task-recovery":
                 task_recovery(project)
             if mode == "mark":
-                mark_session(project)
+                mark_session(project, task)
             if mode == "ask" and any(row["summary"] == "Ask for a decision" for row in rows):
                 cli("project", "send", "--project", project, "--json", json.dumps({
                     "text": "Proceed?", "mentions": ["owner"], "ask": {"options": ["Yes", "No"]},
@@ -211,8 +225,12 @@ def bot(mode):
                           if mode in ("relay-a", "relay-b") else "batches")
             with (files / batch_name).open("a") as batch:
                 batch.write(json.dumps([r["inbox_seq"] for r in rows]) + "\n")
-            cli("project", "inbox", "ack", "--project", project, "--up-to",
-                str(rows[-1]["inbox_seq"]))
+            if task:
+                cli("task", "inbox", "ack", "--task", task, "--up-to",
+                    str(rows[-1]["inbox_seq"]))
+            else:
+                cli("project", "inbox", "ack", "--project", project, "--up-to",
+                    str(rows[-1]["inbox_seq"]))
         status("done" if mode == "done" else "idle")
 
 

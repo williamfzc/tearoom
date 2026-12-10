@@ -1,7 +1,6 @@
 //! Task-bound Worker persistence: spawn admission, reports, and the single
 //! settlement transaction that freezes a result and calls back its caller.
-use super::inbox::{enqueue_tx, Source};
-use super::projects::resolve_project_tx;
+use super::inbox::{deliver_worker_callback_tx, validate_worker_caller_tx};
 use super::streams::{append_tx, content_tx, used_key_tx, Stream};
 use super::task_events::{worker_done_json, worker_spawn_json, TaskStatusMeta};
 use super::task_status::transition_task_tx;
@@ -49,9 +48,6 @@ impl Store {
         if req.prompt.trim().is_empty() {
             bail!("worker prompt is required");
         }
-        if req.caller_project_id.is_some() != req.caller_bot_id.is_some() {
-            bail!("a caller names both a Project and a Bot, or neither");
-        }
         let author = req.caller_bot_id.as_deref().unwrap_or(OWNER_AUTHOR);
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -65,17 +61,12 @@ impl Store {
         if task.status.is_closed() {
             bail!("Task {:?} is closed", task.id);
         }
-        if let Some(project) = &req.caller_project_id {
-            let project = resolve_project_tx(&tx, project)?;
-            let caller = req.caller_bot_id.as_deref();
-            if !project
-                .bots
-                .iter()
-                .any(|member| Some(member.as_str()) == caller)
-            {
-                bail!("caller Bot is not on the Project");
-            }
-        }
+        validate_worker_caller_tx(
+            &tx,
+            req.caller_project_id.as_deref(),
+            req.caller_task_id.as_deref(),
+            req.caller_bot_id.as_deref(),
+        )?;
         let tx = super::worker_policy::admit_spawn_tx(
             tx,
             &task.id,
@@ -127,12 +118,13 @@ impl Store {
         .record;
         tx.execute(
             "INSERT INTO workers
-               (id,task_id,caller_project_id,caller_bot_id,command_json,cwd,panel,state,prompt_seq,created)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8,?9)",
+               (id,task_id,caller_project_id,caller_task_id,caller_bot_id,command_json,cwd,panel,state,prompt_seq,created)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending',?9,?10)",
             params![
                 id,
                 task.id,
                 req.caller_project_id,
+                req.caller_task_id,
                 req.caller_bot_id,
                 serde_json::to_string(&req.command)?,
                 req.cwd,
@@ -226,31 +218,8 @@ impl Store {
         };
         let result_seq = worker.result_seq.filter(|_| ending == WorkerState::Done);
         let notify_policy = spawn_notify_policy_tx(&tx, &worker)?;
-        let policy_allows = match notify_policy.as_deref() {
-            Some("never") => false,
-            Some("on_failure") => ending != WorkerState::Done,
-            _ => true,
-        };
-        let mut woke = Vec::new();
-        let mut notify_suppressed = None;
-        if let (Some(project), Some(bot)) = (&worker.caller_project_id, &worker.caller_bot_id) {
-            let member: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM project_bots WHERE project_id=?1 AND bot_id=?2)",
-                params![project, bot],
-                |r| r.get(0),
-            )?;
-            if member && policy_allows {
-                let summary = if text.is_empty() {
-                    ending.as_str()
-                } else {
-                    text.as_str()
-                };
-                enqueue_tx(&tx, project, bot, Source::Worker(id), summary)?;
-                woke.push(bot.clone());
-            } else if member && !policy_allows {
-                notify_suppressed = notify_policy.as_deref();
-            }
-        }
+        let (woke, notify_suppressed) =
+            deliver_worker_callback_tx(&tx, &worker, ending, &text, notify_policy.as_deref())?;
         let done = worker_done_json(
             &worker,
             ending,

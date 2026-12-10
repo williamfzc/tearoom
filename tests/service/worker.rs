@@ -58,12 +58,13 @@ fn task_handoff_wakes_the_assigned_bot_and_its_worker_returns_to_it() {
     ]);
 
     sb.wait_for("assigned Bot handled the Task handoff", || {
-        let items = sb.inbox(&direct, &bot, true);
+        let items = sb.task_inbox(&task, &bot, true);
         items.len() == 1 && !items[0]["acked_at"].is_null()
     });
-    let items = sb.inbox(&direct, &bot, true);
+    let items = sb.task_inbox(&task, &bot, true);
     assert_eq!(items[0]["source_key"], format!("task_assignment:{task}:2"));
     assert_eq!(items[0]["ref_id"], format!("task:{task}:2"));
+    assert!(sb.inbox(&direct, &bot, true).is_empty());
 
     let event = jsonl(&sb.success(&["task", "read", "--task", &task]))
         .into_iter()
@@ -71,14 +72,45 @@ fn task_handoff_wakes_the_assigned_bot_and_its_worker_returns_to_it() {
         .unwrap();
     assert_eq!(event["content"]["woke"], serde_json::json!([bot]));
 
-    let worker = spawn(&sb, &task, &direct, &bot, "worker-exit");
+    let out = sb
+        .command()
+        .env("TEAROOM_ACTOR", &bot)
+        .env("TEAROOM_TASK", &task)
+        .env("TEAROOM_PROJECT", &project)
+        .args([
+            "worker",
+            "spawn",
+            "--task",
+            &task,
+            "--command",
+            "/usr/bin/python3",
+            "--arg",
+            AGENT,
+            "--arg",
+            "worker-exit",
+            "--arg",
+            BIN,
+            "--prompt",
+            "run the bounded task",
+            "--idempotency-key",
+            "worker-exit",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let worker = json(&out);
     sb.wait_for("the Bot acknowledged its Worker result", || {
         sb.workers(&task)[0]["state"] == "done"
-            && sb.inbox(&direct, &bot, true).iter().any(|item| {
+            && sb.task_inbox(&task, &bot, true).iter().any(|item| {
                 item["source_key"] == format!("worker:{}", id(&worker))
                     && !item["acked_at"].is_null()
             })
     });
+    assert!(sb.inbox(&direct, &bot, true).is_empty());
     assert!(sb.inbox(&project, &bot, true).is_empty());
 }
 
@@ -269,10 +301,11 @@ fn parallel_tasks_keep_failures_replies_and_results_separate() {
         "Yes",
     ]);
     sb.wait_for("the Task answer reached the asking Bot", || {
-        sb.inbox(&direct, &lead, true)
+        sb.task_inbox(task, &lead, true)
             .iter()
             .any(|item| item["kind"] == "message" && !item["acked_at"].is_null())
     });
+    assert!(sb.inbox(&direct, &lead, true).is_empty());
     assert_eq!(show_task(task)["openAsks"], serde_json::json!([]));
     assert!(sb.inbox(&project, &peer, true).is_empty());
 

@@ -234,6 +234,30 @@ impl WakeScheduler {
     }
 }
 
+/// Resolve reachable recipients and dormancy for a wake. For Task-bound wakes,
+/// deleted Bots are filtered out, and one-shot Task waits still fire so a
+/// deleted Bot never strands the Task in `waiting`.
+pub(super) fn resolve_wake_recipients(
+    store: &Store,
+    wake: &OpenWake,
+    roster: &[String],
+    wait: bool,
+) -> Result<(Vec<String>, bool)> {
+    let on_task = wake.clause.task.is_some();
+    let mut recipients = wake.recipients(roster);
+    if on_task {
+        let mut live = Vec::with_capacity(recipients.len());
+        for id in recipients {
+            if store.get_bot(&id)?.is_some() {
+                live.push(id);
+            }
+        }
+        recipients = live;
+    }
+    let dormant = !(on_task && wait) && wake.clause.worker.is_none() && recipients.is_empty();
+    Ok((recipients, dormant))
+}
+
 /// Whether a Record can define, fire, or close a wake — the only Records the
 /// scheduler keeps in its per-Project cache.
 fn matters(record: &Record) -> bool {

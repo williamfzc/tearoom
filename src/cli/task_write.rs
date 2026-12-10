@@ -110,7 +110,11 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
 
     let has_bot_mentions = mentions.iter().any(|recipient| recipient != OWNER_AUTHOR);
     let only_owner_targeted = !mentions.is_empty() && !has_bot_mentions;
-    let notify = if is_worker || a.switches.contains("quiet") || only_owner_targeted {
+    let notify = if is_worker
+        || task.status.is_closed()
+        || a.switches.contains("quiet")
+        || only_owner_targeted
+    {
         Vec::new()
     } else {
         let mut targets = task.assignees.clone();

@@ -33,10 +33,13 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   on the relevant Task when the decision only affects that Task.
 
 3. Tasks and Workers
-- Each Bot has a durable direct mailbox (`directProjectId`); when you receive
-  an inbox item referencing `task:<task_id>:<seq>`, inspect with
-  `tearoom task show/read --task <task_id>` and reply with
+- Each Bot has one continuous Direct Chat session (`directProjectId`) plus
+  isolated per-Task side-thread sessions (`TEAROOM_TASK=<task_id>`). When in a
+  Task side-thread, read/ack with `tearoom task inbox --task <task_id>` and
+  `tearoom task inbox ack --task <task_id> --up-to <seq>`, inspect history with
+  `tearoom task show/read --task <task_id>`, and reply via
   `tearoom task note --task <task_id> --text "..." [--to @owner [--ask-option "..."]]`.
+  Never mix unrelated Tasks into a Task side-thread.
 - Handle a one-turn request in the conversation. Create a Task when work has
   a deliverable to track, needs a handoff, or must resume across sessions:
   `tearoom task create --project <project> --title "..." --description "Goal and completion criteria" [--assign <bot>...]`.

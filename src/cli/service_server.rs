@@ -43,10 +43,15 @@ pub(super) fn serve() -> Result<()> {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|secs| *secs > 0)
         .unwrap_or(1800);
+    let task_idle_seconds = std::env::var("TEAROOM_TASK_IDLE_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .unwrap_or(600);
     super::append_log(
         "INFO",
         &format!(
-            "service started (pid={}, socket={}, idle_secs={idle_seconds})",
+            "service started (pid={}, socket={}, idle_secs={idle_seconds}, task_idle_secs={task_idle_seconds})",
             std::process::id(),
             socket.display()
         ),
@@ -85,7 +90,7 @@ pub(super) fn serve() -> Result<()> {
         }
 
         if !state.stopping {
-            match pulse(&mut state, &mut pump, idle_seconds) {
+            match pulse(&mut state, &mut pump, idle_seconds, task_idle_seconds) {
                 Ok(true) => match super::try_operation_lock() {
                     Ok(Some(_operation)) => {
                         super::append_log("INFO", "idle timeout reached; stopping service");
@@ -141,6 +146,7 @@ fn pulse(
     state: &mut ServiceState,
     current: &mut Option<WorkspacePump>,
     idle_seconds: u64,
+    task_idle_seconds: u64,
 ) -> Result<bool> {
     let Some(ws) = &mut state.workspace else {
         *current = None;
@@ -178,11 +184,12 @@ fn pulse(
         super::append_log("WARN", &format!("worker event stream reset: {note}"));
     }
     let wake_result = pump.wakes.tick(&dispatcher.store, &dispatcher.runtime, now);
-    let inbox_result = pump.inbox.tick(
+    let inbox_result = pump.inbox.tick_with_task_idle(
         &dispatcher.store,
         &dispatcher.runtime,
         now.timestamp_millis().max(0) as u64,
         idle_seconds.saturating_mul(1000),
+        task_idle_seconds.saturating_mul(1000),
     );
     let mut errors = Vec::new();
     if let Err(error) = worker_result {

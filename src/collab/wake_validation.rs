@@ -23,10 +23,12 @@ pub fn validate_wake_clause(
     resolve: &dyn Fn(&str) -> Option<String>,
 ) -> Result<WakeClause, WakeRefusal> {
     let clause = parse_wake_clause(wake, author, resolve)?;
-    if let Some(id) = clause.to.iter().find(|id| !roster.contains(id)) {
-        return Err(refuse(format!(
-            "recipient {id:?} is not on the Project roster"
-        )));
+    if clause.task.is_none() {
+        if let Some(id) = clause.to.iter().find(|id| !roster.contains(id)) {
+            return Err(refuse(format!(
+                "recipient {id:?} is not on the Project roster"
+            )));
+        }
     }
     // A legal integer is not always a time: every arithmetic here is checked,
     // and a plan that cannot be placed on the calendar is refused now rather
@@ -418,6 +420,9 @@ mod tests {
         );
         let wide = vec![BOT.to_owned(), "peer-1a2b3c4d".to_owned()];
         assert!(validate_wake_clause(&wake, BOT, &wide, Utc::now(), &resolve).is_ok());
+        // Task-bound waits on decoupled Projects may address any resolved workspace Bot.
+        let task_wake = json!({"task": "task-1", "to": ["Peer"], "in": 60});
+        assert!(validate_wake_clause(&task_wake, OWNER_AUTHOR, &[], Utc::now(), &resolve).is_ok());
     }
 
     #[test]

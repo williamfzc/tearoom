@@ -149,6 +149,8 @@ impl Store {
             "BEGIN IMMEDIATE;
              UPDATE bot_knocks SET in_flight=0;
              DELETE FROM active_bot_panels;
+             UPDATE task_bot_knocks SET in_flight=0;
+             DELETE FROM active_task_bot_panels;
              COMMIT;",
         )?;
         Ok(())

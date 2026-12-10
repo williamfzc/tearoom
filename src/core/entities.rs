@@ -124,6 +124,8 @@ pub struct Worker {
     pub id: String,
     pub task_id: String,
     pub caller_project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_task_id: Option<String>,
     pub caller_bot_id: Option<String>,
     pub command: Vec<String>,
     pub cwd: String,

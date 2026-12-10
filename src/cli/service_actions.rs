@@ -72,15 +72,25 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
             if runtime.caller.is_none() {
                 bail!("hc did not provide a parent terminal ID; refusing to launch an unmanaged Agent");
             }
-            let project = request.project.as_deref().context("project id missing")?;
             let bot = request.bot.as_deref().context("bot id missing")?;
             let inbox = InboxPump::default();
-            let panel = inbox.restart(&store, &runtime, project, bot, request.confirm)?;
+            let (scope, panel) = if let Some(task) = request.task.as_deref() {
+                (
+                    task,
+                    inbox.restart_task(&store, &runtime, task, bot, request.confirm)?,
+                )
+            } else {
+                let project = request.project.as_deref().context("project id missing")?;
+                (
+                    project,
+                    inbox.restart(&store, &runtime, project, bot, request.confirm)?,
+                )
+            };
             let status = runtime.status(&panel)?;
             super::super::append_log(
                 "INFO",
                 &format!(
-                    "restarted {project}/{bot} panel={panel} status={}",
+                    "restarted {scope}/{bot} panel={panel} status={}",
                     status.as_str()
                 ),
             );

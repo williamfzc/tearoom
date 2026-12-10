@@ -35,20 +35,16 @@ pub(super) struct ServiceState {
     pub stopping: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 pub(super) struct Request {
     pub action: String,
-    #[serde(default)]
     pub root: Option<PathBuf>,
-    #[serde(default)]
     pub identity: Option<Identity>,
-    #[serde(default)]
     pub hc_socket: Option<PathBuf>,
-    #[serde(default)]
     pub project: Option<String>,
-    #[serde(default)]
+    pub task: Option<String>,
     pub bot: Option<String>,
-    #[serde(default)]
     pub confirm: bool,
 }
 
@@ -272,25 +268,12 @@ mod server;
 #[path = "service_shutdown.rs"]
 mod shutdown;
 
-#[cfg(unix)]
-pub(super) use control::{activate, restart_if_running, run_service, service_command};
-
 #[cfg(not(unix))]
-pub(super) fn activate(_root: &Path) -> Result<()> {
-    bail!("local collaboration service requires Unix")
-}
-#[cfg(not(unix))]
-pub(super) fn restart(_root: &Path, _project: &str, _bot: &str, _confirm: bool) -> Result<()> {
-    bail!("local collaboration service requires Unix")
-}
-#[cfg(not(unix))]
-pub(super) fn run_service() -> Result<()> {
-    bail!("local collaboration service requires Unix")
-}
-#[cfg(not(unix))]
-pub(super) fn service_command(_args: &[String]) -> Result<()> {
-    bail!("local collaboration service requires Unix")
-}
+#[path = "service_control_stub.rs"]
+mod control;
+pub(super) use control::{
+    activate, restart_if_running, restart_task_if_running, run_service, service_command,
+};
 
 #[cfg(test)]
 mod tests {

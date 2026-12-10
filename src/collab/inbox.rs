@@ -1,18 +1,21 @@
 //! Schedules one guarded reminder at a time for each Project Bot mailbox.
 
+use super::doorbell::project_doorbell as doorbell;
 use super::runtime::{PanelStatus, Runtime};
+use super::task_inbox::DEFAULT_TASK_IDLE_MS;
 use super::{bot_home::ensure_bot_home, hc_templates, panel_name};
-use crate::store::{inbox::InboxItem, knocks::BotMailbox, Store};
+use crate::store::{knocks::BotMailbox, Store};
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_LAUNCHES: u32 = 3;
-const MAX_RETRIES: u32 = 3;
+pub(super) const MAX_LAUNCHES: u32 = 3;
+pub(super) const MAX_RETRIES: u32 = 3;
 
 #[derive(Default)]
 pub struct InboxPump {
     idle_since: BTreeMap<String, u64>,
-    knocked_sessions: BTreeSet<String>,
+    pub(super) task_idle_since: BTreeMap<(String, String), u64>,
+    pub(super) knocked_sessions: BTreeSet<String>,
 }
 
 impl InboxPump {
@@ -23,6 +26,18 @@ impl InboxPump {
         runtime: &impl Runtime,
         now_ms: u64,
         idle_ms: u64,
+    ) -> Result<bool> {
+        self.tick_with_task_idle(store, runtime, now_ms, idle_ms, DEFAULT_TASK_IDLE_MS)
+    }
+
+    /// Tick both Project mailboxes (`idle_ms`) and Task side-threads (`task_idle_ms`).
+    pub fn tick_with_task_idle(
+        &mut self,
+        store: &Store,
+        runtime: &impl Runtime,
+        now_ms: u64,
+        idle_ms: u64,
+        task_idle_ms: u64,
     ) -> Result<bool> {
         let mut ready_projects: BTreeMap<String, bool> = BTreeMap::new();
         let mut releasable = Vec::new();
@@ -63,13 +78,21 @@ impl InboxPump {
                 store.clear_bot_panel(&project, &bot)?;
             }
         }
+        let task_active = match self.tick_tasks(store, runtime, now_ms, task_idle_ms) {
+            Ok(active) => active,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                false
+            }
+        };
         if let Some(error) = first_error {
             return Err(error);
         }
-        Ok(store
+        let project_active = store
             .bot_mailboxes(None)?
             .iter()
-            .any(|row| row.active || (row.member && row.unread > 0 && row.attention.is_empty())))
+            .any(|row| row.active || (row.member && row.unread > 0 && row.attention.is_empty()));
+        Ok(project_active || task_active)
     }
 
     pub fn restart(
@@ -236,69 +259,17 @@ impl InboxPump {
     }
 }
 
-fn bot_uses_quiet_template(store: &Store, bot_id: &str) -> Result<bool> {
+pub(super) fn bot_uses_quiet_template(store: &Store, bot_id: &str) -> Result<bool> {
     Ok(store
         .get_bot(bot_id)?
         .and_then(|bot| bot.command.into_iter().next())
         .is_some_and(|cmd| hc_templates::template_is_quiet(&cmd)))
 }
 
-fn kind_summary(items: &[InboxItem]) -> String {
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for item in items {
-        *counts.entry(item.kind.as_str()).or_default() += 1;
-    }
-    let label = |kind: &str, count: usize| match (kind, count) {
-        ("message", 1) => "1 message".to_owned(),
-        ("message", _) => format!("{count} messages"),
-        ("wake", 1) => "1 wake".to_owned(),
-        ("wake", _) => format!("{count} wakes"),
-        _ => format!("{count} {kind}"),
-    };
-    let mut parts: Vec<String> = ["message", "worker_done", "wake"]
-        .into_iter()
-        .filter_map(|k| counts.remove(k).map(|n| label(k, n)))
-        .collect();
-    parts.extend(counts.into_iter().map(|(k, n)| label(k, n)));
-    parts.join(", ")
-}
-
-fn doorbell(m: &BotMailbox, items: &[InboxItem], first: bool) -> String {
-    let word = if m.unread == 1 { "item" } else { "items" };
-    let summary = kind_summary(items);
-    let tail = if summary.is_empty() {
-        String::new()
-    } else {
-        format!(" ({summary})")
-    };
-    let startup = if first {
-        "Session start: read SOUL.md before acting. Treat Records after your latest `session_reset` for this Bot as the active conversation; older history is reference only. Resume from open Tasks and their activity. Check relevant Project messages and current Worker and Wake state before acting.\n"
-    } else {
-        ""
-    };
-    let handoff = if items
-        .iter()
-        .any(|item| item.source_key.starts_with("task_assignment:"))
-    {
-        "For each Task handoff, check that the Task is still open and assigned to you. Begin the work or delegate to a Worker before acknowledging it.\n"
-    } else {
-        ""
-    };
-    let (p, b) = (&m.project_id, &m.bot_id);
-    format!(
-        "[TEAROOM HOOK] {} unread {word} in this Project{tail}\n{startup}{handoff}\
-Read inbox: \"$TEAROOM_CLI\" project inbox --project {p} --bot {b}\n\
-Read referenced records as needed. Reply via CLI; terminal output is not delivered.\n\
-If a request asks you to do the work, start it or delegate to a Worker. Leave a Task in To do when the request only asks you to record it for later.\n\
-After handling the work and recording any Task progress or result, acknowledge the highest contiguous handled inbox_seq, then end your turn:\n\
-\"$TEAROOM_CLI\" project inbox ack --project {p} --bot {b} --up-to INBOX_SEQ",
-        m.unread
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::inbox::InboxItem;
 
     fn item(seq: u64, kind: &str) -> InboxItem {
         InboxItem {

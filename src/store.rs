@@ -13,6 +13,8 @@ mod streams;
 mod task_assignees;
 mod task_events;
 mod task_handoffs;
+pub mod task_knocks;
+pub mod task_mail;
 mod task_status;
 pub mod tasks;
 pub mod wake_db;
@@ -179,18 +181,13 @@ fn check_version(conn: &Connection) -> Result<()> {
 /// Apply additive Format-6 extensions on existing databases and backfill
 /// implicit direct Projects for Bots created before direct chat existed.
 fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
-    let has_direct_col = {
-        let mut stmt = conn.prepare("PRAGMA table_info(projects)")?;
-        let cols = stmt
-            .query_map([], |r| r.get::<_, String>(1))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        cols.iter().any(|name| name == "direct_bot_id")
-    };
-    let has_assignees: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='task_assignees'",
-        [],
-        |r| r.get(0),
-    )?;
+    let has_direct_col = has_column(conn, "projects", "direct_bot_id")?;
+    let has_caller_task_col = has_column(conn, "workers", "caller_task_id")?;
+    let has_assignees = has_table(conn, "task_assignees")?;
+    let has_settings = has_table(conn, "workspace_settings")?;
+    let has_task_mail = has_table(conn, "task_bot_inbox")?
+        && has_table(conn, "task_bot_knocks")?
+        && has_table(conn, "active_task_bot_panels")?;
     let missing_direct: i64 = if has_direct_col {
         conn.query_row(
             "SELECT COUNT(*) FROM bots WHERE NOT EXISTS(SELECT 1 FROM projects WHERE direct_bot_id=bots.id)",
@@ -200,18 +197,25 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
     } else {
         1
     };
-    let has_settings: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='workspace_settings'",
-        [],
-        |r| r.get(0),
-    )?;
-    if has_direct_col && has_assignees == 1 && missing_direct == 0 && has_settings == 1 {
+    if has_direct_col
+        && has_caller_task_col
+        && has_assignees
+        && has_settings
+        && has_task_mail
+        && missing_direct == 0
+    {
         return Ok(());
     }
     let tx = conn.transaction()?;
     if !has_direct_col {
         tx.execute(
             "ALTER TABLE projects ADD COLUMN direct_bot_id TEXT NULL REFERENCES bots(id) ON DELETE CASCADE",
+            [],
+        )?;
+    }
+    if !has_caller_task_col {
+        tx.execute(
+            "ALTER TABLE workers ADD COLUMN caller_task_id TEXT NULL REFERENCES tasks(id) ON DELETE SET NULL",
             [],
         )?;
     }
@@ -222,7 +226,21 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
            PRIMARY KEY(task_id, bot_id));
          CREATE INDEX IF NOT EXISTS idx_task_assignees_bot ON task_assignees(bot_id);
          CREATE TABLE IF NOT EXISTS workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL,
-           updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);",
+           updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS task_bot_inbox (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+           bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, inbox_seq INTEGER NOT NULL,
+           source_key TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('message','worker_done','wake')),
+           ref_id TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, acked_at TEXT NULL,
+           PRIMARY KEY(task_id, bot_id, inbox_seq), UNIQUE(task_id, bot_id, source_key));
+         CREATE INDEX IF NOT EXISTS idx_task_bot_inbox_unread ON task_bot_inbox(task_id, bot_id, inbox_seq) WHERE acked_at IS NULL;
+         CREATE TABLE IF NOT EXISTS task_bot_knocks (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+           bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, panel TEXT NOT NULL,
+           in_flight INTEGER NOT NULL DEFAULT 0, last_knock_seq INTEGER NOT NULL DEFAULT 0,
+           launch_fails INTEGER NOT NULL DEFAULT 0, knock_retries INTEGER NOT NULL DEFAULT 0,
+           next_retry_ms INTEGER NOT NULL DEFAULT 0, attention TEXT NOT NULL DEFAULT '',
+           PRIMARY KEY(task_id, bot_id));
+         CREATE TABLE IF NOT EXISTS active_task_bot_panels (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+           bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, PRIMARY KEY(task_id, bot_id));",
     )?;
     let mut stmt = tx.prepare(
         "SELECT id, name FROM bots WHERE NOT EXISTS(SELECT 1 FROM projects WHERE direct_bot_id=bots.id)",
@@ -240,4 +258,21 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
         Store::ensure_dir(&root.join("projects").join(&project_id).join("files"))?;
     }
     Ok(())
+}
+
+fn has_column(conn: &Connection, table: &str, col: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let cols = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(cols.iter().any(|name| name == col))
+}
+
+fn has_table(conn: &Connection, table: &str) -> Result<bool> {
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [table],
+        |r| r.get(0),
+    )?;
+    Ok(exists == 1)
 }

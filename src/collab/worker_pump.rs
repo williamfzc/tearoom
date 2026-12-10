@@ -270,6 +270,7 @@ mod tests {
                 cwd: dir.path().display().to_string(),
                 prompt: "do reported work".into(),
                 caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
                 caller_bot_id: Some(bot.id.clone()),
                 idempotency_key: "k1".into(),
             })
@@ -318,6 +319,7 @@ mod tests {
                 cwd: dir.path().display().to_string(),
                 prompt: "do unreported work".into(),
                 caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
                 caller_bot_id: Some(bot.id.clone()),
                 idempotency_key: "k2".into(),
             })
