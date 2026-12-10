@@ -101,38 +101,14 @@ pub(crate) fn snapshot_json_at(root: &Path) -> Result<Value> {
                 .iter()
                 .filter(|w| w.caller_bot_id.as_deref() == Some(b.id.as_str()) && w.state.active())
                 .count();
-            let direct_id = store.bot_direct_project(&b.id).ok().flatten();
-            if let Some(ref did) = direct_id {
-                direct_ids.insert(did.clone(), b.id.clone());
-            }
-            let mailbox = direct_id
-                .as_deref()
-                .and_then(|did| store.bot_mailboxes(Some(did)).ok())
-                .and_then(|rows| rows.into_iter().find(|row| row.bot_id == b.id));
-            let panel = direct_id
-                .as_deref()
-                .and_then(|did| panel_name(store.root(), did, &b.id).ok());
-            let open_asks = match direct_id.as_deref() {
-                Some(id) => project_open_asks(&store.read_project(id, 0, None)?),
-                None => Vec::new(),
-            };
-            let status = panel.as_deref().and_then(|p| states.get(p).cloned());
-            let activity = panel.as_deref().and_then(|p| activities.get(p).cloned());
-            Ok(json!({
-                "id": b.id,
-                "name": b.name,
-                "command": b.command,
-                "home": store.bot_home_dir(&b.id),
-                "projectCount": members,
-                "activeCount": active,
-                "directProjectId": direct_id,
-                "openAskCount": open_asks.len(),
-                "openAsks": open_asks,
-                "unread": mailbox.as_ref().map_or(0, |m| m.unread),
-                "attention": mailbox.as_ref().map_or("", |m| m.attention.as_str()),
-                "status": status,
-                "activity": activity,
-            }))
+            bot_card(
+                &store,
+                b,
+                members,
+                active,
+                (&states, &activities),
+                &mut direct_ids,
+            )
         })
         .collect::<Result<Vec<_>>>()?;
     let project_json = projects
@@ -146,6 +122,77 @@ pub(crate) fn snapshot_json_at(root: &Path) -> Result<Value> {
         "workspaceTags": tags, "workerPolicy": store.worker_policy()?,
         "theme": tearoom::store::theme::read_theme_config(store.root()),
         "bots": bot_json, "projects": project_json, "runningWakes": running_wakes
+    }))
+}
+
+fn bot_card(
+    store: &Store,
+    b: &tearoom::core::Bot,
+    members: usize,
+    active: usize,
+    panels: (&BTreeMap<String, String>, &BTreeMap<String, String>),
+    direct_ids: &mut BTreeMap<String, String>,
+) -> Result<Value> {
+    let direct_id = store.bot_direct_project(&b.id).ok().flatten();
+    let sides = store.list_bot_side_projects(&b.id)?;
+    let mut threads = Vec::with_capacity(1 + sides.len());
+    let mut open_asks = Vec::new();
+    let mut unread: u64 = 0;
+    let mut attention = String::new();
+    let mut status: Option<String> = None;
+    let mut activity: Option<String> = None;
+    let mut best_rank: u8 = 0;
+    let mut inspect = |pid: &str, title: &str, kind: &str, created: &str| -> Result<()> {
+        direct_ids.insert(pid.to_owned(), b.id.clone());
+        let mailbox = store
+            .bot_mailboxes(Some(pid))
+            .ok()
+            .and_then(|rows| rows.into_iter().find(|row| row.bot_id == b.id));
+        let panel = panel_name(store.root(), pid, &b.id).ok();
+        let records = store.read_project(pid, 0, None)?;
+        let asks = project_open_asks(&records);
+        let st = panel.as_deref().and_then(|p| panels.0.get(p).cloned());
+        let act = panel.as_deref().and_then(|p| panels.1.get(p).cloned());
+        let u = mailbox.as_ref().map_or(0, |m| m.unread);
+        let att = mailbox.as_ref().map_or("", |m| m.attention.as_str());
+        threads.push(json!({
+            "id": pid, "title": title, "kind": kind, "live": st.is_some(),
+            "status": st, "activity": act, "unread": u, "attention": att,
+            "openAskCount": asks.len(), "recordCount": records.len(), "created": created,
+        }));
+        open_asks.extend(asks);
+        unread += u;
+        if attention.is_empty() && !att.is_empty() {
+            attention = att.to_owned();
+        }
+        let rank = match st.as_deref() {
+            Some("blocked" | "error") => 3,
+            Some("working") => 2,
+            _ if kind == "main" => 1,
+            _ => 0,
+        };
+        if rank > best_rank {
+            best_rank = rank;
+            status = st;
+            activity = act;
+        }
+        Ok(())
+    };
+    if let Some(ref did) = direct_id {
+        let created = store
+            .get_project(did)?
+            .map(|p| p.created)
+            .unwrap_or_else(|| b.created.clone());
+        inspect(did, "Main", "main", &created)?;
+    }
+    for side in &sides {
+        inspect(&side.id, &side.title, "side", &side.created)?;
+    }
+    Ok(json!({
+        "id": b.id, "name": b.name, "command": b.command, "home": store.bot_home_dir(&b.id),
+        "projectCount": members, "activeCount": active, "directProjectId": direct_id,
+        "threads": threads, "openAskCount": open_asks.len(), "openAsks": open_asks,
+        "unread": unread, "attention": attention, "status": status, "activity": activity,
     }))
 }
 
@@ -363,5 +410,37 @@ mod tests {
         assert_eq!(wakes[0]["text"], "Nightly checks");
         assert_eq!(wakes[0]["startedMs"], 42_000);
         assert_eq!(wakes[0]["kind"], "worker");
+
+        // Side session threads appear under `bots[0].threads` and stay out of `projects`.
+        let side = store
+            .create_bot_side_project(&bot.id, Some("Side QA"))
+            .unwrap();
+        store
+            .append_project(
+                &side.id,
+                AppendRequest {
+                    author: &bot.id,
+                    content: &json!({
+                        "text": "Confirm side fix?",
+                        "mentions": ["owner"],
+                        "ask": {"options": ["Yes"]}
+                    })
+                    .to_string(),
+                    idempotency_key: "side-ask-1",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+        let with_side = snapshot_json_at(dir.path()).unwrap();
+        assert_eq!(with_side["projects"].as_array().unwrap().len(), 1);
+        let threads = with_side["bots"][0]["threads"].as_array().unwrap();
+        assert_eq!(threads.len(), 2);
+        assert_eq!(threads[0]["kind"], "main");
+        assert_eq!(threads[0]["openAskCount"], 1);
+        assert_eq!(threads[1]["id"], side.id);
+        assert_eq!(threads[1]["kind"], "side");
+        assert_eq!(threads[1]["title"], "Side QA");
+        assert_eq!(threads[1]["openAskCount"], 1);
+        assert_eq!(with_side["bots"][0]["openAskCount"], 2);
     }
 }

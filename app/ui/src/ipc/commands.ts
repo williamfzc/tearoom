@@ -15,6 +15,8 @@ export interface CommandArgs {
   bot_create: { name: string; command: string[]; soul?: string | null };
   bot_update: { bot: Id; name?: string; command?: string[]; soul?: string };
   bot_delete: { bot: Id; confirm?: boolean };
+  bot_thread_create: { bot: Id; title?: string };
+  bot_thread_close: { project: Id; confirm: boolean };
   bot_files_list: { bot: Id };
   bot_file_read: { bot: Id; path: string };
   bot_file_write: { bot: Id; path: string; content: string };
@@ -79,6 +81,8 @@ export interface CommandResult {
   available_agents: AgentList;
   agent_probe: { botReady?: boolean; cwd?: string; observedState?: string | null; exited?: boolean; exitCode?: number | null; output?: string | null; recommendation?: string };
   bot_create: { id: Id };
+  bot_thread_create: { id: Id; title: string; side_bot_id?: Id };
+  bot_thread_close: { id: Id; bot: Id; closed: boolean; deleted: boolean };
   project_create: { id: Id };
   task_create: { id: Id };
   project_attachment_upload: AttachmentRef;

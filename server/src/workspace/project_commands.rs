@@ -224,7 +224,7 @@ fn detail(reference: &str) -> Result<Value> {
         |panel| states.get(panel).map(String::as_str),
     );
     Ok(
-        json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "directBotId": project.direct_bot_id, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id)}),
+        json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "directBotId": project.direct_bot_id, "sideBotId": project.side_bot_id, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id)}),
     )
 }
 

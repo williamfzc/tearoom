@@ -9,7 +9,7 @@ use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use std::fs;
 
 /// The `projects` columns in the order `read_project` reads them.
-const COLUMNS: &str = "id,number,title,created,direct_bot_id";
+pub(super) const COLUMNS: &str = "id,number,title,created,direct_bot_id,side_bot_id";
 
 impl Store {
     pub fn create_project(&self, title: &str, bots: &[String]) -> Result<Project> {
@@ -55,13 +55,9 @@ impl Store {
             title: title.to_owned(),
             bots: members,
             direct_bot_id: None,
+            side_bot_id: None,
             created,
         })
-    }
-
-    pub fn bot_direct_project(&self, bot_id: &str) -> Result<Option<String>> {
-        let conn = self.conn()?;
-        bot_direct_project_tx(&conn, bot_id)
     }
 
     pub fn get_project(&self, project_id: &str) -> Result<Option<Project>> {
@@ -88,7 +84,7 @@ impl Store {
         let conn = self.conn()?;
         let mut statement = conn.prepare(&format!(
             "SELECT {COLUMNS} FROM projects
-             WHERE direct_bot_id IS NULL
+             WHERE direct_bot_id IS NULL AND side_bot_id IS NULL
                AND (?1 IS NULL OR EXISTS(
                    SELECT 1 FROM project_bots WHERE project_id=projects.id AND bot_id=?1))
              ORDER BY number"
@@ -116,8 +112,8 @@ impl Store {
         rows.into_iter().map(|p| with_members(&conn, p)).collect()
     }
 
-    /// Edit the title and optional Bot membership. Direct Projects keep their
-    /// sole Bot; user Projects may stay empty.
+    /// Edit the title and optional Bot membership. Direct and side-session Projects
+    /// keep their sole Bot; user Projects may stay empty.
     pub fn update_project(
         &self,
         project_ref: &str,
@@ -132,8 +128,10 @@ impl Store {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut project = resolve_project_tx(&tx, project_ref)?;
-        if project.direct_bot_id.is_some() && (!add.is_empty() || !remove.is_empty()) {
-            bail!("cannot change Bot membership on a Bot's direct Project");
+        if (project.direct_bot_id.is_some() || project.side_bot_id.is_some())
+            && (!add.is_empty() || !remove.is_empty())
+        {
+            bail!("cannot change Bot membership on a Bot's direct or side session Project");
         }
         if let Some(title) = title {
             tx.execute(
@@ -202,20 +200,6 @@ impl Store {
     }
 }
 
-/// Look up a Bot's implicit Direct Project inside an active SQLite transaction.
-pub(super) fn bot_direct_project_tx(
-    conn: &rusqlite::Connection,
-    bot_id: &str,
-) -> Result<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT id FROM projects WHERE direct_bot_id=?1",
-            [bot_id],
-            |r| r.get(0),
-        )
-        .optional()?)
-}
-
 /// Resolve a Project by id, `#number`, or unique title.
 pub(crate) fn resolve_project_tx(conn: &rusqlite::Connection, reference: &str) -> Result<Project> {
     let key = reference.trim().trim_start_matches('#');
@@ -233,7 +217,8 @@ pub(crate) fn resolve_project_tx(conn: &rusqlite::Connection, reference: &str) -
         Some(project) => project,
         None => {
             let titles: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM projects WHERE title=?1 AND direct_bot_id IS NULL",
+                "SELECT COUNT(*) FROM projects
+                 WHERE title=?1 AND direct_bot_id IS NULL AND side_bot_id IS NULL",
                 [reference.trim()],
                 |r| r.get(0),
             )?;
@@ -244,7 +229,10 @@ pub(crate) fn resolve_project_tx(conn: &rusqlite::Connection, reference: &str) -
                 );
             }
             conn.query_row(
-                &format!("SELECT {COLUMNS} FROM projects WHERE title=?1 AND direct_bot_id IS NULL"),
+                &format!(
+                    "SELECT {COLUMNS} FROM projects
+                     WHERE title=?1 AND direct_bot_id IS NULL AND side_bot_id IS NULL"
+                ),
                 [reference.trim()],
                 read_project,
             )
@@ -269,12 +257,12 @@ pub(super) fn next_counter(tx: &Transaction<'_>, name: &str) -> Result<u64> {
     )
 }
 
-fn with_members(conn: &rusqlite::Connection, mut project: Project) -> Result<Project> {
+pub(super) fn with_members(conn: &rusqlite::Connection, mut project: Project) -> Result<Project> {
     project.bots = members(conn, &project.id)?;
     Ok(project)
 }
 
-fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
+pub(super) fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     let number = u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0);
     Ok(Project {
         id: row.get(0)?,
@@ -282,6 +270,7 @@ fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
         title: row.get(2)?,
         bots: Vec::new(),
         direct_bot_id: row.get(4)?,
+        side_bot_id: row.get(5)?,
         created: row.get(3)?,
     })
 }
@@ -294,4 +283,106 @@ fn members(conn: &rusqlite::Connection, project_id: &str) -> Result<Vec<String>>
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(statement);
     Ok(members)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bot_side_projects_lifecycle_isolation_and_cascade() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Agy", &["pi".into()]).unwrap();
+        let other = store.create_bot("Codex", &["codex".into()]).unwrap();
+        let main_id = store.bot_direct_project(&bot.id).unwrap().unwrap();
+        let user_project = store
+            .create_project("Workspace", std::slice::from_ref(&bot.id))
+            .unwrap();
+
+        let side1 = store.create_bot_side_project(&bot.id, None).unwrap();
+        assert_eq!(side1.title, "Side 1");
+        assert_eq!(side1.direct_bot_id, None);
+        assert_eq!(side1.side_bot_id.as_deref(), Some(bot.id.as_str()));
+        assert_eq!(side1.bots, vec![bot.id.clone()]);
+        assert!(store.project_files_dir(&side1.id).is_dir());
+
+        let side2 = store
+            .create_bot_side_project(&bot.id, Some("  Debug notes  "))
+            .unwrap();
+        assert_eq!(side2.title, "Debug notes");
+        assert_eq!(side2.side_bot_id.as_deref(), Some(bot.id.as_str()));
+
+        // list_projects excludes both direct and side projects.
+        let listed = store.list_projects(None).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, user_project.id);
+        let listed_for_bot = store.list_projects(Some(&bot.id)).unwrap();
+        assert_eq!(listed_for_bot.len(), 1);
+        assert_eq!(listed_for_bot[0].id, user_project.id);
+
+        // bot_direct_project stays pinned to Main.
+        assert_eq!(
+            store.bot_direct_project(&bot.id).unwrap().as_deref(),
+            Some(main_id.as_str())
+        );
+
+        // list_bot_side_projects returns side sessions in creation order.
+        let sides = store.list_bot_side_projects(&bot.id).unwrap();
+        assert_eq!(
+            sides.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            vec![side1.id.as_str(), side2.id.as_str()]
+        );
+
+        // Side projects can be renamed while keeping their sole Bot immutable.
+        let renamed = store
+            .update_project(&side1.id, Some("Scratchpad"), &[], &[])
+            .unwrap();
+        assert_eq!(renamed.title, "Scratchpad");
+        assert!(store
+            .update_project(&side1.id, None, std::slice::from_ref(&other.id), &[])
+            .is_err());
+        assert!(store
+            .update_project(&side1.id, None, &[], std::slice::from_ref(&bot.id))
+            .is_err());
+
+        // Main direct project still refuses direct deletion; side project deletes cleanly.
+        assert!(store.delete_project(&main_id).is_err());
+        let deleted = store.delete_project(&side1.id).unwrap();
+        assert_eq!(deleted.id, side1.id);
+        assert!(!store.root().join("projects").join(&side1.id).exists());
+        assert_eq!(store.list_bot_side_projects(&bot.id).unwrap().len(), 1);
+
+        // Removing the Bot from the user Project allows deleting the Bot even while
+        // side sessions remain, cascading both Main and remaining Side sessions.
+        store
+            .update_project(&user_project.id, None, &[], std::slice::from_ref(&bot.id))
+            .unwrap();
+        store.delete_bot(&bot.id, true).unwrap();
+        assert!(store.get_project(&main_id).unwrap().is_none());
+        assert!(store.get_project(&side2.id).unwrap().is_none());
+        assert!(!store.root().join("projects").join(&side2.id).exists());
+    }
+
+    #[test]
+    fn existing_format6_store_migrates_side_bot_id_idempotently() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Migrated", &["pi".into()]).unwrap();
+        drop(store);
+
+        // Simulate a pre-side-tabs Format-6 database by dropping `side_bot_id`.
+        let conn = rusqlite::Connection::open(dir.path().join("tearoom.sqlite")).unwrap();
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS idx_projects_side_bot;
+             ALTER TABLE projects DROP COLUMN side_bot_id;",
+        )
+        .unwrap();
+        drop(conn);
+
+        let reopened = Store::open(dir.path()).unwrap();
+        let side = reopened.create_bot_side_project(&bot.id, None).unwrap();
+        assert_eq!(side.side_bot_id.as_deref(), Some(bot.id.as_str()));
+        assert_eq!(reopened.list_bot_side_projects(&bot.id).unwrap().len(), 1);
+    }
 }

@@ -8,8 +8,10 @@ CREATE TABLE workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL,
   updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);
 CREATE TABLE projects (id TEXT PRIMARY KEY, number INTEGER NOT NULL UNIQUE,
   title TEXT NOT NULL, direct_bot_id TEXT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  side_bot_id TEXT NULL REFERENCES bots(id) ON DELETE CASCADE,
   created TEXT NOT NULL);
 CREATE UNIQUE INDEX idx_projects_direct_bot ON projects(direct_bot_id) WHERE direct_bot_id IS NOT NULL;
+CREATE INDEX idx_projects_side_bot ON projects(side_bot_id) WHERE side_bot_id IS NOT NULL;
 CREATE TABLE project_bots (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE RESTRICT, position INTEGER NOT NULL,
   PRIMARY KEY (project_id, bot_id));

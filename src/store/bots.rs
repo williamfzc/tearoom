@@ -94,7 +94,7 @@ impl Store {
         let members: i64 = tx.query_row(
             "SELECT COUNT(*) FROM project_bots pb
              JOIN projects p ON p.id=pb.project_id
-             WHERE pb.bot_id=?1 AND p.direct_bot_id IS NULL",
+             WHERE pb.bot_id=?1 AND p.direct_bot_id IS NULL AND p.side_bot_id IS NULL",
             [&bot.id],
             |r| r.get(0),
         )?;
@@ -108,7 +108,8 @@ impl Store {
         let unread: i64 = tx.query_row(
             "SELECT COUNT(*) FROM bot_inbox bi
              JOIN projects p ON p.id=bi.project_id
-             WHERE bi.bot_id=?1 AND bi.acked_at IS NULL AND p.direct_bot_id IS NULL",
+             WHERE bi.bot_id=?1 AND bi.acked_at IS NULL
+               AND p.direct_bot_id IS NULL AND p.side_bot_id IS NULL",
             [&bot.id],
             |r| r.get(0),
         )?;
@@ -121,23 +122,22 @@ impl Store {
         if !confirm && self.bot_home_dir(&bot.id).exists() {
             bail!("bot {:?} has a home; repeat with --confirm", bot.name)
         }
-        let direct_id: Option<String> = tx
-            .query_row(
-                "SELECT id FROM projects WHERE direct_bot_id=?1",
-                [&bot.id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(ref did) = direct_id {
-            tx.execute("DELETE FROM projects WHERE id=?1", [did])?;
+        let mut stmt =
+            tx.prepare("SELECT id FROM projects WHERE direct_bot_id=?1 OR side_bot_id=?1")?;
+        let owned_ids = stmt
+            .query_map([&bot.id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        for pid in &owned_ids {
+            tx.execute("DELETE FROM projects WHERE id=?1", [pid])?;
         }
         tx.execute("DELETE FROM bots WHERE id=?1", [&bot.id])?;
         tx.commit()?;
         drop(conn);
-        if let Some(did) = direct_id {
-            let direct_dir = self.root().join("projects").join(did);
-            if direct_dir.exists() {
-                fs::remove_dir_all(direct_dir)?;
+        for pid in owned_ids {
+            let dir = self.root().join("projects").join(pid);
+            if dir.exists() {
+                fs::remove_dir_all(dir)?;
             }
         }
         let home = self.bot_home_dir(&bot.id);

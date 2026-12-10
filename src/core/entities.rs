@@ -20,6 +20,8 @@ pub struct Project {
     pub bots: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direct_bot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_bot_id: Option<String>,
     pub created: String,
 }
 

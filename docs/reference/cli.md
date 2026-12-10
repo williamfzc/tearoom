@@ -27,6 +27,9 @@ tearoom bot update --bot <bot> [--name <new-name>] [--command <program> [--arg <
 tearoom bot delete --bot <bot> [--confirm]
 tearoom bot list
 tearoom bot show --bot <bot>
+tearoom bot thread create --bot <bot> [--title <title>]
+tearoom bot thread list --bot <bot>
+tearoom bot thread close --project <project> --confirm
 
 tearoom project create --title <title> [--bot <bot,...>]
 tearoom project update --project <project> [--title <new-title>] [--add-bot <bot,...>] [--remove-bot <bot,...>]
@@ -103,12 +106,23 @@ Otherwise it uses `owner`.
   without overwriting `MEMORY.md`. Command edits affect newly started sessions
   only.
 - `bot delete --bot <bot>` refuses while any user Project (`direct_bot_id IS
-  NULL`) still lists the Bot or unresolved deliveries remain; requires
-  `--confirm`, cascades its implicit direct Project, and never alters historical
+  NULL` and `side_bot_id IS NULL`) still lists the Bot or unresolved deliveries
+  remain; requires `--confirm`, cascades its implicit direct Project and any
+  side-session Projects (stopping live panels), and never alters historical
   Records on user Projects.
 - `bot list` (JSONL) and `bot show --bot <bot>` (JSON) return `id`, `name`,
   `command`, `home`, `purpose` (first paragraph of `SOUL.md`), `directProjectId`,
   and `created`.
+- `bot thread create --bot <bot> [--title <title>]` creates an isolated
+  side-session Project (`side_bot_id`, hidden from `project list`) with the Bot
+  as its sole immutable member, reusing `project_records`, `bot_inbox`, and
+  per-Project `hc` panel isolation without affecting Model B Task routing (which
+  stays pinned to the Bot's Main `direct_bot_id` Project).
+- `bot thread list --bot <bot>` prints JSONL entries for the Bot's Main direct
+  session (`kind: "main"`) followed by its side sessions (`kind: "side"`).
+- `bot thread close --project <project> --confirm` stops that side session's
+  `hc` terminal if live and deletes the side-session Project; refuses non-side
+  Projects (including the Bot's Main direct chat).
 
 ## Projects
 
@@ -119,9 +133,11 @@ Otherwise it uses `owner`.
   the Format-6 store first; no Bot setup is required. Creates no hidden Tasks
   and wakes nobody.
 - `project update` edits `--title` and Bot membership (`--add-bot`,
-  `--remove-bot`; removing the final Bot of a direct Project is refused).
+  `--remove-bot`; changing Bot membership on a direct or side-session Project is
+  refused, while renaming a side-session title is allowed).
 - `project list [--bot <bot>]` prints JSONL user Projects (`direct_bot_id IS
-  NULL`) with `id`, `number`, `title`, `bots`, open task counts, and `needs_you`
+  NULL` and `side_bot_id IS NULL`) with `id`, `number`, `title`, `bots`, open
+  task counts, and `needs_you`
   counts. The reasons are the three defined in
   [product.md](../product.md#desktop-workspace) (`ask`, `blocked`,
   `attention`); listing derives them from Store rows only and never needs `hc`.

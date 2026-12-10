@@ -134,12 +134,41 @@ async function runScenario(browser, { name, body, options = {} }) {
       initialized: state.initialized, home: "/tmp/tearoom-format6",
       workspaceTags: [...new Set(state.tasks.flatMap((x) => x.tags))].sort(),
       bots: state.bots.map((b) => {
+        const makeThread = (pid, title, kind, created) => {
+          const key = `${pid}:${b.id}`;
+          const panel = state.panels.get(key);
+          const proj = project(pid);
+          const openAsks = proj?.openAsks || [];
+          const unread = proj?.attention?.botId === b.id ? 1 : 0;
+          const attention = proj?.attention?.botId === b.id ? "Knock retries exhausted" : "";
+          const recs = records("project", pid);
+          return {
+            id: pid, title, kind, live: Boolean(panel?.live ?? panel),
+            status: panel ? { state: panel.state } : null, activity: panel?.activity ?? null,
+            unread, attention, openAskCount: openAsks.length, recordCount: recs.length, created,
+          };
+        };
+        const mainThread = makeThread(b.directProjectId, "Main", "main", b.created || "");
+        const sideThreads = state.projects
+          .filter((p) => p.sideBotId === b.id)
+          .map((p) => makeThread(p.id, p.title, "side", p.created || ""));
+        const threads = [mainThread, ...sideThreads];
+        const openAsks = [b.directProjectId, ...sideThreads.map((t) => t.id)]
+          .flatMap((pid) => project(pid)?.openAsks || []);
         const key = `${b.directProjectId}:${b.id}`;
         const panel = state.panels.get(key);
-        const openAsks = project(b.directProjectId)?.openAsks || [];
-        return { ...b, status: panel ? { state: panel.state } : null, openAskCount: openAsks.length, openAsks, activeCount: state.workers.filter((w) => w.caller_bot_id === b.id && w.state === "running").length };
+        return {
+          ...b,
+          threads,
+          status: panel ? { state: panel.state } : null,
+          openAskCount: openAsks.length,
+          openAsks,
+          unread: threads.reduce((sum, t) => sum + t.unread, 0),
+          attention: threads.find((t) => t.attention)?.attention || "",
+          activeCount: state.workers.filter((w) => w.caller_bot_id === b.id && w.state === "running").length,
+        };
       }),
-      projects: state.projects.filter((p) => !p.directBotId).map((p) => { syncProject(p); return { ...p, tasks: projectTasks(p.id).map((t) => ({ ...t, workers: taskWorkers(t.id) })), bots: [...p.bots] }; }),
+      projects: state.projects.filter((p) => !p.directBotId && !p.sideBotId).map((p) => { syncProject(p); return { ...p, tasks: projectTasks(p.id).map((t) => ({ ...t, workers: taskWorkers(t.id) })), bots: [...p.bots] }; }),
       runningWakes: state.projects.flatMap((p) => (p.openWakes || []).filter((w) => w.running).map((w) => ({
         projectId: p.id,
         projectTitle: p.directBotId ? (bot(p.directBotId)?.name || p.title) : p.title,
@@ -382,6 +411,26 @@ async function runScenario(browser, { name, body, options = {} }) {
           return item;
         }
         if (command === "bot_delete") { state.bots = state.bots.filter((b) => b.id !== args.bot); return { id: args.bot, deleted: true }; }
+        if (command === "bot_thread_create") {
+          const b = bot(args.bot);
+          const existing = state.projects.filter((p) => p.sideBotId === b.id);
+          let n = existing.length + 1;
+          while (existing.some((p) => p.title === `Side ${n}`)) n += 1;
+          const title = (args.title || "").trim() || `Side ${n}`;
+          const id = `side-${b.id}-${state.nextProject++}`;
+          const item = { id, number: 0, title, bots: [b.id], sideBotId: b.id, side_bot_id: b.id, created: now(), tasks: [], counts: {}, needsYou: [], projectNeeds: [], openAsks: [], openWakes: [], attention: null };
+          state.projects.push(item);
+          records("project", id);
+          return item;
+        }
+        if (command === "bot_thread_close") {
+          if (args.confirm !== true) throw new Error("confirmation is required");
+          const item = project(args.project);
+          if (!item?.sideBotId) throw new Error("not a Bot side session");
+          state.projects = state.projects.filter((p) => p.id !== args.project);
+          state.projectRecords.delete(`project:${args.project}`);
+          return { id: args.project, bot: item.sideBotId, closed: true, deleted: true };
+        }
         if (command === "bot_files_list") { const map = state.files.get(args.bot) || {}; return { botId: args.bot, files: Object.keys(map).map((path) => ({ path, readonly: ["AGENTS.md", "CLAUDE.md"].includes(path) })) }; }
         if (command === "bot_file_read") { const map = state.files.get(args.bot) || {}; return { path: args.path, readonly: args.path === "AGENTS.md", content: map[args.path] || "" }; }
         if (command === "bot_file_write") { state.files.get(args.bot)[args.path] = args.content; return { saved: true }; }
@@ -2149,6 +2198,101 @@ scenario("Home page: Needs you triage, Running pulse, Recently delivered, and Si
   check("clearing all Needs you and Running shows All clear and expands Recently delivered",
     (await page.locator("#workspace-view .home-workspace").textContent()).includes("All clear")
     && (await page.locator(".home-group-delivered").getAttribute("open")) !== null);
+}, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
+
+scenario("Bot Direct Chat session tab bar, side tabs, and Main reset", async (page, check) => {
+  await openWorkspace(page);
+  await createBotViaRail(page, "GLM-5.3");
+  const { botId, directId } = await page.evaluate(() => ({
+    botId: window.__STATE__.bots[0].id,
+    directId: window.__STATE__.bots[0].directProjectId,
+  }));
+
+  await page.waitForSelector(".bot-tab-bar [role='tab']");
+  const mainTab = page.locator(".bot-tab-bar").getByRole("tab", { name: "Main" });
+  check("Main tab is active by default with New side session and New main session actions",
+    await mainTab.getAttribute("aria-selected") === "true"
+    && await page.locator(".bot-tab-bar").getByRole("button", { name: "New side session", exact: true }).isVisible()
+    && await page.locator(".bot-tab-bar [data-action='new-main-session']").isVisible());
+
+  await page.evaluate(([project, bot]) => window.__TAURI_INTERNALS__.invoke("project_send", {
+    project, text: "Main topic alpha", to: [bot],
+  }), [directId, botId]);
+  await page.getByText("Main topic alpha", { exact: true }).waitFor();
+
+  await page.locator(".bot-tab-bar [data-action='new-main-session']").click();
+  await page.waitForSelector(".session-reset-divider");
+  check("New main session button appends session_reset boundary on Main",
+    await page.evaluate((did) => window.__STATE__.calls.some((c) => c.cmd === "project_new_session" && c.args.project === did && c.args.confirm === true), directId));
+
+  await page.locator(".bot-tab-bar").getByRole("button", { name: "New side session", exact: true }).click();
+  const sideTab = page.locator(".bot-tab-bar").getByRole("tab", { name: "Side 1" });
+  await sideTab.waitFor();
+  check("clicking + creates Side 1 tab, switches to it, and isolates its transcript from Main",
+    await sideTab.getAttribute("aria-selected") === "true"
+    && await mainTab.getAttribute("aria-selected") === "false"
+    && await page.getByText("Main topic alpha", { exact: true }).count() === 0
+    && await page.locator("#rail-projects .rail-project-item").count() === 0);
+
+  const sideId = await sideTab.getAttribute("data-thread-id");
+  await page.evaluate(([project, bot]) => window.__TAURI_INTERNALS__.invoke("project_send", {
+    project, text: "Side tangent beta", to: [bot],
+  }), [sideId, botId]);
+  await page.getByText("Side tangent beta", { exact: true }).waitFor();
+
+  await mainTab.click();
+  await page.getByText("Main topic alpha", { exact: true }).waitFor();
+  check("switching back to Main restores Main transcript without Side records",
+    await mainTab.getAttribute("aria-selected") === "true"
+    && await page.getByText("Side tangent beta", { exact: true }).count() === 0);
+
+  await sideTab.click();
+  await page.getByText("Side tangent beta", { exact: true }).waitFor();
+  check("switching back to Side 1 preserves its separate records",
+    await sideTab.getAttribute("aria-selected") === "true"
+    && await page.getByText("Main topic alpha", { exact: true }).count() === 0);
+
+  await sideTab.dblclick();
+  const renameInput = page.locator(".bot-tab-rename");
+  await renameInput.waitFor();
+  await renameInput.fill("Debug branch");
+  await renameInput.press("Enter");
+  const renamedTab = page.locator(".bot-tab-bar").getByRole("tab", { name: "Debug branch" });
+  await renamedTab.waitFor();
+  check("double-clicking a side tab renames it via project_update",
+    await renamedTab.getAttribute("aria-selected") === "true");
+
+  // Add an empty second side tab and check responsive overflow at 760px and 1440px.
+  await page.locator(".bot-tab-bar").getByRole("button", { name: "New side session", exact: true }).click();
+  const side2Tab = page.locator(".bot-tab-bar").getByRole("tab", { name: "Side 2" });
+  await side2Tab.waitFor();
+  for (const width of [760, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.waitForTimeout(60);
+    const noOverflow = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")]
+      .every((node) => node.scrollWidth <= node.clientWidth + 1));
+    check(`${width}px Bot Direct Chat with multiple tabs has zero horizontal overflow`, noOverflow);
+  }
+  await page.setViewportSize({ width: 1280, height: 820 });
+
+  // Closing an empty side tab requires no dialog and returns to Main.
+  await page.locator(".bot-tab-bar").getByRole("button", { name: "Close Side 2", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector(".bot-tab-bar [aria-label='Close Side 2']"));
+  check("closing an empty side tab removes it cleanly and returns focus to Main",
+    await mainTab.getAttribute("aria-selected") === "true");
+
+  // Closing a non-empty side tab confirms and removes it.
+  await renamedTab.click();
+  await page.getByText("Side tangent beta", { exact: true }).waitFor();
+  let sawConfirm = false;
+  page.once("dialog", async (dialog) => { sawConfirm = true; await dialog.accept(); });
+  await page.locator(".bot-tab-bar").getByRole("button", { name: "Close Debug branch", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector(".bot-tab-bar [aria-label='Close Debug branch']"));
+  await page.getByText("Main topic alpha", { exact: true }).waitFor();
+  check("closing a non-empty side tab confirms deletion and returns cleanly to Main",
+    sawConfirm
+    && await mainTab.getAttribute("aria-selected") === "true"
+    && await page.locator(".bot-tab-bar [role='tab']").count() === 1);
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
 const selected = scenarioFilter

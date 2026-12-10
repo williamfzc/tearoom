@@ -52,6 +52,20 @@ pub struct BotDeleteArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BotThreadCreateArgs {
+    pub bot: String,
+    pub title: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BotThreadCloseArgs {
+    pub project: String,
+    pub confirm: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BotFilesListArgs {
     pub bot: String,
 }

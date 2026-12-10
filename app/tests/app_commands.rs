@@ -1491,3 +1491,119 @@ fn desktop_ipc_task_workspace_and_worktree_prompt_policy() {
     assert_eq!(snap_after_theme["theme"]["theme"], "slate");
     assert_eq!(snap_after_theme["theme"]["dark"]["accent"], "#57B598");
 }
+
+#[test]
+fn desktop_ipc_bot_side_threads_lifecycle_and_isolation() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let sandbox = Sandbox::new();
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let invoke = |cmd, args| invoke_json(&webview, cmd, args);
+    let ok = |cmd, args| invoke(cmd, args).unwrap_or_else(|error| panic!("{cmd}: {error}"));
+
+    let bot = ok(
+        "bot_create",
+        json!({"name": "TabsBot", "command": ["/bin/false"]}),
+    );
+    let bot_id = identifier(&bot).to_owned();
+    let direct_id = bot["directProjectId"].as_str().unwrap().to_owned();
+
+    let snap0 = ok("workspace_snapshot", json!({}));
+    let threads0 = snap0["bots"][0]["threads"].as_array().unwrap();
+    assert_eq!(threads0.len(), 1, "{snap0}");
+    assert_eq!(threads0[0]["id"], direct_id);
+    assert_eq!(threads0[0]["title"], "Main");
+    assert_eq!(threads0[0]["kind"], "main");
+    assert!(snap0["projects"].as_array().unwrap().is_empty());
+
+    let side = ok("bot_thread_create", json!({"bot": bot_id}));
+    let side_id = identifier(&side).to_owned();
+    assert_eq!(side["title"], "Side 1", "{side}");
+    assert_eq!(side["side_bot_id"], bot_id, "{side}");
+
+    let snap1 = ok("workspace_snapshot", json!({}));
+    assert!(
+        snap1["projects"].as_array().unwrap().is_empty(),
+        "side sessions must not pollute top-level projects: {snap1}"
+    );
+    let threads1 = snap1["bots"][0]["threads"].as_array().unwrap();
+    assert_eq!(threads1.len(), 2, "{snap1}");
+    assert_eq!(threads1[1]["id"], side_id);
+    assert_eq!(threads1[1]["title"], "Side 1");
+    assert_eq!(threads1[1]["kind"], "side");
+
+    // Records written to Main and Side tabs remain completely isolated.
+    ok(
+        "project_send",
+        json!({"project": direct_id, "text": "Main message", "quiet": true}),
+    );
+    ok(
+        "project_send",
+        json!({"project": side_id, "text": "Side tangent", "quiet": true}),
+    );
+    let main_records = ok("project_records", json!({"project": direct_id, "after": 0}));
+    let side_records = ok("project_records", json!({"project": side_id, "after": 0}));
+    let text_of = |rec: &Value| {
+        rec["content"]
+            .as_str()
+            .or_else(|| rec["content"]["text"].as_str())
+            .unwrap_or("")
+            .to_owned()
+    };
+    assert_eq!(main_records["records"].as_array().unwrap().len(), 1);
+    assert_eq!(text_of(&main_records["records"][0]), "Main message");
+    assert_eq!(side_records["records"].as_array().unwrap().len(), 1);
+    assert_eq!(text_of(&side_records["records"][0]), "Side tangent");
+
+    // Renaming a side tab works via project_update and reflects in snapshot threads.
+    ok(
+        "project_update",
+        json!({"project": side_id, "title": "Scratchpad"}),
+    );
+    let snap2 = ok("workspace_snapshot", json!({}));
+    assert_eq!(snap2["bots"][0]["threads"][1]["title"], "Scratchpad");
+    assert_eq!(snap2["bots"][0]["threads"][1]["recordCount"], 1);
+
+    // CLI `bot thread list` reports Main + Side threads.
+    let list_out = sandbox.cli(&["bot", "thread", "list", "--bot", &bot_id]);
+    let list_lines: Vec<Value> = String::from_utf8(list_out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(list_lines.len(), 2);
+    assert_eq!(list_lines[0]["kind"], "main");
+    assert_eq!(list_lines[1]["kind"], "side");
+    assert_eq!(list_lines[1]["title"], "Scratchpad");
+
+    // Refuses closing Main direct chat or closing without confirmation.
+    assert!(invoke(
+        "bot_thread_close",
+        json!({"project": direct_id, "confirm": true})
+    )
+    .is_err());
+    assert!(invoke(
+        "bot_thread_close",
+        json!({"project": side_id, "confirm": false})
+    )
+    .is_err());
+
+    // Closing the side tab deletes it while keeping Main intact.
+    let closed = ok(
+        "bot_thread_close",
+        json!({"project": side_id, "confirm": true}),
+    );
+    assert_eq!(closed["closed"], true);
+    assert_eq!(closed["deleted"], true);
+    let snap3 = ok("workspace_snapshot", json!({}));
+    assert_eq!(snap3["bots"][0]["threads"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ok("project_records", json!({"project": direct_id, "after": 0}))["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

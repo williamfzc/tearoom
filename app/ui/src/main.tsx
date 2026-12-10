@@ -6,6 +6,7 @@ import "../app.css";
 import "../format6.css";
 import "../overlays.css";
 import "./styles/task-peek.css";
+import "./styles/bot-tabs.css";
 import "./styles/motion.css";
 import "./styles/home.css";
 import { Shell } from "./Shell";

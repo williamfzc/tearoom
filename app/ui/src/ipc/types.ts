@@ -16,12 +16,9 @@ export interface Need {
 }
 
 export interface WorkerCounts {
-  active: number;
-  settled: number;
+  active: number; settled: number;
   /** Per-phase active counts; absent on snapshots older than the projection. */
-  pending?: number;
-  launching?: number;
-  running?: number;
+  pending?: number; launching?: number; running?: number;
 }
 export interface TaskBotThreadCounts { working: number }
 export interface ProjectCounts {
@@ -74,11 +71,18 @@ export interface ProjectSummary {
 
 export type LivePanelState = string | { state?: string; status?: string } | null;
 
+export interface BotThreadSummary {
+  id: Id; title: string; kind: "main" | "side"; live: boolean;
+  status: LivePanelState; activity?: string | null; unread: number;
+  attention: string; openAskCount: number; recordCount?: number; created?: string;
+}
+
 export interface BotSummary {
   id: Id;
   name: string;
   command: string[];
   directProjectId: Id;
+  threads?: BotThreadSummary[];
   home: string;
   purpose: string;
   projects?: number;

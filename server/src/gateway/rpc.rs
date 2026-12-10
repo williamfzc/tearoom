@@ -60,6 +60,14 @@ pub async fn dispatch(Path(command): Path<String>, body: Bytes) -> ApiResult {
             let a: BotDeleteArgs = parse_args(payload)?;
             map_res(bot_commands::bot_delete(a.bot, a.confirm).await)
         }
+        "bot_thread_create" => {
+            let a: BotThreadCreateArgs = parse_args(payload)?;
+            map_res(bot_commands::bot_thread_create(a.bot, a.title).await)
+        }
+        "bot_thread_close" => {
+            let a: BotThreadCloseArgs = parse_args(payload)?;
+            map_res(bot_commands::bot_thread_close(a.project, a.confirm).await)
+        }
         "bot_files_list" => {
             let a: BotFilesListArgs = parse_args(payload)?;
             blocking(move || bot_commands::bot_files_list(a.bot)).await

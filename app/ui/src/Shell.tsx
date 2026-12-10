@@ -16,7 +16,7 @@ import { HomeWorkspace } from "./features/home/HomeWorkspace";
 import { ProjectWorkspace } from "./features/projects/ProjectWorkspace";
 import { TaskInspector } from "./features/tasks/TaskInspector";
 import { WorkspaceSettings } from "./features/settings/WorkspaceSettings";
-import { useWorkspace, type Route } from "./state/useWorkspace";
+import { resolveBotThread, useWorkspace, type Route } from "./state/useWorkspace";
 
 type Modal = { kind: CreateKind; projectId?: string } | { kind: "bot-settings"; bot: BotSummary } | { kind: "bot-schedules"; bot: BotSummary };
 
@@ -25,7 +25,7 @@ function focus(selector: string) {
 }
 
 export function Shell() {
-  const { snapshot, agents, route, taskId, projectRead, taskRead, readError, select, refresh } = useWorkspace();
+  const { snapshot, agents, route, taskId, botThreads, projectRead, taskRead, readError, select, selectBotThread, refresh } = useWorkspace();
   const [modal, setModal] = useState<Modal | null>(null);
   const [actionError, setActionError] = useState("");
   const [previewFile, setPreviewFile] = useState<PreviewTarget | null>(null);
@@ -40,7 +40,8 @@ export function Shell() {
   const tasks = projects.flatMap((project) => project.tasks);
   const activeBot = route.kind === "bot" ? bots.find((bot) => bot.id === route.id) : undefined;
   const activeProject = route.kind === "project" ? projects.find((project) => project.id === route.id) : undefined;
-  const readProjectId = activeBot?.directProjectId ?? activeProject?.id;
+  const activeBotThreadId = activeBot ? resolveBotThread(activeBot, botThreads[activeBot.id]) : undefined;
+  const readProjectId = activeBotThreadId ?? activeProject?.id;
   const currentProjectRead = projectRead?.id === readProjectId ? projectRead : null;
   const currentTaskRead = taskRead?.id === taskId ? taskRead : null;
   const activeTask = currentTaskRead?.detail ?? tasks.find((task) => task.id === taskId);
@@ -182,12 +183,17 @@ export function Shell() {
       {route.kind === "settings" ? <section className="f6-canvas workspace-settings">
         <WorkspaceSettings path={snapshot.home} agents={agents} policy={snapshot.workerPolicy} onRecovered={refresh} />
       </section> : route.kind === "bot" ? <BotDirectPage key={activeBot?.id} bot={activeBot ?? null}
+        activeThreadId={activeBotThreadId}
+        onSelectThread={(threadId) => { if (activeBot) selectBotThread(activeBot.id, threadId); }}
         directProject={currentProjectRead?.detail} records={currentProjectRead?.records ?? []}
         loading={Boolean(readProjectId && !currentProjectRead)}
         tasks={tasks} agents={agents} onTask={openTask} onOpenFile={openFile}
         onTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
         onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
-        onOpenSchedules={(bot) => openModal({ kind: "bot-schedules", bot })}
+        onOpenSchedules={(bot) => {
+          if (activeBotThreadId && activeBotThreadId !== bot.directProjectId) selectBotThread(bot.id, bot.directProjectId);
+          openModal({ kind: "bot-schedules", bot });
+        }}
         onOpenSettings={(bot) => openModal({ kind: "bot-settings", bot })}
         onAddBot={() => openCreate("bot")} onRefresh={refresh} onError={reportError} />
       : activeProject ? <ProjectWorkspace key={activeProject.id} project={activeProject}

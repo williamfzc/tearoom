@@ -31,6 +31,8 @@ mod desktop {
             bot_commands::bot_create,
             bot_commands::bot_update,
             bot_commands::bot_delete,
+            bot_commands::bot_thread_create,
+            bot_commands::bot_thread_close,
             bot_commands::bot_files_list,
             bot_commands::bot_file_read,
             bot_commands::bot_file_write,

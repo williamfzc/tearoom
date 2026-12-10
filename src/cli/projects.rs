@@ -2,6 +2,7 @@
 use super::views::{project_row, project_summary, Live};
 use super::{open_store, parse, parse_seq, print_json, refuse_worker, require, split_refs};
 use crate::collab::inbox::InboxPump;
+use crate::collab::runtime::Runtime;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
@@ -112,7 +113,13 @@ fn delete(raw: &[String]) -> Result<()> {
     if !a.switches.contains("confirm") {
         bail!("repeat with --confirm to delete Project")
     }
-    let p = open_store()?.delete_project(a.get("project"))?;
+    let store = open_store()?;
+    let target = store.resolve_project(a.get("project"))?;
+    if target.direct_bot_id.is_some() {
+        bail!("cannot delete a Bot's direct chat directly; delete the Bot instead");
+    }
+    super::hc_runtime(&store)?.stop_project(&target.id)?;
+    let p = store.delete_project(&target.id)?;
     print_json(&json!({"id": p.id, "deleted": true}))
 }
 

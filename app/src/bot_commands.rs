@@ -27,6 +27,16 @@ pub async fn bot_delete(bot: String, confirm: Option<bool>) -> Result<Value, Str
 }
 
 #[tauri::command]
+pub async fn bot_thread_create(bot: String, title: Option<String>) -> Result<Value, String> {
+    ws::bot_thread_create(bot, title).await
+}
+
+#[tauri::command]
+pub async fn bot_thread_close(project: String, confirm: bool) -> Result<Value, String> {
+    ws::bot_thread_close(project, confirm).await
+}
+
+#[tauri::command]
 pub fn bot_files_list(bot: String) -> Result<Value, String> {
     ws::bot_files_list(bot)
 }

@@ -2,7 +2,7 @@
 // Keeps route changes synchronous and publishes only the latest IPC read.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { transport } from "../ipc/transport";
-import type { AgentDto, WorkspaceSnapshot } from "../ipc/types";
+import type { AgentDto, BotSummary, WorkspaceSnapshot } from "../ipc/types";
 import { syncThemeConfig, themeSyncEpoch } from "./appearance";
 import { readWorkspaceSelection, type ProjectRead, type TaskRead } from "./workspace-reads";
 
@@ -21,14 +21,23 @@ function survivingRoute(snapshot: WorkspaceSnapshot, route: Route): Route {
   return home;
 }
 
+export function resolveBotThread(bot: BotSummary, preferred?: string | null): string {
+  if (preferred && (preferred === bot.directProjectId || bot.threads?.some((t) => t.id === preferred))) {
+    return preferred;
+  }
+  return bot.directProjectId;
+}
+
 export function useWorkspace() {
   const [selection, setSelection] = useState<Selection>({ route: home, taskId: null });
+  const [botThreads, setBotThreads] = useState<Record<string, string>>({});
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>();
   const [agents, setAgents] = useState<AgentDto[]>([]);
   const [projectRead, setProjectRead] = useState<ProjectRead | null>(null);
   const [taskRead, setTaskRead] = useState<TaskRead | null>(null);
   const [readError, setReadError] = useState("");
   const selected = useRef(selection);
+  const activeThreads = useRef(botThreads);
   const cachedAgents = useRef(agents);
   const sequence = useRef(0);
   const pending = useRef(false);
@@ -56,8 +65,13 @@ export function useWorkspace() {
         ? selected.current.taskId : null;
       select(route, taskId);
       setSnapshot(data);
+      const activeBot = route.kind === "bot" ? data.bots.find((bot) => bot.id === route.id) : undefined;
       const projectId = route.kind === "project" ? route.id
-        : route.kind === "bot" ? data.bots.find((bot) => bot.id === route.id)?.directProjectId : null;
+        : activeBot ? resolveBotThread(activeBot, activeThreads.current[activeBot.id]) : null;
+      if (activeBot && projectId && activeThreads.current[activeBot.id] && activeThreads.current[activeBot.id] !== projectId) {
+        activeThreads.current = { ...activeThreads.current, [activeBot.id]: projectId };
+        setBotThreads(activeThreads.current);
+      }
       const [project, task] = await readWorkspaceSelection(projectId, taskId);
       if (token !== sequence.current) return;
       setProjectRead(project);
@@ -69,6 +83,12 @@ export function useWorkspace() {
       if (token === sequence.current) pending.current = false;
     }
   }, [select]);
+
+  const selectBotThread = useCallback((botId: string, threadId: string) => {
+    activeThreads.current = { ...activeThreads.current, [botId]: threadId };
+    setBotThreads(activeThreads.current);
+    void refresh();
+  }, [refresh]);
 
   useEffect(() => {
     void refresh();
@@ -93,5 +113,5 @@ export function useWorkspace() {
     };
   }, [refresh]);
 
-  return { ...selection, snapshot, agents, projectRead, taskRead, readError, select, refresh };
+  return { ...selection, botThreads, snapshot, agents, projectRead, taskRead, readError, select, selectBotThread, refresh };
 }

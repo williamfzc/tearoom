@@ -78,11 +78,17 @@ Task workspaces) from **Bots** (direct conversational command centers):
     Task Side Peek instead. Each row's timestamp follows its latest Task
     activity and advances its relative time without a full board refresh.
   - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
-    implicit direct Project (`direct_bot_id`): a clean single-row header (Bot
-    name, live status pill only while active or needing attention, quiet monospace
+    implicit direct Project (`direct_bot_id`) plus optional isolated **Side
+    session** tabs (`side_bot_id`): a clean single-row header (Bot name, live
+    status pill only while active or needing attention, quiet monospace
     `Agent · Model` label, `Schedules N` when standing wakes exist, `Settings`,
     and a compact `⋯` menu with **Schedules** when empty, **Open terminal**,
-    and **New session**), a left-aligned Markdown stream
+    and **New session**), a compact **Session tab bar** directly below the
+    header (**Main** permanent tab, closable **Side** tabs with double-click
+    inline rename, silent-at-rest live dots and unread/ask badges, `+` to open
+    a new isolated side session, and a right-aligned **New main session** /
+    **New session** action to restart the active tab's conversation), a
+    left-aligned Markdown stream
     with inline cross-project `#number` Task links, up to nine right-edge
     navigation dots (opening their turn preview leftward for clicking or
     dragging through turns), an inline `is working…` status, and a docked

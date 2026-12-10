@@ -52,6 +52,44 @@ pub async fn bot_delete(bot: String, confirm: Option<bool>) -> Result<Value, Str
     .map_err(|e| format!("bot delete task failed: {e}"))?
 }
 
+pub async fn bot_thread_create(bot: String, title: Option<String>) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut args = vec![
+            "bot".to_owned(),
+            "thread".to_owned(),
+            "create".to_owned(),
+            "--bot".to_owned(),
+            bot,
+        ];
+        if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+            args.push("--title".into());
+            args.push(title);
+        }
+        run_checked(&args).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| format!("bot thread create failed: {e}"))?
+}
+
+pub async fn bot_thread_close(project: String, confirm: bool) -> Result<Value, String> {
+    if !confirm {
+        return Err("confirmation is required to close a side session".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        let args = vec![
+            "bot".to_owned(),
+            "thread".to_owned(),
+            "close".to_owned(),
+            "--project".to_owned(),
+            project,
+            "--confirm".to_owned(),
+        ];
+        run_checked(&args).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| format!("bot thread close failed: {e}"))?
+}
+
 pub fn bot_files_list(bot: String) -> Result<Value, String> {
     bot_files_list_impl(&bot).map_err(|e| format!("{e:#}"))
 }

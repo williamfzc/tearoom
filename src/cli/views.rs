@@ -110,6 +110,7 @@ pub(super) fn project_summary(
         "title": project.title,
         "bots": project.bots,
         "directBotId": project.direct_bot_id,
+        "sideBotId": project.side_bot_id,
         "created": project.created,
         "filesDir": store.project_files_dir(&project.id),
         "recordCount": records.len(),

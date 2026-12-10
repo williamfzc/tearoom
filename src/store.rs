@@ -2,6 +2,7 @@
 //! `tearoom.sqlite`, and SQLite transactions plus durable artifact paths.
 //! Domain operations live in the focused Store extension modules.
 pub mod attachments;
+mod bot_threads;
 pub mod bots;
 pub mod inbox;
 pub mod knocks;
@@ -184,6 +185,7 @@ fn check_version(conn: &Connection) -> Result<()> {
 /// implicit direct Projects for Bots created before direct chat existed.
 fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
     let has_direct_col = has_column(conn, "projects", "direct_bot_id")?;
+    let has_side_col = has_column(conn, "projects", "side_bot_id")?;
     let has_caller_task_col = has_column(conn, "workers", "caller_task_id")?;
     let has_task_workspace_col = has_column(conn, "tasks", "workspace")?;
     let has_assignees = has_table(conn, "task_assignees")?;
@@ -201,6 +203,7 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
         1
     };
     if has_direct_col
+        && has_side_col
         && has_caller_task_col
         && has_task_workspace_col
         && has_assignees
@@ -217,6 +220,12 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
             [],
         )?;
     }
+    if !has_side_col {
+        tx.execute(
+            "ALTER TABLE projects ADD COLUMN side_bot_id TEXT NULL REFERENCES bots(id) ON DELETE CASCADE",
+            [],
+        )?;
+    }
     if !has_caller_task_col {
         tx.execute(
             "ALTER TABLE workers ADD COLUMN caller_task_id TEXT NULL REFERENCES tasks(id) ON DELETE SET NULL",
@@ -228,6 +237,7 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
     }
     tx.execute_batch(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_direct_bot ON projects(direct_bot_id) WHERE direct_bot_id IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS idx_projects_side_bot ON projects(side_bot_id) WHERE side_bot_id IS NOT NULL;
          CREATE TABLE IF NOT EXISTS task_assignees (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
            bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, created TEXT NOT NULL,
            PRIMARY KEY(task_id, bot_id));

@@ -1,8 +1,9 @@
 //! The per-(Project, Bot) mailbox. A row is inserted in the same transaction
 //! as the event that caused it and leaves only through an explicit ack, so a
 //! Bot that crashes after reading finds every item still unacknowledged.
+use super::bot_threads::bot_direct_project_tx;
 use super::bots::resolve_bot_tx;
-use super::projects::{bot_direct_project_tx, resolve_project_tx};
+use super::projects::resolve_project_tx;
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{Worker, WorkerState};
