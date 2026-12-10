@@ -6,8 +6,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import type { PanelTarget, PanelStatus, TerminalEvent } from "../ipc/types";
-import { createChannel, transport } from "../ipc/transport";
+import type { PanelTarget, PanelStatus } from "../ipc/types";
+import { transport, type TerminalHandle } from "../ipc/transport";
 
 export interface TerminalDrawerHandle {
   readonly open: boolean;
@@ -20,8 +20,6 @@ type StatusTone = "working" | "needs" | "ready" | "waking" | "off";
 
 const DARK = { background: "#111110", foreground: "#F2F0EA", cursor: "#F2F0EA" };
 const LIGHT = { background: "#FAF9F5", foreground: "#141413", cursor: "#141413" };
-const encode = (text: string) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""));
-const decode = (text: string) => Uint8Array.from(atob(text), (ch) => ch.charCodeAt(0));
 
 function sameTarget(left: PanelTarget | null, right: PanelTarget) {
   return Boolean(left && left.project === right.project && left.task === right.task && left.bot === right.bot
@@ -59,7 +57,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const terminal = useRef<Terminal | null>(null);
   const fitAddon = useRef<FitAddon | null>(null);
-  const viewer = useRef<number | null>(null);
+  const viewer = useRef<TerminalHandle | null>(null);
   const pending = useRef<Promise<unknown>>(Promise.resolve());
   const actionRef = useRef<HTMLButtonElement>(null);
 
@@ -67,8 +65,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     const attached = viewer.current;
     if (attached !== null) {
       viewer.current = null;
-      const detached = transport.detachPanel({ session: attached }).catch(() => undefined);
-      pending.current = Promise.all([pending.current, detached]);
+      attached.close();
     }
     terminal.current?.dispose();
     terminal.current = null;
@@ -81,10 +78,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     if (!sessionRef.current || !currentTerminal || document.hidden) return;
     try {
       fitAddon.current?.fit();
-      const attached = viewer.current;
-      if (attached !== null) {
-        transport.terminalResize({ session: attached, rows: currentTerminal.rows, cols: currentTerminal.cols }).catch(() => undefined);
-      }
+      viewer.current?.resize(currentTerminal.cols, currentTerminal.rows);
     } catch {
       // xterm can briefly have no measurable dimensions while the drawer changes layout.
     }
@@ -160,26 +154,18 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     terminal.current = instance;
     fitAddon.current = addon;
     fitAddon.current.fit();
-    const on = createChannel<TerminalEvent>((message) => {
-      if (run !== generation.current || terminal.current !== instance) return;
-      if (message.t === "data" && message.d) instance.write(decode(message.d));
-      if (message.t === "close") {
+    const handle = await transport.openTerminal(target, instance.cols, instance.rows, {
+      onData: (bytes) => { if (run === generation.current && terminal.current === instance) instance.write(bytes); },
+      onClose: (reason) => {
+        if (run !== generation.current || terminal.current !== instance) return;
         clearViewer();
-        setStatus({ text: message.reason || "Detached", state: "" });
-      }
+        setStatus({ text: reason || "Detached", state: "" });
+      },
+      onError: (msg) => { if (run === generation.current && terminal.current === instance) setFeedback(msg); },
     });
-    const result = await transport.attachPanel({ ...target, cols: instance.cols, rows: instance.rows, on });
-    if (run !== generation.current || terminal.current !== instance) {
-      await transport.detachPanel({ session: result.session }).catch(() => undefined);
-      return;
-    }
-    viewer.current = result.session;
-    instance.onData((text) => {
-      if (viewer.current !== result.session) return;
-      transport.terminalWrite({ session: result.session, data: encode(text) }).catch((error: unknown) => {
-        if (viewer.current === result.session) setFeedback(errorText(error));
-      });
-    });
+    if (run !== generation.current || terminal.current !== instance) { handle.close(); return; }
+    viewer.current = handle;
+    instance.onData((text) => { if (viewer.current === handle) handle.write(text); });
     fit();
   }, [clearViewer, fit]);
 
@@ -234,13 +220,17 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
       if (current) current.options.theme = document.documentElement.dataset.appearance === "light" ? LIGHT : DARK;
     });
     appearance.observe(document.documentElement, { attributes: true, attributeFilter: ["data-appearance"] });
+    const onVisibility = () => {
+      viewer.current?.focus(!document.hidden);
+      if (!document.hidden) fit();
+    };
     window.addEventListener("resize", fit);
-    document.addEventListener("visibilitychange", fit);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       observer?.disconnect();
       appearance.disconnect();
       window.removeEventListener("resize", fit);
-      document.removeEventListener("visibilitychange", fit);
+      document.removeEventListener("visibilitychange", onVisibility);
       if (timer.current) clearTimeout(timer.current);
       clearViewer();
     };

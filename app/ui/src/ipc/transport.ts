@@ -1,10 +1,25 @@
 /**
- * Tauri transport adapter for the renderer's typed command boundary.
- * Native and browser harness globals share this same invoke/channel surface.
+ * Unified WorkspaceTransport selecting Tauri desktop IPC or browser HTTP/SSE/WS.
+ * Preserves `invoke`, `createChannel`, and `idempotency` for Tauri and browser checks.
  */
-
 import type { PanelTarget, TerminalEvent } from "./types";
 import type { CommandArgs, CommandResult } from "./commands";
+import {
+  httpGetSession,
+  httpLogout,
+  httpOpenTerminal,
+  httpRedeemInvite,
+  httpRpc,
+  httpSubscribeChanges,
+  onUnauthorized,
+  type SessionInfo,
+  type TerminalHandle,
+  type TerminalHandlers,
+  type WorkspaceCapabilities,
+} from "./httpTransport";
+
+export type { SessionInfo, TerminalHandle, TerminalHandlers, WorkspaceCapabilities };
+export { onUnauthorized };
 
 export interface Channel<T> {
   onmessage: ((message: T) => void) | null;
@@ -26,6 +41,9 @@ declare global {
 
 type Args<K extends keyof CommandArgs> = CommandArgs[K];
 type Result<K extends keyof CommandArgs> = CommandResult[K];
+
+const isTauriRuntime = () =>
+  typeof window !== "undefined" && typeof window.__TAURI_INTERNALS__?.invoke === "function";
 
 /** Invoke one registered Rust command using its exact camelCase IPC arguments. */
 export function invoke<K extends keyof CommandArgs>(
@@ -64,59 +82,130 @@ export function createChannel<T>(onMessage?: (message: T) => void): Channel<T> |
   return { onmessage: onMessage ?? null };
 }
 
+function call<K extends keyof CommandArgs>(
+  command: K,
+  ...args: Args<K> extends undefined ? [] : [args: Args<K>]
+): Promise<Result<K>> {
+  if (isTauriRuntime()) return invoke(command, ...args);
+  return httpRpc(command, args[0] as Args<K>);
+}
+
+const encodeBytes = (data: string | Uint8Array) => {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+  return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
+};
+const decodeBase64 = (text: string) => Uint8Array.from(atob(text), (ch) => ch.charCodeAt(0));
+
+async function tauriOpenTerminal(
+  target: PanelTarget,
+  cols: number,
+  rows: number,
+  handlers: TerminalHandlers,
+): Promise<TerminalHandle> {
+  let closed = false;
+  let sessionId: number | null = null;
+  const on = createChannel<TerminalEvent>((message) => {
+    if (closed) return;
+    if (message.t === "data" && message.d) handlers.onData(decodeBase64(message.d));
+    if (message.t === "close") {
+      closed = true;
+      handlers.onClose(message.reason || "Detached");
+    }
+  });
+  const result = await invoke("attach_panel", { ...target, cols, rows, on });
+  if (closed) {
+    await invoke("detach_panel", { session: result.session }).catch(() => undefined);
+  } else {
+    sessionId = result.session;
+  }
+  return {
+    write(data) {
+      if (closed || sessionId === null) return;
+      invoke("terminal_write", { session: sessionId, data: encodeBytes(data) }).catch((error: unknown) => {
+        if (!closed) handlers.onError?.(error instanceof Error ? error.message : String(error));
+      });
+    },
+    resize(nextCols, nextRows) {
+      if (closed || sessionId === null) return;
+      invoke("terminal_resize", { session: sessionId, cols: nextCols, rows: nextRows }).catch(() => undefined);
+    },
+    focus() {},
+    close() {
+      if (closed) return;
+      closed = true;
+      const active = sessionId;
+      sessionId = null;
+      if (active !== null) void invoke("detach_panel", { session: active }).catch(() => undefined);
+    },
+  };
+}
+
 export const transport = {
-  snapshot: () => invoke("workspace_snapshot"),
-  agents: () => invoke("available_agents"),
-  agentProbe: (args: Args<"agent_probe">) => invoke("agent_probe", args),
-  hcTemplateSave: (args: Args<"hc_template_save">) => invoke("hc_template_save", args),
-  botCreate: (args: Args<"bot_create">) => invoke("bot_create", args),
-  botUpdate: (args: Args<"bot_update">) => invoke("bot_update", args),
-  botDelete: (args: Args<"bot_delete">) => invoke("bot_delete", args),
-  botFiles: (args: Args<"bot_files_list">) => invoke("bot_files_list", args),
-  botRead: (args: Args<"bot_file_read">) => invoke("bot_file_read", args),
-  botWrite: (args: Args<"bot_file_write">) => invoke("bot_file_write", args),
-  projectCreate: (args: Args<"project_create">) => invoke("project_create", args),
-  projectUpdate: (args: Args<"project_update">) => invoke("project_update", args),
-  projectDelete: (args: Args<"project_delete">) => invoke("project_delete", args),
-  projectRestart: (args: Args<"project_restart">) => invoke("project_restart", args),
-  projectNewSession: (args: Args<"project_new_session">) => invoke("project_new_session", args),
-  projectDetail: (args: Args<"project_detail">) => invoke("project_detail", args),
-  projectRecords: (args: Args<"project_records">) => invoke("project_records", args),
-  projectSend: (args: Args<"project_send">) => invoke("project_send", args),
-  taskCreate: (args: Args<"task_create">) => invoke("task_create", args),
-  taskUpdate: (args: Args<"task_update">) => invoke("task_update", args),
-  taskStatus: (args: Args<"task_status">) => invoke("task_status", args),
-  taskNote: (args: Args<"task_note">) => invoke("task_note", args),
-  taskDelete: (args: Args<"task_delete">) => invoke("task_delete", args),
-  taskDetail: (args: Args<"task_detail">) => invoke("task_detail", args),
-  taskRecords: (args: Args<"task_records">) => invoke("task_records", args),
-  taskBotRestart: (args: Args<"task_bot_restart">) => invoke("task_bot_restart", args),
-  taskBotNewSession: (args: Args<"task_bot_new_session">) => invoke("task_bot_new_session", args),
-  workerList: (args: Args<"worker_list">) => invoke("worker_list", args),
-  workerSpawn: (args: Args<"worker_spawn">) => invoke("worker_spawn", args),
-  workerPolicyUpdate: (args: Args<"worker_policy_update">) => invoke("worker_policy_update", args),
-  workerStop: (args: Args<"worker_stop">) => invoke("worker_stop", args),
-  projectFilesOpen: (args: Args<"project_files_open">) => invoke("project_files_open", args),
-  taskFilesOpen: (args: Args<"task_files_open">) => invoke("task_files_open", args),
-  projectAttachmentUpload: (args: Args<"project_attachment_upload">) => invoke("project_attachment_upload", args),
-  taskAttachmentUpload: (args: Args<"task_attachment_upload">) => invoke("task_attachment_upload", args),
-  projectFilePreview: (args: Args<"project_file_preview">) => invoke("project_file_preview", args),
-  taskPreview: (args: Args<"task_file_preview">) => invoke("task_file_preview", args),
-  panelInfo: (args: PanelTarget & { includeContext?: boolean }) => invoke("panel_info", args),
-  attachPanel: (args: PanelTarget & { cols: number; rows: number; on: Channel<TerminalEvent> | string }) => invoke("attach_panel", args),
-  terminalWrite: (args: Args<"terminal_write">) => invoke("terminal_write", args),
-  terminalResize: (args: Args<"terminal_resize">) => invoke("terminal_resize", args),
-  detachPanel: (args: Args<"detach_panel">) => invoke("detach_panel", args),
-  resetKnock: (args: Args<"reset_knock">) => invoke("reset_knock", args),
-  runtimeStatus: () => invoke("runtime_status"),
-  serviceRestart: () => invoke("service_restart"),
-  hcRestart: (args: Args<"hc_restart">) => invoke("hc_restart", args),
-  wakeCreate: (args: Args<"wake_create">) => invoke("wake_create", args),
-  wakeShow: (args: Args<"wake_show">) => invoke("wake_show", args),
-  wakePause: (args: Args<"wake_pause">) => invoke("wake_pause", args),
-  wakeResume: (args: Args<"wake_resume">) => invoke("wake_resume", args),
-  wakeTrigger: (args: Args<"wake_trigger">) => invoke("wake_trigger", args),
-  wakeCancel: (args: Args<"wake_cancel">) => invoke("wake_cancel", args),
+  get capabilities(): WorkspaceCapabilities {
+    if (isTauriRuntime()) {
+      return { openFiles: true, localRemoteControl: true, isRemote: false };
+    }
+    return { openFiles: false, localRemoteControl: false, isRemote: true, host: location.origin };
+  },
+  getSession: (): Promise<SessionInfo> =>
+    isTauriRuntime()
+      ? Promise.resolve({ paired: true, capabilities: { openFiles: true, localRemoteControl: true, isRemote: false } })
+      : httpGetSession(),
+  redeemInvite: (token: string, label?: string): Promise<SessionInfo> =>
+    isTauriRuntime() ? Promise.resolve({ paired: true }) : httpRedeemInvite(token, label),
+  logout: (): Promise<void> => (isTauriRuntime() ? Promise.resolve() : httpLogout()),
+  subscribeChanges: (onChange: (revision: number) => void): (() => void) =>
+    isTauriRuntime() ? () => {} : httpSubscribeChanges(onChange),
+  openTerminal: (target: PanelTarget, cols: number, rows: number, handlers: TerminalHandlers): Promise<TerminalHandle> =>
+    isTauriRuntime() ? tauriOpenTerminal(target, cols, rows, handlers) : httpOpenTerminal(target, cols, rows, handlers),
+  snapshot: () => call("workspace_snapshot"),
+  agents: () => call("available_agents"),
+  agentProbe: (args: Args<"agent_probe">) => call("agent_probe", args),
+  hcTemplateSave: (args: Args<"hc_template_save">) => call("hc_template_save", args),
+  botCreate: (args: Args<"bot_create">) => call("bot_create", args),
+  botUpdate: (args: Args<"bot_update">) => call("bot_update", args),
+  botDelete: (args: Args<"bot_delete">) => call("bot_delete", args),
+  botFiles: (args: Args<"bot_files_list">) => call("bot_files_list", args),
+  botRead: (args: Args<"bot_file_read">) => call("bot_file_read", args),
+  botWrite: (args: Args<"bot_file_write">) => call("bot_file_write", args),
+  projectCreate: (args: Args<"project_create">) => call("project_create", args),
+  projectUpdate: (args: Args<"project_update">) => call("project_update", args),
+  projectDelete: (args: Args<"project_delete">) => call("project_delete", args),
+  projectRestart: (args: Args<"project_restart">) => call("project_restart", args),
+  projectNewSession: (args: Args<"project_new_session">) => call("project_new_session", args),
+  projectDetail: (args: Args<"project_detail">) => call("project_detail", args),
+  projectRecords: (args: Args<"project_records">) => call("project_records", args),
+  projectSend: (args: Args<"project_send">) => call("project_send", args),
+  taskCreate: (args: Args<"task_create">) => call("task_create", args),
+  taskUpdate: (args: Args<"task_update">) => call("task_update", args),
+  taskStatus: (args: Args<"task_status">) => call("task_status", args),
+  taskNote: (args: Args<"task_note">) => call("task_note", args),
+  taskDelete: (args: Args<"task_delete">) => call("task_delete", args),
+  taskDetail: (args: Args<"task_detail">) => call("task_detail", args),
+  taskRecords: (args: Args<"task_records">) => call("task_records", args),
+  taskBotRestart: (args: Args<"task_bot_restart">) => call("task_bot_restart", args),
+  taskBotNewSession: (args: Args<"task_bot_new_session">) => call("task_bot_new_session", args),
+  workerList: (args: Args<"worker_list">) => call("worker_list", args),
+  workerSpawn: (args: Args<"worker_spawn">) => call("worker_spawn", args),
+  workerPolicyUpdate: (args: Args<"worker_policy_update">) => call("worker_policy_update", args),
+  workerStop: (args: Args<"worker_stop">) => call("worker_stop", args),
+  projectFilesOpen: (args: Args<"project_files_open">) => call("project_files_open", args),
+  taskFilesOpen: (args: Args<"task_files_open">) => call("task_files_open", args),
+  projectAttachmentUpload: (args: Args<"project_attachment_upload">) => call("project_attachment_upload", args),
+  taskAttachmentUpload: (args: Args<"task_attachment_upload">) => call("task_attachment_upload", args),
+  projectFilePreview: (args: Args<"project_file_preview">) => call("project_file_preview", args),
+  taskPreview: (args: Args<"task_file_preview">) => call("task_file_preview", args),
+  panelInfo: (args: PanelTarget & { includeContext?: boolean }) => call("panel_info", args),
+  resetKnock: (args: Args<"reset_knock">) => call("reset_knock", args),
+  runtimeStatus: () => call("runtime_status"),
+  serviceRestart: () => call("service_restart"),
+  hcRestart: (args: Args<"hc_restart">) => call("hc_restart", args),
+  wakeCreate: (args: Args<"wake_create">) => call("wake_create", args),
+  wakeShow: (args: Args<"wake_show">) => call("wake_show", args),
+  wakePause: (args: Args<"wake_pause">) => call("wake_pause", args),
+  wakeResume: (args: Args<"wake_resume">) => call("wake_resume", args),
+  wakeTrigger: (args: Args<"wake_trigger">) => call("wake_trigger", args),
+  wakeCancel: (args: Args<"wake_cancel">) => call("wake_cancel", args),
 };
 
 export const idempotency = (prefix: string): string =>

@@ -1,4 +1,4 @@
-//! Per-CLI local config and model-cache probes for desktop Bot setup.
+//! Per-CLI local config and model-cache probes for Bot setup.
 use serde_json::Value;
 use std::path::Path;
 

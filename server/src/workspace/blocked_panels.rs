@@ -1,9 +1,9 @@
 //! Non-blocking cache of live Bot and Worker panel states.
-//!
-//! Snapshot reads must never wait on `hc`, so the first call returns the last
-//! known set and refreshes on a background thread at most every 3 seconds.
+//! Snapshot reads never wait on `hc`; refreshes run in the background every 3s.
 use serde_json::json;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::io::ErrorKind;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -32,18 +32,28 @@ fn cache_lock() -> &'static Mutex<BlockedCache> {
 }
 
 /// Live panel states as of the last refresh, including blocked and error.
-pub(crate) fn panel_states() -> BTreeMap<String, String> {
+pub fn panel_states() -> BTreeMap<String, String> {
     refresh_if_stale().0
 }
 
 /// Live OSC 7501 activity strings as of the last refresh.
-pub(crate) fn panel_activities() -> BTreeMap<String, String> {
+pub fn panel_activities() -> BTreeMap<String, String> {
     refresh_if_stale().1
 }
 
 /// Cached non-connect error from the last background `hc` status probe, if any.
-pub(crate) fn panel_error() -> Option<String> {
+pub fn panel_error() -> Option<String> {
     refresh_if_stale().2
+}
+
+/// Stable hash over live panel states, activities, and probe error for change detection.
+pub fn panel_fingerprint() -> u64 {
+    let (panels, activities, error) = refresh_if_stale();
+    let mut hasher = DefaultHasher::new();
+    panels.hash(&mut hasher);
+    activities.hash(&mut hasher);
+    error.hash(&mut hasher);
+    hasher.finish()
 }
 
 type PanelSnapshot = (

@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-09
+timestamp: 2026-12-10
 ---
 
 # Implementation status
@@ -41,9 +41,12 @@ Automated checks and historical Format-5 evidence are indexed in
   Worker, and live `cron` + isolated `worker` Wake routine) remains open;
   unit, Tauri IPC, and embedded-`hc` service integration proofs pass.
 - [Browser remote access](../reference/app.md#browser-remote-access) supports
-  direct local-network pairing and an optional custom HTTPS origin. Physical
-  phone acceptance, headless `tearoom serve`, and multi-host desktop clients
-  ([remote-servers.md](remote-servers.md), proposed and unshipped) remain open.
+  direct local-network pairing and an optional custom HTTPS origin. Phase 1a
+  headless `tearoom-server` and unified `app/ui/` HTTP/SSE/WS browser access
+  ([remote-servers.md](remote-servers.md)) are shipped and verified on Debian
+  Linux x86_64; Phase 1b (phone responsive polish and retiring `app/remote/`),
+  physical phone acceptance, and Phases 2–3 (multi-host desktop clients) remain
+  open.
 - Linux service/runtime verification, automatic hc-server crash recovery,
   detached child process cleanup, and signed/notarized desktop bundles remain
   open. Confirmed manual hc restart is available through

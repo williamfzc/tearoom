@@ -1,27 +1,18 @@
-//! Desktop runtime recovery IPC. Status is read-only; both restart actions
-//! delegate to the same checked CLI surface as the terminal.
-use crate::cli_runner::cli_json;
+//! Thin Tauri IPC adapter for runtime status and recovery commands.
 use serde_json::Value;
+use tearoom_server::workspace::runtime_commands as ws;
 
 #[tauri::command]
 pub async fn runtime_status() -> Result<Value, String> {
-    cli_json(vec!["service".into(), "status".into()]).await
+    ws::runtime_status().await
 }
 
 #[tauri::command]
 pub async fn service_restart() -> Result<Value, String> {
-    cli_json(vec!["service".into(), "restart".into()]).await
+    ws::service_restart().await
 }
 
 #[tauri::command]
 pub async fn hc_restart(confirm: Option<bool>) -> Result<Value, String> {
-    if confirm != Some(true) {
-        return Err("confirmation is required to restart hc and close terminals".into());
-    }
-    cli_json(vec![
-        "service".into(),
-        "restart-hc".into(),
-        "--confirm".into(),
-    ])
-    .await
+    ws::hc_restart(confirm).await
 }

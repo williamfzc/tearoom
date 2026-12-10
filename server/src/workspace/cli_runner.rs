@@ -1,4 +1,4 @@
-//! Single owner locating and running the `tearoom` CLI for desktop mutations.
+//! Single owner locating and running the `tearoom` CLI for workspace mutations.
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -38,8 +38,15 @@ pub fn run(cli: &Path, args: &[impl AsRef<str>]) -> Result<Output> {
     let mut cmd = Command::new(cli);
     cmd.env("PATH", child_path())
         .args(args.iter().map(|arg| arg.as_ref()));
-    if let Some(home) = std::env::var_os("TEAROOM_HOME").filter(|v| !v.is_empty()) {
-        cmd.env("TEAROOM_HOME", home);
+    for key in [
+        "TEAROOM_HOME",
+        "TEAROOM_IDLE_SECS",
+        "HC_SESSION",
+        "TEAROOM_SERVICE_DIR",
+    ] {
+        if let Some(val) = std::env::var_os(key).filter(|v| !v.is_empty()) {
+            cmd.env(key, val);
+        }
     }
     cmd.output().context("cannot run the tearoom CLI")
 }
@@ -62,13 +69,13 @@ pub fn run_checked(args: &[impl AsRef<str>]) -> Result<Value> {
     Ok(last_cli_json(&output.stdout).unwrap_or(Value::Null))
 }
 
-pub(crate) async fn cli_json(args: Vec<String>) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || run_checked(&args).map_err(|e| format!("{e:#}")))
+pub async fn cli_json(args: Vec<String>) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || run_checked(&args).map_err(|e| format!("{e:#}")))
         .await
         .map_err(|e| format!("CLI task failed: {e}"))?
 }
 
-pub(crate) fn push_opt(args: &mut Vec<String>, flag: &str, value: Option<String>) {
+pub fn push_opt(args: &mut Vec<String>, flag: &str, value: Option<String>) {
     if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
         args.extend([flag.into(), value]);
     }
@@ -107,12 +114,16 @@ pub fn search_dirs() -> Vec<PathBuf> {
             }
         }
     }
-    dirs.push(PathBuf::from("/opt/homebrew/bin"));
-    dirs.push(PathBuf::from("/usr/local/bin"));
+    for sys in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        let dir = PathBuf::from(sys);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
     dirs
 }
 
-pub(crate) fn agent_search_dirs() -> Vec<PathBuf> {
+pub fn agent_search_dirs() -> Vec<PathBuf> {
     let dirs = search_dirs();
     #[cfg(target_os = "macos")]
     let dirs = {
@@ -127,11 +138,7 @@ pub(crate) fn agent_search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-pub(crate) fn select_agent_binary(
-    dirs: &[PathBuf],
-    id: &str,
-    binaries: &[&str],
-) -> Option<PathBuf> {
+pub fn select_agent_binary(dirs: &[PathBuf], id: &str, binaries: &[&str]) -> Option<PathBuf> {
     let mut matches = binaries
         .iter()
         .flat_map(|name| dirs.iter().map(move |dir| dir.join(name)))

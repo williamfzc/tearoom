@@ -1,9 +1,6 @@
-//! Tearoom desktop Tauri library: single-workspace IPC over the Format-6 Store and CLI.
+//! Tearoom desktop Tauri library: thin IPC adapter over `tearoom-server`.
 pub mod agent_discovery;
-mod agent_models;
-pub mod blocked_panels;
 pub mod bot_commands;
-pub mod cli_runner;
 pub mod dashboard;
 pub mod project_commands;
 mod remote;

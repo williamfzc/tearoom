@@ -1,0 +1,173 @@
+/**
+ * Browser HTTP + SSE + WebSocket transport adapter for headless `tearoom-server`.
+ * Mirrors the typed WorkspaceTransport surface over cookie-authenticated routes.
+ */
+import type { CommandArgs, CommandResult } from "./commands";
+import type { PanelTarget } from "./types";
+
+export interface TerminalHandle {
+  write(data: string | Uint8Array): void;
+  resize(cols: number, rows: number): void;
+  focus(focused: boolean): void;
+  close(): void;
+}
+
+export interface TerminalHandlers {
+  onData(chunk: Uint8Array): void;
+  onClose(reason: string): void;
+  onError?(message: string): void;
+}
+
+export interface WorkspaceCapabilities {
+  readonly openFiles: boolean;
+  readonly localRemoteControl: boolean;
+  readonly isRemote: boolean;
+  readonly host?: string;
+}
+
+export interface SessionInfo {
+  paired: boolean;
+  deviceId?: string | null;
+  host?: string;
+  mode?: string;
+  capabilities?: Partial<WorkspaceCapabilities>;
+}
+
+const textEncoder = new TextEncoder();
+const unauthorizedListeners = new Set<(message: string) => void>();
+
+export function onUnauthorized(listener: (message: string) => void): () => void {
+  unauthorizedListeners.add(listener);
+  return () => { unauthorizedListeners.delete(listener); };
+}
+
+function notifyUnauthorized(message: string) {
+  for (const listener of unauthorizedListeners) listener(message);
+}
+
+async function parseJsonSafe(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (!text) return {};
+  try { return JSON.parse(text); } catch { return { error: text }; }
+}
+
+async function postJson<T>(url: string, body: unknown, notifyOn401 = true): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+  const data = (await parseJsonSafe(res)) as { error?: string } | T;
+  if (!res.ok) {
+    const message = (data as { error?: string })?.error || `HTTP ${res.status}`;
+    if (res.status === 401 && notifyOn401) notifyUnauthorized(message);
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+export function httpRpc<K extends keyof CommandArgs>(
+  command: K,
+  args?: CommandArgs[K],
+): Promise<CommandResult[K]> {
+  return postJson<CommandResult[K]>(`/api/rpc/${command}`, args ?? {});
+}
+
+export async function httpGetSession(): Promise<SessionInfo> {
+  const res = await fetch("/api/session", { credentials: "same-origin" });
+  const data = (await parseJsonSafe(res)) as SessionInfo & { error?: string };
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+export function httpRedeemInvite(token: string, label?: string): Promise<SessionInfo> {
+  return postJson<SessionInfo>("/api/pair", { token, label }, false);
+}
+
+export async function httpLogout(): Promise<void> {
+  await postJson("/api/logout", {}, false);
+  notifyUnauthorized("Signed out.");
+}
+
+export function httpSubscribeChanges(onChange: (revision: number) => void): () => void {
+  if (typeof EventSource === "undefined") return () => {};
+  const source = new EventSource("/api/events");
+  source.addEventListener("change", (event) => {
+    try {
+      const data = JSON.parse((event as MessageEvent<string>).data) as { revision?: number };
+      if (typeof data.revision === "number") onChange(data.revision);
+    } catch {
+      // Ignore malformed doorbell payloads; fallback poll covers recovery.
+    }
+  });
+  return () => { source.close(); };
+}
+
+export async function httpOpenTerminal(
+  target: PanelTarget,
+  cols: number,
+  rows: number,
+  handlers: TerminalHandlers,
+): Promise<TerminalHandle> {
+  const { ticket } = await postJson<{ ticket: string }>("/api/ws-ticket", {});
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${location.host}/ws/terminal?ticket=${encodeURIComponent(ticket)}`);
+  ws.binaryType = "arraybuffer";
+  let closed = false;
+
+  ws.addEventListener("open", () => {
+    if (closed) { ws.close(); return; }
+    ws.send(JSON.stringify({ t: "attach", ...target, cols, rows }));
+  });
+  ws.addEventListener("message", (event) => {
+    if (closed) return;
+    if (event.data instanceof ArrayBuffer) {
+      handlers.onData(new Uint8Array(event.data));
+      return;
+    }
+    if (typeof event.data === "string") {
+      try {
+        const frame = JSON.parse(event.data) as { t?: string; reason?: string };
+        if (frame.t === "close") {
+          closed = true;
+          handlers.onClose(frame.reason || "Detached");
+          ws.close();
+        }
+      } catch {
+        // Ignore unexpected text frame.
+      }
+    }
+  });
+  ws.addEventListener("error", () => {
+    if (!closed) handlers.onError?.("Terminal socket error.");
+  });
+  ws.addEventListener("close", (event) => {
+    if (closed) return;
+    closed = true;
+    if (event.code === 4001) notifyUnauthorized(event.reason || "Device revoked.");
+    handlers.onClose(event.reason || "Detached");
+  });
+
+  return {
+    write(data) {
+      if (closed || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(typeof data === "string" ? textEncoder.encode(data) : new Uint8Array(data));
+    },
+    resize(nextCols, nextRows) {
+      if (closed || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ t: "resize", cols: nextCols, rows: nextRows }));
+    },
+    focus(focused) {
+      if (closed || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ t: "focus", focused }));
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close();
+      }
+    },
+  };
+}

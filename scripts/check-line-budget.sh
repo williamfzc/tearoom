@@ -38,7 +38,7 @@ bad = []
 
 over = {}
 FRONTEND = {".css", ".html", ".js", ".svg", ".ts", ".tsx"}
-sources = [pathlib.Path("src"), pathlib.Path("app/src"), pathlib.Path("app/ui/src"), pathlib.Path("app/remote")]
+sources = [pathlib.Path("src"), pathlib.Path("server/src"), pathlib.Path("app/src"), pathlib.Path("app/ui/src"), pathlib.Path("app/remote")]
 paths = [p for base in sources for p in base.rglob("*")]
 paths += [p for p in pathlib.Path("app/ui").iterdir() if p.is_file()]
 paths += [pathlib.Path("app/ui/index.html")]

@@ -1,12 +1,12 @@
 //! Typed remote workspace operations.
 //! Only the small owner-facing read/write surface belongs here; the desktop
 //! commands and Store remain the canonical policy boundaries.
-use crate::dashboard::cached_store;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use tearoom::collab::{project_open_asks, task_open_asks};
 use tearoom::core::Record;
 use tearoom::store::Store;
+use tearoom_server::workspace::{dashboard::cached_store, project_commands, task_commands};
 
 const RECORD_TAIL: usize = 200;
 const MAX_KEY_BYTES: usize = 128;
@@ -57,7 +57,7 @@ pub(super) async fn task(id: String) -> Result<Value, String> {
 pub(super) async fn message(input: Message) -> Result<Value, String> {
     let key = checked_key(&input.key)?;
     let quiet = input.to.as_ref().is_none_or(Vec::is_empty);
-    let result = crate::project_commands::project_send(
+    let result = project_commands::project_send(
         input.project,
         Some(input.text),
         input.to,
@@ -74,7 +74,7 @@ pub(super) async fn message(input: Message) -> Result<Value, String> {
 
 pub(super) async fn note(input: Note) -> Result<Value, String> {
     let key = checked_key(&input.key)?;
-    let result = crate::task_commands::task_note(
+    let result = task_commands::task_note(
         input.task,
         input.text,
         input.to,
@@ -90,7 +90,7 @@ pub(super) async fn note(input: Note) -> Result<Value, String> {
 
 pub(super) async fn status(input: Status) -> Result<Value, String> {
     let key = checked_key(&input.key)?;
-    crate::task_commands::task_status(input.task, input.set, input.text, Some(key))
+    task_commands::task_status(input.task, input.set, input.text, Some(key))
         .await
         .map_err(remote_error)
         .map(|_| json!({}))

@@ -1,16 +1,18 @@
-//! Resolves a desktop terminal target (Project Bot, Task Bot, Worker, or Wake)
+//! Resolves a terminal target (Project Bot, Task Bot, Worker, or Wake)
 //! and verifies live `hc` label ownership before inspection or attachment.
-use crate::dashboard::cached_store;
+use super::dashboard::cached_store;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::ErrorKind;
 use std::time::Duration;
-use tearoom::collab::{panel_name, stable_label, task_panel_name, workspace_label};
+use tearoom::collab::{
+    panel_name, stable_label, task_panel_name, terminal_report, workspace_label,
+};
 use tearoom::hc::{HcClient, HcError};
 use tearoom::store::Store;
 
-pub(super) struct Target {
+pub struct Target {
     pub name: String,
     pub address: Option<String>,
     pub workspace: String,
@@ -21,12 +23,51 @@ pub(super) struct Target {
 
 #[derive(Deserialize)]
 pub struct WakeTarget {
-    seq: u64,
-    occurrence: u64,
+    pub seq: u64,
+    pub occurrence: u64,
+}
+
+pub async fn panel_info(
+    project: Option<String>,
+    task: Option<String>,
+    bot: Option<String>,
+    worker: Option<String>,
+    wake: Option<WakeTarget>,
+    include_context: Option<bool>,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || -> Result<Value> {
+        let target = Target::resolve(
+            project.as_deref(),
+            task.as_deref(),
+            bot.as_deref(),
+            worker.as_deref(),
+            wake,
+        )?;
+        let Some(terminal) = target.live(&HcClient::from_env()?)? else {
+            return Ok(json!({
+                "panel": target.name, "live": false, "status": "not running",
+                "command": target.command, "attention": target.attention
+            }));
+        };
+        let report = terminal_report(&terminal);
+        let mut panel = json!({
+            "panel": target.name, "address": terminal["address"], "live": true,
+            "status": report.state.unwrap_or("unknown"), "activity": report.msg,
+            "reason": report.kind, "progress": report.progress, "command": target.command,
+            "attention": target.attention
+        });
+        if include_context.unwrap_or(false) {
+            panel["directory"] = terminal["cwd"].clone();
+        }
+        Ok(panel)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| format!("{error:#}"))
 }
 
 impl Target {
-    pub(super) fn resolve(
+    pub fn resolve(
         project: Option<&str>,
         task: Option<&str>,
         bot: Option<&str>,
@@ -115,7 +156,7 @@ impl Target {
         }
     }
 
-    pub(super) fn live(&self, client: &HcClient) -> Result<Option<Value>> {
+    pub fn live(&self, client: &HcClient) -> Result<Option<Value>> {
         let observed = client.call_existing(
             "terminal.get",
             json!({"terminal": self.address.as_ref().unwrap_or(&self.name)}),

@@ -1,7 +1,6 @@
-//! Desktop Wake IPC: create, inspect, pause, resume, trigger, and cancel Wakes.
-//! Delegates invariant checks and side effects to the `tearoom wake` CLI.
-use crate::cli_runner::{cli_json, push_opt};
+//! Thin Tauri IPC adapter for Wake commands.
 use serde_json::Value;
+use tearoom_server::workspace::wake_commands as ws;
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -28,98 +27,52 @@ pub async fn wake_create(
     notify: Option<String>,
     idempotency_key: Option<String>,
 ) -> Result<Value, String> {
-    let mut args = vec![
-        "wake".into(),
-        "create".into(),
-        "--project".into(),
+    ws::wake_create(
         project,
-        "--text".into(),
         text,
-    ];
-    push_opt(&mut args, "--task", task);
-    if let Some(recipients) = to {
-        let refs: Vec<String> = recipients
-            .into_iter()
-            .map(|item| item.trim().to_owned())
-            .filter(|item| !item.is_empty())
-            .collect();
-        if !refs.is_empty() {
-            args.extend(["--to".into(), refs.join(",")]);
-        }
-    }
-    push_opt(&mut args, "--cron", cron);
-    push_opt(&mut args, "--tz", tz);
-    if let Some(secs) = every {
-        args.extend(["--every".into(), secs.to_string()]);
-    }
-    if let Some(secs) = in_secs {
-        args.extend(["--in".into(), secs.to_string()]);
-    }
-    push_opt(&mut args, "--at", at);
-    push_opt(&mut args, "--until", until);
-    if let Some(cmd) = run {
-        let cleaned: Vec<String> = cmd
-            .into_iter()
-            .filter(|part| !part.trim().is_empty())
-            .collect();
-        if let Some((program, rest)) = cleaned.split_first() {
-            args.extend(["--run".into(), program.clone()]);
-            for arg in rest {
-                args.extend(["--run-arg".into(), arg.clone()]);
-            }
-        }
-    }
-    push_opt(&mut args, "--run-cwd", run_cwd);
-    push_opt(&mut args, "--when", when);
-    if once == Some(true) {
-        args.push("--once".into());
-    }
-    if let Some(secs) = timeout_secs {
-        args.extend(["--timeout-secs".into(), secs.to_string()]);
-    }
-    push_opt(&mut args, "--worker-agent", worker_agent);
-    push_opt(&mut args, "--worker-model", worker_model);
-    push_opt(&mut args, "--worker-prompt", worker_prompt);
-    push_opt(&mut args, "--worker-cwd", worker_cwd);
-    push_opt(&mut args, "--notify", notify);
-    push_opt(&mut args, "--idempotency-key", idempotency_key);
-    cli_json(args).await
+        task,
+        to,
+        cron,
+        tz,
+        every,
+        in_secs,
+        at,
+        until,
+        run,
+        run_cwd,
+        when,
+        once,
+        timeout_secs,
+        worker_agent,
+        worker_model,
+        worker_prompt,
+        worker_cwd,
+        notify,
+        idempotency_key,
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn wake_show(project: String, wake_seq: u64) -> Result<Value, String> {
-    wake_seq_command(project, wake_seq, "show").await
+    ws::wake_show(project, wake_seq).await
 }
 
 #[tauri::command]
 pub async fn wake_pause(project: String, wake_seq: u64) -> Result<Value, String> {
-    wake_seq_command(project, wake_seq, "pause").await
+    ws::wake_pause(project, wake_seq).await
 }
 
 #[tauri::command]
 pub async fn wake_resume(project: String, wake_seq: u64) -> Result<Value, String> {
-    wake_seq_command(project, wake_seq, "resume").await
+    ws::wake_resume(project, wake_seq).await
 }
 
 #[tauri::command]
 pub async fn wake_trigger(project: String, wake_seq: u64) -> Result<Value, String> {
-    wake_seq_command(project, wake_seq, "trigger").await
+    ws::wake_trigger(project, wake_seq).await
 }
 
-async fn wake_seq_command(project: String, wake_seq: u64, action: &str) -> Result<Value, String> {
-    cli_json(vec![
-        "wake".into(),
-        action.into(),
-        "--project".into(),
-        project,
-        "--seq".into(),
-        wake_seq.to_string(),
-    ])
-    .await
-}
-
-/// Cancel one standing Wake while preserving the CLI's validation and
-/// idempotency behavior.
 #[tauri::command]
 pub async fn wake_cancel(
     project: String,
@@ -127,17 +80,5 @@ pub async fn wake_cancel(
     reason: Option<String>,
     idempotency_key: Option<String>,
 ) -> Result<Value, String> {
-    let mut args = vec![
-        "project".into(),
-        "send".into(),
-        "--project".into(),
-        project,
-        "--text".into(),
-        reason.unwrap_or_else(|| "Wake canceled".into()),
-        "--reply-to".into(),
-        wake_seq.to_string(),
-        "--cancel".into(),
-    ];
-    push_opt(&mut args, "--idempotency-key", idempotency_key);
-    cli_json(args).await
+    ws::wake_cancel(project, wake_seq, reason, idempotency_key).await
 }

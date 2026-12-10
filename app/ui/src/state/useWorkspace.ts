@@ -70,8 +70,25 @@ export function useWorkspace() {
 
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => { if (!document.hidden && !pending.current) void refresh(); }, 3000);
-    return () => { clearInterval(timer); sequence.current += 1; };
+    let debounce: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = transport.subscribeChanges(() => {
+      if (document.hidden) return;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => { if (!pending.current) void refresh(); }, 150);
+    });
+    const onVisibility = () => {
+      if (!document.hidden && !pending.current) void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    const intervalMs = transport.capabilities.isRemote ? 30000 : 3000;
+    const timer = setInterval(() => { if (!document.hidden && !pending.current) void refresh(); }, intervalMs);
+    return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (debounce) clearTimeout(debounce);
+      clearInterval(timer);
+      sequence.current += 1;
+    };
   }, [refresh]);
 
   return { ...selection, snapshot, agents, projectRead, taskRead, readError, select, refresh };

@@ -4,7 +4,7 @@ title: Building and testing
 description: Build the single Tearoom binary and run its verification suites.
 resource: Makefile
 tags: [runbook, build, testing]
-timestamp: 2026-12-09
+timestamp: 2026-12-10
 ---
 
 # Building and testing
@@ -22,6 +22,8 @@ the same version when reproducing release artifacts.
 ```bash
 make build          # bin/tearoom
 make cli            # the shipped binary, built fresh
+make server-build   # tearoom-server headless binary with app/dist/ embedded
+make server-test    # tearoom-server workspace + HTTP/SSE/WS gateway tests
 make test           # unit and independent-process concurrency tests
 make journeys       # S9 and S10 at process level, with a mock Agent
 make target-room    # E1: the Format-6 entity contract through the shipped binary
@@ -103,27 +105,51 @@ runs `make check-browser` in a separate job.
 | Change | Smallest relevant check |
 |---|---|
 | Desktop chat or composer | `make check-browser` for mention tokens, IME-safe Enter, multiline drafts, attachments, and focus across polls; `cargo test --locked --manifest-path app/Cargo.toml --test app_commands` for desktop command wiring |
+| Headless server, remote pairing, or web transport | `make server-test` for pairing, CSRF, RPC, SSE, and `/ws/terminal` contracts; drive headless Chromium (desktop `1280×800` and mobile `390×844` touch) against a live `tearoom-server` for end-to-end UI and real-Agent flows |
 | Dispatch decisions | `cargo test --locked --lib collab::dispatch` for the decisions and `make journeys` for the service carrying them out at process level |
 | Wakes, Task recovery, the firing envelope, or the Bot guide | `make journeys`; `cargo test --locked --test service known_gap_ -- --ignored` to watch a known gap fail |
 
-### Tauri v2 desktop testing tiers and non-focus-stealing rules
+### UI and Tauri v2 testing tiers and non-focus-stealing rules
 
-Desktop verification follows Tauri v2's three testing layers so routine agent
-and CI checks never steal desktop focus:
+Desktop and web verification follows three layers so routine agent and CI
+checks never steal desktop focus while keeping Chromium as the primary UI test
+harness:
 
-1. **Tier 1 — Rust IPC & backend (`make app-test`, `cargo test --locked --manifest-path app/Cargo.toml`)**:
-   uses Tauri v2's official `tauri::test::MockRuntime`
-   ([`app_commands.rs`](../../app/tests/app_commands.rs)) and `axum`/`tower`
-   remote pairing tests ([`app/src/remote/tests.rs`](../../app/src/remote/tests.rs))
-   to exercise real command handlers without spawning a window.
-2. **Tier 2 — Headless renderer & interaction (`make check-browser` / `node scripts/desktop-chat.mjs`)**:
-   serves the production `app/dist/` bundle in headless Chromium with controlled
-   Tauri IPC. Set `TEAROOM_BROWSER_FILTER="<substring>"` to run a focused
-   subset of scenarios; failures write a full-page `.png` screenshot and a
-   Playwright `.zip` trace under `target/browser-tests/`.
-3. **Tier 3 — Native WebView & platform acceptance**:
-   Apple ships no `WKWebView` WebDriver on macOS, so bare
-   [Tauri WebDriver (`tauri-driver`)](https://v2.tauri.app/develop/tests/webdriver/)
+1. **Tier 1 — Rust IPC, workspace, and gateway contracts (`make app-test`, `make server-test`)**:
+   uses Tauri v2's `tauri::test::MockRuntime`
+   ([`app_commands.rs`](../../app/tests/app_commands.rs)), `axum`/`tower` LAN
+   pairing tests ([`app/src/remote/tests.rs`](../../app/src/remote/tests.rs)),
+   and headless server tests ([`gateway.rs`](../../server/tests/gateway.rs))
+   covering HTTP RPC, pairing/CSRF, SSE `/api/events`, and `/ws/terminal`
+   without spawning a GUI window.
+2. **Tier 2 — Headless Chromium for desktop and mobile (`make check-browser` and live `tearoom-server`)**:
+   Because `app/ui/` shares one frontend over `WorkspaceTransport`
+   ([`transport.ts`](../../app/ui/src/ipc/transport.ts)) and the same
+   `tearoom-server::workspace` Rust layer as Tauri, headless Chromium is the
+   default harness for both desktop and mobile UI/flow checks:
+   - **Controlled UI checks (`make check-browser` / `node scripts/desktop-chat.mjs`)**:
+     serves the production `app/dist/` bundle in headless Chromium with
+     controlled IPC (covering 760–1920 px desktop layouts now, and narrow
+     mobile viewports once Phase 1b mobile layout lands; see
+     [remote-servers.md](../architecture/remote-servers.md#proof-plan)). Set
+     `TEAROOM_BROWSER_FILTER="<substring>"` for a focused subset; failures
+     write a full-page `.png` screenshot and Playwright `.zip` trace under
+     `target/browser-tests/`.
+   - **Live full-stack & real-Agent checks (Chromium + `tearoom-server`)**:
+     run `tearoom-server serve` against an isolated `TEAROOM_HOME` (local or
+     remote host) and drive Playwright Chromium at desktop (`1280×800`) and
+     mobile touch (`390×844`, `isMobile: true`, `hasTouch: true`) viewports
+     through `#invite` pairing, real Agent turns, SSE live updates, and
+     `/ws/terminal` PTY I/O.
+3. **Tier 3 — Native Tauri shell & WebView-only acceptance**:
+   Reserve Tier 3 strictly for behavior Chromium cannot verify: platform WebView
+   differences (`WKWebView`/`WebKitGTK`/`WebView2` clipboard paste and TIFF
+   transcoding, physical CJK IME candidate windows, WebKit scroll/layout
+   quirks) and desktop-only capabilities disabled in browser mode (`openFiles` /
+   Finder open, `localRemoteControl`, native titlebar `data-tauri-drag-region`
+   and traffic-light clearance, Tauri `Channel` terminal stream, and signed
+   `.app`/`.dmg` packaging). Apple ships no `WKWebView` WebDriver on macOS, so
+   bare [Tauri WebDriver (`tauri-driver`)](https://v2.tauri.app/develop/tests/webdriver/)
    covers Linux (`WebKitWebDriver`) and Windows (`msedgedriver`); cross-platform
    native E2E in Tauri v2 uses WebdriverIO (`@wdio/tauri-service` with
    `driverProvider: 'embedded'`).

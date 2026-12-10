@@ -1,0 +1,275 @@
+//! Workspace Task reads and CLI-backed lifecycle operations.
+use super::blocked_panels::{panel_activities, panel_states};
+use super::cli_runner::{cli_json, push_opt};
+use super::dashboard::cached_store;
+use super::scoped_files::task_preview_files;
+use anyhow::Result;
+use serde_json::{json, Value};
+use tearoom::collab::needs::{task_reasons, TaskThreads};
+use tearoom::store::Store;
+
+pub async fn task_create(
+    project: String,
+    title: String,
+    description: Option<String>,
+    tags: Option<Vec<String>>,
+    assign_bots: Option<Vec<String>>,
+    handoff: Option<bool>,
+) -> Result<Value, String> {
+    let mut args = vec![
+        "task".into(),
+        "create".into(),
+        "--project".into(),
+        project,
+        "--title".into(),
+        title,
+    ];
+    if let Some(description) = description {
+        args.extend(["--description".into(), description]);
+    }
+    push_many(&mut args, "--tag", tags);
+    push_many(&mut args, "--assign", assign_bots);
+    if handoff == Some(true) {
+        args.push("--handoff".into());
+    }
+    cli_json(args).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn task_update(
+    task: String,
+    title: Option<String>,
+    description: Option<String>,
+    add_tags: Option<Vec<String>>,
+    remove_tags: Option<Vec<String>>,
+    assign_bots: Option<Vec<String>>,
+    unassign_bots: Option<Vec<String>>,
+    handoff: Option<bool>,
+) -> Result<Value, String> {
+    let mut args = vec!["task".into(), "update".into(), "--task".into(), task];
+    push_opt(&mut args, "--title", title);
+    if let Some(description) = description {
+        args.extend(["--description".into(), description]);
+    }
+    push_many(&mut args, "--add-tag", add_tags);
+    push_many(&mut args, "--remove-tag", remove_tags);
+    push_many(&mut args, "--assign", assign_bots);
+    push_many(&mut args, "--unassign", unassign_bots);
+    if handoff == Some(true) {
+        args.push("--handoff".into());
+    }
+    cli_json(args).await
+}
+
+pub async fn task_status(
+    task: String,
+    set: String,
+    text: String,
+    idempotency_key: Option<String>,
+) -> Result<Value, String> {
+    let mut args = vec![
+        "task".into(),
+        "status".into(),
+        "--task".into(),
+        task,
+        "--set".into(),
+        set,
+        "--text".into(),
+        text,
+    ];
+    push_opt(&mut args, "--idempotency-key", idempotency_key);
+    cli_json(args).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn task_note(
+    task: String,
+    text: String,
+    to: Option<Vec<String>>,
+    ask_options: Option<Vec<String>>,
+    reply_to: Option<u64>,
+    quiet: Option<bool>,
+    idempotency_key: Option<String>,
+    attachments: Option<Vec<Value>>,
+) -> Result<Value, String> {
+    let mut args = vec![
+        "task".into(),
+        "note".into(),
+        "--task".into(),
+        task,
+        "--text".into(),
+        text,
+    ];
+    if let Some(to) = to {
+        let refs = to
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>();
+        if !refs.is_empty() {
+            args.extend(["--to".into(), refs.join(",")]);
+        }
+    }
+    push_many(&mut args, "--ask-option", ask_options);
+    if let Some(seq) = reply_to {
+        args.extend(["--reply-to".into(), seq.to_string()]);
+    }
+    if quiet == Some(true) {
+        args.push("--quiet".into());
+    }
+    for attachment in attachments.unwrap_or_default() {
+        args.extend([
+            "--attachment".into(),
+            serde_json::to_string(&attachment).map_err(|e| e.to_string())?,
+        ]);
+    }
+    push_opt(&mut args, "--idempotency-key", idempotency_key);
+    cli_json(args).await
+}
+
+pub async fn task_delete(task: String, confirm: bool) -> Result<Value, String> {
+    if !confirm {
+        return Err("confirmation is required to delete a Task".into());
+    }
+    cli_json(vec![
+        "task".into(),
+        "delete".into(),
+        "--task".into(),
+        task,
+        "--confirm".into(),
+    ])
+    .await
+}
+
+pub async fn task_bot_restart(
+    task: String,
+    bot: String,
+    confirm: Option<bool>,
+    new_session: Option<bool>,
+) -> Result<Value, String> {
+    restart_task_bot(task, bot, confirm, new_session.unwrap_or(false)).await
+}
+
+pub async fn task_bot_new_session(
+    task: String,
+    bot: String,
+    confirm: Option<bool>,
+) -> Result<Value, String> {
+    restart_task_bot(task, bot, confirm, true).await
+}
+
+async fn restart_task_bot(
+    task: String,
+    bot: String,
+    confirm: Option<bool>,
+    new_session: bool,
+) -> Result<Value, String> {
+    let mut args = vec![
+        "task".into(),
+        "restart".into(),
+        "--task".into(),
+        task,
+        "--bot".into(),
+        bot,
+    ];
+    if confirm.unwrap_or(false) {
+        args.push("--confirm".into());
+    }
+    if new_session {
+        args.push("--new-session".into());
+    }
+    cli_json(args).await
+}
+
+pub fn task_detail(task: String) -> Result<Value, String> {
+    detail(&task).map_err(|e| format!("{e:#}"))
+}
+
+pub fn task_records(
+    task: String,
+    after: Option<u64>,
+    tail: Option<usize>,
+) -> Result<Value, String> {
+    let store = cached_store(&Store::workspace_root().map_err(|e| format!("{e:#}"))?)
+        .map_err(|e| format!("{e:#}"))?;
+    let records = store
+        .read_task(&task, after.unwrap_or(0), tail)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(json!({"records": records}))
+}
+
+fn detail(reference: &str) -> Result<Value> {
+    let store = cached_store(&Store::workspace_root()?)?;
+    let task = store.resolve_task(reference)?;
+    let workers = store.list_workers(Some(&task.id))?;
+    let mailboxes = store.task_bot_mailboxes(Some(&task.id))?;
+    let states = panel_states();
+    let activities = panel_activities();
+    let asks = tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?);
+    let mut bots = task.assignees.clone();
+    for mailbox in &mailboxes {
+        if !bots.contains(&mailbox.bot_id) {
+            bots.push(mailbox.bot_id.clone());
+        }
+    }
+    let mut task_panels = Vec::with_capacity(bots.len());
+    let bot_sessions = bots
+        .iter()
+        .map(|bot| {
+            let panel = tearoom::collab::task_panel_name(store.root(), &task.id, bot).ok();
+            if let Some(name) = &panel {
+                task_panels.push((task.id.clone(), bot.clone(), name.clone()));
+            }
+            let m = mailboxes.iter().find(|x| x.bot_id == *bot);
+            let status = panel.as_ref().and_then(|name| states.get(name));
+            let activity = panel.as_ref().and_then(|name| activities.get(name));
+            json!({
+                "bot": bot,
+                "panel": panel,
+                "live": status.is_some(),
+                "status": status,
+                "activity": activity,
+                "unread": m.map_or(0, |x| x.unread),
+                "attention": m.map_or("", |x| x.attention.as_str()),
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut out = serde_json::to_value(&task)?;
+    out["filesDir"] = json!(store.task_files_dir(&task.id));
+    out["files"] = json!(task_preview_files(&store, &task.id));
+    out["botSessions"] = json!(bot_sessions);
+    out["openAsks"] = json!(asks);
+    out["joinRecipe"] = json!(tearoom::collab::task_join_recipe(
+        store.root(),
+        task.number,
+        &task.id
+    ));
+    let waiting_wake = if let Some(seq) = task.waiting_wake_seq {
+        let project = store.resolve_project(&task.project_id)?;
+        let records = store.read_project(&project.id, 0, None)?;
+        let runs = store.list_wake_runs(Some(&project.id))?;
+        tearoom::collab::dispatch::open_wake_entries(&records, &runs, &project.bots)
+            .into_iter()
+            .find(|entry| entry["seq"].as_u64() == Some(seq))
+    } else {
+        None
+    };
+    out["waitingWake"] = json!(waiting_wake);
+    out["needsYou"] = json!(task_reasons(
+        &asks,
+        &workers,
+        TaskThreads {
+            panels: &task_panels,
+            mailboxes: &mailboxes,
+        },
+        |panel| states.get(panel).map(String::as_str),
+    ));
+    Ok(out)
+}
+
+fn push_many(args: &mut Vec<String>, flag: &str, values: Option<Vec<String>>) {
+    if let Some(values) = values {
+        for v in values {
+            args.extend([flag.into(), v]);
+        }
+    }
+}

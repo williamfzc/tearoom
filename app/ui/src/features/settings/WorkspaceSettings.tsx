@@ -91,12 +91,33 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
               <p className="helper-text settings-feedback" role="status">{copyFeedback}</p>
             </div>
           </section>
-          <div id="settings-remote"><RemoteAccess /></div>
+          <div id="settings-remote">
+            {transport.capabilities.localRemoteControl ? <RemoteAccess /> : <RemoteSessionInfo />}
+          </div>
           <div id="settings-agents"><WorkerAccess initialAgents={agents} policy={policy || DEFAULT_POLICY} onSave={onSave} /></div>
           <div id="settings-advanced"><RuntimeRecovery onRecovered={onRecovered} /></div>
         </div>
       </div>
     </>
+  );
+}
+
+function RemoteSessionInfo() {
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="settings-section">
+      <h2 className="settings-heading">Remote session</h2>
+      <div className="settings-row">
+        <div>
+          <p className="settings-label">Connected host</p>
+          <p className="helper-text mono">{transport.capabilities.host || location.origin}</p>
+        </div>
+        <button className="secondary" type="button" disabled={busy} onClick={() => {
+          setBusy(true);
+          void transport.logout().finally(() => setBusy(false));
+        }}>Sign out</button>
+      </div>
+    </section>
   );
 }
 

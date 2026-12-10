@@ -25,7 +25,7 @@ unicode-general-category = "0.6"
 herdr-core = { git = "https://github.com/herdrdev/herdr-core.git", rev = "7edc5dfbe3f54ac23ad22313ce32f552f219ff44" }
 
 [workspace]
-members = ["app"]
+members = ["app", "server"]
 
 [profile.dev.package.libsqlite3-sys]
 opt-level = 2

@@ -44,7 +44,7 @@ Environment:\n\
   TEAROOM_PROJECT    Project id for a Bot session\n\
   TEAROOM_TASK       Task id for a Worker session\n\
   TEAROOM_WORKER     Worker id for a Worker session\n\
-  TEAROOM_IDLE_SECS  idle release limit (default 1800)\n\
+  TEAROOM_IDLE_SECS  idle release limit in seconds (default 1800; 0 disables service auto-exit)\n\
   TEAROOM_HC_AUTOSTART=0 refuses embedded hc autostart\n\n\
 Use \"tearoom <command> --help\" for more information.\n";
 

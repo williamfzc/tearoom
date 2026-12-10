@@ -8,6 +8,27 @@ timestamp: 2026-12-10
 
 # Change log
 
+## 2026-12-10 — Ship Phase 1a headless tearoom-server and unified Web UI transport
+
+Implemented Phase 1a of [remote-servers.md](architecture/remote-servers.md) in a
+new Tauri-free `server/` (`tearoom-server`) crate and unified `app/ui/` behind
+`WorkspaceTransport`, verified both locally and live on Debian Linux x86_64.
+
+**Choice:** ship the headless gateway as the `tearoom-server` binary (avoiding a
+collision with `src/main.rs`'s `tearoom serve` dispatch to embedded
+`herdr-core`), store durable per-device credentials in
+`<workspace_root>/.serve-pairings.sqlite`, disable `tearoom service` idle
+auto-exit with `TEAROOM_IDLE_SECS=0` while preserving resting Bot panel release,
+detect cross-process SQLite/`hc` changes for SSE `/api/events` via a persistent
+read-only `PRAGMA data_version` watcher + panel fingerprint, and settle
+`/ws/terminal` multi-viewer focus on `focus(true)` at attach/tab-resume.
+
+**Refused:** adding `tokio`/`axum` to the synchronous `tearoom` crate, splitting
+a separate collaboration pump from `tearoom service`, or expanding `app/remote/`.
+
+**Reopen:** when moving to Phase 1b (responsive mobile layout and retiring
+`app/remote/`) or Phases 2–3 (desktop host switcher and multi-host rail).
+
 ## 2026-12-10 — Isolate persistent per-`(Task, Bot)` side-thread sessions from Direct Chat
 
 Routing Task comments (`task note`), Task assignment handoffs, and Task-bound

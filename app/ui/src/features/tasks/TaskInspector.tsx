@@ -90,7 +90,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     return saved;
   };
   const assign = (botId: string, handoff = false) => mutate(() => transport.taskUpdate({ task: task.id, assignBots: [botId], handoff: handoff || undefined }));
-  const files = <div className="task-files-content">{taskFiles.length ? <><button className="secondary" type="button" onClick={() => transport.taskFilesOpen({ task: task.id }).catch(onError)}>Open folder</button>{taskFiles.map((file) => <MediaPreview key={file} taskId={task.id} file={file} activeFile={activeFile} onOpenFile={onOpenFile} />)}</> : <p className="muted">No files yet.</p>}</div>;
+  const files = <div className="task-files-content">{taskFiles.length ? <>{transport.capabilities.openFiles && <button className="secondary" type="button" onClick={() => transport.taskFilesOpen({ task: task.id }).catch(onError)}>Open folder</button>}{taskFiles.map((file) => <MediaPreview key={file} taskId={task.id} file={file} activeFile={activeFile} onOpenFile={onOpenFile} />)}</> : <p className="muted">No files yet.</p>}</div>;
   return <div className="peek-panel"><div className="peek-scroll">
     <header className="peek-bar" data-tauri-drag-region="deep"><div className="peek-bar-left">{projectTitle && <span className="peek-project">{projectTitle}</span>}<span className="f6-number">#{task.number || ""}</span></div>
       <div className="head-actions"><DropdownMenu.Root><DropdownMenu.Trigger className="icon-button" aria-label="Task menu" title="Task menu"><Icon name="more" /></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={4}>

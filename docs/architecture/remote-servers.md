@@ -3,15 +3,17 @@ type: architecture
 title: Remote servers and multi-host clients
 description: Proposed Host-as-Workspace architecture for headless tearoom serve, direct-connect HTTP/SSE/WS transport, persistent multi-device pairing, and multi-host desktop aggregation.
 tags: [architecture, remote, server, multi-host, pairing, proposal]
-timestamp: 2026-12-09
+timestamp: 2026-12-10
 ---
 
 # Remote servers and multi-host clients
 
-> **Status:** Proposed target architecture — **not yet implemented**. Shipped
-> behavior remains single-machine local execution plus the desktop's temporary
-> same-network phone view documented in [status.md](status.md) and
-> [../reference/app.md](../reference/app.md#browser-remote-access).
+> **Status:** **Phase 1a shipped** (`tearoom-server` headless server + unified
+> `app/ui/` HTTP/SSE/WS transport, verified on Debian Linux x86_64). Phase 1b
+> (mobile narrow-screen polish and retiring `app/remote/`) and Phases 2–3
+> (desktop server switcher and multi-host rail) remain proposed and unshipped.
+> The desktop app's existing same-network phone view remains documented in
+> [status.md](status.md) and [../reference/app.md](../reference/app.md#browser-remote-access).
 
 This document defines how Tearoom can run headlessly on an always-on server
 (`tearoom serve`), serve full workspace capabilities directly to phones and
@@ -84,24 +86,29 @@ Two structural invariants govern the server:
 
 ### Crate and layer extraction
 
-Today, the desktop command layer (`dashboard.rs`, `bot_commands.rs`,
-`project_commands.rs`, `task_commands.rs`, `worker_commands.rs`,
-`scoped_files.rs`, `agent_discovery.rs`, `agent_models.rs`,
-`blocked_panels.rs`, and `terminal.rs` — roughly 2,000 lines of Rust) lives in
-`app/src/` and couples workspace operations to `tauri::State` and
-`tauri::ipc::Channel`.
+The workspace command handlers (`dashboard`, `bot_commands`, `project_commands`,
+`task_commands`, `worker_commands`, `wake_commands`, `runtime_commands`,
+`scoped_files`, `agent_discovery`, `agent_models`, `blocked_panels`,
+`cli_runner`, and `terminal_target`) now live in the Tauri-free `server/`
+(`tearoom-server`) crate under `server/src/workspace/`, while `app/src/` delegates
+to them as a thin Tauri IPC adapter and the synchronous core `tearoom` crate
+remains free of `tokio`, `axum`, and Tauri.
 
-To run `tearoom serve` headlessly on Linux without Tauri, GTK, or WebKit:
+Because `src/main.rs` reserves `tearoom serve` / `hold` / `--hc-launchd` for
+the embedded `herdr-core` daemon, the headless HTTP/SSE/WS gateway ships as the
+companion `tearoom-server` binary (`tearoom-server serve` and
+`tearoom-server pair`), statically cross-compilable for `x86_64-unknown-linux-musl`
+with zero Tauri, GTK, or WebKit dependencies:
 
-- Extract the Tauri-free workspace command handlers and terminal stream bridge
-  into a shared workspace module/crate, keeping the synchronous core `tearoom`
-  crate free of `tokio`/`axum` unless gated in a separate crate or feature.
-- Keep `app/src/` as a thin Tauri IPC adapter over that shared surface, while
-  `tearoom serve` mounts the same handlers behind Axum routes.
-- Guard desktop-only actions (`open` in Finder/Explorer) on remote hosts and
-  ensure Linux `PATH`/shim Agent discovery works without a GUI login shell.
-- Disable the 1,800-second idle auto-exit from `src/cli/service_server.rs` when
-  running under `tearoom serve` so Wakes and paired connections stay live 24/7.
+- `tearoom-server serve` embeds `app/dist/` via `server/build.rs` (or serves
+  `--ui-dir`), defaults `TEAROOM_IDLE_SECS=0` so `tearoom service` stays alive
+  24/7 while resting Bot panels still release on idle, and supervises service
+  liveness when `tearoom.sqlite` exists.
+- Linux `PATH`/shim Agent discovery in `server/src/workspace/cli_runner.rs`
+  includes `~/.local/bin`, `~/.cargo/bin`, `/usr/local/bin`, `/usr/bin`, and
+  `/bin` without requiring a GUI login shell, and desktop-only actions
+  (`*_files_open`, `remote_*`) are gated by `transport.capabilities` and
+  refused over HTTP.
 
 ## Connection and transport layer
 
@@ -128,10 +135,10 @@ scrollback + ordered live VT bytes, plus `write`, `resize`, `focus`, and
   `focus(bool)`.
 - Closing the WebSocket calls `PanelStream::detach()`, leaving the underlying
   `hc` terminal running.
-- **Multi-viewer policy:** define explicitly whether a newly attached client
-  takes active viewer focus (`wire::FOCUS`) or shares read/write observation, and
-  trigger a clean redraw/re-attach when a mobile browser resumes from
-  background.
+- **Multi-viewer policy (settled in Phase 1a):** attaching over `/ws/terminal`
+  and resuming browser visibility (`!document.hidden`) call `stream.focus(true)`
+  (with `TerminalDrawer` refitting dimensions), while hiding the tab calls
+  `stream.focus(false)`. All attached viewers share live read/write observation.
 
 ### Unified frontend transport
 
@@ -178,7 +185,8 @@ corporate HTTPS reverse proxies work with zero wire-protocol changes.
 
 | Phase | Scope | User-visible outcome |
 |---|---|---|
-| **Phase 1: Headless `tearoom serve` + unified Web UI** | Extract Tauri-free command crate, complete HTTP + SSE + terminal WS gateway, persistent `tearoom pair` device tokens, continuous `systemd`/`launchd` service mode, and responsive `app/ui/` serving. | Devbox runs 24/7; phones and browsers get full Tearoom functionality directly against the devbox without needing the laptop awake. |
+| **Phase 1a: Headless `tearoom-server` + unified Web UI (shipped)** | Extracted Tauri-free `server/` crate (`tearoom-server`), HTTP RPC + SSE doorbell + `/ws/terminal` gateway, durable `.serve-pairings.sqlite` (`tearoom-server pair`), `TEAROOM_IDLE_SECS=0` 24/7 service mode, and `WorkspaceTransport` + `PairGate` in `app/ui/`. | Devbox runs 24/7 with zero Tauri/GTK deps; desktop browsers get full Tearoom + live `hc` terminal functionality directly against the devbox without needing the laptop awake. |
+| **Phase 1b: Mobile polish & legacy cleanup (open)** | Responsive narrow-screen layout and touch terminal ergonomics in `app/ui/`, and retire standalone `app/remote/` prototype. | Phones get full unified `app/ui/` ergonomics over the same gateway. |
 | **Phase 2: Desktop server switcher** | Persist paired remote servers in the desktop client and add a host switcher (`Local` <-> `Devbox`) over `WorkspaceTransport`. Switching swaps the active transport and reloads snapshot. | Laptop desktop app seamlessly switches between local and devbox workspaces in one native window. |
 | **Phase 3: Desktop unified multi-host rail** | Refactor frontend state from one workspace to `Map<HostId, HostState>`, maintain concurrent host connections/SSE streams, qualify every route and selection by `(hostId, entityId)`, aggregate `Needs you` counts, and scope Agent/file capabilities per host. | One sidebar displays local and remote Projects/Bots side by side with unified `Needs you` visibility. Requires zero Phase-1 server changes. |
 

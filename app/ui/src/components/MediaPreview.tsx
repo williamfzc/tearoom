@@ -53,17 +53,19 @@ export function MediaPreview({ taskId, file, activeFile, onOpenFile }: {
   const appearance = useResolvedAppearance();
   const previewable = isPreviewableFile(name);
   const isOpen = onOpenFile ? Boolean(activeFile && activeFile === name) : open;
+  const canOpen = transport.capabilities.openFiles;
   const { result, error } = useFilePreview({ scope: "task", id: taskId, file: name }, !onOpenFile && open && previewable);
   return <div className="preview-item">
     <button type="button" className="file-chip preview-chip"
-      title={previewable ? `Preview ${name}` : `Open the files folder for ${name}`} aria-expanded={isOpen}
+      title={previewable ? `Preview ${name}` : canOpen ? `Open the files folder for ${name}` : `${name} cannot be previewed in remote browser`} aria-expanded={isOpen}
+      disabled={!previewable && !canOpen}
       onClick={() => {
-        if (!previewable) { transport.taskFilesOpen({ task: taskId }).catch(() => {}); return; }
+        if (!previewable) { if (canOpen) transport.taskFilesOpen({ task: taskId }).catch(() => {}); return; }
         if (onOpenFile) onOpenFile({ scope: "task", id: taskId, file: name });
         else setOpen((value) => !value);
       }}>
       <span className="mono">{name || "Unnamed file"}</span>
-      <span className="preview-chip-hint">{previewable ? (isOpen ? "Hide" : "Preview") : "Open folder"}</span>
+      <span className="preview-chip-hint">{previewable ? (isOpen ? "Hide" : "Preview") : canOpen ? "Open folder" : "File"}</span>
     </button>
     {!onOpenFile && open && <div className="preview-slot">
       {error ? <p className="error">{error}</p> : !result ? <span className="muted">Loading preview…</span>
@@ -91,7 +93,7 @@ export function FilePreviewDrawer({ target, full, onToggleFull, onClose }: {
   return <aside id="file-drawer" className={`drawer file-drawer${full ? " fullscreen" : ""}`} hidden={!target} aria-label="File preview">
     <div className="drawer-head" data-tauri-drag-region="deep">
       <span className="drawer-name mono">{target?.title || target?.file || "Preview"}</span>
-      {target?.scope === "task" && <button type="button" className="drawer-action"
+      {target?.scope === "task" && transport.capabilities.openFiles && <button type="button" className="drawer-action"
         onClick={() => transport.taskFilesOpen({ task: target.id }).catch(() => {})}>Open folder</button>}
       <button type="button" className="drawer-action" onClick={onToggleFull}>{full ? "Restore" : "Expand"}</button>
       <button type="button" className="drawer-close" aria-label="Close preview" onClick={onClose}>×</button>
@@ -109,7 +111,7 @@ function PreviewBody({ data, taskId, appearance }: { data: FilePreview; taskId: 
   if (data.kind === "html") return <div className="preview-card"><iframe className="preview-html-frame" sandbox="" srcDoc={themedHtml(data.html, appearance)} title={data.file || "HTML preview"} /></div>;
   if (data.kind === "text" && typeof data.text === "string") return <div className="preview-card">{/\.(md|markdown)$/i.test(data.file || "") ? <RichText className="preview-markdown" text={data.text} /> : <pre className="preview-text">{data.text}</pre>}</div>;
   const reason = "reason" in data ? data.reason : undefined; const size = "size" in data ? data.size : undefined;
-  return <div className="preview-card"><p className="helper-text">{reason || `Preview unavailable (${size ?? 0} bytes).`}</p><button type="button" className="secondary" onClick={() => transport.taskFilesOpen({ task: taskId }).catch(() => {})}>Open files folder</button></div>;
+  return <div className="preview-card"><p className="helper-text">{reason || `Preview unavailable (${size ?? 0} bytes).`}</p>{transport.capabilities.openFiles && <button type="button" className="secondary" onClick={() => transport.taskFilesOpen({ task: taskId }).catch(() => {})}>Open files folder</button>}</div>;
 }
 
 function themedHtml(html: string, appearance: string) {

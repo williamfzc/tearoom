@@ -38,20 +38,17 @@ pub(super) fn serve() -> Result<()> {
     listener.set_nonblocking(true)?;
 
     let mut state = read_state()?;
-    let idle_seconds = std::env::var("TEAROOM_IDLE_SECS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|secs| *secs > 0)
-        .unwrap_or(1800);
+    let idle_seconds = parse_idle_seconds(std::env::var("TEAROOM_IDLE_SECS").ok().as_deref());
     let task_idle_seconds = std::env::var("TEAROOM_TASK_IDLE_SECS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|secs| *secs > 0)
         .unwrap_or(600);
+    let idle_label = idle_seconds.map_or_else(|| "disabled".to_owned(), |secs| secs.to_string());
     super::append_log(
         "INFO",
         &format!(
-            "service started (pid={}, socket={}, idle_secs={idle_seconds}, task_idle_secs={task_idle_seconds})",
+            "service started (pid={}, socket={}, idle_secs={idle_label}, task_idle_secs={task_idle_seconds})",
             std::process::id(),
             socket.display()
         ),
@@ -142,10 +139,18 @@ struct WorkspacePump {
     quiet_since: Option<Instant>,
 }
 
+fn parse_idle_seconds(raw: Option<&str>) -> Option<u64> {
+    match raw.and_then(|s| s.trim().parse::<u64>().ok()) {
+        Some(0) => None,
+        Some(secs) => Some(secs),
+        None => Some(1800),
+    }
+}
+
 fn pulse(
     state: &mut ServiceState,
     current: &mut Option<WorkspacePump>,
-    idle_seconds: u64,
+    idle_seconds: Option<u64>,
     task_idle_seconds: u64,
 ) -> Result<bool> {
     let Some(ws) = &mut state.workspace else {
@@ -184,11 +189,12 @@ fn pulse(
         super::append_log("WARN", &format!("worker event stream reset: {note}"));
     }
     let wake_result = pump.wakes.tick(&dispatcher.store, &dispatcher.runtime, now);
+    let bot_idle_ms = idle_seconds.unwrap_or(1800).saturating_mul(1000);
     let inbox_result = pump.inbox.tick_with_task_idle(
         &dispatcher.store,
         &dispatcher.runtime,
         now.timestamp_millis().max(0) as u64,
-        idle_seconds.saturating_mul(1000),
+        bot_idle_ms,
         task_idle_seconds.saturating_mul(1000),
     );
     let mut errors = Vec::new();
@@ -218,6 +224,23 @@ fn pulse(
         pump.quiet_since = None;
         return Ok(false);
     }
-    Ok(pump.quiet_since.get_or_insert_with(Instant::now).elapsed()
-        >= Duration::from_secs(idle_seconds))
+    let Some(limit) = idle_seconds else {
+        pump.quiet_since = None;
+        return Ok(false);
+    };
+    Ok(pump.quiet_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(limit))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_idle_seconds;
+
+    #[test]
+    fn idle_seconds_zero_disables_auto_exit() {
+        assert_eq!(parse_idle_seconds(None), Some(1800));
+        assert_eq!(parse_idle_seconds(Some("bad")), Some(1800));
+        assert_eq!(parse_idle_seconds(Some("0")), None);
+        assert_eq!(parse_idle_seconds(Some(" 0 ")), None);
+        assert_eq!(parse_idle_seconds(Some("42")), Some(42));
+    }
 }

@@ -1,17 +1,13 @@
 //! Resolves scoped live terminals and relays one detachable hc viewer to Tauri.
-#[path = "terminal_target.rs"]
-mod target;
-
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
-use target::Target;
-pub use target::WakeTarget;
 use tauri::{ipc::Channel, State};
-use tearoom::collab::terminal_report;
 use tearoom::hc::attach::{PanelEvent, PanelStream};
 use tearoom::hc::HcClient;
+pub use tearoom_server::workspace::terminal_target::WakeTarget;
+use tearoom_server::workspace::terminal_target::{panel_info as ws_panel_info, Target};
 
 #[derive(Default)]
 pub struct TerminalState {
@@ -81,35 +77,7 @@ pub async fn panel_info(
     wake: Option<WakeTarget>,
     include_context: Option<bool>,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || -> Result<Value> {
-        let target = Target::resolve(
-            project.as_deref(),
-            task.as_deref(),
-            bot.as_deref(),
-            worker.as_deref(),
-            wake,
-        )?;
-        let Some(terminal) = target.live(&HcClient::from_env()?)? else {
-            return Ok(json!({
-                "panel": target.name, "live": false, "status": "not running",
-                "command": target.command, "attention": target.attention
-            }));
-        };
-        let report = terminal_report(&terminal);
-        let mut panel = json!({
-            "panel": target.name, "address": terminal["address"], "live": true,
-            "status": report.state.unwrap_or("unknown"), "activity": report.msg,
-            "reason": report.kind, "progress": report.progress, "command": target.command,
-            "attention": target.attention
-        });
-        if include_context.unwrap_or(false) {
-            panel["directory"] = terminal["cwd"].clone();
-        }
-        Ok(panel)
-    })
-    .await
-    .map_err(|error| error.to_string())?
-    .map_err(|error| format!("{error:#}"))
+    ws_panel_info(project, task, bot, worker, wake, include_context).await
 }
 
 #[tauri::command]
