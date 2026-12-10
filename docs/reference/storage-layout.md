@@ -314,5 +314,6 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
   screenshots, and `.html` walkthroughs (`TEAROOM_TASK_FILES`), serving as the
   default `cwd` for Workers bound to that Task.
 - **`theme.toml`** is an optional workspace configuration file holding
-  `appearance` (`system` | `light` | `dark`), `theme` (`celadon` | `ink` |
-  `stone` | `slate`), and optional `[dark]` / `[light]` CSS token overrides.
+  `appearance` (`system` | `light` | `dark`), `theme` (`celadon`; legacy preset
+  names normalize to `celadon`), and optional `[dark]` / `[light]` CSS token
+  overrides.

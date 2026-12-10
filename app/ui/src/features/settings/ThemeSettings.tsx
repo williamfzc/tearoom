@@ -1,12 +1,10 @@
-// Theme and appearance controls for Workspace Settings.
-// Persists preset and appearance selections to `$TEAROOM_HOME/theme.toml`.
+// Appearance controls for Workspace Settings.
+// Persists appearance selection to `$TEAROOM_HOME/theme.toml`.
 import { useState } from "react";
 import {
   saveThemeConfig,
-  THEMES,
   useThemeConfig,
   type Appearance,
-  type ThemeName,
 } from "../../state/appearance";
 
 export function ThemeSettings() {
@@ -14,7 +12,7 @@ export function ThemeSettings() {
   const [feedback, setFeedback] = useState("");
   const [saveError, setSaveError] = useState("");
 
-  async function update(patch: { appearance?: Appearance; theme?: ThemeName }) {
+  async function update(patch: { appearance?: Appearance }) {
     setSaveError("");
     setFeedback("");
     const result = await saveThemeConfig(patch);
@@ -39,22 +37,6 @@ export function ThemeSettings() {
           <option value="system">System</option>
           <option value="light">Light</option>
           <option value="dark">Dark</option>
-        </select>
-      </label>
-      <label className="settings-row">
-        <span className="settings-label">Theme</span>
-        <select
-          className="text-input"
-          name="theme"
-          value={config.theme}
-          onChange={(event) => {
-            const value = event.currentTarget.value as ThemeName;
-            void update({ theme: value });
-          }}
-        >
-          {THEMES.map((item) => (
-            <option key={item.id} value={item.id}>{item.label}</option>
-          ))}
         </select>
       </label>
       <p className="helper-text settings-feedback" role="status">

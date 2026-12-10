@@ -10,7 +10,7 @@ Visual and layout contract for Tearoom's desktop UI (`app/ui/`).
 
 ## Aesthetic Thesis
 
-Tearoom is a calm, high-signal, low-noise workspace instrument built on the **95% tinted-neutral / 5% micro-accent** principle. Both dark and light appearances use subtle surface color temperature (never stark dead-gray wireframes), scannable typography, crisp hairline structure, and unambiguous alignment over decorative chrome. Primary buttons remain high-contrast neutral ink/ivory (`--btn-primary-bg`), restrained micro-accent (`--accent`) marks active work, links, focus rings, and the teacup brand sparkle across four built-in themes (`celadon` default, `ink`, `stone`, `slate` configured in `$TEAROOM_HOME/theme.toml`), and amber (`--warn`) remains strictly reserved for moments that genuinely require human attention (`Needs you`).
+Tearoom is a calm, high-signal, low-noise workspace instrument built on the **95% neutral / 5% micro-accent** principle. Both dark and light appearances pair soft, low-glare neutral surfaces (a subtly recessed navigation rail behind the main canvas) with scannable typography, crisp hairline structure, and unambiguous alignment over decorative chrome. Primary buttons remain high-contrast neutral ink/ivory (`--btn-primary-bg`), restrained celadon micro-accent (`--accent`) marks active work, links, focus rings, and the teacup brand sparkle (distinct from leaf-green `--ok`, with optional `[dark]` / `[light]` overrides in `$TEAROOM_HOME/theme.toml`), and amber (`--warn`) remains strictly reserved for moments that genuinely require human attention (`Needs you`).
 
 ## Occam's Razor (Default to Removal)
 
@@ -38,7 +38,7 @@ Do not add a visual element unless removing it loses necessary meaning or an imm
 - `--muted`: Secondary labels, descriptions, inactive navigation items, and metadata.
 - `--faint`: Quietest metadata (timestamps, section labels, counters, column headers).
 - `--btn-primary-bg` / `--btn-primary-hover` / `--btn-primary-ink`: High-contrast neutral ink/ivory primary buttons (never saturated color fills).
-- `--accent` / `--accent-soft`: Restrained micro-accent for focus rings, inline Task/reply links, active-worker indicators (`.live-dot.is-working` and subtle 4% strip tint), and the brand teacup sparkle across themes (`celadon`, `ink`, `stone`, `slate` via `data-theme`, with optional `[dark]` / `[light]` token overrides in `$TEAROOM_HOME/theme.toml`).
+- `--accent` / `--accent-soft`: Restrained celadon micro-accent for focus rings, inline Task/reply links, active-worker indicators (`.live-dot.is-working` and subtle 4% strip tint), and the brand teacup sparkle (with optional `[dark]` / `[light]` token overrides in `$TEAROOM_HOME/theme.toml`).
 - `--warn` / `--warn-bg`: **Strictly reserved for `Needs you` states** (open Decisions, blocked/error terminals, attention badges, and attention counts).
 - `--ok`: Live ready / passed status indicators.
 - `--danger` / `--danger-bg`: Destructive actions, errors, and failed states.

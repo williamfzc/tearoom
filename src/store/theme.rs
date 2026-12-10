@@ -10,7 +10,8 @@ use tempfile::NamedTempFile;
 pub const DEFAULT_APPEARANCE: &str = "system";
 pub const DEFAULT_THEME: &str = "celadon";
 pub const ALLOWED_APPEARANCES: &[&str] = &["system", "light", "dark"];
-pub const ALLOWED_THEMES: &[&str] = &["celadon", "ink", "stone", "slate"];
+pub const ALLOWED_THEMES: &[&str] = &["celadon"];
+const LEGACY_THEMES: &[&str] = &["ink", "stone", "slate"];
 
 const ALLOWED_TOKENS: &[&str] = &[
     "bg",
@@ -130,7 +131,14 @@ fn parse_theme_toml(text: &str) -> Result<ThemeConfig> {
         None => DEFAULT_APPEARANCE.into(),
     };
     let theme = match raw.theme {
-        Some(v) => validate_choice(&v, ALLOWED_THEMES, "theme")?,
+        Some(v) => {
+            let trimmed = v.trim();
+            if LEGACY_THEMES.contains(&trimmed) {
+                DEFAULT_THEME.into()
+            } else {
+                validate_choice(trimmed, ALLOWED_THEMES, "theme")?
+            }
+        }
         None => DEFAULT_THEME.into(),
     };
     let dark = validate_overrides("dark", raw.dark)?;
@@ -219,18 +227,18 @@ mod tests {
     }
 
     #[test]
-    fn reads_preset_and_dark_light_overrides() {
+    fn reads_appearance_normalizes_legacy_preset_and_loads_overrides() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("theme.toml"),
-            "appearance = \"light\"\ntheme = \"stone\"\n\n[dark]\nbg = \"#121312\"\n\n[light]\naccent = \"#1E6B58\"\n",
+            "appearance = \"light\"\ntheme = \"stone\"\n\n[dark]\nbg = \"#1D2024\"\n\n[light]\naccent = \"#1F7D71\"\n",
         )
         .unwrap();
         let cfg = read_theme_config(dir.path());
         assert_eq!(cfg.appearance, "light");
-        assert_eq!(cfg.theme, "stone");
-        assert_eq!(cfg.dark.get("bg").map(String::as_str), Some("#121312"));
-        assert_eq!(cfg.light.get("accent").map(String::as_str), Some("#1E6B58"));
+        assert_eq!(cfg.theme, "celadon");
+        assert_eq!(cfg.dark.get("bg").map(String::as_str), Some("#1D2024"));
+        assert_eq!(cfg.light.get("accent").map(String::as_str), Some("#1F7D71"));
         assert!(cfg.error.is_none());
     }
 
@@ -271,15 +279,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("theme.toml"),
-            "appearance = \"dark\"\ntheme = \"ink\"\n\n[dark]\naccent = \"#57B598\"\n",
+            "appearance = \"dark\"\ntheme = \"ink\"\n\n[dark]\naccent = \"#4EB5A6\"\n",
         )
         .unwrap();
-        let updated = update_theme_config(dir.path(), None, Some("slate")).unwrap();
-        assert_eq!(updated.appearance, "dark");
-        assert_eq!(updated.theme, "slate");
+        let updated = update_theme_config(dir.path(), Some("light"), None).unwrap();
+        assert_eq!(updated.appearance, "light");
+        assert_eq!(updated.theme, "celadon");
         assert_eq!(
             updated.dark.get("accent").map(String::as_str),
-            Some("#57B598")
+            Some("#4EB5A6")
         );
 
         let reread = read_theme_config(dir.path());

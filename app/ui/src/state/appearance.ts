@@ -1,18 +1,11 @@
-// Desktop appearance and theme state synced with `$TEAROOM_HOME/theme.toml`.
-// Applies preset attributes, custom token overrides, and system appearance changes.
+// Desktop appearance state synced with `$TEAROOM_HOME/theme.toml`.
+// Applies dark/light appearance, custom token overrides, and system appearance changes.
 import { useSyncExternalStore } from "react";
 import { transport } from "../ipc/transport";
 import type { ThemeConfig, ThemeName } from "../ipc/types";
 
 export type Appearance = "system" | "light" | "dark";
 export type { ThemeName };
-
-export const THEMES: { id: ThemeName; label: string }[] = [
-  { id: "celadon", label: "Celadon" },
-  { id: "ink", label: "Ink" },
-  { id: "stone", label: "Warm Stone" },
-  { id: "slate", label: "Slate" },
-];
 
 const OVERRIDE_CSS_VARS: Record<string, string> = {
   bg: "--bg",

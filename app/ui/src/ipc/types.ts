@@ -108,7 +108,7 @@ export interface RunningWakeSummary {
   kind: "worker" | "command";
 }
 
-export type ThemeName = "celadon" | "ink" | "stone" | "slate";
+export type ThemeName = "celadon";
 export interface ThemeConfig {
   appearance: "system" | "light" | "dark";
   theme: ThemeName;

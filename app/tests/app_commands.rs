@@ -1472,24 +1472,25 @@ fn desktop_ipc_task_workspace_and_worktree_prompt_policy() {
     assert_eq!(snap["theme"]["theme"], "celadon", "{snap}");
     let updated_theme = ok(
         "theme_update",
-        json!({"appearance": "light", "theme": "stone"}),
+        json!({"appearance": "light", "theme": "celadon"}),
     );
     assert_eq!(updated_theme["appearance"], "light");
-    assert_eq!(updated_theme["theme"], "stone");
+    assert_eq!(updated_theme["theme"], "celadon");
     let theme_path = sandbox.root.join("theme.toml");
     assert!(theme_path.is_file(), "expected {}", theme_path.display());
     std::fs::write(
         &theme_path,
-        "appearance = \"light\"\ntheme = \"stone\"\n\n[dark]\naccent = \"#57B598\"\n",
+        "appearance = \"light\"\ntheme = \"stone\"\n\n[dark]\naccent = \"#4EB5A6\"\n",
     )
     .unwrap();
-    let updated_preset = ok("theme_update", json!({"theme": "slate"}));
-    assert_eq!(updated_preset["appearance"], "light");
-    assert_eq!(updated_preset["theme"], "slate");
-    assert_eq!(updated_preset["dark"]["accent"], "#57B598");
+    let updated_appearance = ok("theme_update", json!({"appearance": "dark"}));
+    assert_eq!(updated_appearance["appearance"], "dark");
+    assert_eq!(updated_appearance["theme"], "celadon");
+    assert_eq!(updated_appearance["dark"]["accent"], "#4EB5A6");
     let snap_after_theme = ok("workspace_snapshot", json!({}));
-    assert_eq!(snap_after_theme["theme"]["theme"], "slate");
-    assert_eq!(snap_after_theme["theme"]["dark"]["accent"], "#57B598");
+    assert_eq!(snap_after_theme["theme"]["appearance"], "dark");
+    assert_eq!(snap_after_theme["theme"]["theme"], "celadon");
+    assert_eq!(snap_after_theme["theme"]["dark"]["accent"], "#4EB5A6");
 }
 
 #[test]
