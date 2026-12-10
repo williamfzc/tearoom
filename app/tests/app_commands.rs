@@ -1072,3 +1072,207 @@ fn available_agents_discovers_local_models_and_base_commands() {
     assert_eq!(trae["name"], "trae (hc template · quiet)");
     assert_eq!(trae["baseCommand"], json!(["trae"]));
 }
+
+#[test]
+fn desktop_wake_create_show_and_decoupled_task_wait_round_trip() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _sandbox = Sandbox::new();
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let invoke = |cmd, args| invoke_json(&webview, cmd, args);
+    let ok = |cmd, args| invoke(cmd, args).unwrap_or_else(|error| panic!("{cmd}: {error}"));
+    let bot = ok(
+        "bot_create",
+        json!({"name": "scheduler", "command": ["echo", "ok"]}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let snap = ok("workspace_snapshot", json!({}));
+    let direct_project = snap["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == bot)
+        .unwrap()["directProjectId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Bot-owned recurring schedule on its direct project.
+    let sched = ok(
+        "wake_create",
+        json!({
+            "project": direct_project,
+            "text": "Morning summary",
+            "cron": "0 9 * * *",
+            "tz": "Asia/Shanghai",
+            "to": [bot],
+            "idempotencyKey": "sched-1"
+        }),
+    );
+    let sched_seq = sched["seq"].as_u64().unwrap();
+    let shown = ok(
+        "wake_show",
+        json!({"project": direct_project, "wakeSeq": sched_seq}),
+    );
+    assert_eq!(shown["life"], "routine");
+    assert_eq!(shown["schedule"]["kind"], "cron");
+    ok(
+        "wake_pause",
+        json!({"project": direct_project, "wakeSeq": sched_seq}),
+    );
+    assert_eq!(
+        ok(
+            "wake_show",
+            json!({"project": direct_project, "wakeSeq": sched_seq})
+        )["paused"],
+        true
+    );
+    ok(
+        "wake_resume",
+        json!({"project": direct_project, "wakeSeq": sched_seq}),
+    );
+    assert_eq!(
+        ok(
+            "wake_show",
+            json!({"project": direct_project, "wakeSeq": sched_seq})
+        )["paused"],
+        false
+    );
+
+    // Task-bound wait on a decoupled Project (zero project roster bots).
+    let project = ok("project_create", json!({"title": "Board"}))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let task = ok(
+        "task_create",
+        json!({"project": project, "title": "Await reply"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(
+        "task_status",
+        json!({"task": task, "set": "in_progress", "text": "Started"}),
+    );
+    let wait = ok(
+        "wake_create",
+        json!({
+            "project": project,
+            "task": task,
+            "text": "Wait 30m for reply",
+            "inSecs": 1800,
+            "to": [bot],
+            "idempotencyKey": "wait-1"
+        }),
+    );
+    let wait_seq = wait["seq"].as_u64().unwrap();
+    let task_view = ok("task_detail", json!({"task": task}));
+    assert_eq!(task_view["status"], "waiting");
+    assert_eq!(task_view["waitingWake"]["seq"], wait_seq);
+    assert_eq!(task_view["waitingWake"]["task"], task);
+    assert_eq!(task_view["waitingWake"]["life"], "wait");
+    ok(
+        "wake_cancel",
+        json!({"project": project, "wakeSeq": wait_seq}),
+    );
+    let resumed = ok("task_detail", json!({"task": task}));
+    assert_eq!(resumed["status"], "in_progress");
+    assert!(resumed["waitingWake"].is_null());
+}
+
+#[test]
+fn desktop_task_side_thread_sessions_terminal_target_and_reset_commands() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let sandbox = Sandbox::new();
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let invoke = |cmd, args| invoke_json(&webview, cmd, args);
+    let ok = |cmd, args| invoke(cmd, args).unwrap_or_else(|error| panic!("{cmd}: {error}"));
+
+    let bot = ok(
+        "bot_create",
+        json!({"name": "Builder", "command": ["/bin/false"]}),
+    );
+    let bot = identifier(&bot);
+    let project = ok("project_create", json!({"title": "Board"}));
+    let project = identifier(&project);
+    let task = ok(
+        "task_create",
+        json!({"project": project, "title": "Isolated work", "assignBots": [bot], "handoff": true}),
+    );
+    let task = identifier(&task);
+
+    // task_detail includes botSessions with expected panel name and unread count.
+    let store = Store::open(&sandbox.root).unwrap();
+    let expected_panel = tearoom::collab::task_panel_name(store.root(), task, bot).unwrap();
+    let detail = ok("task_detail", json!({"task": task}));
+    let sessions = detail["botSessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["bot"], bot);
+    assert_eq!(sessions[0]["panel"], expected_panel);
+    assert_eq!(sessions[0]["unread"], 1);
+    assert_eq!(sessions[0]["live"], false);
+
+    // Launch a live hc terminal for the Task side-thread and inspect/attach via { task, bot }.
+    sandbox.hc(&["ls", "--json"]);
+    let workspace = tearoom::collab::workspace_label(store.root()).unwrap();
+    let client = tearoom::hc::HcClient::new(&sandbox.socket);
+    let live_task_bot = client
+        .call_existing(
+            "terminal.run",
+            json!({
+                "name": expected_panel,
+                "labels": {
+                    "tearoom.workspace": workspace,
+                    "tearoom.task": tearoom::collab::stable_label(task),
+                    "tearoom.bot": tearoom::collab::stable_label(bot)
+                },
+                "argv": ["/bin/sh", "-c", r#"printf '\033]7501;state=idle\007'; exec sleep 60"#],
+                "no_parent": true
+            }),
+            std::time::Duration::from_secs(8),
+        )
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
+    loop {
+        let info = ok("panel_info", json!({"task": task, "bot": bot}));
+        if info["live"] == true && info["status"] == "idle" {
+            assert_eq!(info["panel"], expected_panel);
+            assert_eq!(info["address"], live_task_bot["address"]);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{info}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let attached = ok(
+        "attach_panel",
+        json!({"task": task, "bot": bot, "cols": 80, "rows": 24, "on": "__CHANNEL__:1"}),
+    );
+    assert_eq!(attached["panel"], expected_panel);
+    ok("detach_panel", json!({"session": attached["session"]}));
+
+    // task_bot_restart stops the live Task side-thread panel.
+    let restarted = ok("task_bot_restart", json!({"task": task, "bot": bot}));
+    assert_eq!(restarted["restarted"], true);
+    assert_eq!(restarted["panel"], expected_panel);
+    let after_restart = ok("panel_info", json!({"task": task, "bot": bot}));
+    assert_eq!(after_restart["live"], false);
+
+    // task_bot_new_session requires confirm, then appends session_reset and acks unread mail.
+    assert!(invoke("task_bot_new_session", json!({"task": task, "bot": bot})).is_err());
+    let reset = ok(
+        "task_bot_new_session",
+        json!({"task": task, "bot": bot, "confirm": true}),
+    );
+    assert_eq!(reset["new_session"], true);
+    assert_eq!(reset["acknowledged"], 1);
+    let detail_after = ok("task_detail", json!({"task": task}));
+    assert_eq!(detail_after["botSessions"][0]["unread"], 0);
+}

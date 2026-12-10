@@ -144,6 +144,48 @@ pub async fn task_delete(task: String, confirm: bool) -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub async fn task_bot_restart(
+    task: String,
+    bot: String,
+    confirm: Option<bool>,
+    new_session: Option<bool>,
+) -> Result<Value, String> {
+    restart_task_bot(task, bot, confirm, new_session.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn task_bot_new_session(
+    task: String,
+    bot: String,
+    confirm: Option<bool>,
+) -> Result<Value, String> {
+    restart_task_bot(task, bot, confirm, true).await
+}
+
+async fn restart_task_bot(
+    task: String,
+    bot: String,
+    confirm: Option<bool>,
+    new_session: bool,
+) -> Result<Value, String> {
+    let mut args = vec![
+        "task".into(),
+        "restart".into(),
+        "--task".into(),
+        task,
+        "--bot".into(),
+        bot,
+    ];
+    if confirm.unwrap_or(false) {
+        args.push("--confirm".into());
+    }
+    if new_session {
+        args.push("--new-session".into());
+    }
+    cli_json(args).await
+}
+
+#[tauri::command]
 pub fn task_detail(task: String) -> Result<Value, String> {
     detail(&task).map_err(|e| format!("{e:#}"))
 }
@@ -166,17 +208,55 @@ fn detail(reference: &str) -> Result<Value> {
     let store = cached_store(&Store::workspace_root()?)?;
     let task = store.resolve_task(reference)?;
     let workers = store.list_workers(Some(&task.id))?;
+    let mailboxes = store.task_bot_mailboxes(Some(&task.id))?;
     let states = crate::blocked_panels::panel_states();
+    let activities = crate::blocked_panels::panel_activities();
     let asks = tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?);
+    let mut bots = task.assignees.clone();
+    for mailbox in &mailboxes {
+        if !bots.contains(&mailbox.bot_id) {
+            bots.push(mailbox.bot_id.clone());
+        }
+    }
+    let bot_sessions = bots
+        .iter()
+        .map(|bot| {
+            let panel = tearoom::collab::task_panel_name(store.root(), &task.id, bot).ok();
+            let m = mailboxes.iter().find(|x| x.bot_id == *bot);
+            let status = panel.as_ref().and_then(|name| states.get(name));
+            let activity = panel.as_ref().and_then(|name| activities.get(name));
+            json!({
+                "bot": bot,
+                "panel": panel,
+                "live": status.is_some(),
+                "status": status,
+                "activity": activity,
+                "unread": m.map_or(0, |x| x.unread),
+                "attention": m.map_or("", |x| x.attention.as_str()),
+            })
+        })
+        .collect::<Vec<_>>();
     let mut out = serde_json::to_value(&task)?;
     out["filesDir"] = json!(store.task_files_dir(&task.id));
     out["files"] = json!(crate::scoped_files::task_preview_files(&store, &task.id));
+    out["botSessions"] = json!(bot_sessions);
     out["openAsks"] = json!(asks);
     out["joinRecipe"] = json!(tearoom::collab::task_join_recipe(
         store.root(),
         task.number,
         &task.id
     ));
+    let waiting_wake = if let Some(seq) = task.waiting_wake_seq {
+        let project = store.resolve_project(&task.project_id)?;
+        let records = store.read_project(&project.id, 0, None)?;
+        let runs = store.list_wake_runs(Some(&project.id))?;
+        tearoom::collab::dispatch::open_wake_entries(&records, &runs, &project.bots)
+            .into_iter()
+            .find(|entry| entry["seq"].as_u64() == Some(seq))
+    } else {
+        None
+    };
+    out["waitingWake"] = json!(waiting_wake);
     out["needsYou"] = json!(task_reasons(&asks, &workers, |panel| states
         .get(panel)
         .map(String::as_str)));

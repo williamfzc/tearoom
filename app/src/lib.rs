@@ -11,6 +11,7 @@ pub mod runtime_commands;
 pub mod scoped_files;
 pub mod task_commands;
 pub mod terminal;
+pub mod wake_commands;
 pub mod worker_commands;
 
 pub use desktop::handler;
@@ -18,7 +19,7 @@ pub use desktop::handler;
 mod desktop {
     use super::{
         agent_discovery, bot_commands, dashboard, project_commands, remote, runtime_commands,
-        scoped_files, task_commands, terminal, worker_commands,
+        scoped_files, task_commands, terminal, wake_commands, worker_commands,
     };
     use std::sync::Arc;
     use tauri::Manager;
@@ -51,15 +52,19 @@ mod desktop {
             remote::remote_start,
             remote::remote_cancel,
             remote::remote_stop,
-            project_commands::wake_pause,
-            project_commands::wake_resume,
-            project_commands::wake_trigger,
-            project_commands::wake_cancel,
+            wake_commands::wake_create,
+            wake_commands::wake_show,
+            wake_commands::wake_pause,
+            wake_commands::wake_resume,
+            wake_commands::wake_trigger,
+            wake_commands::wake_cancel,
             task_commands::task_create,
             task_commands::task_update,
             task_commands::task_status,
             task_commands::task_note,
             task_commands::task_delete,
+            task_commands::task_bot_restart,
+            task_commands::task_bot_new_session,
             task_commands::task_detail,
             task_commands::task_records,
             worker_commands::worker_spawn,

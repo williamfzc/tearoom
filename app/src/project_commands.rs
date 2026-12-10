@@ -188,57 +188,6 @@ pub async fn reset_knock(project: String, bot: String) -> Result<Value, String> 
     .await
 }
 
-/// Cancel one standing Wake while preserving the CLI's validation and
-/// idempotency behavior.
-#[tauri::command]
-pub async fn wake_pause(project: String, wake_seq: u64) -> Result<Value, String> {
-    wake_control(project, wake_seq, "pause").await
-}
-
-#[tauri::command]
-pub async fn wake_resume(project: String, wake_seq: u64) -> Result<Value, String> {
-    wake_control(project, wake_seq, "resume").await
-}
-
-#[tauri::command]
-pub async fn wake_trigger(project: String, wake_seq: u64) -> Result<Value, String> {
-    wake_control(project, wake_seq, "trigger").await
-}
-
-async fn wake_control(project: String, wake_seq: u64, action: &str) -> Result<Value, String> {
-    cli_json(vec![
-        "wake".into(),
-        action.into(),
-        "--project".into(),
-        project,
-        "--seq".into(),
-        wake_seq.to_string(),
-    ])
-    .await
-}
-
-#[tauri::command]
-pub async fn wake_cancel(
-    project: String,
-    wake_seq: u64,
-    reason: Option<String>,
-    idempotency_key: Option<String>,
-) -> Result<Value, String> {
-    let mut args = vec![
-        "project".into(),
-        "send".into(),
-        "--project".into(),
-        project,
-        "--text".into(),
-        reason.unwrap_or_else(|| "Wake canceled".into()),
-        "--reply-to".into(),
-        wake_seq.to_string(),
-        "--cancel".into(),
-    ];
-    push_opt(&mut args, "--idempotency-key", idempotency_key);
-    cli_json(args).await
-}
-
 fn detail(reference: &str) -> Result<Value> {
     let store = cached_store(&Store::workspace_root()?)?;
     let project = store.resolve_project(reference)?;
