@@ -8,10 +8,12 @@ use serde_json::{json, Value};
 use tearoom::collab::needs::{task_reasons, TaskThreads};
 use tearoom::store::Store;
 
+#[allow(clippy::too_many_arguments)]
 pub async fn task_create(
     project: String,
     title: String,
     description: Option<String>,
+    workspace: Option<String>,
     tags: Option<Vec<String>>,
     assign_bots: Option<Vec<String>>,
     handoff: Option<bool>,
@@ -27,6 +29,7 @@ pub async fn task_create(
     if let Some(description) = description {
         args.extend(["--description".into(), description]);
     }
+    push_opt(&mut args, "--workspace", workspace);
     push_many(&mut args, "--tag", tags);
     push_many(&mut args, "--assign", assign_bots);
     if handoff == Some(true) {
@@ -40,6 +43,7 @@ pub async fn task_update(
     task: String,
     title: Option<String>,
     description: Option<String>,
+    workspace: Option<String>,
     add_tags: Option<Vec<String>>,
     remove_tags: Option<Vec<String>>,
     assign_bots: Option<Vec<String>>,
@@ -50,6 +54,9 @@ pub async fn task_update(
     push_opt(&mut args, "--title", title);
     if let Some(description) = description {
         args.extend(["--description".into(), description]);
+    }
+    if let Some(workspace) = workspace {
+        args.extend(["--workspace".into(), workspace]);
     }
     push_many(&mut args, "--add-tag", add_tags);
     push_many(&mut args, "--remove-tag", remove_tags);
@@ -239,6 +246,9 @@ fn detail(reference: &str) -> Result<Value> {
         })
         .collect::<Vec<_>>();
     let mut out = serde_json::to_value(&task)?;
+    let workspace_dir = store.task_workspace_dir(&task);
+    out["workspaceDir"] = json!(&workspace_dir);
+    out["workspaceBranch"] = json!(tearoom::store::task_workspace::git_branch(&workspace_dir));
     out["filesDir"] = json!(store.task_files_dir(&task.id));
     out["files"] = json!(task_preview_files(&store, &task.id));
     out["botSessions"] = json!(bot_sessions);

@@ -19,6 +19,7 @@ CREATE TABLE tasks (id TEXT PRIMARY KEY, number INTEGER NOT NULL UNIQUE,
   title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'todo' CHECK(status IN ('todo','in_progress','waiting','delivered','canceled')),
   status_note TEXT NOT NULL DEFAULT '', waiting_wake_seq INTEGER NULL,
+  workspace TEXT NULL,
   created TEXT NOT NULL, updated TEXT NOT NULL);
 CREATE INDEX idx_tasks_project_status ON tasks(project_id, status);
 CREATE TABLE task_tags (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,

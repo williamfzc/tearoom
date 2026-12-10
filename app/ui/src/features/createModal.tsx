@@ -59,6 +59,7 @@ function TaskCreate({ snapshot, projectId, onCancel, onTask }: CreateModalProps)
   const [owner, setOwner] = useState(projectId || snapshot.projects[0]?.id || "");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [workspace, setWorkspace] = useState("");
   const [assigned, setAssigned] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,7 +68,7 @@ function TaskCreate({ snapshot, projectId, onCancel, onTask }: CreateModalProps)
     event.preventDefault(); const submitter = (event.nativeEvent as SubmitEvent).submitter;
     setBusy(true); setError("");
     try {
-      const created = await transport.taskCreate({ project: owner, title: title.trim(), description: description.trim(), assignBots: assigned.length ? assigned : undefined, handoff: submitter instanceof HTMLButtonElement && submitter.dataset.handoff === "true" || undefined });
+      const created = await transport.taskCreate({ project: owner, title: title.trim(), description: description.trim(), workspace: workspace.trim() || undefined, assignBots: assigned.length ? assigned : undefined, handoff: submitter instanceof HTMLButtonElement && submitter.dataset.handoff === "true" || undefined });
       await onTask(owner, created);
     } catch (reason) { setError(String(reason instanceof Error ? reason.message : reason)); }
     finally { setBusy(false); }
@@ -78,6 +79,7 @@ function TaskCreate({ snapshot, projectId, onCancel, onTask }: CreateModalProps)
     <select autoFocus={!projectId} className="text-input" name="project" aria-label="Project" value={owner} onChange={(event) => setOwner(event.target.value)}>{snapshot.projects.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}</select>
     <input autoFocus={Boolean(projectId)} className="text-input" name="title" required placeholder="Task title" aria-label="Task title" value={title} onChange={(event) => setTitle(event.target.value)} />
     <textarea className="text-area" name="description" placeholder="Completion criteria (optional)" aria-label="Completion criteria" value={description} onChange={(event) => setDescription(event.target.value)} />
+    <input className="text-input" name="workspace" placeholder="Workspace directory (optional — defaults to tasks/<id>)" aria-label="Workspace directory" value={workspace} onChange={(event) => setWorkspace(event.target.value)} />
     {snapshot.bots.length > 0 && <fieldset className="member-strip"><legend className="field-label">Assignees (optional)</legend>{snapshot.bots.map((bot) => <label key={bot.id} className="member-pill"><input type="checkbox" name="assign" value={bot.id} checked={assigned.includes(bot.id)} onChange={() => toggle(bot.id)} />@{bot.name}</label>)}</fieldset>}
     {error && <p className="error" role="status">{error}</p>}
     <div className="inline-form"><button className="primary" disabled={busy}>Create Task</button><button className="secondary" data-handoff="true" disabled={busy || handoff} hidden={!snapshot.bots.length}>Create and hand off</button><button type="button" className="secondary" onClick={onCancel}>Cancel</button></div>

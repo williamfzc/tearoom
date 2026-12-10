@@ -220,6 +220,11 @@ pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Va
         live.panel_state(),
     );
     let mut value = serde_json::to_value(task)?;
+    let ws = store.task_workspace_dir(task);
+    value["workspaceDir"] = json!(&ws);
+    if let Some(branch) = crate::store::task_workspace::git_branch(&ws) {
+        value["workspaceBranch"] = json!(branch);
+    }
     value["filesDir"] = json!(store.task_files_dir(&task.id));
     value["workers"] = serde_json::to_value(&workers)?;
     value["botSessions"] = json!(sessions);
@@ -232,6 +237,7 @@ pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Va
 /// A Task as `task list` prints it: the indexed row, a Worker summary, and
 /// flags naming why it needs you — from Store rows, so listing never needs `hc`.
 pub(super) fn task_row(
+    store: &Store,
     task: &Task,
     asks: &[Value],
     workers: &[Worker],
@@ -243,6 +249,7 @@ pub(super) fn task_row(
         .cloned()
         .collect();
     let mut value = serde_json::to_value(task)?;
+    value["workspaceDir"] = json!(store.task_workspace_dir(task));
     value["workers"] = json!({
         "active": workers.iter().filter(|w| w.state.active()).count(),
         "settled": workers.iter().filter(|w| !w.state.active()).count(),

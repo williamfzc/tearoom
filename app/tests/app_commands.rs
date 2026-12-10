@@ -1353,3 +1353,102 @@ fn desktop_task_side_thread_blocked_and_attention_surface_in_needs_you() {
     assert!(has_reason(&cli_project["needs_you"], "attention"));
     assert!(has_reason(&cli_project["needs_you"], "blocked"));
 }
+
+#[test]
+fn desktop_ipc_task_workspace_and_worktree_prompt_policy() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let sandbox = Sandbox::new();
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let ok = |cmd: &str, args: Value| -> Value {
+        invoke_json(&webview, cmd, args).unwrap_or_else(|e| panic!("IPC {cmd} failed: {e}"))
+    };
+
+    let project_val = ok("project_create", json!({"title": "Workspace Board"}));
+    let project = identifier(&project_val);
+
+    // Default Task workspace points to <TEAROOM_HOME>/tasks/<id>.
+    let auto_val = ok(
+        "task_create",
+        json!({"project": project, "title": "Default workspace"}),
+    );
+    let auto_id = identifier(&auto_val);
+    let auto_detail = ok("task_detail", json!({"task": auto_id}));
+    let expected_auto = sandbox
+        .root
+        .join("tasks")
+        .join(auto_id)
+        .display()
+        .to_string();
+    assert!(auto_detail["workspace"].is_null(), "{auto_detail}");
+    assert_eq!(auto_detail["workspaceDir"], expected_auto);
+
+    // Bind a Git worktree directory as the Task workspace and verify branch detection + Worker default cwd.
+    let repo = sandbox.temp.path().join("repo");
+    let wt = sandbox.temp.path().join("wt-task-20");
+    std::fs::create_dir_all(repo.join(".git/worktrees/wt-task-20")).unwrap();
+    std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::write(
+        wt.join(".git"),
+        format!(
+            "gitdir: {}\n",
+            repo.join(".git/worktrees/wt-task-20").display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join(".git/worktrees/wt-task-20/HEAD"),
+        "ref: refs/heads/wt/task-20\n",
+    )
+    .unwrap();
+
+    let wt_str = wt.display().to_string();
+    ok("task_update", json!({"task": auto_id, "workspace": wt_str}));
+    let bound_detail = ok("task_detail", json!({"task": auto_id}));
+    assert_eq!(bound_detail["workspace"], wt_str);
+    assert_eq!(bound_detail["workspaceDir"], wt_str);
+    assert_eq!(bound_detail["workspaceBranch"], "wt/task-20");
+
+    // A Worker spawned without --cwd inherits the Task's workspace.
+    let spawned: Value = serde_json::from_slice(
+        &sandbox
+            .cli(&[
+                "worker",
+                "spawn",
+                "--task",
+                auto_id,
+                "--command",
+                "echo",
+                "--prompt",
+                "check cwd",
+            ])
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(spawned["cwd"], wt_str, "{spawned}");
+
+    // Resetting workspace with empty string falls back to tasks/<id>.
+    ok("task_update", json!({"task": auto_id, "workspace": ""}));
+    let reset_detail = ok("task_detail", json!({"task": auto_id}));
+    assert!(reset_detail["workspace"].is_null(), "{reset_detail}");
+    assert_eq!(reset_detail["workspaceDir"], expected_auto);
+    assert!(reset_detail["workspaceBranch"].is_null(), "{reset_detail}");
+
+    // Settings worktreePrompt toggle persists through worker_policy_update and workspace_snapshot.
+    ok(
+        "worker_policy_update",
+        json!({
+            "policy": {
+                "defaultAgent": "pi",
+                "allowCustomCommand": false,
+                "worktreePrompt": true,
+                "agents": { "pi": { "allowed": true, "model": null } }
+            }
+        }),
+    );
+    let snap = ok("workspace_snapshot", json!({}));
+    assert_eq!(snap["workerPolicy"]["worktreePrompt"], true, "{snap}");
+}

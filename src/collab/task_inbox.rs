@@ -239,7 +239,8 @@ impl InboxPump {
                 if store.update_task_knock(old, &next)? {
                     let first = !self.knocked_sessions.contains(address);
                     let items = store.task_inbox(&old.task_id, &old.bot_id, false)?;
-                    let msg = task_doorbell(old, &items, first);
+                    let worktree_prompt = store.worker_policy().is_ok_and(|p| p.worktree_prompt);
+                    let msg = task_doorbell(old, &items, first, worktree_prompt);
                     if runtime.submit(address, &msg, *status)?.pending {
                         let mut retry = next.clone();
                         retry.in_flight = false;
@@ -372,7 +373,7 @@ mod tests {
             created: "2026-12-09T00:00:00Z".into(),
             acked_at: None,
         };
-        let prompt = task_doorbell(&mailbox, &[item], true);
+        let prompt = task_doorbell(&mailbox, std::slice::from_ref(&item), true, false);
         assert!(prompt.contains("Task #42 side-thread"));
         assert!(prompt.contains("task inbox --task task-1 --bot bot-1"));
         assert!(prompt.contains("task read --task task-1"));
@@ -381,6 +382,11 @@ mod tests {
         assert!(prompt.contains("Never mix in unrelated Tasks"));
         assert!(prompt.contains("\"$TEAROOM_CLI\" worker policy show"));
         assert!(prompt.contains("Leave this Task in To do only when the owner explicitly asks"));
+        assert!(!prompt.contains("Worktree preference is enabled"));
+
+        let guided = task_doorbell(&mailbox, &[item], false, true);
+        assert!(guided.contains("Worktree preference is enabled"));
+        assert!(guided.contains("task update --task task-1 --workspace <worktree-path>"));
     }
 
     #[test]

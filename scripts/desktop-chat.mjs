@@ -488,7 +488,8 @@ async function runScenario(name, body, options = {}) {
         if (command === "task_create") {
           const id = `task-${state.nextTask++}`;
           const ts = now();
-          const item = { id, number: state.nextTask - 1, projectId: args.project, project_id: args.project, title: args.title, description: args.description || "", tags: args.tags || [], assignees: [...(args.assignBots || [])], openAsks: [], status: "todo", statusNote: "", status_note: "", needsYou: [], filesDir: `/tmp/tearoom-format6/tasks/${id}/files`, files: ["walkthrough.html"], created: ts, updated: ts };
+          const ws = args.workspace || null;
+          const item = { id, number: state.nextTask - 1, projectId: args.project, project_id: args.project, title: args.title, description: args.description || "", workspace: ws, workspaceDir: ws || `/tmp/tearoom-format6/tasks/${id}`, workspaceBranch: ws && ws.includes("wt/") ? "wt/demo" : null, tags: args.tags || [], assignees: [...(args.assignBots || [])], openAsks: [], status: "todo", statusNote: "", status_note: "", needsYou: [], filesDir: `/tmp/tearoom-format6/tasks/${id}/files`, files: ["walkthrough.html"], created: ts, updated: ts };
           state.tasks.push(item); syncProject(project(args.project)); return item;
         }
         if (command === "task_detail") return detailTask(args.task);
@@ -496,6 +497,12 @@ async function runScenario(name, body, options = {}) {
         if (command === "task_update") {
           const item = task(args.task);
           Object.assign(item, { title: args.title || item.title, description: args.description ?? item.description, updated: now() });
+          if (args.workspace !== undefined) {
+            const ws = String(args.workspace).trim() || null;
+            item.workspace = ws;
+            item.workspaceDir = ws || `/tmp/tearoom-format6/tasks/${item.id}`;
+            item.workspaceBranch = ws && ws.includes("wt/") ? "wt/demo" : null;
+          }
           const assigned = (args.assignBots || []).filter((id) => !item.assignees.includes(id));
           for (const b of args.assignBots || []) if (!item.assignees.includes(b)) item.assignees.push(b);
           if (args.unassignBots?.length) item.assignees = item.assignees.filter((b) => !args.unassignBots.includes(b));
@@ -2291,6 +2298,41 @@ await runScenario("Task Side-Thread UI: botSessions strip and task terminal", as
     && await page.getByRole("menuitem", { name: "New task session", exact: true }).count() === 0
     && await page.getByRole("menuitem", { name: "Restart task session", exact: true }).count() === 0);
   await page.keyboard.press("Escape");
+}, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
+
+await runScenario("Task Workspace property and Settings worktree prompt toggle", async (page) => {
+  await openWorkspace(page);
+  await createZeroBotProject(page, "Workspace Ops");
+  await createTask(page, "Track worktree", "Bind worktree as Task workspace.");
+  const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
+
+  const wsStrip = page.locator("#side-peek .task-workspace-strip");
+  await wsStrip.waitFor();
+  check("default Task workspace shows tasks/<id> with auto badge",
+    (await wsStrip.textContent()).includes(`tasks/${taskId}`)
+    && (await wsStrip.locator(".task-workspace-badge").textContent()) === "auto");
+
+  await wsStrip.getByRole("button", { name: "Edit Task workspace", exact: true }).click();
+  const wsInput = page.locator('#side-peek input[name="workspace"]');
+  await wsInput.fill("/Users/dev/repo/wt/demo");
+  await page.locator("#side-peek").getByRole("button", { name: "Save workspace", exact: true }).click();
+  await page.waitForFunction((tid) => window.__STATE__.calls.some(({ cmd, args }) =>
+    cmd === "task_update" && args.task === tid && args.workspace === "/Users/dev/repo/wt/demo"), taskId);
+  check("bound worktree workspace renders compact path and branch badge",
+    (await wsStrip.textContent()).includes("wt/demo")
+    && await wsStrip.locator(".task-workspace-badge.is-branch").isVisible());
+
+  // Settings checkbox persists worktreePrompt on workerPolicy.
+  await page.locator("#workspace-settings-button").click();
+  await page.waitForSelector("#workspace-view .workspace-settings h1");
+  const worktreeToggle = page.locator('input[name="worker_worktree_prompt"]');
+  await worktreeToggle.waitFor();
+  check("worktree prompt checkbox starts unchecked", !(await worktreeToggle.isChecked()));
+  await worktreeToggle.check();
+  await page.getByRole("button", { name: "Save Worker access", exact: true }).click();
+  await page.waitForFunction(() => window.__STATE__.calls.some(({ cmd, args }) =>
+    cmd === "worker_policy_update" && args.policy?.worktreePrompt === true));
+  check("saving Settings persists worktreePrompt=true on workerPolicy", true);
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
 server.close();

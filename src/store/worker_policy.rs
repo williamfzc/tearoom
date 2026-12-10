@@ -15,6 +15,9 @@ use std::collections::BTreeMap;
 pub struct WorkerPolicy {
     pub default_agent: String,
     pub allow_custom_command: bool,
+    /// When enabled, Tearoom injects worktree guidance into Bot doorbells so
+    /// Agents create a Git worktree and bind it as the Task's workspace.
+    pub worktree_prompt: bool,
     pub agents: BTreeMap<String, WorkerAgentPolicy>,
 }
 
@@ -38,6 +41,7 @@ impl Default for WorkerPolicy {
         Self {
             default_agent: "pi".into(),
             allow_custom_command: false,
+            worktree_prompt: false,
             agents,
         }
     }

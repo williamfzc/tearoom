@@ -2,6 +2,7 @@
 // Owns keyed Project and Bot rows and the controls that change the active view.
 import { Icon } from "../../components/Icon";
 import { summarizeBot } from "../bots/botCommands";
+import { homeCounts } from "../../state/homeSummary";
 import { botLiveState } from "../../state/liveState";
 import { needsYouLabel } from "../../presentation";
 import type { AgentDto, BotSummary, ProjectSummary, WorkspaceSnapshot } from "../../ipc/types";
@@ -10,7 +11,7 @@ interface RailProps {
   snapshot: WorkspaceSnapshot;
   selected: { kind: string; id: string | null };
   agents: AgentDto[];
-  onNavigate: (kind: "project" | "bot" | "settings", id: string | null) => void;
+  onNavigate: (kind: "home" | "project" | "bot" | "settings", id: string | null) => void;
   onCreate: (kind: "project" | "bot") => void;
 }
 
@@ -64,12 +65,27 @@ function BotRow({ bot, agents, current, onSelect }: {
 }
 
 export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate }: RailProps) {
+  const { needs, running } = homeCounts(snapshot);
+  const homeBadge = needs > 0
+    ? { count: needs, tone: "warn", dot: "needs", label: `Home, ${needs} need your attention` }
+    : running > 0
+      ? { count: running, tone: "live", dot: "working", label: `Home, ${running} running` }
+      : { count: 0, tone: "muted", dot: "", label: undefined };
   return (
     <>
       <header className="rail-head" data-tauri-drag-region="deep">
         <span className="rail-brand">Tearoom</span>
       </header>
       <div id="rail-scroll" className="rail-scroll">
+        <button id="workspace-home-button" className="rail-item rail-home-item" type="button"
+          aria-current={selected.kind === "home" ? "page" : undefined}
+          aria-label={homeBadge.label}
+          onClick={() => onNavigate("home", null)}>
+          <Icon name="home" size={15} />
+          <span className="rail-item-title">Home</span>
+          {homeBadge.dot && <span className={`live-dot is-${homeBadge.dot}`} aria-hidden="true" />}
+          {homeBadge.count > 0 && <span className={`rail-count-${homeBadge.tone}`}>{homeBadge.count}</span>}
+        </button>
         <section className="rail-group" aria-label="Projects">
           <div className="rail-group-head">
             <span className="rail-section">Projects</span>

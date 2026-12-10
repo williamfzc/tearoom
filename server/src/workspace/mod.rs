@@ -5,6 +5,7 @@ pub mod blocked_panels;
 pub mod bot_commands;
 pub mod cli_runner;
 pub mod dashboard;
+mod dashboard_cards;
 pub mod project_commands;
 pub mod runtime_commands;
 pub mod scoped_files;

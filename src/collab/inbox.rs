@@ -237,7 +237,8 @@ impl InboxPump {
                 if store.update_knock(old, &next)? {
                     let first = !self.knocked_sessions.contains(address);
                     let items = store.inbox(&old.project_id, &old.bot_id, false)?;
-                    let msg = doorbell(old, &items, first);
+                    let worktree_prompt = store.worker_policy().is_ok_and(|p| p.worktree_prompt);
+                    let msg = doorbell(old, &items, first, worktree_prompt);
                     if runtime.submit(address, &msg, *status)?.pending {
                         let mut retry = next.clone();
                         retry.in_flight = false;
@@ -310,17 +311,21 @@ mod tests {
             item(2, "worker_done"),
             item(3, "message"),
         ];
-        let first = doorbell(&box_of(3), &items, true);
+        let first = doorbell(&box_of(3), &items, true, false);
         assert!(first.starts_with(
             "[TEAROOM HOOK] 3 unread items in this Project (2 messages, 1 worker_done)\n"
         ));
         assert!(first.contains("Session start: read SOUL.md"));
         assert!(first.contains("Resume from open Tasks and their activity"));
         assert!(!first.contains("Project Plan"));
+        assert!(!first.contains("Worktree preference is enabled"));
 
-        let second = doorbell(&box_of(1), &[item(4, "wake")], false);
+        let second = doorbell(&box_of(1), &[item(4, "wake")], false, false);
         assert!(second.starts_with("[TEAROOM HOOK] 1 unread item in this Project (1 wake)\n"));
         assert!(!second.contains("Session start:"));
+        let with_worktree = doorbell(&box_of(1), &[item(5, "message")], false, true);
+        assert!(with_worktree.contains("Worktree preference is enabled"));
+        assert!(with_worktree.contains("task update --task <task> --workspace <worktree-path>"));
         for prompt in [&first, &second] {
             assert!(prompt.contains("\"$TEAROOM_CLI\" project inbox --project proj-1 --bot bot-1"));
             assert!(prompt.contains("highest contiguous handled inbox_seq"));

@@ -67,6 +67,8 @@ pub struct Task {
     pub status: TaskStatus,
     pub status_note: String,
     pub waiting_wake_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     pub tags: Vec<String>,
     pub assignees: Vec<String>,
     pub created: String,

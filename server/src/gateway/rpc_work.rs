@@ -21,6 +21,7 @@ pub async fn dispatch_secondary(command: &str, payload: Value) -> Option<ApiResu
                     a.project,
                     a.title,
                     a.description,
+                    a.workspace,
                     a.tags,
                     a.assign_bots,
                     a.handoff,
@@ -38,6 +39,7 @@ pub async fn dispatch_secondary(command: &str, payload: Value) -> Option<ApiResu
                     a.task,
                     a.title,
                     a.description,
+                    a.workspace,
                     a.add_tags,
                     a.remove_tags,
                     a.assign_bots,
@@ -236,8 +238,13 @@ pub async fn dispatch_secondary(command: &str, payload: Value) -> Option<ApiResu
                     .await,
             )
         }
-        "project_files_open" | "task_files_open" | "remote_status" | "remote_start"
-        | "remote_cancel" | "remote_stop" => Err(desktop_only(command)),
+        "project_files_open"
+        | "task_files_open"
+        | "task_workspace_open"
+        | "remote_status"
+        | "remote_start"
+        | "remote_cancel"
+        | "remote_stop" => Err(desktop_only(command)),
         _ => return None,
     })
 }

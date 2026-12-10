@@ -42,6 +42,9 @@ export interface TaskSummary {
   description: string;
   status: ProjectStatus;
   statusNote: string | null;
+  workspace?: string | null;
+  workspaceDir?: string;
+  workspaceBranch?: string | null;
   tags: string[];
   assignees: Id[];
   openAsks: OpenAsk[];
@@ -80,11 +83,25 @@ export interface BotSummary {
   purpose: string;
   projects?: number;
   openAskCount: number;
+  openAsks?: OpenAsk[];
   unread: number;
   attention: string;
   status: LivePanelState;
   activity?: string | null;
   activeCount: number;
+}
+
+export interface RunningWakeSummary {
+  projectId: Id;
+  projectTitle: string;
+  botId: Id | null;
+  taskId: Id | null;
+  seq: number;
+  occurrence: number;
+  name: string;
+  text: string;
+  startedMs: number;
+  kind: "worker" | "command";
 }
 
 export interface WorkspaceSnapshot {
@@ -95,6 +112,7 @@ export interface WorkspaceSnapshot {
   workerPolicy: WorkerPolicy;
   bots: BotSummary[];
   projects: ProjectSummary[];
+  runningWakes?: RunningWakeSummary[];
 }
 
 export interface OpenAsk { seq: number; author: Id; text: string; options: string[] }
@@ -218,6 +236,7 @@ export interface AgentList { agents: AgentDto[] }
 export interface WorkerPolicy {
   defaultAgent: string;
   allowCustomCommand: boolean;
+  worktreePrompt?: boolean;
   agents: Record<string, { allowed: boolean; model: string | null }>;
 }
 

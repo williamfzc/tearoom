@@ -12,6 +12,7 @@ import { RemoteAccess } from "./RemoteAccess";
 const DEFAULT_POLICY: WorkerPolicy = {
   defaultAgent: "pi",
   allowCustomCommand: false,
+  worktreePrompt: false,
   agents: { pi: { allowed: true, model: null } },
 };
 
@@ -273,6 +274,14 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
             setDraft((current) => ({ ...current, allowCustomCommand: allow }));
           }} />
         Allow arbitrary custom Worker commands (unsafe; wrappers can bypass Agent rules)
+      </label>
+      <label className="settings-custom-command">
+        <input type="checkbox" name="worker_worktree_prompt" checked={Boolean(draft.worktreePrompt)}
+          onChange={(event) => {
+            const checked = event.currentTarget.checked;
+            setDraft((current) => ({ ...current, worktreePrompt: checked }));
+          }} />
+        Prompt Bots to isolate Git Tasks in a worktree and bind it as the Task workspace
       </label>
       <button className="primary" type="button" disabled={saving} onClick={() => void save()}>Save Worker access</button>
       <p className="helper-text settings-feedback" role="status">{feedback}</p>

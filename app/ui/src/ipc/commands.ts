@@ -25,8 +25,8 @@ export interface CommandArgs {
   project_detail: { project: Id };
   project_records: { project: Id; after?: number; tail?: number };
   project_send: { project: Id; text?: string; to?: Id[]; quiet?: boolean; replyTo?: number; cancel?: boolean; idempotencyKey?: string; json?: string; attachments?: AttachmentRef[]; followUp?: boolean };
-  task_create: { project: Id; title: string; description?: string; tags?: string[]; assignBots?: Id[]; handoff?: boolean };
-  task_update: { task: Id; title?: string; description?: string; addTags?: string[]; removeTags?: string[]; assignBots?: Id[]; unassignBots?: Id[]; handoff?: boolean };
+  task_create: { project: Id; title: string; description?: string; workspace?: string; tags?: string[]; assignBots?: Id[]; handoff?: boolean };
+  task_update: { task: Id; title?: string; description?: string; workspace?: string; addTags?: string[]; removeTags?: string[]; assignBots?: Id[]; unassignBots?: Id[]; handoff?: boolean };
   task_status: { task: Id; set: ProjectStatus | "reopened"; text: string; idempotencyKey?: string };
   task_note: { task: Id; text: string; to?: Id[]; askOptions?: string[]; replyTo?: number; quiet?: boolean; idempotencyKey?: string; attachments?: AttachmentRef[]; followUp?: boolean };
   task_delete: { task: Id; confirm: boolean };
@@ -40,6 +40,7 @@ export interface CommandArgs {
   worker_stop: { worker: Id; reason?: string };
   project_files_open: { project: Id };
   task_files_open: { task: Id };
+  task_workspace_open: { task: Id };
   project_attachment_upload: { project: Id; name: string; mime: string; data: string };
   task_attachment_upload: { task: Id; name: string; mime: string; data: string };
   project_file_preview: { project: Id; file: string; mime?: string };
@@ -100,6 +101,7 @@ export interface CommandResult {
   detach_panel: void;
   project_files_open: void;
   task_files_open: void;
+  task_workspace_open: void;
   bot_files_list: ScopedFiles;
   bot_file_read: FileContent;
   project_file_preview: FilePreview;

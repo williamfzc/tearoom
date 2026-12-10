@@ -1,6 +1,7 @@
 // Shared 24px line icons for the desktop renderer.
 // Icon names describe the control or status they represent.
 const paths: Record<string, string> = {
+  home: "M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z",
   settings: "M4 7h8m4 0h4M4 17h4m4 0h8",
   chevron: "m9 6 6 6-6 6",
   close: "M6 6l12 12M18 6 6 18",
@@ -36,7 +37,7 @@ const dots: Record<string, [number, number, number][]> = {
 };
 
 export type IconName =
-  | "settings" | "chevron" | "close" | "plus" | "terminal"
+  | "home" | "settings" | "chevron" | "close" | "plus" | "terminal"
   | "check" | "alert" | "more" | "todo" | "progress" | "waiting"
   | "done" | "canceled" | "attach" | "send" | "reply" | "spinner"
   | "expand" | "collapse";

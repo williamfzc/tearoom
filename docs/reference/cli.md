@@ -41,8 +41,8 @@ tearoom project read --project <project> [--after e<seq>] [--tail <n>]
 tearoom project inbox --project <project> [--bot <bot>] [--all]
 tearoom project inbox ack --project <project> [--bot <bot>] --up-to <inbox-seq>
 
-tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...] [--assign <bot>...] [--handoff]
-tearoom task update --task <task> [--title <new-title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--handoff]
+tearoom task create --project <project> --title <title> [--description <text>] [--workspace <dir>] [--tag <tag>...] [--assign <bot>...] [--handoff]
+tearoom task update --task <task> [--title <new-title>] [--description <text>] [--workspace <dir>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--handoff]
 tearoom task status --task <task> --set <todo|in_progress|waiting|delivered|canceled|reopened> --text <reason> [--as <author>] [--idempotency-key <key>]
 tearoom task list [--project <project>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
 tearoom task show --task <task> [--observe]
@@ -189,7 +189,9 @@ Otherwise it uses `owner`.
   exactly one `--assign <bot>` to queue a handoff to that Bot's Task
   side-thread inbox (`task_bot_inbox`). A Task stays in To do until someone
   starts it.
-- `task update --task <t>` edits `--title`, `--description`, tags (`--add-tag`,
+- `task update --task <t>` edits `--title`, `--description`, `--workspace`
+  (explicit directory path, or empty string `""` to reset to the automatic
+  `<TEAROOM_HOME>/tasks/<id>` workspace), tags (`--add-tag`,
   `--remove-tag`), and assignees (`--assign`, `--unassign`).
   Use `--handoff` with exactly one `--assign <bot>` to queue a handoff to that
   assigned Bot's Task side-thread inbox, including when it was already
@@ -210,7 +212,9 @@ Otherwise it uses `owner`.
   prints matching Tasks as JSONL, with `assignees`, live Worker summary, and
   `needs_you` reasons.
 - `task show --task <t> [--observe]` prints Task metadata, `status`,
-  `status_note`, `tags`, `assignees`, `botSessions`, `openAsks`, `filesDir`,
+  `status_note`, `workspace`, `workspaceDir` (resolved custom path or
+  `<TEAROOM_HOME>/tasks/<id>`), optional `workspaceBranch`, `tags`, `assignees`,
+  `botSessions`, `openAsks`, `filesDir`,
   `workers[]`, `joinRecipe` (the same workspace exports as the Project recipe,
   then `tearoom task show --task '#<number>'`), and live `needs_you` reasons
   (`ask`, `blocked`, `attention` — the three sources defined in
@@ -246,9 +250,13 @@ Otherwise it uses `owner`.
 ## Workers
 
 - `worker policy [show]` prints the workspace Worker admission policy as JSON
-  (`defaultAgent`, per-Agent `allowed`/`model`, `allowCustomCommand`); Bots
+  (`defaultAgent`, per-Agent `allowed`/`model`, `allowCustomCommand`,
+  `worktreePrompt`); Bots
   query it before spawning to discover allowed Agents. The default allows only
-  `pi`, supplies no model override, and rejects arbitrary custom commands.
+  `pi`, supplies no model override, rejects arbitrary custom commands, and
+  leaves `worktreePrompt` off. When `worktreePrompt` is enabled, Bot doorbells
+  inject guidance to create a Git worktree and bind it via
+  `task update --workspace <worktree-path>`.
   `worker policy set --json ... --as owner` replaces it;
   Settings writes the same Store value. Each Agent has `allowed` and `model`; a
   non-empty `model` is forced for Bot/Wake launches, while `null` forbids

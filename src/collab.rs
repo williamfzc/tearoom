@@ -41,7 +41,7 @@ pub struct TerminalReport<'a> {
 /// Distinctive lines of Tearoom's own doorbell prompt and protocol headers.
 /// Agents may report the prompt verbatim or summarize it into a title such as
 /// `Tearoom Hook Pro...`; neither is work progress the owner should see.
-const INTERNAL_ACTIVITY_MARKERS: [&str; 9] = [
+const INTERNAL_ACTIVITY_MARKERS: [&str; 10] = [
     "tearoom hook",
     "tearoom follow-up",
     "read inbox:",
@@ -51,6 +51,7 @@ const INTERNAL_ACTIVITY_MARKERS: [&str; 9] = [
     "terminal output is not delivered",
     "handled inbox_seq",
     "worker policy show",
+    "worktree preference is enabled",
 ];
 
 fn activity_detail(msg: &str) -> Option<String> {

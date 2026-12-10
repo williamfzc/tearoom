@@ -10,14 +10,13 @@ interface Selection { route: Route; taskId: string | null }
 const home: Route = { kind: "home", id: null };
 
 function survivingRoute(snapshot: WorkspaceSnapshot, route: Route): Route {
-  if (route.kind === "settings") return route;
+  if (route.kind === "home" || route.kind === "settings") return route;
   if (route.kind === "bot") {
-    if (snapshot.bots.some((bot) => bot.id === route.id)) return route;
-    return snapshot.bots[0] ? { kind: "bot", id: snapshot.bots[0].id } : home;
+    return snapshot.bots.some((bot) => bot.id === route.id) ? route : home;
   }
-  if (route.kind === "project" && snapshot.projects.some((project) => project.id === route.id)) return route;
-  if (snapshot.projects[0]) return { kind: "project", id: snapshot.projects[0].id };
-  if (snapshot.bots[0]) return { kind: "bot", id: snapshot.bots[0].id };
+  if (route.kind === "project") {
+    return snapshot.projects.some((project) => project.id === route.id) ? route : home;
+  }
   return home;
 }
 

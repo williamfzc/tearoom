@@ -87,6 +87,21 @@ pub async fn task_files_open(task: String) -> Result<(), String> {
     .await
 }
 
+pub async fn task_workspace_open(task: String) -> Result<(), String> {
+    blocking(move || {
+        let store = cached_store(&Store::workspace_root()?)?;
+        let task = store.resolve_task(&task)?;
+        let dir = store.task_workspace_dir(&task);
+        if task.workspace.is_none() {
+            fs::create_dir_all(&dir)?;
+        } else if !dir.is_dir() {
+            bail!("workspace directory does not exist: {}", dir.display());
+        }
+        open(&dir)
+    })
+    .await
+}
+
 pub async fn task_file_preview(
     task: String,
     file: String,

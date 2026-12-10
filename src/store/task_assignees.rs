@@ -2,6 +2,7 @@
 //! assignee lists, handoffs, and `task_updated` audit.
 use super::bots::resolve_bot_tx;
 use super::task_handoffs::{append_task_updated_tx, TaskChanges};
+use super::task_workspace::normalize_workspace;
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{normalize_tag, Task, OWNER_AUTHOR};
@@ -28,6 +29,7 @@ impl Store {
             task_ref,
             title,
             description,
+            None,
             add_tags,
             remove_tags,
             assign,
@@ -43,6 +45,7 @@ impl Store {
         task_ref: &str,
         title: Option<&str>,
         description: Option<&str>,
+        workspace: Option<&str>,
         add_tags: &[String],
         remove_tags: &[String],
         assign: &[String],
@@ -54,6 +57,7 @@ impl Store {
         if title.is_some_and(str::is_empty) {
             bail!("task title is required");
         }
+        let workspace = workspace.map(normalize_workspace).transpose()?;
         let add_tags = add_tags
             .iter()
             .map(|tag| normalize_tag(tag))
@@ -76,12 +80,19 @@ impl Store {
         if let Some(new_desc) = description.filter(|d| *d != task.description) {
             changes.description_changed = new_desc != task.description;
         }
-        if changes.title.is_some() || changes.description_changed {
+        if let Some(new_ws) = &workspace {
+            if *new_ws != task.workspace {
+                changes.workspace = Some((task.workspace.clone(), new_ws.clone()));
+            }
+        }
+        if changes.title.is_some() || changes.description_changed || changes.workspace.is_some() {
+            let next_ws = workspace.as_ref().unwrap_or(&task.workspace);
             tx.execute(
-                "UPDATE tasks SET title=?1,description=?2,updated=?3 WHERE id=?4",
+                "UPDATE tasks SET title=?1,description=?2,workspace=?3,updated=?4 WHERE id=?5",
                 params![
                     title.unwrap_or(&task.title),
                     description.unwrap_or(&task.description),
+                    next_ws,
                     now,
                     task.id
                 ],

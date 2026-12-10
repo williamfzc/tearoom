@@ -1,12 +1,13 @@
-//! Format-6 workspace read projection for the navigation rail.
+//! Format-6 workspace read projection for the navigation rail and Home overview.
 //! Store rows remain canonical; joins live-derived counts via `needs`.
 use super::blocked_panels::{panel_activities, panel_error, panel_states};
+use super::dashboard_cards::{running_wakes_json, task_card};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use tearoom::collab::needs::{project_reasons, task_reasons, TaskThreads};
+use tearoom::collab::needs::{project_reasons, TaskThreads};
 use tearoom::collab::{panel_name, project_open_asks, task_open_asks, task_panel_name};
 use tearoom::core::{Project, Task, Worker};
 use tearoom::store::task_knocks::TaskBotMailbox;
@@ -46,15 +47,22 @@ fn file_identity(path: &Path) -> u64 {
 
 pub fn snapshot_json() -> Result<Value> {
     let root = Store::workspace_root()?;
+    snapshot_json_at(&root)
+}
+
+pub(crate) fn snapshot_json_at(root: &Path) -> Result<Value> {
     if !root.join("tearoom.sqlite").is_file() {
         // A retired Format-4 workspace must surface the same refusal the CLI
         // gives, instead of posing as an empty workspace awaiting onboarding.
-        Store::reject_retired(&root)?;
-        return Ok(
-            json!({"initialized": false, "home": root, "serviceError": null, "bots": [], "projects": [], "workspaceTags": [], "workerPolicy": tearoom::store::worker_policy::WorkerPolicy::default()}),
-        );
+        Store::reject_retired(root)?;
+        return Ok(json!({
+            "initialized": false, "home": root, "serviceError": null,
+            "bots": [], "projects": [], "runningWakes": [],
+            "workspaceTags": [],
+            "workerPolicy": tearoom::store::worker_policy::WorkerPolicy::default()
+        }));
     }
-    let store = cached_store(&root)?;
+    let store = cached_store(root)?;
     let bots = store.list_bots()?;
     let projects = store.list_projects(None)?;
     let tasks = store.list_tasks(None, None)?;
@@ -67,6 +75,7 @@ pub fn snapshot_json() -> Result<Value> {
         .flat_map(|t| t.tags.iter())
         .cloned()
         .collect::<BTreeSet<_>>();
+    let mut direct_ids = BTreeMap::new();
     let bot_json = bots
         .iter()
         .map(|b| {
@@ -76,6 +85,9 @@ pub fn snapshot_json() -> Result<Value> {
                 .filter(|w| w.caller_bot_id.as_deref() == Some(b.id.as_str()) && w.state.active())
                 .count();
             let direct_id = store.bot_direct_project(&b.id).ok().flatten();
+            if let Some(ref did) = direct_id {
+                direct_ids.insert(did.clone(), b.id.clone());
+            }
             let mailbox = direct_id
                 .as_deref()
                 .and_then(|did| store.bot_mailboxes(Some(did)).ok())
@@ -83,9 +95,9 @@ pub fn snapshot_json() -> Result<Value> {
             let panel = direct_id
                 .as_deref()
                 .and_then(|did| panel_name(store.root(), did, &b.id).ok());
-            let open_ask_count = match direct_id.as_deref() {
-                Some(id) => project_open_asks(&store.read_project(id, 0, None)?).len(),
-                None => 0,
+            let open_asks = match direct_id.as_deref() {
+                Some(id) => project_open_asks(&store.read_project(id, 0, None)?),
+                None => Vec::new(),
             };
             let status = panel.as_deref().and_then(|p| states.get(p).cloned());
             let activity = panel.as_deref().and_then(|p| activities.get(p).cloned());
@@ -97,7 +109,8 @@ pub fn snapshot_json() -> Result<Value> {
                 "projectCount": members,
                 "activeCount": active,
                 "directProjectId": direct_id,
-                "openAskCount": open_ask_count,
+                "openAskCount": open_asks.len(),
+                "openAsks": open_asks,
                 "unread": mailbox.as_ref().map_or(0, |m| m.unread),
                 "attention": mailbox.as_ref().map_or("", |m| m.attention.as_str()),
                 "status": status,
@@ -116,10 +129,13 @@ pub fn snapshot_json() -> Result<Value> {
             )
         })
         .collect::<Result<Vec<_>>>()?;
+    let running_wakes = running_wakes_json(&store, &bots, &projects, &direct_ids)?;
     let service_err = service_error(store.root());
-    Ok(
-        json!({"initialized": true, "home": store.root(), "serviceError": service_err, "workspaceTags": tags, "workerPolicy": store.worker_policy()?, "bots": bot_json, "projects": project_json}),
-    )
+    Ok(json!({
+        "initialized": true, "home": store.root(), "serviceError": service_err,
+        "workspaceTags": tags, "workerPolicy": store.worker_policy()?,
+        "bots": bot_json, "projects": project_json, "runningWakes": running_wakes
+    }))
 }
 
 fn service_error(root: &Path) -> Option<String> {
@@ -227,97 +243,29 @@ fn project_card(
         threads,
         |panel| states.get(panel).map(String::as_str),
     );
-    Ok(
-        json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "created": project.created, "filesDir": store.project_files_dir(&project.id), "needsYou": needs, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id), "counts": {"needsYou": needs.len(), "activeWorkers": active_workers, "todo": own.iter().filter(|t| t.status.as_str()=="todo").count(), "inProgress": own.iter().filter(|t| t.status.as_str()=="in_progress").count(), "waiting": own.iter().filter(|t| t.status.as_str()=="waiting").count(), "delivered": own.iter().filter(|t| t.status.as_str()=="delivered").count(), "canceled": own.iter().filter(|t| t.status.as_str()=="canceled").count()}, "tasks": cards}),
-    )
-}
-
-fn task_card(
-    store: &Store,
-    task: &Task,
-    workers: &[Worker],
-    records: &[tearoom::core::Record],
-    asks: &[Value],
-    threads: TaskThreads<'_>,
-    panels: (&BTreeMap<String, String>, &BTreeMap<String, String>),
-) -> Value {
-    let (states, activities) = panels;
-    let own = workers
-        .iter()
-        .filter(|w| w.task_id == task.id)
-        .cloned()
-        .collect::<Vec<_>>();
-    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "joinRecipe": tearoom::collab::task_join_recipe(store.root(), task.number, &task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.len() - own.iter().filter(|w| w.state.active()).count(), "pending": own.iter().filter(|w| w.state.as_str() == "pending").count(), "launching": own.iter().filter(|w| w.state.as_str() == "launching").count(), "running": own.iter().filter(|w| w.state.as_str() == "running").count()}, "botThreads": {"working": working_panel_count(threads, states)}, "latestActivity": latest_task_activity(&own, records, activities), "needsYou": task_reasons(asks, &own, threads, |panel| states.get(panel).map(String::as_str))})
-}
-
-/// Panels observed as `working`; unknown panels count as silent (same rule as `Needs you`).
-fn working_panel_count(threads: TaskThreads<'_>, states: &BTreeMap<String, String>) -> usize {
-    threads
-        .panels
-        .iter()
-        .filter(|(_, _, p)| states.get(p).is_some_and(|s| s == "working"))
-        .count()
-}
-
-fn latest_task_activity(
-    workers: &[Worker],
-    records: &[tearoom::core::Record],
-    activities: &BTreeMap<String, String>,
-) -> Value {
-    if let Some(w) = workers.iter().rev().find(|w| w.state.active()) {
-        let agent = w
-            .command
-            .first()
-            .and_then(|c| std::path::Path::new(c).file_name())
-            .and_then(|s| s.to_str())
-            .unwrap_or("worker");
-        let text = activities.get(&w.panel).cloned().unwrap_or_default();
-        return json!({"kind": "worker_active", "agent": agent, "text": text, "startedMs": w.started_ms, "state": w.state});
-    }
-    let Some(rec) = records.last() else {
-        return Value::Null;
-    };
-    let val = serde_json::from_str::<Value>(rec.content.get()).unwrap_or(Value::Null);
-    let kind = val["type"].as_str().unwrap_or("note");
-    let raw = match kind {
-        "worker_done" => val["text"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("Worker {}", val["ending"].as_str().unwrap_or("settled"))),
-        "worker_spawn" => val["prompt"].as_str().unwrap_or("").to_owned(),
-        "task_created" => format!("Created {}", val["title"].as_str().unwrap_or("")),
-        _ => val["text"].as_str().unwrap_or("").to_owned(),
-    };
-    let first_line = raw
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    json!({"kind": kind, "author": rec.author, "text": first_line, "at": rec.at})
+    Ok(json!({
+        "id": project.id, "number": project.number, "title": project.title,
+        "bots": project.bots, "created": project.created,
+        "filesDir": store.project_files_dir(&project.id),
+        "needsYou": needs,
+        "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id),
+        "counts": {
+            "needsYou": needs.len(), "activeWorkers": active_workers,
+            "todo": own.iter().filter(|t| t.status.as_str() == "todo").count(),
+            "inProgress": own.iter().filter(|t| t.status.as_str() == "in_progress").count(),
+            "waiting": own.iter().filter(|t| t.status.as_str() == "waiting").count(),
+            "delivered": own.iter().filter(|t| t.status.as_str() == "delivered").count(),
+            "canceled": own.iter().filter(|t| t.status.as_str() == "canceled").count(),
+        },
+        "tasks": cards,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn working_panel_count_reads_observed_working_states_only() {
-        let panels = vec![
-            ("t1".to_owned(), "b1".to_owned(), "p1".to_owned()),
-            ("t1".to_owned(), "b2".to_owned(), "p2".to_owned()),
-            ("t1".to_owned(), "b3".to_owned(), "p3".to_owned()),
-        ];
-        let states = BTreeMap::from([
-            ("p1".to_owned(), "working".to_owned()),
-            ("p2".to_owned(), "blocked".to_owned()),
-        ]);
-        let threads = TaskThreads {
-            panels: &panels,
-            mailboxes: &[],
-        };
-        assert_eq!(working_panel_count(threads, &states), 1);
-    }
+    use tearoom::core::AppendRequest;
+    use tearoom::store::wake_rows::WakeRunRow;
 
     #[test]
     fn service_state_error_matches_current_workspace_only() {
@@ -352,5 +300,87 @@ mod tests {
             Some("workspace pump delayed: hc offline")
         );
         assert!(mismatched.is_none());
+    }
+
+    #[test]
+    fn snapshot_exposes_bot_open_asks_and_running_wakes() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = snapshot_json_at(dir.path()).unwrap();
+        assert_eq!(empty["initialized"], false);
+        assert_eq!(empty["runningWakes"], json!([]));
+
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
+        let direct_id = store.bot_direct_project(&bot.id).unwrap().unwrap();
+        let ask_rec = store
+            .append_project(
+                &direct_id,
+                AppendRequest {
+                    author: &bot.id,
+                    content: &json!({
+                        "text": "Ship release?",
+                        "mentions": ["owner"],
+                        "ask": {"options": ["Yes", "No"]}
+                    })
+                    .to_string(),
+                    idempotency_key: "ask-1",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+
+        let idle_snap = snapshot_json_at(dir.path()).unwrap();
+        assert_eq!(idle_snap["runningWakes"], json!([]));
+        assert_eq!(idle_snap["bots"][0]["openAskCount"], 1);
+        assert_eq!(idle_snap["bots"][0]["openAsks"][0]["seq"], ask_rec.seq);
+        assert_eq!(idle_snap["bots"][0]["openAsks"][0]["text"], "Ship release?");
+
+        let project = store
+            .create_project("Alpha", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let wake_rec = store
+            .append_project(
+                &project.id,
+                AppendRequest {
+                    author: "owner",
+                    content: &json!({
+                        "text": "Nightly checks",
+                        "wake": {
+                            "every": 600,
+                            "worker": {"command": ["pi"], "prompt": "Run checks", "notify": "on_failure"}
+                        }
+                    })
+                    .to_string(),
+                    idempotency_key: "wake-1",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+        store
+            .insert_wake_run(&WakeRunRow {
+                project_id: project.id.clone(),
+                wake_seq: wake_rec.seq,
+                occurrence: 0,
+                name: "tr-w-1".into(),
+                started_ms: 42_000,
+                finished_ms: None,
+                exit_code: None,
+                signal: None,
+                timed_out: false,
+                settled: None,
+                refusal: None,
+            })
+            .unwrap();
+
+        let active_snap = snapshot_json_at(dir.path()).unwrap();
+        let wakes = active_snap["runningWakes"].as_array().unwrap();
+        assert_eq!(wakes.len(), 1);
+        assert_eq!(wakes[0]["projectId"], project.id);
+        assert_eq!(wakes[0]["projectTitle"], "Alpha");
+        assert_eq!(wakes[0]["seq"], wake_rec.seq);
+        assert_eq!(wakes[0]["occurrence"], 0);
+        assert_eq!(wakes[0]["text"], "Nightly checks");
+        assert_eq!(wakes[0]["startedMs"], 42_000);
+        assert_eq!(wakes[0]["kind"], "worker");
     }
 }

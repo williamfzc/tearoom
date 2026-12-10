@@ -218,6 +218,7 @@ mod tests {
             status: TaskStatus::InProgress,
             status_note: String::new(),
             waiting_wake_seq: None,
+            workspace: None,
             tags: vec![],
             assignees: vec![],
             created: String::new(),

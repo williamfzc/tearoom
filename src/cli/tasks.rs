@@ -36,10 +36,18 @@ pub(super) fn task_command(args: &[String]) -> Result<()> {
 fn create(raw: &[String]) -> Result<()> {
     let a = parse(
         raw,
-        &["project", "title", "description", "tag", "assign", "as"],
+        &[
+            "project",
+            "title",
+            "description",
+            "workspace",
+            "tag",
+            "assign",
+            "as",
+        ],
         &["handoff"],
     )?;
-    if a.help("Usage: tearoom task create --project <project> --title <title> [--description <text>] [--tag <tag>...] [--assign <bot>...] [--handoff] [--as <author>]") {
+    if a.help("Usage: tearoom task create --project <project> --title <title> [--description <text>] [--workspace <dir>] [--tag <tag>...] [--assign <bot>...] [--handoff] [--as <author>]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -56,6 +64,7 @@ fn create(raw: &[String]) -> Result<()> {
         a.get("project"),
         a.get("title"),
         a.get("description"),
+        a.values.get("workspace").map(String::as_str),
         &tags,
         &assign,
         &actor,
@@ -72,6 +81,7 @@ fn update(raw: &[String]) -> Result<()> {
             "task",
             "title",
             "description",
+            "workspace",
             "add-tag",
             "remove-tag",
             "assign",
@@ -80,7 +90,7 @@ fn update(raw: &[String]) -> Result<()> {
         ],
         &["handoff"],
     )?;
-    if a.help("Usage: tearoom task update --task <task> [--title <title>] [--description <text>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--handoff] [--as <author>]") {
+    if a.help("Usage: tearoom task update --task <task> [--title <title>] [--description <text>] [--workspace <dir>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--handoff] [--as <author>]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -93,6 +103,7 @@ fn update(raw: &[String]) -> Result<()> {
         bail!("--title cannot be empty")
     }
     let description = a.values.get("description").map(String::as_str);
+    let workspace = a.values.get("workspace").map(String::as_str);
     let add = a.repeated.get("add-tag").cloned().unwrap_or_default();
     let remove = a.repeated.get("remove-tag").cloned().unwrap_or_default();
     let assign = a.repeated.get("assign").cloned().unwrap_or_default();
@@ -103,6 +114,7 @@ fn update(raw: &[String]) -> Result<()> {
         a.get("task"),
         title,
         description,
+        workspace,
         &add,
         &remove,
         &assign,
@@ -193,7 +205,7 @@ fn list(raw: &[String]) -> Result<()> {
             .cloned()
             .collect();
         let asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
-        let row = task_row(&task, &asks, &task_workers, &all_mailboxes)?;
+        let row = task_row(&store, &task, &asks, &task_workers, &all_mailboxes)?;
         let needs = row["needsYou"]
             .as_array()
             .is_some_and(|items| !items.is_empty());

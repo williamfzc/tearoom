@@ -190,6 +190,7 @@ export const transport = {
   workerStop: (args: Args<"worker_stop">) => call("worker_stop", args),
   projectFilesOpen: (args: Args<"project_files_open">) => call("project_files_open", args),
   taskFilesOpen: (args: Args<"task_files_open">) => call("task_files_open", args),
+  taskWorkspaceOpen: (args: Args<"task_workspace_open">) => call("task_workspace_open", args),
   projectAttachmentUpload: (args: Args<"project_attachment_upload">) => call("project_attachment_upload", args),
   taskAttachmentUpload: (args: Args<"task_attachment_upload">) => call("task_attachment_upload", args),
   projectFilePreview: (args: Args<"project_file_preview">) => call("project_file_preview", args),

@@ -3,15 +3,26 @@ use serde_json::Value;
 use tearoom_server::workspace::task_commands as ws;
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn task_create(
     project: String,
     title: String,
     description: Option<String>,
+    workspace: Option<String>,
     tags: Option<Vec<String>>,
     assign_bots: Option<Vec<String>>,
     handoff: Option<bool>,
 ) -> Result<Value, String> {
-    ws::task_create(project, title, description, tags, assign_bots, handoff).await
+    ws::task_create(
+        project,
+        title,
+        description,
+        workspace,
+        tags,
+        assign_bots,
+        handoff,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -20,6 +31,7 @@ pub async fn task_update(
     task: String,
     title: Option<String>,
     description: Option<String>,
+    workspace: Option<String>,
     add_tags: Option<Vec<String>>,
     remove_tags: Option<Vec<String>>,
     assign_bots: Option<Vec<String>>,
@@ -30,6 +42,7 @@ pub async fn task_update(
         task,
         title,
         description,
+        workspace,
         add_tags,
         remove_tags,
         assign_bots,

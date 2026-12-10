@@ -42,9 +42,14 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   Never mix unrelated Tasks into a Task side-thread.
 - Handle a one-turn request in the conversation. Create a Task when work has
   a deliverable to track, needs a handoff, or must resume across sessions:
-  `tearoom task create --project <project> --title "..." --description "Goal and completion criteria" [--assign <bot>...]`.
+  `tearoom task create --project <project> --title "..." --description "Goal and completion criteria" [--workspace <dir>] [--assign <bot>...]`.
   A request with research, fix, implementation, or other progress intent starts
   now: create or take the Task, then do it yourself or spawn a Worker.
+- Each Task has a `workspace` directory (defaulting to `<TEAROOM_HOME>/tasks/<id>`).
+  Workers spawned for the Task default `--cwd` to it. When creating a dedicated
+  Git worktree for a Task, bind it with
+  `tearoom task update --task <task> --workspace <worktree-path>` so the Task
+  UI and subsequent Workers share that directory and branch.
 - Keep the goal and completion criteria in the Task description. Use
   `task update --description` when the owner changes them.
 - To hand off work to another Bot, use `--assign <bot> --handoff` on

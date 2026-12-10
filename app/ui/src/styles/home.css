@@ -1,0 +1,31 @@
+/* Workspace Home overview and left-rail Home entry styles. */
+.rail-home-item { margin-bottom: var(--space-3); }
+.home-summary-needs {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  color: var(--warn); font-size: var(--text-xs); font-weight: 500;
+  font-variant-numeric: tabular-nums; white-space: nowrap; flex: none;
+}
+.home-row-scope {
+  flex: none; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-2xs); color: var(--faint); font-weight: 400;
+}
+.home-action-row, .home-wake-row {
+  grid-template-columns: minmax(0, 1fr) var(--board-status-col);
+  padding: 0 var(--row-bleed); cursor: default;
+}
+.home-row-trigger {
+  display: grid; grid-template-columns: var(--board-glyph-col) minmax(0, 1fr); align-items: center;
+  gap: var(--space-3); min-height: 44px; padding: var(--space-2) 0;
+  border: 0; background: transparent; text-align: left; cursor: pointer; min-width: 0;
+}
+.home-row-side-actions {
+  display: inline-flex; align-items: center; justify-content: flex-end;
+  gap: var(--space-2); padding: var(--space-2) 0;
+}
+@media (max-width: 760px) {
+  .home-workspace .task-row { grid-template-columns: var(--board-glyph-col) minmax(0, 1fr) minmax(0, auto); }
+  .home-workspace .home-action-row, .home-workspace .home-wake-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .home-row-scope { max-width: 88px; }
+}

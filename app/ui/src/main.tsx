@@ -7,6 +7,7 @@ import "../format6.css";
 import "../overlays.css";
 import "./styles/task-peek.css";
 import "./styles/motion.css";
+import "./styles/home.css";
 import { Shell } from "./Shell";
 import { RemoteRoot } from "./components/PairGate";
 import { transport } from "./ipc/transport";

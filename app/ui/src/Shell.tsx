@@ -12,6 +12,7 @@ import { CreateModal, type CreateKind } from "./features/createModal";
 import { BotSchedulesModal } from "./features/bots/BotSchedulesModal";
 import { BotSettingsModal } from "./features/bots/BotSettingsModal";
 import { BotDirectPage } from "./features/bots/BotDirectPage";
+import { HomeWorkspace } from "./features/home/HomeWorkspace";
 import { ProjectWorkspace } from "./features/projects/ProjectWorkspace";
 import { TaskInspector } from "./features/tasks/TaskInspector";
 import { WorkspaceSettings } from "./features/settings/WorkspaceSettings";
@@ -190,13 +191,13 @@ export function Shell() {
         onTask={openTask} onCreateTask={() => openCreate("task", activeProject.id)}
         onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
         onRefresh={refresh} onDelete={refresh} onError={reportError} />
-      : <section className="f6-canvas home-empty">
-        <h1 className="room-title">Start your workspace</h1>
-        <div className="inline-form">
-          <button type="button" className="primary" onClick={() => openCreate("project")}>New Project</button>
-          <button type="button" className="secondary" onClick={() => openCreate("bot")}>New Bot</button>
-        </div>
-      </section>}
+      : <HomeWorkspace snapshot={snapshot} activeTaskId={taskId}
+        onTask={openTask}
+        onSelectProject={(id) => navigate("project", id)}
+        onSelectBot={(id) => navigate("bot", id)}
+        onCreate={openCreate}
+        onBotTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
+        onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }} />}
     </WorkspacePanes>
     {modal && <WorkspaceDialog label={modal.kind === "bot-settings" ? `${modal.bot.name} Settings` : modal.kind === "bot-schedules" ? `${modal.bot.name} Schedules` : `New ${modal.kind}`}
       returnFocus={modalFocus} onClose={() => setModal(null)}>

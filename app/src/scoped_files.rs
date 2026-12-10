@@ -42,6 +42,11 @@ pub async fn task_files_open(task: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn task_workspace_open(task: String) -> Result<(), String> {
+    ws::task_workspace_open(task).await
+}
+
+#[tauri::command]
 pub async fn task_file_preview(
     task: String,
     file: String,

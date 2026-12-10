@@ -16,6 +16,7 @@ mod task_handoffs;
 pub mod task_knocks;
 pub mod task_mail;
 mod task_status;
+pub mod task_workspace;
 pub mod tasks;
 pub mod wake_db;
 pub mod wake_rows;
@@ -183,6 +184,7 @@ fn check_version(conn: &Connection) -> Result<()> {
 fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
     let has_direct_col = has_column(conn, "projects", "direct_bot_id")?;
     let has_caller_task_col = has_column(conn, "workers", "caller_task_id")?;
+    let has_task_workspace_col = has_column(conn, "tasks", "workspace")?;
     let has_assignees = has_table(conn, "task_assignees")?;
     let has_settings = has_table(conn, "workspace_settings")?;
     let has_task_mail = has_table(conn, "task_bot_inbox")?
@@ -199,6 +201,7 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
     };
     if has_direct_col
         && has_caller_task_col
+        && has_task_workspace_col
         && has_assignees
         && has_settings
         && has_task_mail
@@ -218,6 +221,9 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
             "ALTER TABLE workers ADD COLUMN caller_task_id TEXT NULL REFERENCES tasks(id) ON DELETE SET NULL",
             [],
         )?;
+    }
+    if !has_task_workspace_col {
+        tx.execute("ALTER TABLE tasks ADD COLUMN workspace TEXT NULL", [])?;
     }
     tx.execute_batch(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_direct_bot ON projects(direct_bot_id) WHERE direct_bot_id IS NOT NULL;

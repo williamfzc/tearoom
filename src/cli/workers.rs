@@ -78,7 +78,7 @@ fn spawn(raw: &[String]) -> Result<()> {
         .values
         .get("cwd")
         .cloned()
-        .unwrap_or_else(|| store.task_files_dir(&task.id).display().to_string());
+        .unwrap_or_else(|| store.task_workspace_dir(&task).display().to_string());
     let caller_bot_id = (actor != OWNER_AUTHOR).then_some(actor);
     let (caller_project_id, caller_task_id) = match &caller_bot_id {
         Some(bot) => match super::env("TEAROOM_TASK") {

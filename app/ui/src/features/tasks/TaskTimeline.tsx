@@ -61,6 +61,8 @@ function TaskUpdated({ record, content, bots, isNew }: { record: RecordDto; cont
   const title = content.title as { to?: string } | undefined;
   if (title?.to) parts.push(`renamed to “${title.to}”`);
   if (content.description_changed) parts.push("updated criteria");
+  const ws = content.workspace as { to?: string | null } | undefined;
+  if (ws) parts.push(ws.to ? `set workspace to ${ws.to}` : "reset workspace to auto");
   const assigned = (Array.isArray(content.assigned) ? content.assigned.map(String) : []).filter((id) => !handoff.includes(id));
   if (assigned.length) parts.push(`assigned ${assigned.map((id) => `@${botName(bots, id)}`).join(", ")}`);
   if (Array.isArray(content.unassigned) && content.unassigned.length) parts.push(`unassigned ${content.unassigned.map((id) => `@${botName(bots, String(id))}`).join(", ")}`);

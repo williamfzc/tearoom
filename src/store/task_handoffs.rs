@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 pub(crate) struct TaskChanges {
     pub title: Option<(String, String)>,
     pub description_changed: bool,
+    pub workspace: Option<(Option<String>, Option<String>)>,
     pub tags_added: Vec<String>,
     pub tags_removed: Vec<String>,
     pub assigned: Vec<String>,
@@ -23,6 +24,7 @@ impl TaskChanges {
     pub fn is_empty(&self) -> bool {
         self.title.is_none()
             && !self.description_changed
+            && self.workspace.is_none()
             && self.tags_added.is_empty()
             && self.tags_removed.is_empty()
             && self.assigned.is_empty()
@@ -41,6 +43,9 @@ pub(crate) fn append_task_created_tx(
     obj.insert("title".into(), json!(task.title));
     if !task.description.trim().is_empty() {
         obj.insert("description".into(), json!(task.description));
+    }
+    if let Some(workspace) = &task.workspace {
+        obj.insert("workspace".into(), json!(workspace));
     }
     if !task.tags.is_empty() {
         obj.insert("tags".into(), json!(task.tags));
@@ -73,6 +78,9 @@ pub(crate) fn append_task_updated_tx(
     }
     if changes.description_changed {
         obj.insert("description_changed".into(), json!(true));
+    }
+    if let Some((from, to)) = &changes.workspace {
+        obj.insert("workspace".into(), json!({"from": from, "to": to}));
     }
     if !changes.tags_added.is_empty() {
         obj.insert("tags_added".into(), json!(changes.tags_added));

@@ -97,3 +97,10 @@
 .timeline-body > p { margin: 0 0 var(--space-1); }
 .timeline-body > p:last-child { margin-bottom: 0; }
 .timeline-empty { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
+.task-workspace-strip { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-xs); }
+.task-workspace-path { font-family: var(--font-mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.task-workspace-badge { flex: none; padding: 1px 6px; border-radius: var(--radius-sm); font: 500 10px/1.4 var(--font-mono); color: var(--muted); background: var(--surface-subtle); }
+.task-workspace-badge.is-branch { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.task-workspace-actions { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; flex: none; }
+.task-workspace-btn { padding: 2px 6px; min-height: 0; font-size: var(--text-2xs); color: var(--muted); }
+.task-workspace-btn:hover { color: var(--ink); }

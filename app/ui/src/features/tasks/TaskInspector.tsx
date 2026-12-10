@@ -101,7 +101,10 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     </header>
     <div className="peek-hero"><h1 className="peek-title" id="peek-title">{task.title}</h1>{editing && <form className="worker-form task-edit-form" onSubmit={async (event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); if (await mutate(() => transport.taskUpdate({ task: task.id, title: String(data.get("title")).trim(), description: String(data.get("description")) }))) setEditing(false); }}>
       <input className="text-input" name="title" aria-label="Task title" defaultValue={task.title} required /><textarea className="text-input" name="description" aria-label="Completion criteria" defaultValue={task.description} /><div className="inline-form"><button className="primary">Save</button><button className="secondary" type="button" onClick={() => setEditing(false)}>Cancel</button></div></form>}</div>
-    <TaskMeta task={task} bots={bots} status={taskStatus} assign={assign} unassign={(id) => mutate(() => transport.taskUpdate({ task: task.id, unassignBots: [id] }))} />
+    <TaskMeta task={task} bots={bots} status={taskStatus} assign={assign}
+      unassign={(id) => mutate(() => transport.taskUpdate({ task: task.id, unassignBots: [id] }))}
+      workspace={(path) => mutate(() => transport.taskUpdate({ task: task.id, workspace: path }))}
+      openWorkspace={transport.capabilities.openFiles ? () => { void transport.taskWorkspaceOpen({ task: task.id }).catch(onError); } : undefined} />
     {!loading && <TaskProgressStrip task={task} workers={workers} botSessions={botSessions} />}
     <TaskBotThreads task={task} sessions={botSessions} bots={bots} onBotTerminal={onBotTerminal} mutate={mutate} />
     <TaskWaitStrip projectId={projectId} waitingWake={waitingWake} bots={bots}

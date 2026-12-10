@@ -193,7 +193,14 @@ pub(super) fn spawn_wake_worker(
         .cwd
         .as_deref()
         .map(|c| resolve_cwd(store.root(), project_id, Some(&task_id), Some(c)))
-        .unwrap_or_else(|| store.task_files_dir(&task_id));
+        .unwrap_or_else(|| {
+            store
+                .get_task(&task_id)
+                .ok()
+                .flatten()
+                .map(|task| store.task_workspace_dir(&task))
+                .unwrap_or_else(|| store.task_dir(&task_id))
+        });
     let prompt = match outcome.tail.as_deref().filter(|t| !t.trim().is_empty()) {
         Some(tail) => worker_prompt_with_precheck(&spec.prompt, tail),
         None => spec.prompt.clone(),

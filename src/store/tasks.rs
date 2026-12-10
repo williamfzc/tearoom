@@ -4,6 +4,7 @@ use super::bots::resolve_bot_tx;
 use super::projects::{next_counter, resolve_project_tx};
 use super::task_assignees::assignees;
 use super::task_handoffs::append_task_created_tx;
+use super::task_workspace::normalize_workspace;
 use super::Store;
 use crate::core::{generate_id, normalize_tag, valid_id, Task, TaskStatus, OWNER_AUTHOR};
 use anyhow::{bail, Context, Result};
@@ -12,7 +13,7 @@ use rusqlite::{params, params_from_iter, OptionalExtension, Transaction, Transac
 
 /// The `tasks` columns in the order `read_task` reads them.
 const COLUMNS: &str =
-    "id,number,project_id,title,description,status,status_note,waiting_wake_seq,created,updated";
+    "id,number,project_id,title,description,status,status_note,waiting_wake_seq,workspace,created,updated";
 
 impl Store {
     pub fn create_task(
@@ -36,7 +37,16 @@ impl Store {
         assign: &[String],
         author: &str,
     ) -> Result<Task> {
-        self.create_task_with_handoff(project_ref, title, description, tags, assign, author, false)
+        self.create_task_with_handoff(
+            project_ref,
+            title,
+            description,
+            None,
+            tags,
+            assign,
+            author,
+            false,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -45,6 +55,7 @@ impl Store {
         project_ref: &str,
         title: &str,
         description: &str,
+        workspace: Option<&str>,
         tags: &[String],
         assign: &[String],
         author: &str,
@@ -54,6 +65,7 @@ impl Store {
         if title.is_empty() {
             bail!("task title is required");
         }
+        let workspace = workspace.map(normalize_workspace).transpose()?.flatten();
         let tags = tags
             .iter()
             .map(|tag| normalize_tag(tag))
@@ -68,9 +80,9 @@ impl Store {
         let number = next_counter(&tx, "task_number")?;
         let now = Utc::now().to_rfc3339();
         tx.execute(
-            "INSERT INTO tasks(id,number,project_id,title,description,status,created,updated)
-             VALUES(?1,?2,?3,?4,?5,'todo',?6,?6)",
-            params![id, number, project.id, title, description, now],
+            "INSERT INTO tasks(id,number,project_id,title,description,status,workspace,created,updated)
+             VALUES(?1,?2,?3,?4,?5,'todo',?6,?7,?7)",
+            params![id, number, project.id, title, description, workspace, now],
         )?;
         for tag in &tags {
             tx.execute(
@@ -265,10 +277,11 @@ fn read_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         })?,
         status_note: row.get(6)?,
         waiting_wake_seq: row.get::<_, Option<i64>>(7)?.map(|seq| seq as u64),
+        workspace: row.get(8)?,
         tags: Vec::new(),
         assignees: Vec::new(),
-        created: row.get(8)?,
-        updated: row.get(9)?,
+        created: row.get(9)?,
+        updated: row.get(10)?,
     })
 }
 

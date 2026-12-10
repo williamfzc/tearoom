@@ -70,6 +70,7 @@ mod desktop {
             worker_commands::worker_list,
             scoped_files::project_files_open,
             scoped_files::task_files_open,
+            scoped_files::task_workspace_open,
             scoped_files::project_attachment_upload,
             scoped_files::task_attachment_upload,
             scoped_files::project_file_preview,

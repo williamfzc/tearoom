@@ -14,13 +14,19 @@ const prompts: Record<string, [string, string]> = {
   in_progress: ["Reopen Task", "Why reopen this Task?"],
 };
 
-export function TaskMeta({ task, bots, status, assign, unassign }: {
+export function TaskMeta({ task, bots, status, assign, unassign, workspace, openWorkspace }: {
   task: TaskSummary | TaskDetail; bots: BotSummary[];
   status(set: string, reason: string): Promise<boolean>;
   assign(botId: string, handoff?: boolean): Promise<boolean>;
   unassign(botId: string): Promise<boolean>;
+  workspace(path: string): Promise<boolean>;
+  openWorkspace?: () => void;
 }) {
-  return <div className="task-meta-strip"><TaskStatus task={task} save={status} /><TaskAssignees task={task} bots={bots} assign={assign} unassign={unassign} /></div>;
+  return <div className="task-meta-strip">
+    <TaskStatus task={task} save={status} />
+    <TaskAssignees task={task} bots={bots} assign={assign} unassign={unassign} />
+    <TaskWorkspace task={task} save={workspace} onOpen={openWorkspace} />
+  </div>;
 }
 
 function TaskStatus({ task, save }: { task: TaskSummary | TaskDetail; save(set: string, reason: string): Promise<boolean> }) {
@@ -92,5 +98,62 @@ function TaskAssignees({ task, bots, assign, unassign }: {
         </Fragment>)}</div>
       </details>
     </div>
+  </>;
+}
+
+function compactWorkspacePath(full: string, isAuto: boolean): string {
+  if (isAuto) {
+    const marker = "/tasks/";
+    const index = full.lastIndexOf(marker);
+    if (index >= 0) return full.slice(index + 1);
+  }
+  const parts = full.split("/").filter(Boolean);
+  if (parts.length <= 3) return full;
+  return `…/${parts.slice(-2).join("/")}`;
+}
+
+function TaskWorkspace({ task, save, onOpen }: {
+  task: TaskSummary | TaskDetail;
+  save(path: string): Promise<boolean>;
+  onOpen?: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(task.workspace ?? "");
+  const [busy, setBusy] = useState(false);
+  const custom = Boolean(task.workspace?.trim());
+  const fullPath = task.workspace?.trim() || task.workspaceDir || `tasks/${task.id}`;
+  const label = compactWorkspacePath(fullPath, !custom);
+  const startEdit = () => { setDraft(task.workspace ?? ""); setEditing(true); };
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    if (await save(draft.trim())) setEditing(false);
+    setBusy(false);
+  };
+  return <>
+    <span className="meta-label">Workspace</span>
+    <div className="task-workspace-strip">
+      <span className="task-workspace-path" title={fullPath}>{label}</span>
+      {task.workspaceBranch ? <span className="task-workspace-badge is-branch" title={`Git branch: ${task.workspaceBranch}`}>{task.workspaceBranch}</span>
+        : !custom && <span className="task-workspace-badge" title="Automatic Task workspace directory">auto</span>}
+      <div className="task-workspace-actions">
+        <button type="button" className="text-btn task-workspace-btn" onClick={startEdit} aria-label="Edit Task workspace">Edit</button>
+        {onOpen && <button type="button" className="text-btn task-workspace-btn" onClick={onOpen} aria-label="Open Task workspace">Open</button>}
+      </div>
+    </div>
+    {editing && <form className="task-status-form task-workspace-form" onKeyDown={(event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault(); setEditing(false);
+    }} onSubmit={(event) => void submit(event)}>
+      <input autoFocus className="text-input" name="workspace" aria-label="Task workspace path"
+        placeholder={`Auto: tasks/${task.id} (leave blank to reset)`} readOnly={busy}
+        value={draft} onChange={(event) => setDraft(event.target.value)} />
+      <div className="inline-form">
+        <button className="primary" type="submit" disabled={busy}>Save workspace</button>
+        {custom && <button className="secondary" type="button" disabled={busy} onClick={() => { setBusy(true); void save("").then((ok) => { if (ok) setEditing(false); }).finally(() => setBusy(false)); }}>Reset to auto</button>}
+        <button className="secondary" type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
+      </div>
+    </form>}
   </>;
 }
