@@ -2642,3 +2642,76 @@ fn wake_list_includes_bot_schedules_on_direct_projects() {
     assert_eq!(all[0]["projectId"], direct);
     assert_eq!(all[0]["paused"], true);
 }
+
+#[test]
+fn worker_read_and_input_enforce_worker_isolation_and_mode_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, _bot, _) = seed(root);
+    let task = id(&ok(
+        root,
+        &["task", "create", "--project", &project, "--title", "Build"],
+    ));
+    let worker = id(&ok(
+        root,
+        &[
+            "worker",
+            "spawn",
+            "--task",
+            &task,
+            "--command",
+            "/bin/true",
+            "--prompt",
+            "check",
+        ],
+    ));
+
+    // A Worker cannot read or send input to any Worker terminal.
+    let read_as_worker = cli(root)
+        .env("TEAROOM_WORKER", &worker)
+        .args(["worker", "read", "--worker", &worker])
+        .output()
+        .unwrap();
+    assert!(!read_as_worker.status.success());
+    assert!(String::from_utf8_lossy(&read_as_worker.stderr).contains("read Worker terminals"));
+
+    let input_as_worker = cli(root)
+        .env("TEAROOM_WORKER", &worker)
+        .args(["worker", "input", "--worker", &worker, "--key", "enter"])
+        .output()
+        .unwrap();
+    assert!(!input_as_worker.status.success());
+    assert!(
+        String::from_utf8_lossy(&input_as_worker.stderr).contains("send input to Worker terminals")
+    );
+
+    // Mutually exclusive input modes are enforced.
+    let bad_none = run(root, &["worker", "input", "--worker", &worker]);
+    assert!(!bad_none.status.success());
+    assert!(String::from_utf8_lossy(&bad_none.stderr).contains("exactly one of --text"));
+
+    let bad_both = run(
+        root,
+        &[
+            "worker",
+            "input",
+            "--worker",
+            &worker,
+            "--text",
+            "y",
+            "--key",
+            "enter",
+        ],
+    );
+    assert!(!bad_both.status.success());
+    assert!(String::from_utf8_lossy(&bad_both.stderr).contains("exactly one of --text"));
+
+    // A stopped/settled Worker refuses input.
+    ok(root, &["worker", "stop", "--worker", &worker]);
+    let after_stop = run(
+        root,
+        &["worker", "input", "--worker", &worker, "--key", "enter"],
+    );
+    assert!(!after_stop.status.success());
+    assert!(String::from_utf8_lossy(&after_stop.stderr).contains("cannot accept input"));
+}

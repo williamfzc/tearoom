@@ -63,6 +63,8 @@ tearoom worker policy set --json <policy-json> [--as owner]
 tearoom worker report [--worker <worker>] --text <text> [--idempotency-key <key>]
 tearoom worker list [--task <task>] [--state <pending|launching|running|done|empty|failed|canceled|lost|unconfirmed|active>]
 tearoom worker show --worker <worker> [--observe]
+tearoom worker read --worker <worker> [--lines <n>]
+tearoom worker input --worker <worker> (--text <text> | --key <key>... | --interrupt) [--reason <text>] [--as <author>]
 tearoom worker stop --worker <worker> [--reason <text>]
 
 tearoom wake create --project <project> --text <text> (--at <rfc3339> | --in <secs> | --every <secs> [--at <rfc3339>] | --cron <expr> [--tz <iana>]) (--to @<bot>... | --worker-agent <preset> [--worker-model <model>] --worker-prompt <text> | --worker-command <program> [--worker-arg <arg>...] --worker-prompt <text>) [--worker-cwd <dir>] [--notify <always|on_failure|never>] [--task <task>] [--run <program> [--run-arg <arg>...] [--run-cwd <dir>] [--when <success|failure>] [--timeout-secs <n>]] [--once] [--until <rfc3339>] [--as <author>] [--idempotency-key <key>]

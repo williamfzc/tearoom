@@ -19,6 +19,7 @@ pub const RUNTIME_EVENT_TYPES: &[&str] = &[
     "task_status",
     "worker_spawn",
     "worker_report",
+    "worker_blocked",
     "worker_done",
 ];
 

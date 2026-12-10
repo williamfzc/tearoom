@@ -14,6 +14,7 @@ pub struct WorkerPump {
     label: Option<String>,
     source: Option<Box<dyn WorkerEventSource>>,
     trackers: HashMap<String, WorkerEventTracker>,
+    notified_blocks: HashMap<String, (u64, String)>,
     missed: bool,
     last_disconnect: Option<String>,
 }
@@ -102,6 +103,21 @@ impl WorkerPump {
                 .trackers
                 .get(address)
                 .is_some_and(|tracker| tracker.report_settles(reported))
+    }
+
+    pub fn should_notify_block(&self, worker_id: &str, turn: u64, state: &str) -> bool {
+        self.notified_blocks
+            .get(worker_id)
+            .is_none_or(|(t, s)| *t != turn || s != state)
+    }
+
+    pub fn mark_block_notified(&mut self, worker_id: &str, turn: u64, state: &str) {
+        self.notified_blocks
+            .insert(worker_id.to_owned(), (turn, state.to_owned()));
+    }
+
+    pub fn clear_block_notified(&mut self, worker_id: &str) {
+        self.notified_blocks.remove(worker_id);
     }
 
     fn observe_snapshot(&mut self, snapshot: &Value) {
@@ -199,6 +215,7 @@ mod tests {
                 Ok(WorkerFacts::Live {
                     address: self.address.clone(),
                     state: self.live_state.clone(),
+                    activity: None,
                     turn: Some(2),
                 })
             } else {
@@ -374,5 +391,56 @@ mod tests {
             Some("broken event pipe")
         );
         assert!(pump.take_disconnect_note().is_none());
+    }
+
+    #[test]
+    fn dispatcher_pushes_worker_blocked_once_and_keeps_worker_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let bot = store.create_bot("Lead", &["mock".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Build", "", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["mock".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "run build".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "blk-pump-1".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&worker.id).unwrap());
+        store
+            .set_worker_running(
+                &worker.id,
+                Some("t-blk"),
+                Some(0),
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .unwrap();
+
+        let runtime = StubRuntime::new("t-blk", "blocked");
+        let dispatcher = Dispatcher {
+            store: Store::open_or_init(dir.path()).unwrap(),
+            runtime,
+        };
+        let mut pump = WorkerPump::default();
+        dispatcher.pump(&mut pump).unwrap();
+        dispatcher.pump(&mut pump).unwrap();
+
+        let still_running = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+        assert_eq!(still_running.state, WorkerState::Running);
+        assert!(dispatcher.runtime.stopped.borrow().is_empty());
+
+        let inbox = dispatcher.store.inbox(&project.id, &bot.id, false).unwrap();
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].kind, "worker_blocked");
+        assert_eq!(inbox[0].ref_id, worker.id);
     }
 }

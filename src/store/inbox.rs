@@ -6,7 +6,6 @@ use super::bots::resolve_bot_tx;
 use super::projects::resolve_project_tx;
 use super::tasks::resolve_task_tx;
 use super::Store;
-use crate::core::{Worker, WorkerState};
 use anyhow::{bail, Result};
 use chrono::Utc;
 use rusqlite::{params, Transaction, TransactionBehavior};
@@ -41,6 +40,12 @@ pub(crate) enum Source<'a> {
     TaskAssignment { task: &'a str, seq: u64 },
     /// A Worker settling for the Bot that spawned it.
     Worker(&'a str),
+    /// A live Worker terminal entering `blocked` or `error` for its caller Bot.
+    WorkerBlocked {
+        id: &'a str,
+        turn: u64,
+        state: &'a str,
+    },
     /// One occurrence of a Wake firing.
     Wake {
         project: &'a str,
@@ -56,6 +61,7 @@ impl Source<'_> {
                 "message"
             }
             Self::Worker(_) => "worker_done",
+            Self::WorkerBlocked { .. } => "worker_blocked",
             Self::Wake { .. } => "wake",
         }
     }
@@ -65,6 +71,9 @@ impl Source<'_> {
             Self::TaskComment { task, seq } => format!("task_note:{task}:{seq}"),
             Self::TaskAssignment { task, seq } => format!("task_assignment:{task}:{seq}"),
             Self::Worker(id) => format!("worker:{id}"),
+            Self::WorkerBlocked { id, turn, state } => {
+                format!("worker_blocked:{id}:{turn}:{state}")
+            }
             Self::Wake {
                 project,
                 wake_seq,
@@ -78,7 +87,7 @@ impl Source<'_> {
             Self::TaskComment { task, seq } | Self::TaskAssignment { task, seq } => {
                 format!("task:{task}:{seq}")
             }
-            Self::Worker(id) => (*id).to_owned(),
+            Self::Worker(id) | Self::WorkerBlocked { id, .. } => (*id).to_owned(),
         }
     }
 }
@@ -86,7 +95,7 @@ impl Source<'_> {
 /// Insert one unread item for a recipient unless its source already reached
 /// them. It runs inside the originating event's transaction, so the dense
 /// `inbox_seq` is assigned under that transaction's write lock.
-pub(super) fn enqueue_tx(
+pub(crate) fn enqueue_tx(
     tx: &Transaction<'_>,
     project_id: &str,
     bot_id: &str,
@@ -115,7 +124,7 @@ pub(super) fn enqueue_tx(
 /// Insert one unread item into a Bot's Direct Project mailbox inside the
 /// originating event's transaction. Returns `true` when the Bot has a Direct
 /// Project and the enqueue statement ran.
-pub(super) fn enqueue_bot_direct_tx(
+pub(crate) fn enqueue_bot_direct_tx(
     tx: &Transaction<'_>,
     bot_id: &str,
     source: Source<'_>,
@@ -152,68 +161,6 @@ pub(super) fn validate_worker_caller_tx(
             Ok(())
         }
     }
-}
-
-/// Deliver a settled Worker's callback to its caller Bot's Direct Project or
-/// invoking Project mailbox when still reachable and permitted by `notify_policy`.
-pub(super) fn deliver_worker_callback_tx<'a>(
-    tx: &Transaction<'_>,
-    worker: &Worker,
-    ending: WorkerState,
-    text: &str,
-    notify_policy: Option<&'a str>,
-) -> Result<(Vec<String>, Option<&'a str>)> {
-    let policy_allows = match notify_policy {
-        Some("never") => false,
-        Some("on_failure") => ending != WorkerState::Done,
-        _ => true,
-    };
-    let summary = if text.is_empty() {
-        ending.as_str()
-    } else {
-        text
-    };
-    let mut woke = Vec::new();
-    let mut suppressed = None;
-    if let (Some(task), Some(bot)) = (&worker.caller_task_id, &worker.caller_bot_id) {
-        let open_task: Option<i64> = tx
-            .query_row(
-                "SELECT number FROM tasks WHERE id=?1 AND status NOT IN ('delivered','canceled')",
-                [task],
-                |r| r.get(0),
-            )
-            .ok();
-        let bot_exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?1)",
-            [bot],
-            |r| r.get(0),
-        )?;
-        if let (Some(task_number), true) = (open_task, bot_exists) {
-            if policy_allows {
-                let task_summary = format!("Task #{task_number}: {summary}");
-                if enqueue_bot_direct_tx(tx, bot, Source::Worker(&worker.id), &task_summary)? {
-                    woke.push(bot.clone());
-                }
-            } else {
-                suppressed = notify_policy;
-            }
-        }
-    } else if let (Some(project), Some(bot)) = (&worker.caller_project_id, &worker.caller_bot_id) {
-        let member: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM project_bots WHERE project_id=?1 AND bot_id=?2)",
-            params![project, bot],
-            |r| r.get(0),
-        )?;
-        if member {
-            if policy_allows {
-                enqueue_tx(tx, project, bot, Source::Worker(&worker.id), summary)?;
-                woke.push(bot.clone());
-            } else {
-                suppressed = notify_policy;
-            }
-        }
-    }
-    Ok((woke, suppressed))
 }
 
 /// A summary stays a summary: one line, bounded, with an ellipsis when cut.

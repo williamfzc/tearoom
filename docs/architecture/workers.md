@@ -151,8 +151,17 @@ source:
   boundary resets tracking until the terminal is observed `working` again and
   then cleanly ending (or exits).
 - **`blocked` / `error` never settles a Worker:** a terminal stuck on login,
-  permissions, or an interactive prompt stays `running` and raises `Needs you`
-  (`blocked`) on the Task for the owner.
+  permissions, or an interactive prompt stays `launching` or `running`, raises
+  `Needs you` (`blocked`) on the Task for the owner, and — once per
+  `(worker_id, turn, state)` episode — appends an idempotent `worker_blocked`
+  audit Record (with `activity` and a bounded `diagnostic_tail`) and enqueues a
+  `worker_blocked` item into `caller`'s `bot_inbox` so the managing Bot wakes
+  up. The managing Bot (or owner) can inspect the live terminal with
+  `tearoom worker read --worker <id>` and send text, named keys, or an interrupt
+  via `tearoom worker input --worker <id> (--text <text> | --key <key>... | --interrupt)`
+  (audited as `worker_input` on the Task), stop the Worker via `worker stop`,
+  or escalate to `@owner` on the Task. Workers themselves are refused from
+  reading or sending input to Worker terminals.
 - **Diagnostic tail is troubleshooting evidence only, never formal result:**
   `hc terminal.read` returns a screen/scrollback slice with no turn boundary
   (it may contain prompts, approval menus, or raw tool logs). When a Worker

@@ -45,6 +45,7 @@ pub enum WorkerFacts {
     Live {
         address: String,
         state: String,
+        activity: Option<String>,
         turn: Option<u64>,
     },
     Finished {
@@ -52,6 +53,33 @@ pub enum WorkerFacts {
         exit_code: Option<i32>,
         signal: Option<i32>,
     },
+}
+
+/// Live terminal snapshot returned by `worker read`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerTerminalRead {
+    pub address: String,
+    pub live: bool,
+    pub state: String,
+    pub activity: Option<String>,
+    pub turn: Option<u64>,
+    pub text: String,
+}
+
+/// Interactive input sent to a live Worker terminal via `worker input`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkerInput {
+    Text(String),
+    Keys(Vec<String>),
+    Interrupt,
+}
+
+/// Outcome of sending interactive input to a live Worker terminal.
+#[derive(Clone, Debug)]
+pub struct WorkerInputReceipt {
+    pub address: String,
+    pub before_state: String,
+    pub result: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

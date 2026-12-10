@@ -185,6 +185,80 @@ pub(crate) fn worker_done_json(
     Value::Object(obj).to_string()
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn worker_blocked_json(
+    worker: &Worker,
+    state: &str,
+    turn: u64,
+    activity: Option<&str>,
+    diagnostic: Option<&str>,
+    woke: &[String],
+    notify_policy: Option<&str>,
+    notify_suppressed: Option<&str>,
+) -> String {
+    let mut obj = Map::new();
+    obj.insert("type".into(), json!("worker_blocked"));
+    obj.insert("worker_id".into(), json!(worker.id));
+    obj.insert("state".into(), json!(state));
+    obj.insert("turn".into(), json!(turn));
+    if let Some(act) = activity.map(str::trim).filter(|s| !s.is_empty()) {
+        obj.insert("activity".into(), json!(act));
+    }
+    if let Some(tail) = diagnostic.filter(|t| !t.trim().is_empty()) {
+        obj.insert("diagnostic_tail".into(), json!(tail));
+    }
+    if let Some(bot) = &worker.caller_bot_id {
+        obj.insert("caller_bot_id".into(), json!(bot));
+    }
+    if !woke.is_empty() {
+        obj.insert("woke".into(), json!(woke));
+    }
+    if let Some(policy) = notify_policy {
+        obj.insert("notify_policy".into(), json!(policy));
+    }
+    if let Some(reason) = notify_suppressed {
+        obj.insert("notify_suppressed".into(), json!(reason));
+    }
+    Value::Object(obj).to_string()
+}
+
+pub(crate) fn append_worker_input_tx(
+    tx: &Transaction<'_>,
+    worker: &Worker,
+    author: &str,
+    action: &str,
+    detail: Value,
+    before_state: &str,
+    reason: &str,
+) -> Result<u64> {
+    let mut obj = Map::new();
+    obj.insert("type".into(), json!("worker_input"));
+    obj.insert("worker_id".into(), json!(worker.id));
+    obj.insert("action".into(), json!(action));
+    if !detail.is_null() {
+        obj.insert("detail".into(), detail);
+    }
+    if !before_state.trim().is_empty() {
+        obj.insert("before_state".into(), json!(before_state.trim()));
+    }
+    if !reason.trim().is_empty() {
+        obj.insert("reason".into(), json!(reason.trim()));
+    }
+    Ok(append_tx(
+        tx,
+        Stream::Task,
+        &worker.task_id,
+        AppendRequest {
+            author,
+            content: &Value::Object(obj).to_string(),
+            idempotency_key: "",
+            allow_runtime_author: false,
+        },
+    )?
+    .record
+    .seq)
+}
+
 /// Inject the exact list of Bots woken by a Task comment into its JSON payload.
 pub(crate) fn with_woke_recipients(content: &str, woke: &[String]) -> String {
     if woke.is_empty() {

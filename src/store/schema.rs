@@ -42,7 +42,7 @@ CREATE TABLE idempotency (scope_type TEXT NOT NULL CHECK(scope_type IN ('project
   seq INTEGER NOT NULL, PRIMARY KEY(scope_type, scope_id, author, key));
 CREATE TABLE bot_inbox (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, inbox_seq INTEGER NOT NULL,
-  source_key TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('message','worker_done','wake')),
+  source_key TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('message','worker_done','worker_blocked','wake')),
   ref_id TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, acked_at TEXT NULL,
   PRIMARY KEY(project_id, bot_id, inbox_seq), UNIQUE(project_id, bot_id, source_key));
 CREATE INDEX idx_bot_inbox_unread ON bot_inbox(project_id, bot_id, inbox_seq) WHERE acked_at IS NULL;
@@ -56,7 +56,7 @@ CREATE TABLE active_bot_panels (project_id TEXT NOT NULL REFERENCES projects(id)
   bot_id TEXT NOT NULL, PRIMARY KEY(project_id, bot_id));
 CREATE TABLE task_bot_inbox (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, inbox_seq INTEGER NOT NULL,
-  source_key TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('message','worker_done','wake')),
+  source_key TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('message','worker_done','worker_blocked','wake')),
   ref_id TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, acked_at TEXT NULL,
   PRIMARY KEY(task_id, bot_id, inbox_seq), UNIQUE(task_id, bot_id, source_key));
 CREATE INDEX idx_task_bot_inbox_unread ON task_bot_inbox(task_id, bot_id, inbox_seq) WHERE acked_at IS NULL;
@@ -87,3 +87,34 @@ CREATE INDEX idx_wake_runs_unfinished ON wake_runs(project_id, wake_seq, occurre
 CREATE TABLE wake_progress (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   wake_seq INTEGER NOT NULL, attempted INTEGER NOT NULL, PRIMARY KEY(project_id, wake_seq));
 "#;
+
+/// True when an existing Format-6 `bot_inbox` table still lacks `'worker_blocked'`
+/// in its `kind` CHECK constraint.
+pub(super) fn needs_bot_inbox_kind_migration(conn: &rusqlite::Connection) -> anyhow::Result<bool> {
+    let sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='bot_inbox'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    Ok(sql.is_some_and(|ddl| !ddl.contains("worker_blocked")))
+}
+
+/// Rebuild `bot_inbox` in place inside an existing transaction so `kind`
+/// accepts `'worker_blocked'` while preserving all rows and indexes.
+pub(super) fn migrate_bot_inbox_kind_tx(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE bot_inbox_new (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+           bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, inbox_seq INTEGER NOT NULL,
+           source_key TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('message','worker_done','worker_blocked','wake')),
+           ref_id TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, acked_at TEXT NULL,
+           PRIMARY KEY(project_id, bot_id, inbox_seq), UNIQUE(project_id, bot_id, source_key));
+         INSERT INTO bot_inbox_new (project_id,bot_id,inbox_seq,source_key,kind,ref_id,summary,created,acked_at)
+           SELECT project_id,bot_id,inbox_seq,source_key,kind,ref_id,summary,created,acked_at FROM bot_inbox;
+         DROP TABLE bot_inbox;
+         ALTER TABLE bot_inbox_new RENAME TO bot_inbox;
+         CREATE INDEX idx_bot_inbox_unread ON bot_inbox(project_id, bot_id, inbox_seq) WHERE acked_at IS NULL;",
+    )?;
+    Ok(())
+}

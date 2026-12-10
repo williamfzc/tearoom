@@ -1,6 +1,9 @@
 //! Task-bound Worker persistence: spawn admission, reports, and the single
 //! settlement transaction that freezes a result and calls back its caller.
-use super::inbox::{deliver_worker_callback_tx, validate_worker_caller_tx};
+#[path = "worker_signals.rs"]
+mod worker_signals;
+
+use super::inbox::validate_worker_caller_tx;
 use super::streams::{append_tx, content_tx, used_key_tx, Stream};
 use super::task_events::{worker_done_json, worker_spawn_json, TaskStatusMeta};
 use super::task_status::transition_task_tx;
@@ -17,6 +20,7 @@ use anyhow::{bail, Result};
 use chrono::Utc;
 use rusqlite::{params, TransactionBehavior};
 use serde_json::json;
+use worker_signals::deliver_worker_callback_tx;
 
 pub use super::worker_launch::WorkerSpawn;
 

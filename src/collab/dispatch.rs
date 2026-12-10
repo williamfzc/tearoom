@@ -137,15 +137,28 @@ impl<R: WorkerRuntime> Dispatcher<R> {
             WorkerFacts::Live {
                 address,
                 state,
+                activity,
                 turn,
             } => {
                 if worker.hc_address.is_none() {
                     self.store.bind_worker_launch(&worker.id, &address, None)?;
                 }
+                if matches!(state.as_str(), "blocked" | "error") {
+                    self.notify_blocked(
+                        worker,
+                        &address,
+                        &state,
+                        turn,
+                        activity.as_deref(),
+                        events,
+                    )?;
+                    return Ok(());
+                }
+                events.clear_block_notified(&worker.id);
                 if state == "idle" {
                     return self.submit(worker, &address, turn, events);
                 }
-                if !matches!(state.as_str(), "blocked" | "error") && start_timeout(worker) {
+                if start_timeout(worker) {
                     return self.settle(worker, WorkerState::Unconfirmed, None, None, None);
                 }
                 Ok(())
@@ -198,18 +211,27 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         }
     }
 
-    fn advance_running(&self, worker: &Worker, events: &WorkerPump) -> Result<()> {
+    fn advance_running(&self, worker: &Worker, events: &mut WorkerPump) -> Result<()> {
         let Some(address) = worker.hc_address.as_deref() else {
             return self.settle(worker, WorkerState::Lost, None, None, None);
         };
         let exit_settled = uses_prompt_placeholder(&worker.command);
         match self.runtime.facts(address, &worker.id, &worker.task_id)? {
+            WorkerFacts::Live {
+                address,
+                state,
+                activity,
+                turn,
+            } if matches!(state.as_str(), "blocked" | "error") => {
+                self.notify_blocked(worker, &address, &state, turn, activity.as_deref(), events)
+            }
             WorkerFacts::Live { state, .. }
                 if !exit_settled
                     && matches!(state.as_str(), "idle" | "done")
                     && (events.clean_end(address)
                         || events.report_settles(address, worker.result_seq.is_some())) =>
             {
+                events.clear_block_notified(&worker.id);
                 let ending = if worker.result_seq.is_some() {
                     WorkerState::Done
                 } else {
@@ -226,14 +248,44 @@ impl<R: WorkerRuntime> Dispatcher<R> {
                     && !events.observed_working(address)
                     && start_timeout(worker) =>
             {
+                events.clear_block_notified(&worker.id);
                 self.settle(worker, WorkerState::Unconfirmed, None, None, None)
             }
-            WorkerFacts::Live { .. } => Ok(()),
+            WorkerFacts::Live { .. } => {
+                events.clear_block_notified(&worker.id);
+                Ok(())
+            }
             WorkerFacts::Finished {
                 exit_code, signal, ..
-            } => self.settle_exit(worker, address, exit_code, signal),
-            WorkerFacts::Missing => self.settle(worker, WorkerState::Lost, None, None, None),
+            } => {
+                events.clear_block_notified(&worker.id);
+                self.settle_exit(worker, address, exit_code, signal)
+            }
+            WorkerFacts::Missing => {
+                events.clear_block_notified(&worker.id);
+                self.settle(worker, WorkerState::Lost, None, None, None)
+            }
         }
+    }
+
+    fn notify_blocked(
+        &self,
+        worker: &Worker,
+        address: &str,
+        state: &str,
+        turn: Option<u64>,
+        activity: Option<&str>,
+        events: &mut WorkerPump,
+    ) -> Result<()> {
+        let turn = turn.unwrap_or(0);
+        if !events.should_notify_block(&worker.id, turn, state) {
+            return Ok(());
+        }
+        let tail = self.runtime.diagnostic_tail(address).ok().flatten();
+        self.store
+            .record_worker_blocked(&worker.id, state, turn, activity, tail.as_deref())?;
+        events.mark_block_notified(&worker.id, turn, state);
+        Ok(())
     }
 
     fn settle_exit(
@@ -378,6 +430,7 @@ mod tests {
                 Ok(WorkerFacts::Live {
                     address: "t-exit".into(),
                     state: "unknown".into(),
+                    activity: None,
                     turn: Some(0),
                 })
             }

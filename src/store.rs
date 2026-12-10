@@ -193,6 +193,7 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
     let has_task_mail = has_table(conn, "task_bot_inbox")?
         && has_table(conn, "task_bot_knocks")?
         && has_table(conn, "active_task_bot_panels")?;
+    let needs_inbox_kind = schema::needs_bot_inbox_kind_migration(conn)?;
     let missing_direct: i64 = if has_direct_col {
         conn.query_row(
             "SELECT COUNT(*) FROM bots WHERE NOT EXISTS(SELECT 1 FROM projects WHERE direct_bot_id=bots.id)",
@@ -209,6 +210,7 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
         && has_assignees
         && has_settings
         && has_task_mail
+        && !needs_inbox_kind
         && missing_direct == 0
     {
         return Ok(());
@@ -259,6 +261,9 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
          CREATE TABLE IF NOT EXISTS active_task_bot_panels (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
            bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, PRIMARY KEY(task_id, bot_id));",
     )?;
+    if needs_inbox_kind {
+        schema::migrate_bot_inbox_kind_tx(&tx)?;
+    }
     let mut stmt = tx.prepare(
         "SELECT id, name FROM bots WHERE NOT EXISTS(SELECT 1 FROM projects WHERE direct_bot_id=bots.id)",
     )?;

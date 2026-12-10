@@ -160,8 +160,8 @@ CREATE TABLE bot_inbox (
     project_id TEXT    NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     bot_id     TEXT    NOT NULL REFERENCES bots(id)     ON DELETE CASCADE,
     inbox_seq  INTEGER NOT NULL, -- dense monotonic per (project_id, bot_id)
-    source_key TEXT    NOT NULL, -- e.g. 'msg:<proj>:<seq>', 'worker:<wid>', 'wake:<proj>:<seq>:<occ>'
-    kind       TEXT    NOT NULL CHECK (kind IN ('message','worker_done','wake')),
+    source_key TEXT    NOT NULL, -- e.g. 'msg:<proj>:<seq>', 'worker:<wid>', 'worker_blocked:<wid>:<turn>:<state>', 'wake:<proj>:<seq>:<occ>'
+    kind       TEXT    NOT NULL CHECK (kind IN ('message','worker_done','worker_blocked','wake')),
     ref_id     TEXT    NOT NULL, -- project seq, worker_id, or wake firing seq
     summary    TEXT    NOT NULL DEFAULT '',
     created    TEXT    NOT NULL,
@@ -299,6 +299,8 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
 | Task | Status transition | `{"type":"task_status","from":"todo","to":"in_progress","text":"..."}` |
 | Task | Worker spawn | `{"type":"worker_spawn","worker_id":"w-...","command":["..."],"cwd":"...","prompt":"..."}` |
 | Task | Worker report (`w-...`) | `{"type":"worker_report","worker_id":"w-...","text":"..."}` |
+| Task | Worker blocked (`tearoom`) | `{"type":"worker_blocked","worker_id":"w-...","state":"blocked\|error","turn":1,"activity":"...","diagnostic_tail":"...","woke":["<bot-id>"]}` |
+| Task | Worker input (`owner` / `<bot-id>`) | `{"type":"worker_input","worker_id":"w-...","action":"text\|keys\|interrupt","detail":"...","before_state":"blocked","reason":"..."}` |
 | Task | Worker settled (`tearoom`) | `{"type":"worker_done","worker_id":"w-...","ending":"done\|empty\|failed\|canceled\|lost\|unconfirmed","result_seq":7,"exit_code":0,"duration_ms":42000,"text":"..."}` |
 
 ## File contracts

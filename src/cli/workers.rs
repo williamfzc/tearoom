@@ -1,4 +1,7 @@
 //! Worker command surface; lifecycle transitions stay in Store/runtime.
+#[path = "worker_terminal.rs"]
+mod worker_terminal;
+
 use super::agent::resolve_agent_command;
 use super::views::{worker_summary, Live};
 use super::{author, open_store, parse, print_json, refuse_worker, require};
@@ -9,7 +12,7 @@ use serde_json::json;
 
 pub(super) fn worker_command(args: &[String]) -> Result<()> {
     let Some((action, rest)) = args.split_first() else {
-        bail!("Usage: tearoom worker <spawn|report|list|show|stop>")
+        bail!("Usage: tearoom worker <spawn|policy|report|list|show|read|input|stop>")
     };
     match action.as_str() {
         "spawn" => spawn(rest),
@@ -17,6 +20,8 @@ pub(super) fn worker_command(args: &[String]) -> Result<()> {
         "report" => report(rest),
         "list" => list(rest),
         "show" => show(rest),
+        "read" => worker_terminal::read(rest),
+        "input" => worker_terminal::input(rest),
         "stop" => stop(rest),
         _ => bail!("unknown worker command {action:?}"),
     }

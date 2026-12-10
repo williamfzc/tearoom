@@ -1,8 +1,8 @@
 //! `herdr-core` implementation of the WorkerRuntime seam.
 use super::runtime::HcRuntime;
 use super::worker_runtime::{
-    PromptResult, WorkerEventSource, WorkerFacts, WorkerLaunch, WorkerLaunchFailure, WorkerReceipt,
-    WorkerRuntime, WorkerSubscription,
+    PromptResult, WorkerEventSource, WorkerFacts, WorkerInput, WorkerInputReceipt, WorkerLaunch,
+    WorkerLaunchFailure, WorkerReceipt, WorkerRuntime, WorkerSubscription, WorkerTerminalRead,
 };
 use crate::hc::HcError;
 use anyhow::{bail, Context, Result};
@@ -84,13 +84,12 @@ impl WorkerRuntime for HcRuntime {
                 signal: value["signal"].as_i64().map(|v| v as i32),
             });
         }
-        let state = super::terminal_report(&value)
-            .state
-            .unwrap_or("unknown")
-            .to_owned();
+        let report = super::terminal_report(&value);
+        let state = report.state.unwrap_or("unknown").to_owned();
         Ok(WorkerFacts::Live {
             address: exact,
             state,
+            activity: report.activity,
             turn: value["turn"].as_u64(),
         })
     }
@@ -146,6 +145,84 @@ impl WorkerRuntime for HcRuntime {
             Err(error) if error.is_not_found() => Ok(()),
             Err(error) => Err(error.into()),
         }
+    }
+}
+
+impl HcRuntime {
+    /// Read a label-verified Worker terminal's current status and screen/scrollback text.
+    pub fn read_worker_terminal(
+        &self,
+        reference: &str,
+        worker_id: &str,
+        task_id: &str,
+        lines: u32,
+    ) -> Result<WorkerTerminalRead> {
+        let (address, live, state, activity, turn) =
+            match self.facts(reference, worker_id, task_id)? {
+                WorkerFacts::Live {
+                    address,
+                    state,
+                    activity,
+                    turn,
+                } => (address, true, state, activity, turn),
+                WorkerFacts::Finished { address, .. } => {
+                    (address, false, "finished".to_owned(), None, None)
+                }
+                WorkerFacts::Missing => bail!("Worker {worker_id} terminal is not running"),
+            };
+        let read = self.client.call_existing(
+            "terminal.read",
+            json!({"terminal": address, "lines": lines}),
+            self.timeout,
+        )?;
+        Ok(WorkerTerminalRead {
+            address,
+            live,
+            state,
+            activity,
+            turn,
+            text: read["text"].as_str().unwrap_or_default().to_owned(),
+        })
+    }
+
+    /// Send text, named keys, or an interrupt to a live, label-verified Worker terminal.
+    pub fn send_worker_input(
+        &self,
+        reference: &str,
+        worker_id: &str,
+        task_id: &str,
+        input: &WorkerInput,
+    ) -> Result<WorkerInputReceipt> {
+        let WorkerFacts::Live {
+            address,
+            state: before_state,
+            ..
+        } = self.facts(reference, worker_id, task_id)?
+        else {
+            bail!("Worker {worker_id} terminal is not live");
+        };
+        let result = match input {
+            WorkerInput::Text(text) => self.client.call_existing(
+                "terminal.send",
+                json!({"terminal": address, "text": text, "force": true}),
+                self.timeout,
+            )?,
+            WorkerInput::Keys(keys) => self.client.call_existing(
+                "terminal.keys",
+                json!({"terminal": address, "keys": keys}),
+                self.timeout,
+            )?,
+            WorkerInput::Interrupt => self.client.call_existing(
+                "terminal.interrupt",
+                json!({"terminal": address}),
+                self.timeout,
+            )?,
+        };
+        Ok(WorkerInputReceipt {
+            address,
+            before_state,
+            result,
+        })
     }
 }
 

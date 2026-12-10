@@ -87,7 +87,13 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   It must not write Projects, mutate status, or spawn nested Workers.
 - When a Worker completion reaches your inbox, read its result and update the
   Task or take the next action before acknowledging the completion.
-- Inspect with `task show/read` and `worker list/show`; a missing report is
+- When a Worker terminal enters `blocked` or `error`, Tearoom pushes a
+  `worker_blocked` item to your inbox and records `worker_blocked` on the Task.
+  Inspect screen output with `tearoom worker read --worker <worker> [--lines <n>]`,
+  then unblock with `tearoom worker input --worker <worker> (--text "..." | --key <key>... | --interrupt) [--reason "..."]`,
+  stop with `tearoom worker stop --worker <worker>`, or escalate to `@owner` on
+  the Task if human login or high-risk approval is required.
+- Inspect with `task show/read` and `worker list/show/read`; a missing report is
   honestly `empty`, never inferred from terminal text.
 
 4. Wakes and continuity

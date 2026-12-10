@@ -128,7 +128,7 @@ function EventRecord({ record, bots, taskId, recordsById, onReply, onOpenFile, l
   return <Message record={record} bots={bots} taskId={taskId} recordsById={recordsById} links={links} onReply={onReply} onOpenFile={onOpenFile} isNew={isNew} />;
 }
 
-const WORKER_EVENT_TYPES = new Set(["worker_spawn", "worker_started", "worker_stop_requested", "worker_done", "worker_report"]);
+const WORKER_EVENT_TYPES = new Set(["worker_spawn", "worker_started", "worker_blocked", "worker_input", "worker_stop_requested", "worker_done", "worker_report"]);
 
 function isSystemEvent(record: RecordDto): boolean {
   const content = contentOf(record);

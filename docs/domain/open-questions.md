@@ -55,11 +55,17 @@ Dated cutover decisions live in [../log.md](../log.md).
   `task_status` Record atomically, and at most one blocking Wake binds
   `tasks.waiting_wake_seq` so late or replaced Wakes never resume the wrong
   wait. `Needs you` remains live-derived.
-- **Worker escalation boundary.** Terminal blockers (`blocked`/`error`) route
-  directly to the owner as `Needs you`; business/design questions return via
-  `worker report` to `caller` so the Bot decides (and spawns a follow-up
-  Worker) or escalates to the owner cleanly. Reopen direct Worker-to-owner
-  structured asks if Bot mediation proves slow in practice.
+- **Worker escalation boundary (reopened 2026-12-10).** Worker terminal
+  blockers (`blocked`/`error`) still keep the Worker live and surface `Needs you`
+  for the owner, and now also notify the spawning caller Bot via `bot_inbox`
+  (`worker_blocked`, deduplicated per `(worker_id, turn, state)`) alongside a
+  `worker_blocked` Task audit Record. The managing Bot can inspect the live
+  screen (`worker read`), unblock it (`worker input` with `--text`, `--key`, or
+  `--interrupt`, audited as `worker_input`), stop it (`worker stop`), or
+  escalate human-only prompts (login, credentials, high-risk approval) to
+  `@owner` on the Task. Business/design questions still return via
+  `worker report`. Reopen Bot-to-Bot or Wake terminal intervention only if
+  real usage requires cross-Bot terminal control.
 
 ## Standing boundaries
 
