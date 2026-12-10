@@ -1,11 +1,13 @@
 // Responsive desktop pane layout in the Outside UI layer.
 // Owns left-rail split width and right-hand overlay sheets that never squeeze the main canvas.
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode, Ref } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
+import { Icon } from "./Icon";
 import { TerminalDrawer, type TerminalDrawerHandle } from "./TerminalDrawer";
 
 const COMPACT_BREAKPOINT = 760;
+const MOBILE_RAIL_BREAKPOINT = 640;
 const RAIL_MIN = 164;
 const RAIL_DEFAULT = 218;
 const RAIL_MAX = 320;
@@ -119,10 +121,22 @@ export function WorkspacePanes({
 }: Props) {
   const width = useSyncExternalStore(subscribeWidth, () => window.innerWidth);
   const [terminalMode, setTerminalMode] = useState<"closed" | "split" | "full">("closed");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const terminalOpen = terminalMode !== "closed";
   const sideOpen = terminalOpen || Boolean(sidePreviewOpen);
   const sideFull = terminalMode === "full" || Boolean(sidePreviewFull);
   const compact = width <= COMPACT_BREAKPOINT;
+  const mobileRail = width <= MOBILE_RAIL_BREAKPOINT;
+
+  useEffect(() => { if (!mobileRail) setMobileNavOpen(false); }, [mobileRail]);
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") { event.stopPropagation(); setMobileNavOpen(false); }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [mobileNavOpen]);
 
   const railPanel = usePanelRef();
   const [initialRail] = useState(() => savedWidth(preferences.rail, RAIL_DEFAULT));
@@ -146,7 +160,7 @@ export function WorkspacePanes({
 
   return (
     <Group id="app" orientation="horizontal"
-      className={`app desktop-face${sideOpen ? " drawer-open" : ""}${sideFull ? " drawer-full" : ""}`}
+      className={`app desktop-face${mobileRail ? " is-mobile-rail" : ""}${mobileNavOpen ? " is-nav-open" : ""}${sideOpen ? " drawer-open" : ""}${sideFull ? " drawer-full" : ""}`}
       onLayoutChanged={(_, meta) => {
         if (!meta.isUserInteraction) return;
         requestAnimationFrame(() => {
@@ -157,17 +171,30 @@ export function WorkspacePanes({
           }
         });
       }}>
+      {mobileRail && mobileNavOpen && (
+        <div className="rail-backdrop" aria-hidden="true" onClick={() => setMobileNavOpen(false)} />
+      )}
       <Panel id="rail-pane" minSize={RAIL_MIN} maxSize={railMax}
         defaultSize={Math.min(railMax, initialRail)} groupResizeBehavior="preserve-pixel-size" panelRef={railPanel}
         onResize={(size) => setRailWidth(Math.round(size.inPixels))}>
-        <aside id="workspace-rail" className="rail" aria-label="Workspace navigation">{rail}</aside>
+        <aside id="workspace-rail" className="rail" aria-label="Workspace navigation"
+          onClick={(event) => {
+            if (mobileRail && (event.target as Element).closest(".rail-item, .rail-add")) setMobileNavOpen(false);
+          }}>{rail}</aside>
       </Panel>
       <Separator id="rail-resize" className="pane-resize" aria-label="Resize navigation" />
       <Panel id="workspace-pane" style={{ overflow: "hidden" }}>
         <main id="main" className="conversation">
           {notice}
           <div id="work-area" className="workspace-stage">
-            <section id="workspace-view" className="format-view" inert={Boolean((taskId || sideOpen) && compact)}>
+            {mobileRail && !taskId && !sideOpen && (
+              <button id="mobile-nav-toggle" type="button" className="icon-button mobile-nav-toggle"
+                aria-label="Open navigation" aria-expanded={mobileNavOpen} aria-controls="workspace-rail"
+                onClick={() => setMobileNavOpen((open) => !open)}>
+                <Icon name="menu" size={16} />
+              </button>
+            )}
+            <section id="workspace-view" className="format-view" inert={Boolean(((taskId || sideOpen) && compact) || (mobileRail && mobileNavOpen))}>
               {children}
             </section>
             <aside id="side-peek" className="side-peek peek-overlay"

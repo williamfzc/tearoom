@@ -42,12 +42,11 @@ function Status({ bot, thread, project }: { bot: BotSummary; thread?: BotThreadS
   </span>;
 }
 
-function BotMenu({ bot, project, showSchedules, feedback, onNewSession, onOpenSchedules, onTerminal }: {
+function BotMenu({ bot, project, showSchedules, feedback, onOpenSchedules, onTerminal }: {
   bot: BotSummary;
   project: string;
   showSchedules?: boolean;
   feedback: string;
-  onNewSession: () => void;
   onOpenSchedules?: (bot: BotSummary) => void;
   onTerminal?: (project: string, bot: string, name: string) => void;
 }) {
@@ -62,7 +61,6 @@ function BotMenu({ bot, project, showSchedules, feedback, onNewSession, onOpenSc
       <DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={5}>
         {showSchedules && item("Schedules", () => { setOpen(false); onOpenSchedules?.(bot); }, "schedules")}
         {item("Open terminal", () => { setOpen(false); onTerminal?.(project, bot.id, bot.name); }, "open-terminal")}
-        {item("New session", () => { setOpen(false); onNewSession(); }, "new-session")}
       </DropdownMenu.Content></DropdownMenu.Portal>
     </DropdownMenu.Root>
     {feedback && <span className="bot-recovery-feedback" data-bot-feedback={bot.id} role="status">{feedback}</span>}
@@ -74,6 +72,11 @@ export function BotDirectPage(props: Props) {
   const [feedback, setFeedback] = useState("");
   const [resetting, setResetting] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const threadId = activeThreadId || bot?.directProjectId || "";
+  useLayoutEffect(() => {
+    setFeedback("");
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+  }, [threadId]);
   useLayoutEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
   if (!bot) return <section className="f6-canvas project-workspace is-thread bot-direct-page">
@@ -82,7 +85,6 @@ export function BotDirectPage(props: Props) {
       <button type="button" className="primary" onClick={onAddBot}>+ New Bot</button></div>
   </section>;
 
-  const threadId = activeThreadId || bot.directProjectId;
   const activeThread = bot.threads?.find((t) => t.id === threadId);
   const project: ProjectDetail = directProject || {
     id: threadId, number: 0, title: activeThread?.title || bot.name, bots: [bot.id], created: "", filesDir: "", needsYou: [], joinRecipe: "",
@@ -121,7 +123,7 @@ export function BotDirectPage(props: Props) {
           </button>
         )}
         <button type="button" className="secondary" onClick={() => onOpenSettings?.(bot)}>Settings</button>
-        {threadId && <BotMenu bot={bot} project={threadId} showSchedules={scheduleCount === 0} feedback={feedback} onNewSession={() => void startNewSession()} onOpenSchedules={onOpenSchedules} onTerminal={onTerminal} />}
+        {threadId && <BotMenu bot={bot} project={threadId} showSchedules={scheduleCount === 0} feedback={feedback} onOpenSchedules={onOpenSchedules} onTerminal={onTerminal} />}
       </div>
     </header>
     {threadId && (
@@ -137,7 +139,7 @@ export function BotDirectPage(props: Props) {
       />
     )}
     <div className="bot-thread-host" data-bot-thread={bot.id} data-active-thread={threadId} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
-      <ProjectThread project={project} loading={loading} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
+      <ProjectThread key={threadId} project={project} loading={loading} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
     </div>
   </section>;
 }

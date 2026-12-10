@@ -72,22 +72,27 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
       const firstPromptLine = prompt.split("\n").map((line) => line.trim()).find(Boolean) || "";
       const liveActivity = (worker.panelActivity || "").trim()
         || (worker.state === "launching" ? "Launching…" : worker.state === "pending" ? "Queued" : "");
-      return <div className="active-worker-row is-clickable" key={worker.id} data-worker-id={worker.id}
-        onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}>
+      return <div className="active-worker-row is-clickable" key={worker.id} data-worker-id={worker.id}>
         <div className="worker-row-head">
-          <span className={`live-dot ${worker.state === "running" ? "is-working" : "is-waking"}`} role="img" aria-label={worker.state} />
-          <span className="active-worker-name" title={worker.id}>{agent}</span>
-          {model && <span className="worker-model" title={model}>{model}</span>}
-          <span className="worker-meta-seq">{worker.prompt_seq ? `e${worker.prompt_seq}` : ""}</span>
-          {worker.started_ms != null && <LiveTime since={worker.started_ms} className="worker-duration" />}
-          <button className="terminal-trigger" type="button" aria-label="Open Worker terminal"
-            onClick={(event) => { event.stopPropagation(); onTerminal(worker.id, `${agent} · ${worker.id}`); }}><Icon name="terminal" size={14} /></button>
-          <button className="danger-btn" type="button" disabled={worker.stop_requested}
-            onClick={(event) => { event.stopPropagation(); void mutate(() => transport.workerStop({ worker: worker.id })); }}>Stop</button>
-        </div>
-        <div className="worker-row-lines">
-          <span className="active-worker-goal active-worker-summary" title={prompt || undefined}>{firstPromptLine || worker.id}</span>
-          {(liveActivity || worker.panelActivityTrail?.length) && <LiveActivityStream trail={worker.panelActivityTrail} detail={liveActivity} compact />}
+          <button type="button" className="worker-row-trigger" onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}>
+            <span className="worker-row-meta">
+              <span className={`live-dot ${worker.state === "running" ? "is-working" : "is-waking"}`} role="img" aria-label={worker.state} />
+              <span className="active-worker-name" title={worker.id}>{agent}</span>
+              {model && <span className="worker-model" title={model}>{model}</span>}
+              <span className="worker-meta-seq">{worker.prompt_seq ? `e${worker.prompt_seq}` : ""}</span>
+              {worker.started_ms != null && <LiveTime since={worker.started_ms} className="worker-duration" />}
+            </span>
+            <span className="worker-row-lines">
+              <span className="active-worker-goal active-worker-summary" title={prompt || undefined}>{firstPromptLine || worker.id}</span>
+              {(liveActivity || worker.panelActivityTrail?.length) && <LiveActivityStream trail={worker.panelActivityTrail} detail={liveActivity} compact />}
+            </span>
+          </button>
+          <span className="worker-row-actions">
+            <button className="terminal-trigger" type="button" aria-label="Open Worker terminal"
+              onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}><Icon name="terminal" size={14} /></button>
+            <button className="danger-btn" type="button" disabled={worker.stop_requested}
+              onClick={() => void mutate(() => transport.workerStop({ worker: worker.id }))}>Stop</button>
+          </span>
         </div>
       </div>;
     })}

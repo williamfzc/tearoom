@@ -5,6 +5,8 @@
  */
 import { useState, type KeyboardEvent } from "react";
 import { Icon } from "../../components/Icon";
+import { useContextMenu } from "../../components/ContextMenu";
+import { useConfirm } from "../../components/WorkspaceDialog";
 import { transport } from "../../ipc/transport";
 import type { BotSummary, BotThreadSummary } from "../../ipc/types";
 import { botLiveState } from "../../state/liveState";
@@ -36,6 +38,8 @@ function defaultThreads(bot: BotSummary): BotThreadSummary[] {
 }
 
 export function BotTabBar({ bot, activeThreadId, activeRecordCount, busy, onSelect, onNewSession, onRefresh, onError }: Props) {
+  const openMenu = useContextMenu();
+  const confirm = useConfirm();
   const [creating, setCreating] = useState(false);
   const [closingId, setClosingId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -63,7 +67,12 @@ export function BotTabBar({ bot, activeThreadId, activeRecordCount, busy, onSele
     if (closingId) return;
     const count = thread.id === activeThreadId ? Math.max(thread.recordCount ?? 0, activeRecordCount) : (thread.recordCount ?? 0);
     const hasActivity = thread.live || count > 0 || thread.unread > 0 || thread.openAskCount > 0;
-    if (hasActivity && !window.confirm(`Close side session “${thread.title}”? Its transcript will be deleted.`)) {
+    if (hasActivity && !await confirm({
+      title: `Close side session “${thread.title}”?`,
+      message: "Its transcript will be deleted.",
+      confirmLabel: "Close session",
+      danger: true,
+    })) {
       return;
     }
     setClosingId(thread.id);
@@ -97,10 +106,23 @@ export function BotTabBar({ bot, activeThreadId, activeRecordCount, busy, onSele
     else if (event.key === "Escape") { event.preventDefault(); setEditingId(null); }
   };
 
+  const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? threads.length - 1
+      : event.key === "ArrowLeft" ? (index + threads.length - 1) % threads.length
+        : event.key === "ArrowRight" ? (index + 1) % threads.length : undefined;
+    if (nextIndex === undefined) return;
+    event.preventDefault();
+    const target = threads[nextIndex];
+    if (!target) return;
+    onSelect(target.id);
+    event.currentTarget.closest(".bot-tab-strip")
+      ?.querySelector<HTMLButtonElement>(`[role="tab"][data-thread-id="${target.id}"]`)?.focus();
+  };
+
   return (
     <div className="bot-tab-bar">
       <div className="bot-tab-strip" role="tablist" aria-label="Bot sessions">
-        {threads.map((thread) => {
+        {threads.map((thread, index) => {
           const active = thread.id === activeThreadId;
           const live = botLiveState(thread);
           const isEditing = editingId === thread.id;
@@ -121,16 +143,27 @@ export function BotTabBar({ bot, activeThreadId, activeRecordCount, busy, onSele
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  tabIndex={active ? 0 : -1}
                   data-thread-id={thread.id}
                   data-thread-kind={thread.kind}
                   className="bot-tab-trigger"
                   onClick={() => { if (!active) onSelect(thread.id); }}
+                  onKeyDown={(e) => onTabKey(e, index)}
                   onDoubleClick={() => {
                     if (thread.kind === "side") {
                       setEditingId(thread.id);
                       setDraftTitle(thread.title);
                     }
                   }}
+                  onContextMenu={(event) => openMenu(event, thread.kind === "side" ? [
+                    { label: "Rename", action: () => { setEditingId(thread.id); setDraftTitle(thread.title); } },
+                    { label: "New session", action: async () => { if (active) { onNewSession(); return; } try { await transport.projectNewSession({ project: thread.id, bot: bot.id, confirm: true }); await onRefresh?.(); } catch (error) { onError?.(error); } } },
+                    { kind: "separator" },
+                    { label: "Close side session", danger: true, action: () => closeSide(thread) },
+                  ] : [
+                    { label: "New main session", action: async () => { if (active) { onNewSession(); return; } try { await transport.projectNewSession({ project: thread.id, bot: bot.id, confirm: true }); await onRefresh?.(); } catch (error) { onError?.(error); } } },
+                    { label: "New side session", action: createSide },
+                  ])}
                   title={thread.kind === "main" ? "Main direct conversation" : `${thread.title} (double-click to rename)`}
                 >
                   {live.live && <span className={`live-dot is-${live.tone}`} aria-hidden="true" />}
@@ -173,6 +206,7 @@ export function BotTabBar({ bot, activeThreadId, activeRecordCount, busy, onSele
           type="button"
           className="bot-tab-reset"
           data-action={isMain ? "new-main-session" : "new-tab-session"}
+          aria-label={isMain ? "New main session" : "New session"}
           disabled={busy}
           title={isMain ? "Start a fresh main session (keeps history above a New session divider)" : "Start a fresh session in this side tab"}
           onClick={onNewSession}

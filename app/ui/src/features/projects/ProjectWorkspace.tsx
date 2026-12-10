@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { transport } from "../../ipc/transport";
 import { Icon } from "../../components/Icon";
+import { useConfirm } from "../../components/WorkspaceDialog";
 import { ProjectWakes } from "./ProjectWakes";
 import { ProjectBoard } from "./ProjectBoard";
 import type { BotSummary, ProjectDetail, ProjectSummary } from "../../ipc/types";
@@ -53,6 +54,7 @@ function ProjectHeading({ project, onRefresh, onError }: Pick<Props, "project" |
 }
 
 function ProjectMenu({ project, onDelete, onError }: Pick<Props, "project" | "onDelete" | "onError">) {
+  const confirm = useConfirm();
   return <Dropdown.Root modal={false}>
     <Dropdown.Trigger className="icon-button" title="Project menu" aria-label="Project menu">
       <Icon name="more" />
@@ -60,7 +62,7 @@ function ProjectMenu({ project, onDelete, onError }: Pick<Props, "project" | "on
     <Dropdown.Portal>
       <Dropdown.Content className="menu-panel floating-menu" align="end" sideOffset={6}>
         <Dropdown.Item className="menu-item danger" onSelect={async () => {
-          if (!window.confirm(`Delete Project “${project.title}” and its Tasks?`)) return;
+          if (!await confirm({ title: `Delete Project “${project.title}”?`, message: "All Tasks and records in this Project will be permanently removed.", confirmLabel: "Delete Project", danger: true })) return;
           try { await transport.projectDelete({ project: project.id, confirm: true }); await onDelete?.(); }
           catch (error) { onError?.(error); }
         }}>Delete Project</Dropdown.Item>
@@ -80,12 +82,13 @@ export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, 
         {total > 0 && <span className="project-progress" aria-label={`${done} of ${total} tasks done`}>{done}/{total} done</span>}
       </div>
       <div className="head-actions">
-        <button type="button" className="primary" onClick={() => onCreateTask?.(project.id)}>+ New task</button>
+        <button type="button" className="primary" onClick={() => onCreateTask?.(project.id)}>+ New Task</button>
         <ProjectMenu project={project} onDelete={onDelete} onError={onError} />
       </div>
     </header>
     <ProjectBoard project={{ ...project, openWakes: wakes }} tasks={project.tasks} bots={bots}
-      activeTaskId={activeTaskId} onTask={onTask} onCreateTask={onCreateTask} />
+      activeTaskId={activeTaskId} onTask={onTask} onCreateTask={onCreateTask}
+      onRefresh={onRefresh} onError={onError} />
     <ProjectWakes project={project.id} wakes={wakes} bots={bots} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
   </section>;
 }

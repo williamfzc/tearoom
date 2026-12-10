@@ -1,6 +1,9 @@
 // Workspace navigation in the Outside UI layer.
 // Owns keyed Project and Bot rows and the controls that change the active view.
 import { Icon } from "../../components/Icon";
+import { useContextMenu } from "../../components/ContextMenu";
+import { useConfirm } from "../../components/WorkspaceDialog";
+import { transport } from "../../ipc/transport";
 import { summarizeBot } from "../bots/botCommands";
 import { homeCounts } from "../../state/homeSummary";
 import { botLiveState } from "../../state/liveState";
@@ -12,14 +15,22 @@ interface RailProps {
   selected: { kind: string; id: string | null };
   agents: AgentDto[];
   onNavigate: (kind: "home" | "project" | "bot" | "settings", id: string | null) => void;
-  onCreate: (kind: "project" | "bot") => void;
+  onCreate: (kind: "project" | "bot" | "task", projectId?: string) => void;
+  onBotTerminal?: (project: string, bot: string, name: string) => void;
+  onOpenBotSchedules?: (bot: BotSummary) => void;
+  onOpenBotSettings?: (bot: BotSummary) => void;
+  onRefresh?: () => Promise<unknown> | void;
+  onError?: (error: unknown) => void;
 }
 
-function ProjectRow({ project, current, onSelect }: {
+function ProjectRow({ project, current, onSelect, onNewTask, onDelete }: {
   project: ProjectSummary;
   current: boolean;
   onSelect: () => void;
+  onNewTask: () => void;
+  onDelete: () => Promise<void>;
 }) {
+  const openMenu = useContextMenu();
   const counts = project.counts;
   const attention = counts?.needsYou ?? 0;
   const running = counts?.activeWorkers ?? 0;
@@ -33,6 +44,12 @@ function ProjectRow({ project, current, onSelect }: {
   return (
     <button type="button" className="rail-item rail-project-item" data-project-id={project.id}
       aria-current={current ? "page" : undefined} onClick={onSelect}
+      onContextMenu={(event) => openMenu(event, [
+        ...(!current ? [{ label: "Open Project", action: onSelect }] : []),
+        { label: "New Task", action: onNewTask },
+        { kind: "separator" },
+        { label: "Delete Project", danger: true, action: onDelete },
+      ])}
       aria-label={badge.count > 0 ? `${project.title}, ${badge.label}` : undefined}>
       <span className="rail-item-title">{project.title}</span>
       {badge.dot && <span className={`live-dot is-${badge.dot}`} aria-hidden="true" />}
@@ -41,17 +58,30 @@ function ProjectRow({ project, current, onSelect }: {
   );
 }
 
-function BotRow({ bot, agents, current, onSelect }: {
+function BotRow({ bot, agents, current, onSelect, onTerminal, onSchedules, onSettings, onNewSession }: {
   bot: BotSummary;
   agents: AgentDto[];
   current: boolean;
   onSelect: () => void;
+  onTerminal?: () => void;
+  onSchedules?: () => void;
+  onSettings?: () => void;
+  onNewSession?: () => Promise<void>;
 }) {
+  const openMenu = useContextMenu();
   const live = botLiveState(bot);
+  const showDot = bot.openAskCount > 0 || live.live;
+  const dotTone = bot.openAskCount > 0 ? "needs" : live.tone;
   return (
     <button type="button" className="rail-item rail-bot-item" data-bot-id={bot.id}
-      title={`${summarizeBot(bot, agents)} · ${live.label}`} aria-current={current ? "page" : undefined} onClick={onSelect}>
-      <span className={`live-dot is-${live.tone}`} role="img" aria-label={live.label} title={live.label} />
+      title={`${summarizeBot(bot, agents)} · ${live.label}`} aria-current={current ? "page" : undefined} onClick={onSelect}
+      onContextMenu={(event) => openMenu(event, [
+        ...(!current ? [{ label: "Open direct chat", action: onSelect }] : []),
+        ...(onTerminal ? [{ label: "Open terminal", action: onTerminal }] : []),
+        ...(onSchedules ? [{ label: "Schedules", action: onSchedules }] : []),
+        ...(onSettings ? [{ label: "Settings", action: onSettings }] : []),
+        ...(onNewSession ? [{ kind: "separator" as const }, { label: "New session", action: onNewSession }] : []),
+      ])}>
       <span className="rail-bot-meta">
         <span className="rail-bot-name">{bot.name}</span>
         {bot.openAskCount > 0
@@ -60,17 +90,31 @@ function BotRow({ bot, agents, current, onSelect }: {
             {live.detail ? `${live.label} · ${live.detail}` : live.label}
           </span>}
       </span>
+      {showDot && <span className={`live-dot is-${dotTone}`} role="img" aria-label={bot.openAskCount > 0 ? needsYouLabel("ask") : live.label} title={live.label} />}
     </button>
   );
 }
 
-export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate }: RailProps) {
+export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate, onBotTerminal, onOpenBotSchedules, onOpenBotSettings, onRefresh, onError }: RailProps) {
+  const confirm = useConfirm();
   const { needs, running } = homeCounts(snapshot);
   const homeBadge = needs > 0
     ? { count: needs, tone: "warn", dot: "needs", label: `Home, ${needs} need your attention` }
     : running > 0
       ? { count: running, tone: "live", dot: "working", label: `Home, ${running} running` }
       : { count: 0, tone: "muted", dot: "", label: undefined };
+  const deleteProject = async (project: ProjectSummary) => {
+    if (!await confirm({ title: `Delete Project “${project.title}”?`, message: "All Tasks and records in this Project will be permanently removed.", confirmLabel: "Delete Project", danger: true })) return;
+    onError?.(null);
+    try { await transport.projectDelete({ project: project.id, confirm: true }); await onRefresh?.(); }
+    catch (error) { onError?.(error); }
+  };
+  const newBotSession = async (bot: BotSummary) => {
+    if (!bot.directProjectId) return;
+    onError?.(null);
+    try { await transport.projectNewSession({ project: bot.directProjectId, bot: bot.id, confirm: true }); await onRefresh?.(); }
+    catch (error) { onError?.(error); }
+  };
   return (
     <>
       <header className="rail-head" data-tauri-drag-region="deep">
@@ -104,7 +148,9 @@ export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate
           <div id="rail-projects" className="rail-list">
             {snapshot.projects.map((project) => <ProjectRow key={project.id} project={project}
               current={selected.kind === "project" && selected.id === project.id}
-              onSelect={() => onNavigate("project", project.id)} />)}
+              onSelect={() => onNavigate("project", project.id)}
+              onNewTask={() => onCreate("task", project.id)}
+              onDelete={() => deleteProject(project)} />)}
           </div>
         </section>
         <section className="rail-bots-section" aria-label="Bots">
@@ -116,14 +162,18 @@ export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate
           <div id="rail-bots" className="rail-list">
             {snapshot.bots.map((bot) => <BotRow key={bot.id} bot={bot} agents={agents}
               current={selected.kind === "bot" && selected.id === bot.id}
-              onSelect={() => onNavigate("bot", bot.id)} />)}
+              onSelect={() => onNavigate("bot", bot.id)}
+              onTerminal={onBotTerminal && bot.directProjectId ? () => onBotTerminal(bot.directProjectId, bot.id, bot.name) : undefined}
+              onSchedules={onOpenBotSchedules ? () => onOpenBotSchedules(bot) : undefined}
+              onSettings={onOpenBotSettings ? () => onOpenBotSettings(bot) : undefined}
+              onNewSession={bot.directProjectId ? () => newBotSession(bot) : undefined} />)}
           </div>
         </section>
       </div>
       <footer className="rail-footer">
         <button id="workspace-settings-button" className="rail-item" type="button"
           aria-current={selected.kind === "settings" ? "page" : undefined} onClick={() => onNavigate("settings", null)}>
-          <Icon name="settings" size={15} />Settings
+          <span className="rail-item-title">Settings</span>
         </button>
       </footer>
     </>

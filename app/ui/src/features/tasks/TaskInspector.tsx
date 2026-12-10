@@ -15,6 +15,7 @@ import { Composer, type ComposerHandle } from "../../components/Composer";
 import type { ReplyTarget } from "../../components/Reply";
 import { MediaPreview, type PreviewTarget } from "../../components/MediaPreview";
 import { Icon } from "../../components/Icon";
+import { useConfirm } from "../../components/WorkspaceDialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 
 export interface TaskInspectorProps {
@@ -46,16 +47,26 @@ function TaskBotThreads({ sessions, bots, onBotTerminal }: {
       const openTerminal = onBotTerminal && directProjectId
         ? () => onBotTerminal(directProjectId, session.bot, `@${name}`)
         : undefined;
-      return <div key={session.bot} className={`task-bot-row${needs ? " is-needs" : ""}`} data-task-bot={session.bot}
-        onClick={openTerminal}>
-        <span className={`live-dot is-${live.tone}`} aria-hidden="true" />
-        <span className="task-bot-name">@{name}</span>
-        <span className="task-bot-status" title={detail}>{detail}</span>
-        {session.queued && <span className="task-bot-queued" title={`Delivered when @${name} is ready`}>Queued</span>}
+      return <div key={session.bot} className={`task-bot-row${needs ? " is-needs" : ""}`} data-task-bot={session.bot}>
+        {openTerminal ? (
+          <button type="button" className="task-bot-trigger" onClick={openTerminal}>
+            <span className={`live-dot is-${live.tone}`} aria-hidden="true" />
+            <span className="task-bot-name">@{name}</span>
+            <span className="task-bot-status" title={detail}>{detail}</span>
+            {session.queued && <span className="task-bot-queued" title={`Delivered when @${name} is ready`}>Queued</span>}
+          </button>
+        ) : (
+          <div className="task-bot-trigger is-static">
+            <span className={`live-dot is-${live.tone}`} aria-hidden="true" />
+            <span className="task-bot-name">@{name}</span>
+            <span className="task-bot-status" title={detail}>{detail}</span>
+            {session.queued && <span className="task-bot-queued" title={`Delivered when @${name} is ready`}>Queued</span>}
+          </div>
+        )}
         <div className="task-bot-actions">
           {openTerminal && <button type="button" className={needs ? "secondary" : "terminal-trigger"}
             aria-label={`Open @${name} terminal`} title={`Open @${name} terminal`}
-            onClick={(event) => { event.stopPropagation(); openTerminal(); }}>
+            onClick={openTerminal}>
             {needs ? "Open terminal" : <Icon name="terminal" size={14} />}
           </button>}
         </div>
@@ -66,6 +77,7 @@ function TaskBotThreads({ sessions, bots, onBotTerminal }: {
 
 export function TaskInspector(props: TaskInspectorProps): ReactNode {
   const { task, loading, projectId, tasks, onTask, bots, waitingWake, records, workers, activeFile, onOpenFile, onClose, onTerminal, onBotTerminal, onWakeTerminal, onDelete, onRefresh, onError, projectTitle } = props;
+  const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
   const [typedNames, setTypedNames] = useState<Set<string>>(() => new Set());
@@ -101,7 +113,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
         <DropdownMenu.Item className="menu-item" onSelect={() => setEditing((value) => !value)}>Edit title &amp; criteria</DropdownMenu.Item>
         <DropdownMenu.Item className="menu-item" onSelect={() => setEditingWorkspace(true)}>{task.workspace?.trim() ? "Edit workspace" : "Set workspace…"}</DropdownMenu.Item>
         <DropdownMenu.Separator className="menu-separator" />
-        <DropdownMenu.Item className="menu-item danger" onSelect={async () => { if (window.confirm(`Delete Task #${task.number} “${task.title}”?`)) { await transport.taskDelete({ task: task.id, confirm: true }); await onDelete(task.id); } }}>Delete Task</DropdownMenu.Item>
+        <DropdownMenu.Item className="menu-item danger" onSelect={async () => { if (await confirm({ title: `Delete Task #${task.number}?`, message: `“${task.title}” and its records will be permanently removed.`, confirmLabel: "Delete Task", danger: true })) { await transport.taskDelete({ task: task.id, confirm: true }); await onDelete(task.id); } }}>Delete Task</DropdownMenu.Item>
       </DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root><button className="icon-button" aria-label="Close Task" type="button" onClick={onClose}><Icon name="close" size={15} /></button></div>
     </header>
     <div className="peek-hero"><h1 className="peek-title" id="peek-title">{task.title}</h1>{editing && <form className="worker-form task-edit-form" onSubmit={async (event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); if (await mutate(() => transport.taskUpdate({ task: task.id, title: String(data.get("title")).trim(), description: String(data.get("description")) }))) setEditing(false); }}>
@@ -115,7 +127,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     <TaskWaitStrip projectId={projectId} waitingWake={waitingWake} bots={bots}
       onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
     <ActiveWorkers task={task} workers={workers} onTerminal={onTerminal} mutate={mutate} />
-    <TaskDecisions task={task} bots={bots} mutate={mutate} />
+    <TaskDecisions task={task} bots={bots} links={{ tasks, onTask }} mutate={mutate} />
     <TaskOverview task={task} />
     <TaskDetailSections task={task} loading={loading} links={{ tasks, onTask }} records={records} workers={workers} bots={bots} onReply={onReply} onOpenFile={onOpenFile} onTerminal={onTerminal} mutate={mutate} renderFiles={() => files} />
   </div><div className="task-composer-dock"><Composer ref={composer} scope="task" id={task.id} storageKey={`task:${task.id}`} name="task_comment" formClass="task-comment-form" rowClass="task-comment-row" ariaLabel="Task comment" submitLabel="Send comment" placeholder="Write a comment…" candidates={bots} recipients={recipients}

@@ -778,7 +778,7 @@ async function createBotViaRail(page, model = "GLM-5.3") {
 }
 
 async function createTask(page, title, description = "") {
-  await page.locator('#workspace-view .f6-head').getByRole("button", { name: "+ New task", exact: true }).click();
+  await page.locator('#workspace-view .f6-head').getByRole("button", { name: "+ New Task", exact: true }).click();
   await page.waitForSelector("#task-composer");
   await field(page, "#task-composer input[name='title']").fill(title);
   if (description) await field(page, "#task-composer textarea[name='description']").fill(description);
@@ -912,11 +912,9 @@ scenario("Projects, Bot Direct Chat, attachments, and Task Workers", async (page
   const chat = page.locator(".thread-records");
   await page.locator('#side-peek [aria-label="Close Task"]').click();
   await page.waitForSelector("#side-peek", { state: "hidden" });
-  await pending.getByRole("button", { name: "Reply", exact: true }).click();
-  const reply = page.getByRole("textbox", { name: "Direct message" });
-  check("reply from the visible question focuses the composer", await reply.evaluate((input) => input === document.activeElement));
-  await reply.fill("Ship the first task.");
-  await reply.press("Enter");
+  const replyInput = pending.getByRole("textbox", { name: "Custom decision reply" });
+  await replyInput.fill("Ship the first task.");
+  await pending.getByRole("button", { name: "Send reply", exact: true }).click();
   await pending.waitFor({ state: "detached" });
   check("reply is addressed to the asking Bot with the exact question reference",
     await page.evaluate(([seq, bot]) => window.__STATE__.calls.some(({ cmd, args }) =>
@@ -1079,19 +1077,19 @@ scenario("Task assignees, Decisions, Timeline, Workspace, and Delivery", async (
     && await wsStrip.locator(".task-workspace-badge.is-branch").isVisible());
 
   // Assign both Bots via inline '+' popover
-  await page.locator("#side-peek .assignee-picker > summary").click();
-  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Assign @pi", exact: true }).click();
+  await page.locator("#side-peek .assignee-add").click();
+  await page.locator(".assignee-menu").getByRole("menuitem", { name: "Assign @pi", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 1);
-  await page.locator("#side-peek .assignee-picker > summary").click();
-  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Hand off to @reviewer" }).click();
+  await page.locator("#side-peek .assignee-add").click();
+  await page.locator(".assignee-menu").getByRole("menuitem", { name: "Hand off to @reviewer" }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 2);
   check("A handoff queues one named Bot while ordinary assignment keeps ownership only",
     await page.locator("#side-peek").getByText("→ Handoff queued for @reviewer", { exact: true }).count() === 1
     && await page.evaluate(() => window.__STATE__.calls.filter((c) => c.cmd === "task_update" && c.args.assignBots).map((c) => Boolean(c.args.handoff)).join(",") === "false,true"));
   check("Task meta strip adds Assignee pills and updates Comment wake hint",
     (await page.locator("#side-peek .task-comment-hint").textContent()).includes("@pi, @reviewer"));
-  await page.locator("#side-peek .assignee-picker > summary").click();
-  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Hand off to @pi" }).click();
+  await page.locator("#side-peek .assignee-add").click();
+  await page.locator(".assignee-menu").getByRole("menuitem", { name: "Hand off to @pi" }).click();
   await page.getByText(/handed off to @pi/).waitFor();
   check("An existing assignee can receive another explicit handoff",
     await page.locator("#side-peek .assignee-pill").count() === 2
@@ -1237,9 +1235,10 @@ scenario("Task assignees, Decisions, Timeline, Workspace, and Delivery", async (
   check("a file dropped onto a Task can be sent and downloaded byte-for-byte",
     download.suggestedFilename() === "sample.bin" && (await readFile(await download.path())).equals(Buffer.from([0, 42, 255])));
 
-  const status = page.locator("#side-peek select[name='status']");
+  const status = page.locator("#side-peek [data-select-name='status']");
   const statusCalls = await page.evaluate(() => window.__STATE__.calls.filter((c) => c.cmd === "task_status").length);
-  await status.selectOption("delivered");
+  await status.click();
+  await page.locator(".select-menu [role='option'][data-value='delivered']").click();
   await page.waitForSelector("#side-peek input[name='status_reason']");
   check("choosing Delivered requires an explicit reason before writing status",
     await page.evaluate((count) => window.__STATE__.calls.filter((c) => c.cmd === "task_status").length === count, statusCalls)
@@ -1249,7 +1248,8 @@ scenario("Task assignees, Decisions, Timeline, Workspace, and Delivery", async (
   await reason.press("Escape");
   check("Escape closes the status form and keeps the Task pane open",
     await reason.count() === 0 && await status.evaluate((node) => node === document.activeElement));
-  await status.selectOption("delivered");
+  await status.click();
+  await page.locator(".select-menu [role='option'][data-value='delivered']").click();
   await reason.waitFor();
   check("Status select stays uncrushed when status reason form expands",
     await status.evaluate((node) => node.getBoundingClientRect().width >= 100));
@@ -1482,13 +1482,13 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
     const railHome = document.querySelector("#workspace-home-button .rail-item-title")?.getBoundingClientRect();
     const railSections = [...document.querySelectorAll(".rail-section")].map((n) => n.getBoundingClientRect().left);
     const railProjectTitle = document.querySelector("#rail-projects .rail-item-title")?.getBoundingClientRect();
-    const railBotDot = document.querySelector("#rail-bots .rail-bot-item .live-dot")?.getBoundingClientRect();
-    const settingsIcon = document.querySelector("#workspace-settings-button svg")?.getBoundingClientRect();
+    const railBotName = document.querySelector("#rail-bots .rail-bot-name")?.getBoundingClientRect();
+    const settingsTitle = document.querySelector("#workspace-settings-button .rail-item-title")?.getBoundingClientRect();
     return {
       heights: [f6?.height, peek?.height, drawer?.height],
       bottoms: [f6?.bottom, peek?.bottom, drawer?.bottom],
       railBrandLeft: railBrand?.left,
-      railAxes: [railHome?.left, ...railSections, railProjectTitle?.left, railBotDot?.left, settingsIcon?.left],
+      railAxes: [railHome?.left, ...railSections, railProjectTitle?.left, railBotName?.left, settingsTitle?.left],
       boardColumnsCount: document.querySelectorAll(".task-board-columns").length,
       nonNeedsRowStateCount: document.querySelectorAll(".task-row .task-row-state").length,
     };
@@ -1618,9 +1618,7 @@ scenario("Bot session reset and workspace runtime recovery", async (page, check)
   }), [directId, botId]);
   await page.getByText("A stuck prompt", { exact: true }).waitFor();
 
-  const menuSummary = page.locator(".bot-direct-page [aria-label='Bot menu']");
-  await menuSummary.click();
-  await page.getByRole("menuitem", { name: "New session", exact: true }).click();
+  await page.locator(".bot-direct-page [data-action='new-main-session']").click();
   await page.waitForSelector(".session-reset-divider");
   check("New session appends and renders a subtle boundary without hiding durable history",
     (await page.locator(".session-reset-divider").textContent()).includes("New session")
@@ -1660,19 +1658,23 @@ scenario("Agent picker, Settings, Theme presets, Remote pairing, and narrow keyb
   await page.locator("#add-bot-btn").click();
   await page.waitForSelector("#modal-host:not([hidden]) .onboarding-card");
 
-  const agentSelect = page.locator("#modal-host select[name='bot_agent']");
+  const agentSelect = page.locator("#modal-host [data-select-name='bot_agent']");
   await agentSelect.waitFor();
-  const groups = await agentSelect.locator("optgroup").evaluateAll((nodes) => nodes.map((node) => node.label));
+  await agentSelect.click();
+  const agentMenu = page.locator(".select-menu");
+  await agentMenu.waitFor();
+  const groups = await agentMenu.locator(".menu-group-label").evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
   check("Agent picker groups the long list as Installed and Not installed",
     groups.includes("Installed") && groups.includes("Not installed")
-    && await agentSelect.locator("option").count() >= 40);
+    && await agentMenu.locator("[role='option']").count() >= 40);
+  await page.keyboard.press("Escape");
   check("Agent picker defaults to the configured Agent",
-    await agentSelect.inputValue() === "pi");
+    await agentSelect.getAttribute("data-value") === "pi");
 
   const launchInput = page.locator("#modal-host textarea[name='launch_command']");
   await agentSelect.focus();
   await agentSelect.press("l");
-  await page.waitForFunction(() => document.querySelector("select[name='bot_agent']")?.value === "late-agent");
+  await page.waitForFunction(() => document.querySelector("[data-select-name='bot_agent']")?.getAttribute("data-value") === "late-agent");
   check("Agent picker reaches the late Agent from the keyboard and populates its base command",
     await launchInput.inputValue() === "late-agent --profile safe");
   await launchInput.fill("late-agent --profile safe --model late-model");
@@ -1687,15 +1689,19 @@ scenario("Agent picker, Settings, Theme presets, Remote pairing, and narrow keyb
   await page.waitForSelector("#workspace-view .workspace-settings h1");
   check("global Settings is reachable from the workspace rail",
     await page.locator("#workspace-view .workspace-settings h1").textContent() === "Settings");
-  const appearance = page.locator("#workspace-view .workspace-settings select[name='appearance']");
+  const appearance = page.locator("#workspace-view .workspace-settings [data-select-name='appearance']");
+  await appearance.click();
   check("Settings exposes System, Light, and Dark appearance choices",
-    await appearance.locator("option").evaluateAll((nodes) => nodes.map((node) => node.value).sort().join(",")
+    await page.locator(".select-menu [role='option']").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-value")).sort().join(",")
       === "dark,light,system"));
-  const themeSelect = page.locator("#workspace-view .workspace-settings select[name='theme']");
+  await page.keyboard.press("Escape");
+  const themeSelect = page.locator("#workspace-view .workspace-settings [data-select-name='theme']");
+  await themeSelect.click();
   check("Settings exposes Celadon, Ink, Warm Stone, and Slate theme presets",
-    await themeSelect.locator("option").evaluateAll((nodes) => nodes.map((node) => node.value).sort().join(",")
+    await page.locator(".select-menu [role='option']").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-value")).sort().join(",")
       === "celadon,ink,slate,stone"));
-  await page.locator("#workspace-view .worker-add > summary").click();
+  await page.keyboard.press("Escape");
+  await page.locator("#workspace-view .worker-add-trigger").click();
   const codexAdd = page.locator("input[name='worker_add_codex']");
   await codexAdd.waitFor();
   await codexAdd.check();
@@ -1744,23 +1750,27 @@ scenario("Agent picker, Settings, Theme presets, Remote pairing, and narrow keyb
   check("cancel with no connected session confirms the invitation was canceled",
     await remote.getByRole("button", { name: "Connect phone", exact: true }).isVisible());
 
+  const pick = async (trigger, value) => {
+    await trigger.click();
+    await page.locator(`.select-menu [role='option'][data-value='${value}']`).click();
+  };
   const initialBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
-  await appearance.selectOption("light");
+  await pick(appearance, "light");
   await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
   const lightBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
-  await appearance.selectOption("dark");
+  await pick(appearance, "dark");
   await page.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
   const darkBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
-  await appearance.selectOption("system");
+  await pick(appearance, "system");
   await page.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
   const systemBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
   check("Settings applies Light, Dark, and System to the document theme",
     lightBg !== darkBg && darkBg === initialBg && systemBg === darkBg);
 
-  await appearance.selectOption("light");
+  await pick(appearance, "light");
   await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
   const initialAccent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
-  await themeSelect.selectOption("stone");
+  await pick(themeSelect, "stone");
   await page.waitForFunction(() => document.documentElement.dataset.theme === "stone");
   const stoneAccent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
   check("Settings applies theme preset changes immediately",
@@ -1771,10 +1781,10 @@ scenario("Agent picker, Settings, Theme presets, Remote pairing, and narrow keyb
   check("Settings preference persists across a full reload",
     await page.evaluate(() => document.documentElement.dataset.appearance === "light" && document.documentElement.dataset.theme === "stone"));
   await page.keyboard.press("Control+,");
-  await page.waitForSelector("#workspace-view .workspace-settings select[name='appearance']");
+  await page.waitForSelector("#workspace-view .workspace-settings [data-select-name='appearance']");
   check("reopened Settings reflects the persisted appearance and theme choice",
-    await page.locator("#workspace-view .workspace-settings select[name='appearance']").inputValue() === "light"
-    && await page.locator("#workspace-view .workspace-settings select[name='theme']").inputValue() === "stone");
+    await page.locator("#workspace-view .workspace-settings [data-select-name='appearance']").getAttribute("data-value") === "light"
+    && await page.locator("#workspace-view .workspace-settings [data-select-name='theme']").getAttribute("data-value") === "stone");
 
   // Narrow-viewport Task keyboard focus round-trip at the same 760x620 size.
   await createZeroBotProject(page, "Design Review");
@@ -2083,8 +2093,8 @@ scenario("Task Bot Sessions UI: warm Direct session strip and direct terminal", 
   const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
 
   // Assign @pi; while cold/idle, no task-bot-sessions strip clutters the Task Side Peek.
-  await page.locator("#side-peek .assignee-picker > summary").click();
-  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Assign @pi", exact: true }).click();
+  await page.locator("#side-peek .assignee-add").click();
+  await page.locator(".assignee-menu").getByRole("menuitem", { name: "Assign @pi", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 1);
   check("cold Task Bot session keeps Task Side Peek uncluttered",
     await page.locator("#side-peek .task-bot-sessions").count() === 0);
@@ -2186,8 +2196,9 @@ scenario("Home page: Needs you triage, Running pulse, Recently delivered, and Si
 
   await page.locator(`.home-group-needs .home-action-row[data-home-bot-id="${fixture.botId}"] .home-row-trigger`).click();
   await page.waitForSelector("#workspace-view .bot-direct-page");
-  await page.locator("#workspace-view .ask-option").first().click();
-  await page.waitForFunction(() => document.querySelectorAll("#workspace-view .ask-card").length === 0);
+  await page.locator("#workspace-view .decision-card input[type='radio']").first().check();
+  await page.locator("#workspace-view .decision-card button[type='submit']").click();
+  await page.waitForFunction(() => document.querySelectorAll("#workspace-view .decision-card").length === 0);
 
   await page.evaluate((f) => {
     window.__MOCK__.settleWorker(f.workerId, "done", "", "All tests passed");
@@ -2246,11 +2257,35 @@ scenario("Bot Direct Chat session tab bar, side tabs, and Main reset", async (pa
     await mainTab.getAttribute("aria-selected") === "true"
     && await page.getByText("Side tangent beta", { exact: true }).count() === 0);
 
+  // Composer drafts and failed-send notices stay isolated when switching tabs.
+  const composer = page.locator('[data-composer="project_message"]');
+  await composer.click();
+  await page.keyboard.type("Main unsent draft");
+  await page.evaluate(() => { window.__STATE__.failNextProjectSend = true; });
+  await page.locator(".project-composer button[type='submit']").click();
+  await page.locator("#workspace-notice:not([hidden])").waitFor();
+  check("send failure on Main shows workspace notice and keeps draft on Main",
+    (await composer.textContent()).trim() === "Main unsent draft");
+
   await sideTab.click();
   await page.getByText("Side tangent beta", { exact: true }).waitFor();
-  check("switching back to Side 1 preserves its separate records",
+  check("switching back to Side 1 preserves its separate records, isolates composer draft, and clears action notice",
     await sideTab.getAttribute("aria-selected") === "true"
-    && await page.getByText("Main topic alpha", { exact: true }).count() === 0);
+    && await page.getByText("Main topic alpha", { exact: true }).count() === 0
+    && (await page.locator('[data-composer="project_message"]').textContent()).trim() === ""
+    && await page.locator("#workspace-notice").isHidden());
+
+  await page.locator('[data-composer="project_message"]').click();
+  await page.keyboard.type("Side 1 draft");
+  await mainTab.click();
+  await page.getByText("Main topic alpha", { exact: true }).waitFor();
+  check("switching back to Main restores Main's draft without Side 1's draft",
+    (await page.locator('[data-composer="project_message"]').textContent()).trim() === "Main unsent draft");
+
+  await sideTab.click();
+  await page.getByText("Side tangent beta", { exact: true }).waitFor();
+  check("switching back to Side 1 restores Side 1's draft",
+    (await page.locator('[data-composer="project_message"]').textContent()).trim() === "Side 1 draft");
 
   await sideTab.dblclick();
   const renameInput = page.locator(".bot-tab-rename");
@@ -2281,18 +2316,112 @@ scenario("Bot Direct Chat session tab bar, side tabs, and Main reset", async (pa
   check("closing an empty side tab removes it cleanly and returns focus to Main",
     await mainTab.getAttribute("aria-selected") === "true");
 
-  // Closing a non-empty side tab confirms and removes it.
+  // Closing a non-empty side tab confirms via Radix dialog and removes it.
   await renamedTab.click();
   await page.getByText("Side tangent beta", { exact: true }).waitFor();
-  let sawConfirm = false;
-  page.once("dialog", async (dialog) => { sawConfirm = true; await dialog.accept(); });
   await page.locator(".bot-tab-bar").getByRole("button", { name: "Close Debug branch", exact: true }).click();
+  const confirmDialog = page.locator(".confirm-dialog");
+  await confirmDialog.waitFor();
+  const sawConfirm = await confirmDialog.isVisible();
+  await confirmDialog.getByRole("button", { name: "Close session", exact: true }).click();
   await page.waitForFunction(() => !document.querySelector(".bot-tab-bar [aria-label='Close Debug branch']"));
   await page.getByText("Main topic alpha", { exact: true }).waitFor();
   check("closing a non-empty side tab confirms deletion and returns cleanly to Main",
     sawConfirm
     && await mainTab.getAttribute("aria-selected") === "true"
     && await page.locator(".bot-tab-bar [role='tab']").count() === 1);
+}, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
+
+scenario("Desktop context menus replace browser default across workspace", async (page, check) => {
+  await openWorkspace(page);
+  await createZeroBotProject(page, "Menu Project");
+  await createBotViaRail(page, "GLM-5.3");
+  const { projectId, botId, directId } = await page.evaluate(() => ({
+    projectId: window.__STATE__.projects.find((p) => !p.directBotId).id,
+    botId: window.__STATE__.bots[0].id,
+    directId: window.__STATE__.bots[0].directProjectId,
+  }));
+  await page.evaluate(async ([project, bot, direct]) => {
+    await window.__TAURI_INTERNALS__.invoke("task_create", { project, title: "Inspect context menu", description: "Verify right click" });
+    window.__STATE__.projectRecords.set(`project:${direct}`, [{
+      seq: 1, scope: "project", scope_id: direct, author: bot, at: new Date().toISOString(),
+      content: { text: "Hello from MenuBot" },
+    }]);
+  }, [projectId, botId, directId]);
+
+  // 1. Empty chrome suppresses browser default contextmenu without showing a popup.
+  const chromePrevented = await page.evaluate(() => {
+    const header = document.querySelector(".rail-head");
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 20 });
+    header.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  check("empty chrome prevents default browser context menu and renders no popup",
+    chromePrevented && await page.locator(".context-menu").count() === 0);
+
+  // 2. Right-clicking a Project row in the rail opens Project actions; Escape dismisses.
+  await page.locator(`#rail-projects [data-project-id="${projectId}"]`).click({ button: "right" });
+  const menu = page.locator(".context-menu");
+  await menu.waitFor();
+  check("Project row context menu offers Open Project, New Task, and Delete Project",
+    await menu.getByRole("menuitem", { name: "Open Project" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "New Task" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Delete Project" }).isVisible());
+  await page.keyboard.press("Escape");
+  check("Escape dismisses context menu cleanly", await menu.count() === 0);
+
+  // 3. Right-clicking a Bot row in the rail opens Bot actions and launches Settings.
+  await page.locator(`#rail-bots [data-bot-id="${botId}"]`).click({ button: "right" });
+  await menu.waitFor();
+  check("Bot row context menu offers Open terminal, Schedules, Settings, and New session",
+    await menu.getByRole("menuitem", { name: "Open terminal" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Schedules" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Settings" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "New session" }).isVisible());
+  await menu.getByRole("menuitem", { name: "Settings" }).click();
+  await page.locator("#modal-host").waitFor();
+  check("clicking Settings in Bot context menu opens Bot Settings modal",
+    await page.locator("#modal-host").isVisible());
+  await page.keyboard.press("Escape");
+
+  // 4. Right-clicking a Bot message offers Copy text and Reply; Reply wires composer.
+  await page.locator(`#rail-bots [data-bot-id="${botId}"]`).click();
+  await page.getByText("Hello from MenuBot", { exact: true }).waitFor();
+  await page.locator(".record-card[data-seq='1']").click({ button: "right" });
+  await menu.waitFor();
+  check("Bot message context menu offers Copy text and Reply",
+    await menu.getByRole("menuitem", { name: "Copy text" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Reply" }).isVisible());
+  await menu.getByRole("menuitem", { name: "Reply" }).click();
+  await page.locator(".composer-reply").waitFor();
+  check("Reply in message context menu attaches reply context to composer",
+    await page.locator(".composer-reply").isVisible());
+
+  // 5. Right-clicking inside the composer opens the Tearoom Edit menu.
+  await page.locator('[name="project_message"]').click({ button: "right" });
+  await menu.waitFor();
+  check("editable composer right-click opens Tearoom Edit menu instead of browser menu",
+    await menu.getByRole("menuitem", { name: "Cut" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Copy" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Paste" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Select all" }).isVisible());
+  await page.keyboard.press("Escape");
+
+  // 6. Right-clicking a Task row opens Task actions and Open Task opens Side Peek.
+  await page.locator(`#rail-projects [data-project-id="${projectId}"]`).click();
+  const taskRow = page.locator(".task-row", { hasText: "Inspect context menu" });
+  await taskRow.waitFor();
+  await taskRow.click({ button: "right" });
+  await menu.waitFor();
+  check("Task row context menu offers Open Task, Copy #number, Copy title, and Delete Task",
+    await menu.getByRole("menuitem", { name: "Open Task" }).isVisible()
+    && await menu.getByRole("menuitem", { name: /^Copy #\d+$/ }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Copy title" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Delete Task" }).isVisible());
+  await menu.getByRole("menuitem", { name: "Open Task" }).click();
+  await page.locator("#side-peek:not([hidden])").waitFor();
+  check("Open Task in context menu opens Task Side Peek",
+    await page.locator("#peek-title").textContent() === "Inspect context menu");
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
 const selected = scenarioFilter

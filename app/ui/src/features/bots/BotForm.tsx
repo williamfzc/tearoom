@@ -3,6 +3,7 @@
  * The modal shell owns focus and lifecycle; this module owns Agent and command state.
  */
 import { useState, type FormEvent } from "react";
+import { Select, type SelectGroup, type SelectOption } from "../../components/Select";
 import { transport } from "../../ipc/transport";
 import type { AgentDto, BotSummary } from "../../ipc/types";
 import { formatCommandArgv, parseCommandArgv } from "../../presentation";
@@ -92,12 +93,10 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
   }
   return <form className="bot-editor-form" autoComplete="off" onSubmit={submit}>
     <div className="bot-fields-grid">
-      <label className="bot-field"><span className="field-label">Agent</span>
-        <select className="text-input" name="bot_agent" value={selectedId} aria-describedby="bot-agent-availability" onChange={(event) => selectAgent(event.target.value)}>
-          <AgentOptions agents={agents} /><option value="">Custom command</option>
-        </select>
+      <div className="bot-field"><label className="field-label" htmlFor="bot-agent-select">Agent</label>
+        <Select id="bot-agent-select" className="text-input" name="bot_agent" aria-label="Agent" value={selectedId} aria-describedby="bot-agent-availability" options={agentSelectOptions(agents)} onChange={selectAgent} />
         <span id="bot-agent-availability" className="helper-text" role="status" hidden={!agent || agent.installed}>{agent && !agent.installed ? "Not installed on this computer." : ""}</span>
-      </label>
+      </div>
       <label className="bot-field"><span className="field-label">Name</span>
         <input autoFocus={focusOnMount && Boolean(preferred)} className="text-input" name="bot_name" required autoComplete="off" spellCheck={false} placeholder="e.g. builder" aria-describedby="bot-name-hint" value={name} onChange={(event) => nameChange(event.target.value)} />
         <span id="bot-name-hint" className="helper-text">Used in @mentions. Letters, numbers, hyphens or underscores.</span>
@@ -119,10 +118,20 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
   </form>;
 }
 
-function AgentOptions({ agents }: { agents: AgentDto[] }) {
+function agentSelectOptions(agents: AgentDto[]): Array<SelectOption | SelectGroup> {
   const template = (agent: AgentDto) => agent.kind === "template" || agent.id.startsWith("template:");
-  const groups: [string, AgentDto[]][] = [["Installed", agents.filter((item) => !template(item) && item.installed)], ["herdr-core Templates", agents.filter(template)], ["Not installed", agents.filter((item) => !template(item) && !item.installed)]];
-  return <>{groups.filter(([, rows]) => rows.length).map(([title, rows]) => <optgroup key={title} label={title}>{rows.map((item) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}</optgroup>)}</>;
+  const groups: [string, AgentDto[]][] = [
+    ["Installed", agents.filter((item) => !template(item) && item.installed)],
+    ["herdr-core Templates", agents.filter(template)],
+    ["Not installed", agents.filter((item) => !template(item) && !item.installed)],
+  ];
+  return [
+    ...groups.filter(([, rows]) => rows.length).map(([label, rows]) => ({
+      label,
+      options: rows.map((item) => ({ value: item.id, label: item.name || item.id })),
+    })),
+    { value: "", label: "Custom command" },
+  ];
 }
 
 function DeleteBot({ bot, onDelete, onError }: { bot: BotSummary | null; onDelete: () => Promise<void>; onError: (error: unknown) => void }) {

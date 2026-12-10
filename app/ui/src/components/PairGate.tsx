@@ -76,22 +76,18 @@ export function RemoteRoot() {
   };
 
   return (
-    <main style={{ display: "grid", placeItems: "center", minHeight: "100vh", padding: 24 }}>
-      <form onSubmit={(e) => void submit(e)} style={{
-        width: "min(420px, 100%)", padding: 24, borderRadius: 12,
-        background: "var(--surface)", border: "1px solid var(--border-strong)",
-        display: "grid", gap: 12,
-      }}>
-        <h1 style={{ margin: 0, fontSize: 18 }}>Pair with Tearoom</h1>
-        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+    <main className="gate">
+      <form className="modal-form gate-card" onSubmit={(e) => void submit(e)}>
+        <h2>Pair with Tearoom</h2>
+        <p className="muted">
           Host: <span className="mono">{host}</span>
         </p>
-        <p className="helper-text" style={{ margin: 0 }}>
+        <p className="helper-text">
           Run <code className="mono">tearoom-server pair</code> on the server and open its link or paste the invite token below.
         </p>
-        <input className="text-input mono" type="password" placeholder="Invite link or token"
-          value={input} onChange={(e) => setInput(e.target.value)} autoFocus required />
-        {notice && <p className="error" role="status" style={{ margin: 0 }}>{notice}</p>}
+        <input className="text-input mono" type="password" name="invite_token" aria-label="Invite link or token"
+          placeholder="Invite link or token" value={input} onChange={(e) => setInput(e.target.value)} autoFocus required />
+        {notice && <p className="error" role="status">{notice}</p>}
         <button className="primary" type="submit" disabled={submitting}>
           {submitting ? "Pairing…" : "Connect device"}
         </button>

@@ -1,6 +1,7 @@
 // Appearance controls for Workspace Settings.
 // Persists appearance selection to `$TEAROOM_HOME/theme.toml`.
 import { useState } from "react";
+import { Select } from "../../components/Select";
 import {
   saveThemeConfig,
   useThemeConfig,
@@ -23,22 +24,22 @@ export function ThemeSettings() {
 
   return (
     <>
-      <label className="settings-row">
-        <span className="settings-label">Appearance</span>
-        <select
+      <div className="settings-row">
+        <label className="settings-label" htmlFor="settings-appearance">Appearance</label>
+        <Select
+          id="settings-appearance"
           className="text-input"
           name="appearance"
+          aria-label="Appearance"
           value={config.appearance}
-          onChange={(event) => {
-            const value = event.currentTarget.value as Appearance;
-            void update({ appearance: value });
-          }}
-        >
-          <option value="system">System</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </label>
+          options={[
+            { value: "system", label: "System" },
+            { value: "light", label: "Light" },
+            { value: "dark", label: "Dark" },
+          ]}
+          onChange={(value) => { void update({ appearance: value as Appearance }); }}
+        />
+      </div>
       <p className="helper-text settings-feedback" role="status">
         {feedback || "Saved in theme.toml; optional [dark] and [light] overrides apply on top."}
       </p>

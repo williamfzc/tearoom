@@ -77,6 +77,15 @@ export function Shell() {
     });
   }
 
+  function switchBotThread(botId: string, threadId: string) {
+    if (activeBot?.id === botId && activeBotThreadId !== threadId) {
+      drawer.current?.close();
+      if (previewFile?.scope === "project") { setPreviewFile(null); setPreviewFull(false); }
+      setActionError("");
+    }
+    selectBotThread(botId, threadId);
+  }
+
   function openModal(next: Modal) {
     const origin = document.activeElement;
     modalFocus.current = origin instanceof HTMLElement ? origin : null;
@@ -161,7 +170,11 @@ export function Shell() {
         onClose={() => { setPreviewFile(null); setPreviewFull(false); }} />}
       sidePreviewOpen={Boolean(previewFile)}
       sidePreviewFull={previewFull}
-      rail={<WorkspaceRail snapshot={snapshot} selected={route} agents={agents} onNavigate={navigate} onCreate={openCreate} />}
+      rail={<WorkspaceRail snapshot={snapshot} selected={route} agents={agents} onNavigate={navigate} onCreate={openCreate}
+        onBotTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
+        onOpenBotSchedules={(bot) => { navigate("bot", bot.id); selectBotThread(bot.id, bot.directProjectId); openModal({ kind: "bot-schedules", bot }); }}
+        onOpenBotSettings={(bot) => openModal({ kind: "bot-settings", bot })}
+        onRefresh={refresh} onError={reportError} />}
       notice={<p id="workspace-notice" className="error workspace-notice" role="alert" hidden={!notice}>
         {notice}
         {!actionError && !readError && snapshot.serviceError && <button type="button" className="workspace-notice-action"
@@ -184,14 +197,14 @@ export function Shell() {
         <WorkspaceSettings path={snapshot.home} agents={agents} policy={snapshot.workerPolicy} onRecovered={refresh} />
       </section> : route.kind === "bot" ? <BotDirectPage key={activeBot?.id} bot={activeBot ?? null}
         activeThreadId={activeBotThreadId}
-        onSelectThread={(threadId) => { if (activeBot) selectBotThread(activeBot.id, threadId); }}
+        onSelectThread={(threadId) => { if (activeBot) switchBotThread(activeBot.id, threadId); }}
         directProject={currentProjectRead?.detail} records={currentProjectRead?.records ?? []}
         loading={Boolean(readProjectId && !currentProjectRead)}
         tasks={tasks} agents={agents} onTask={openTask} onOpenFile={openFile}
         onTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
         onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
         onOpenSchedules={(bot) => {
-          if (activeBotThreadId && activeBotThreadId !== bot.directProjectId) selectBotThread(bot.id, bot.directProjectId);
+          if (activeBotThreadId && activeBotThreadId !== bot.directProjectId) switchBotThread(bot.id, bot.directProjectId);
           openModal({ kind: "bot-schedules", bot });
         }}
         onOpenSettings={(bot) => openModal({ kind: "bot-settings", bot })}

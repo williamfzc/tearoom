@@ -8,6 +8,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { PanelTarget, PanelStatus } from "../ipc/types";
 import { transport, type TerminalHandle } from "../ipc/transport";
+import { copyText, useContextMenu } from "./ContextMenu";
 import { Icon } from "./Icon";
 
 export interface TerminalDrawerHandle {
@@ -266,6 +267,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     }
   };
 
+  const openMenu = useContextMenu();
   const tone = statusTone(status.state);
   return (
     <aside id="drawer" ref={drawerRef} className={`drawer${full ? " fullscreen" : ""}`} aria-label="Live terminal" hidden={!session}>
@@ -280,7 +282,13 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
       </header>
       <div id="drawer-location" className="drawer-context" hidden={!location}>{location}</div>
       <div id="drawer-feedback" className="drawer-feedback" role="status" hidden={!feedback}>{feedback}</div>
-      <div id="drawer-term" className="drawer-term">
+      <div id="drawer-term" className="drawer-term" onContextMenu={(event) => openMenu(event, [
+        { label: "Copy", disabled: !terminal.current?.hasSelection(), action: () => copyText(terminal.current?.getSelection() ?? "") },
+        { label: "Paste", disabled: !viewer.current, action: async () => { try { const text = await navigator.clipboard.readText(); if (text) viewer.current?.write(text); } catch { /* clipboard unavailable */ } } },
+        { kind: "separator" },
+        { label: "Clear", disabled: !terminal.current, action: () => terminal.current?.clear() },
+        { label: "Close terminal", action: close },
+      ])}>
         <div className="drawer-terminal" ref={hostRef} />
         {emptyMessage ? <div className="drawer-empty">{emptyMessage}</div>
           : status.state === "connecting" && <div className="drawer-empty"><span className="inline-loading"><Icon name="spinner" size={14} className="spin-icon" />Connecting to terminal…</span></div>}

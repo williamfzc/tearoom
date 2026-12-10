@@ -46,8 +46,8 @@ export function HomeWorkspace({
         </div>
         <div className="head-actions">
           {snapshot.projects.length > 0
-            ? <button type="button" className="primary" onClick={() => onCreate("task", snapshot.projects[0]!.id)}>+ New task</button>
-            : <button type="button" className="primary" onClick={() => onCreate("project")}>+ New project</button>}
+            ? <button type="button" className="primary" onClick={() => onCreate("task", snapshot.projects[0]!.id)}>+ New Task</button>
+            : <button type="button" className="primary" onClick={() => onCreate("project")}>+ New Project</button>}
         </div>
       </header>
       <div className="task-board home-board">

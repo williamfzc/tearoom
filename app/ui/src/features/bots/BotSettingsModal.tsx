@@ -32,7 +32,7 @@ export function BotSettingsModal({ bot, agents: suppliedAgents = [], onSaved, on
     return () => { active = false; };
   }, [bot.id, suppliedAgents]);
   return <div className="view-scroll"><div className="panel-box bot-settings-modal">
-    <div className="modal-head"><h1 className="room-title">{bot.name} · Settings</h1><button autoFocus type="button" className="icon-button" aria-label="Close settings" onClick={onCancel}><Icon name="close" size={15} /></button></div>
+    <div className="modal-head"><h2>{bot.name} · Settings</h2><button autoFocus type="button" className="icon-button" aria-label="Close settings" onClick={onCancel}><Icon name="close" size={15} /></button></div>
     <div className="bot-settings-body"><BotForm key={`${bot.id}:${soul}`} mode="edit" bot={bot} agents={agents} initialSoul={soul} submitLabel="Save" focusOnMount={false} onCancel={onCancel}
       onSubmit={async ({ name, command, soul: nextSoul }) => { await transport.botUpdate({ bot: bot.id, name, command, soul: nextSoul || undefined }); await onSaved(bot.id); return "Saved."; }}
       onDelete={async () => { await transport.botDelete({ bot: bot.id, confirm: true }); await onDeleted(bot.id); }} />

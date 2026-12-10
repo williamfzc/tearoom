@@ -1,10 +1,12 @@
 // Workspace Settings owns appearance, Worker access, recovery, and local workspace controls.
 // Renders and saves the settings for the active local workspace.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import type { AgentDto, WorkerPolicy } from "../../ipc/types";
 import { transport } from "../../ipc/transport";
 import { sendModePreference, setSendMode, type SendMode } from "../../state/sendMode";
 import { Icon } from "../../components/Icon";
+import { Select } from "../../components/Select";
 import { RuntimeRecovery } from "./RuntimeRecovery";
 import { RemoteAccess } from "./RemoteAccess";
 import { ThemeSettings } from "./ThemeSettings";
@@ -65,22 +67,25 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
         <div className="settings-content">
           <section id="settings-general" className="settings-group">
             <ThemeSettings />
-            <label className="settings-row">
-              <span className="settings-label">When a Bot is working</span>
-              <select
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="settings-send-mode">When a Bot is working</label>
+              <Select
+                id="settings-send-mode"
                 className="text-input"
                 name="send_mode"
+                aria-label="When a Bot is working"
                 value={sendMode}
-                onChange={(event) => {
-                  const value = event.currentTarget.value as SendMode;
-                  setPreferredSendMode(value);
-                  setSendModeFeedback(setSendMode(value) ? "" : "Send shortcut changed for this session.");
+                options={[
+                  { value: "enter_queue", label: "Enter queues · ⌘/Ctrl+Enter follows up" },
+                  { value: "enter_followup", label: "Enter follows up · ⌘/Ctrl+Enter queues" },
+                ]}
+                onChange={(value) => {
+                  const next = value as SendMode;
+                  setPreferredSendMode(next);
+                  setSendModeFeedback(setSendMode(next) ? "" : "Send shortcut changed for this session.");
                 }}
-              >
-                <option value="enter_queue">Enter queues · ⌘/Ctrl+Enter follows up</option>
-                <option value="enter_followup">Enter follows up · ⌘/Ctrl+Enter queues</option>
-              </select>
-            </label>
+              />
+            </div>
             <p className="helper-text settings-feedback" role="status">{sendModeFeedback || "Shift+Enter adds a newline. When the Bot is idle, either key sends normally."}</p>
             <div className="settings-row settings-workspace" style={{ borderBottom: 0 }}>
               <label className="settings-label" htmlFor="workspace-path">Workspace location</label>
@@ -110,8 +115,8 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
 function RemoteSessionInfo() {
   const [busy, setBusy] = useState(false);
   return (
-    <section className="settings-section">
-      <h2 className="settings-heading">Remote session</h2>
+    <section className="settings-worker-policy">
+      <h2 className="settings-section-title">Remote session</h2>
       <div className="settings-row">
         <div>
           <p className="settings-label">Connected host</p>
@@ -139,7 +144,7 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
   const [scanning, setScanning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const picker = useRef<HTMLDetailsElement>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -183,48 +188,53 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
       <p className="helper-text">Runtimes Bots and Wakes may use. Interactive Bot choices are unaffected; an empty model keeps the Agent default.</p>
       <div className="settings-worker-toolbar">
         <span className="helper-text">Allowed Agents</span>
-        <details className="menu worker-add" ref={picker}>
-          <summary aria-label="Add Agents allowed for Workers">+ Add Agent</summary>
-          <div className="menu-panel worker-add-panel">
-            <p className={`helper-text worker-scan-status${scanning ? " inline-loading is-compact" : ""}`} role="status">
-              {scanning && <Icon name="spinner" size={12} className="spin-icon" />}
-              {scanning ? "Scanning local Agents…" : "Select detected Agents to allow for Workers."}
-            </p>
-            {detected.filter((agent) => !draft.agents[agent.id]?.allowed).map((agent) => (
-              <label className="worker-agent-option" key={agent.id}>
-                <input
-                  type="checkbox"
-                  name={`worker_add_${agent.id}`}
-                  checked={checked.includes(agent.id)}
-                  onChange={(event) => {
-                    const selected = event.currentTarget.checked;
-                    setChecked((ids) => selected
-                      ? [...ids, agent.id] : ids.filter((id) => id !== agent.id));
-                  }}
-                />
-                <span>{agent.name || agent.id}</span>
-              </label>
-            ))}
-            {!scanning && detected.every((agent) => draft.agents[agent.id]?.allowed) &&
-              <p className="helper-text">Every detected Agent is already allowed.</p>}
-            <button
-              className="primary worker-add-selected"
-              type="button"
-              disabled={!checked.length}
-              onClick={() => {
-                setDraft((current) => ({
-                  ...current,
-                  agents: Object.fromEntries([
-                    ...Object.entries(current.agents),
-                    ...checked.map((id) => [id, { allowed: true, model: null }] as const),
-                  ]),
-                }));
-                setChecked([]);
-                if (picker.current) picker.current.open = false;
-              }}
-            >Add selected</button>
-          </div>
-        </details>
+        <DropdownMenu.Root modal={false} open={pickerOpen} onOpenChange={setPickerOpen}>
+          <DropdownMenu.Trigger asChild>
+            <button type="button" className="secondary worker-add-trigger" aria-label="Add Agents allowed for Workers">+ Add Agent</button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content className="menu-panel floating-menu worker-add-panel" align="end" sideOffset={6}
+              onCloseAutoFocus={(event) => event.preventDefault()}>
+              <p className={`helper-text worker-scan-status${scanning ? " inline-loading is-compact" : ""}`} role="status">
+                {scanning && <Icon name="spinner" size={12} className="spin-icon" />}
+                {scanning ? "Scanning local Agents…" : "Select detected Agents to allow for Workers."}
+              </p>
+              {detected.filter((agent) => !draft.agents[agent.id]?.allowed).map((agent) => (
+                <label className="worker-agent-option" key={agent.id}>
+                  <input
+                    type="checkbox"
+                    name={`worker_add_${agent.id}`}
+                    checked={checked.includes(agent.id)}
+                    onChange={(event) => {
+                      const selected = event.currentTarget.checked;
+                      setChecked((ids) => selected
+                        ? [...ids, agent.id] : ids.filter((id) => id !== agent.id));
+                    }}
+                  />
+                  <span>{agent.name || agent.id}</span>
+                </label>
+              ))}
+              {!scanning && detected.every((agent) => draft.agents[agent.id]?.allowed) &&
+                <p className="helper-text">Every detected Agent is already allowed.</p>}
+              <button
+                className="primary worker-add-selected"
+                type="button"
+                disabled={!checked.length}
+                onClick={() => {
+                  setDraft((current) => ({
+                    ...current,
+                    agents: Object.fromEntries([
+                      ...Object.entries(current.agents),
+                      ...checked.map((id) => [id, { allowed: true, model: null }] as const),
+                    ]),
+                  }));
+                  setChecked([]);
+                  setPickerOpen(false);
+                }}
+              >Add selected</button>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
       </div>
       <div className="settings-worker-rows">
         {allowed.length ? allowed.map((id) => {

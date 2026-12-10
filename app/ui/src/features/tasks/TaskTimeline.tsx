@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import type { AttachmentRef, BotSummary, RecordDto, TaskDetail, TaskSummary } from "../../ipc/types";
 import { formatClockTime, formatDayLabel, formatFullTime, initials, taskStatusLabels } from "../../presentation";
 import { AttachmentLinks } from "../../components/Attachments";
+import { copyText, useContextMenu } from "../../components/ContextMenu";
 import type { PreviewTarget } from "../../components/MediaPreview";
 import { Icon } from "../../components/Icon";
 import { jumpToRecord, ReplyReference } from "../../components/Reply";
@@ -85,6 +86,7 @@ function TaskStatus({ record, content, bots, isNew }: { record: RecordDto; conte
 }
 
 function Message({ record, bots, taskId, recordsById, onReply, onOpenFile, links, isNew }: { record: RecordDto; bots: BotSummary[]; taskId: string; links: TaskLinkProps; recordsById: Map<number, RecordDto>; onReply(record: RecordDto): void; onOpenFile?: (target: PreviewTarget) => void; isNew?: boolean }) {
+  const openMenu = useContextMenu();
   const content = contentOf(record);
   const owner = record.author === "owner";
   const who = actor(bots, record.author);
@@ -93,7 +95,15 @@ function Message({ record, bots, taskId, recordsById, onReply, onOpenFile, links
   const routed = mentions.length ? mentions : woke;
   const extraWoke = mentions.length ? woke.filter((id) => !mentions.includes(id)) : [];
   const text = textOf(record);
-  return <article className={`timeline-item timeline-message${owner ? " is-owner" : ""}${isNew ? " is-new" : ""}`} data-seq={record.seq}>
+  return <article className={`timeline-item timeline-message${owner ? " is-owner" : ""}${isNew ? " is-new" : ""}`} data-seq={record.seq}
+    onContextMenu={(event) => {
+      const selected = window.getSelection()?.toString() ?? "";
+      openMenu(event, [
+        ...(selected.trim() ? [{ label: "Copy selection", action: () => copyText(selected) }] : []),
+        ...(text ? [{ label: "Copy text", action: () => copyText(text) }] : []),
+        ...(!owner && text ? [{ kind: "separator" as const }, { label: "Reply", action: () => onReply(record) }] : []),
+      ]);
+    }}>
     <span className="timeline-rail">
       <span className="timeline-avatar" aria-hidden="true">{initials(who.replace(/^@/, ""))}</span>
     </span>
@@ -120,7 +130,7 @@ function EventRecord({ record, bots, taskId, recordsById, onReply, onOpenFile, l
   }
   if (kind === "task_updated") return <TaskUpdated record={record} content={content} bots={bots} isNew={isNew} />;
   if (kind === "task_status") return <TaskStatus record={record} content={content} bots={bots} isNew={isNew} />;
-  if (kind === "worker_policy_denied") return <CompactEvent record={record} isNew={isNew} dot="is-warn" text={`Worker blocked by policy: ${String(content.reason || content.requested || "not allowed")}`} />;
+  if (kind === "worker_policy_denied") return <CompactEvent record={record} isNew={isNew} dot="is-danger" text={`Worker blocked by policy: ${String(content.reason || content.requested || "not allowed")}`} />;
   if (kind === "session_reset") {
     const who = content.bot ? ` · @${botName(bots, String(content.bot))}` : "";
     return <div className="session-reset-divider" data-seq={record.seq} data-session-reset-bot={String(content.bot || "")} aria-label="New task session" title={formatFullTime(record.at)}><span>New task session{who}</span></div>;

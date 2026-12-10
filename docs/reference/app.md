@@ -82,8 +82,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
     session** tabs (`side_bot_id`): a clean single-row header (Bot name, live
     status pill only while active or needing attention, quiet monospace
     `Agent · Model` label, `Schedules N` when standing wakes exist, `Settings`,
-    and a compact `⋯` menu with **Schedules** when empty, **Open terminal**,
-    and **New session**), a compact **Session tab bar** directly below the
+    and a compact `⋯` menu with **Schedules** when empty and **Open terminal**),
+    a compact **Session tab bar** directly below the
     header (**Main** permanent tab, closable **Side** tabs with double-click
     inline rename, silent-at-rest live dots and unread/ask badges, `+` to open
     a new isolated side session, and a right-aligned **New main session** /
@@ -104,8 +104,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
     links.
     **New session** appends a subtle **New session** divider, preserves older
     Records, acknowledges the old inbox backlog, resets delivery retries, and
-    replaces the PTY after confirmation. When the session needs recovery, the
-    attention banner offers **Fresh restart** and **Retry delivery**.
+    replaces the PTY. When the session needs recovery, the
+    attention banner offers **Fresh restart** (with confirmation) and **Retry delivery**.
     **Schedules** opens the Bot's standing automation modal (backed by Wakes on
     its `direct_project`) to list, inspect prompts/commands/last output tails,
     open live wake terminals (`>_`), pause/resume, run now, cancel, or create
@@ -118,9 +118,9 @@ Task workspaces) from **Bots** (direct conversational command centers):
   title, a compact **Status + Assignees** strip (inline `Status` select, clickable
   `@assignee` pills + `+ Assign` toggle, and **Workspace** shown only when bound
   to a custom directory or while editing), a conditional **Task Bot sessions**
-  strip (surfacing only live, unread, or attention-needing `(Task, Bot)`
-  side-threads with `>_` terminal trigger or amber **Open terminal** +
-  **Restart** when blocked/needing attention, and a restrained `Queued` chip
+  strip (surfacing only live, unread, or attention-needing Bot sessions
+  with `>_` terminal trigger or amber **Open terminal** when blocked/needing
+  attention, and a restrained `Queued` chip
   while a sent comment still waits for the Bot, leaving cold Tasks uncluttered),
   an active **Wait** strip (when `waiting_wake_seq` is bound, showing the wait
   note, countdown or command, live `>_` terminal trigger when running, `Run
@@ -183,7 +183,7 @@ Task workspaces) from **Bots** (direct conversational command centers):
 - **Layer 2 (Terminal & File Preview Overlay):** the right-hand overlay
   drawer is shared between live `hc` terminals (`tearoom::hc::attach`) and file
   previews. Choosing **Open terminal** from a Bot's `⋯` menu, `>_` on a Task
-  Bot side-thread (`{ task, bot }`), `>_` on a running Wake, clicking **Open
+  Bot session, `>_` on a running Wake, clicking **Open
   terminal** on a blocked session, or selecting
   an active Worker in the **Workers** tab attaches its live terminal
   (`Esc`/`×` detaches without stopping running processes); clicking a
@@ -191,6 +191,13 @@ Task workspaces) from **Bots** (direct conversational command centers):
   expand/fullscreen and `Esc`/`×` dismissal.
 - **Seamless macOS window chrome:** Tauri overlay titlebar
   (`titleBarStyle: "Overlay"`, `hiddenTitle: true`).
+- **Unified menus and selects:** right-clicking suppresses the WebView/browser
+  default menu across the workspace and opens Tearoom's floating context menu
+  for Projects, Bots, Tasks, Bot session tabs, messages, terminals, text
+  selections, and editable inputs (`Esc` or outside click dismisses without
+  closing the active sheet). All select dropdowns share the same floating menu
+  surface, checkmark indicator, and keyboard navigation as `⋯` and context
+  menus rather than falling back to OS-native popups.
 
 ### Pane layout and scrolling
 
@@ -200,7 +207,9 @@ overlay sheets so opening or resizing them never squeezes or reflows the active
 Home, Project, or Direct Chat canvas. Above `760px`, the topmost open overlay
 sheet exposes a left-edge pointer and keyboard resize handle
 (`ArrowLeft`/`ArrowRight`/`Home`/`End`) with locally remembered widths clamped
-to the stage. At `760px` and below, open sheets fill the workspace/window.
+to the stage. At `760px` and below, open sheets fill the workspace/window; at
+`640px` and below, the left rail collapses into an overlay drawer opened from
+the top-left menu button.
 
 Each region has one vertical scroll owner: the workspace view for the Project
 Task Board, the transcript records for Bot messages and open questions, the
@@ -212,10 +221,11 @@ composers have no native resize corner.
 ### Navigation & views
 
 - **Navigation rail:** stacked cleanly below macOS overlay traffic lights
-  (`40px` top clearance) inside one shared scroll area — **Projects** above
+  (`40px` top clearance on macOS desktop) inside one shared scroll area — **Projects** above
   (`+`, title + amber `Needs you` count) and **Bots** directly below with a
-  subtle hairline divider (`+`, status dot with a text label, Bot name with
-  model/status tooltip, and pending direct-chat question count when a reply is
+  subtle hairline divider (`+`, Bot name aligned to the shared text axis with
+  model/status tooltip, right-aligned live dot only while active or needing
+  attention, and pending direct-chat question count when a reply is
   needed), keeping only **Settings** pinned in the rail footer. Implicit
   direct-chat Projects never appear under **Projects**.
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on

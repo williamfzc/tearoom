@@ -127,8 +127,8 @@
   background: var(--surface);
   color: var(--ink);
   font-size: var(--text-xs);
-  outline: none;
 }
+.bot-tab-rename:focus:not(:focus-visible) { outline: none; }
 
 .bot-tab-add {
   display: inline-grid;

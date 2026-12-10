@@ -2,9 +2,18 @@
 // Uses non-nested interactive controls so terminal triggers sit beside row triggers cleanly.
 import { Icon } from "../../components/Icon";
 import { LiveTime } from "../../components/LiveTime";
+import { copyText, useContextMenu, type ContextMenuItem } from "../../components/ContextMenu";
 import { needsYouLabel, taskStatusLabels } from "../../presentation";
 import type { HomeDeliveredItem, HomeNeedItem, HomeRunningItem } from "../../state/homeSummary";
 import type { BotSummary, TaskSummary } from "../../ipc/types";
+
+function taskMenuItems(task: TaskSummary, onTask: (id: string) => void): ContextMenuItem[] {
+  return [
+    { label: "Open Task", action: () => onTask(task.id) },
+    ...(task.number ? [{ label: `Copy #${task.number}`, action: () => copyText(`#${task.number}`) }] : []),
+    { label: "Copy title", action: () => copyText(task.title) },
+  ];
+}
 
 function taskSummaryLine(task: TaskSummary): string {
   const activity = task.latestActivity;
@@ -35,12 +44,14 @@ export function NeedRow({ item, bots, activeTaskId, onTask, onSelectBot, onBotTe
   onSelectBot: (id: string) => void;
   onBotTerminal: (project: string, bot: string, name: string) => void;
 }) {
+  const openMenu = useContextMenu();
   if (item.kind === "task") {
     const note = item.ask?.text || taskSummaryLine(item.task);
     return (
       <button type="button" className="task-row" data-task-id={item.task.id}
         aria-current={item.task.id === activeTaskId ? "true" : undefined}
-        onClick={() => onTask(item.task.id)}>
+        onClick={() => onTask(item.task.id)}
+        onContextMenu={(event) => openMenu(event, taskMenuItems(item.task, onTask))}>
         <span className="task-row-glyph"><span className="live-dot is-needs" role="img" aria-label="Needs attention" /></span>
         <span className="task-row-main">
           <span className="task-row-line">
@@ -58,7 +69,11 @@ export function NeedRow({ item, bots, activeTaskId, onTask, onSelectBot, onBotTe
     );
   }
   return (
-    <div className="task-row home-action-row" data-home-bot-id={item.bot.id}>
+    <div className="task-row home-action-row" data-home-bot-id={item.bot.id}
+      onContextMenu={(event) => openMenu(event, [
+        { label: "Open direct chat", action: () => onSelectBot(item.bot.id) },
+        ...(item.bot.directProjectId ? [{ label: "Open terminal", action: () => onBotTerminal(item.bot.directProjectId, item.bot.id, item.bot.name) }] : []),
+      ])}>
       <button type="button" className="home-row-trigger" onClick={() => onSelectBot(item.bot.id)}>
         <span className="task-row-glyph"><span className="live-dot is-needs" role="img" aria-label="Needs attention" /></span>
         <span className="task-row-main">
@@ -90,12 +105,14 @@ export function RunningRow({ item, activeTaskId, onTask, onSelectProject, onSele
   onSelectBot: (id: string) => void;
   onWakeTerminal: (project: string, seq: number, occurrence: number) => void;
 }) {
+  const openMenu = useContextMenu();
   if (item.kind === "task") {
     const note = taskSummaryLine(item.task);
     return (
       <button type="button" className="task-row is-live" data-task-id={item.task.id}
         aria-current={item.task.id === activeTaskId ? "true" : undefined}
-        onClick={() => onTask(item.task.id)}>
+        onClick={() => onTask(item.task.id)}
+        onContextMenu={(event) => openMenu(event, taskMenuItems(item.task, onTask))}>
         <span className="task-row-glyph"><span className={`live-dot is-${item.progress.tone}`} role="img" aria-label={item.progress.label} /></span>
         <span className="task-row-main">
           <span className="task-row-line">
@@ -117,7 +134,10 @@ export function RunningRow({ item, activeTaskId, onTask, onSelectProject, onSele
   if (item.kind === "bot") {
     return (
       <button type="button" className="task-row is-live" data-home-bot-id={item.bot.id}
-        onClick={() => onSelectBot(item.bot.id)}>
+        onClick={() => onSelectBot(item.bot.id)}
+        onContextMenu={(event) => openMenu(event, [
+          { label: "Open direct chat", action: () => onSelectBot(item.bot.id) },
+        ])}>
         <span className="task-row-glyph"><span className={`live-dot is-${item.tone}`} role="img" aria-label={item.label} /></span>
         <span className="task-row-main">
           <span className="task-row-line">
@@ -172,13 +192,15 @@ export function DeliveredRow({ item, bots, activeTaskId, onTask }: {
   activeTaskId: string | null;
   onTask: (id: string) => void;
 }) {
+  const openMenu = useContextMenu();
   const assignees = (item.task.assignees || []).slice(0, 2)
     .map((id) => `@${bots.find((bot) => bot.id === id)?.name || id}`).join(" ");
   const note = taskSummaryLine(item.task);
   return (
     <button type="button" className="task-row" data-task-id={item.task.id}
       aria-current={item.task.id === activeTaskId ? "true" : undefined}
-      onClick={() => onTask(item.task.id)}>
+      onClick={() => onTask(item.task.id)}
+      onContextMenu={(event) => openMenu(event, taskMenuItems(item.task, onTask))}>
       <span className="task-row-glyph delivered" aria-hidden="true"><Icon name="done" size={14} /></span>
       <span className="task-row-main">
         <span className="task-row-line">

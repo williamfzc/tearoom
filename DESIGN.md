@@ -74,7 +74,7 @@ All spacing derives from the 4px scale (`--space-1` through `--space-8`). Every 
 - `.settings-nav` offsets left by `-var(--space-3)` on desktop so `.settings-nav-item` text (`padding: var(--space-2) var(--space-3)`) aligns flush with the `Settings` heading at `0px`.
 
 ### 4. Project Task Board Grid
-- `.task-filters` uses quiet `28px` ghost controls (subtle/transparent borders until hover or focus). All `select.text-input` controls use `appearance: none` with a single CSS downward chevron so macOS WebKit never renders native double arrows.
+- `.task-filters` uses quiet `28px` ghost controls (subtle/transparent borders until hover or focus). All select controls use the shared Tearoom `Select` component (`.select-trigger` + top-layer `.menu-panel.floating-menu.select-menu`) so dropdowns, `⋯` menus, and right-click context menus share one consistent visual grammar across platforms.
 - Group headers (`NEEDS YOU`, `IN PROGRESS`, `WAITING`, `TO DO`, `DONE`, `CANCELED`) structure the board directly without a redundant `Task / Status` column header bar.
 - `.task-row` uses a 3-column grid: `grid-template-columns: var(--board-glyph-col) minmax(0, 1fr) var(--board-status-col)` with `gap: var(--space-3)`.
 - Column 1 (`--board-glyph-col`: `18px`) holds a bare, crisp 18px status glyph/dot with a transparent background (no circular background well).

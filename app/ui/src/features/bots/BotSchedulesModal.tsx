@@ -4,6 +4,7 @@
  */
 import { useState, type FormEvent } from "react";
 import { Icon } from "../../components/Icon";
+import { Select } from "../../components/Select";
 import { idempotency, transport } from "../../ipc/transport";
 import type { AgentDto, BotSummary, ProjectWake, WorkerPolicy } from "../../ipc/types";
 import { formatCommandArgv, parseCommandArgv, wakeNextRunLabel, wakeScheduleLabel } from "../../presentation";
@@ -102,40 +103,34 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
       <label className="bot-field"><span className="field-label">Schedule name</span>
         <input className="text-input" value={text} onChange={(e) => setText(e.currentTarget.value)} placeholder="Daily repository summary" required /></label>
       <div className="bot-fields-grid">
-        <label className="bot-field"><span className="field-label">Trigger</span>
-          <select className="text-input" value={triggerKind} onChange={(e) => setTriggerKind(e.currentTarget.value as "cron" | "every" | "in")}>
-            <option value="cron">Cron schedule</option><option value="every">Every interval</option><option value="in">One-shot delay</option>
-          </select></label>
+        <div className="bot-field"><span className="field-label">Trigger</span>
+          <Select className="text-input" aria-label="Trigger" value={triggerKind} onChange={(value) => setTriggerKind(value as "cron" | "every" | "in")}
+            options={[{ value: "cron", label: "Cron schedule" }, { value: "every", label: "Every interval" }, { value: "in", label: "One-shot delay" }]} /></div>
         {triggerKind === "cron" ? <label className="bot-field"><span className="field-label">Cron expression</span>
           <input className="text-input mono" value={cron} onChange={(e) => setCron(e.currentTarget.value)} placeholder="0 9 * * *" required /></label>
           : <div className="bot-fields-grid"><label className="bot-field"><span className="field-label">{triggerKind === "in" ? "After" : "Every"}</span>
             <input className="text-input" type="number" min={1} value={amount} onChange={(e) => setAmount(e.currentTarget.value)} required /></label>
-            <label className="bot-field"><span className="field-label">Unit</span>
-              <select className="text-input" value={unit} onChange={(e) => setUnit(e.currentTarget.value as "minutes" | "hours")}>
-                <option value="minutes">Minutes</option><option value="hours">Hours</option>
-              </select></label></div>}
+            <div className="bot-field"><span className="field-label">Unit</span>
+              <Select className="text-input" aria-label="Unit" value={unit} onChange={(value) => setUnit(value as "minutes" | "hours")}
+                options={[{ value: "minutes", label: "Minutes" }, { value: "hours", label: "Hours" }]} /></div></div>}
       </div>
       {triggerKind === "cron" && <label className="bot-field"><span className="field-label">Timezone</span>
         <input className="text-input mono" value={tz} onChange={(e) => setTz(e.currentTarget.value)} placeholder="Asia/Shanghai" /></label>}
       <div className="bot-fields-grid">
-        <label className="bot-field"><span className="field-label">Action</span>
-          <select className="text-input" value={targetKind} onChange={(e) => setTargetKind(e.currentTarget.value as "worker" | "bot")}>
-            {workerAgents.length > 0 && <option value="worker">Isolated Worker</option>}
-            <option value="bot">Wake @{bot.name}</option>
-          </select></label>
-        {targetKind === "worker" && <label className="bot-field"><span className="field-label">Worker Agent</span>
-          <select className="text-input" value={workerAgent} onChange={(e) => setWorkerAgent(e.currentTarget.value)}>
-            {workerAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-          </select></label>}
+        <div className="bot-field"><span className="field-label">Action</span>
+          <Select className="text-input" aria-label="Action" value={targetKind} onChange={(value) => setTargetKind(value as "worker" | "bot")}
+            options={[...(workerAgents.length > 0 ? [{ value: "worker", label: "Isolated Worker" }] : []), { value: "bot", label: `Wake @${bot.name}` }]} /></div>
+        {targetKind === "worker" && <div className="bot-field"><span className="field-label">Worker Agent</span>
+          <Select className="text-input" aria-label="Worker Agent" value={workerAgent} onChange={setWorkerAgent}
+            options={workerAgents.map((agent) => ({ value: agent.id, label: agent.name }))} /></div>}
       </div>
       {targetKind === "worker" && <>
         <div className="bot-fields-grid">
           <label className="bot-field"><span className="field-label">Model (optional)</span>
             <input className="text-input mono" value={workerModel} onChange={(e) => setWorkerModel(e.currentTarget.value)} placeholder="Agent default" /></label>
-          <label className="bot-field"><span className="field-label">Notify @{bot.name}</span>
-            <select className="text-input" value={notify} onChange={(e) => setNotify(e.currentTarget.value as "on_failure" | "always" | "never")}>
-              <option value="on_failure">On failure only</option><option value="always">Always</option><option value="never">Never (silent)</option>
-            </select></label>
+          <div className="bot-field"><span className="field-label">Notify @{bot.name}</span>
+            <Select className="text-input" aria-label={`Notify @${bot.name}`} value={notify} onChange={(value) => setNotify(value as "on_failure" | "always" | "never")}
+              options={[{ value: "on_failure", label: "On failure only" }, { value: "always", label: "Always" }, { value: "never", label: "Never (silent)" }]} /></div>
         </div>
         <label className="bot-field"><span className="field-label">Worker prompt</span>
           <textarea className="text-area" value={workerPrompt} onChange={(e) => setWorkerPrompt(e.currentTarget.value)} placeholder="Summarize recent changes and check open blockers." required /></label>
@@ -144,10 +139,9 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
         <div className="bot-fields-grid">
           <label className="bot-field"><span className="field-label">Command</span>
             <input className="text-input mono" value={precheckCmd} onChange={(e) => setPrecheckCmd(e.currentTarget.value)} placeholder="scripts/check.sh" /></label>
-          {triggerKind !== "in" && <label className="bot-field"><span className="field-label">Fire when</span>
-            <select className="text-input" value={when} onChange={(e) => setWhen(e.currentTarget.value as "failure" | "success")}>
-              <option value="failure">Command fails</option><option value="success">Command succeeds</option>
-            </select></label>}
+          {triggerKind !== "in" && <div className="bot-field"><span className="field-label">Fire when</span>
+            <Select className="text-input" aria-label="Fire when" value={when} onChange={(value) => setWhen(value as "failure" | "success")}
+              options={[{ value: "failure", label: "Command fails" }, { value: "success", label: "Command succeeds" }]} /></div>}
         </div>
       </details>
       <div className="inline-form">

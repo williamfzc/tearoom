@@ -9,7 +9,10 @@ import { idempotency, transport } from "../../ipc/transport";
 import type { AttachmentRef, BotSession, BotSummary, ProjectDetail, RecordContent, RecordDto, TaskSummary } from "../../ipc/types";
 import { Composer, type ComposerHandle } from "../../components/Composer";
 import { AttachmentLinks } from "../../components/Attachments";
+import { copyText, useContextMenu } from "../../components/ContextMenu";
+import { DecisionCard } from "../../components/DecisionCard";
 import { Icon } from "../../components/Icon";
+import { useConfirm } from "../../components/WorkspaceDialog";
 import { LiveActivityStream } from "../../components/LiveActivityStream";
 import type { PreviewTarget } from "../../components/MediaPreview";
 import { jumpToRecord, ReplyReference } from "../../components/Reply";
@@ -37,7 +40,7 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
   const [pending, setPending] = useState<Array<{ key: string; text: string; at: string }>>([]);
   const members = project.bots.map((id) => bots.find((bot) => bot.id === id) || { id, name: id } as BotSummary);
   const names = new Map(members.map((bot) => [bot.id, bot.name])); const projectTasks = tasks.length ? tasks : project.tasks; const multiBot = members.length > 1;
-  const act = async (operation: () => Promise<unknown>) => { onError?.(null); try { await operation(); await onRefresh?.(); } catch (error) { onError?.(error); } };
+  const act = async (operation: () => Promise<unknown>) => { onError?.(null); try { await operation(); await onRefresh?.(); return true; } catch (error) { onError?.(error); return false; } };
   const pin = () => { const el = threadScrollRef.current; if (el) { el.scrollTop = el.scrollHeight; lastScrollTop.current = el.scrollTop; } };
   useEffect(() => {
     const el = threadScrollRef.current; if (!el) return;
@@ -86,7 +89,7 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
         {!records.length && !pending.length && (loading
           ? <div className="loading-skeleton" aria-label="Loading conversation" role="status"><div className="skeleton-line is-short" /><div className="skeleton-line is-long" /><div className="skeleton-line is-med" /></div>
           : <div className="thread-empty"><span className="thread-empty-avatar">{members.length === 1 ? initials(members[0]!.name) : "T"}</span><h2 className="thread-empty-title">{members.length === 1 ? `@${members[0]!.name}` : "Your team"}</h2><p className="muted">Send a message to start.</p></div>)}
-        {!!asks.size && <section className="thread-questions" aria-label="Needs your answer">{records.filter((record) => asks.has(record.seq)).map((record) => <AskCard key={record.seq} record={record} ask={asks.get(record.seq)!} project={project.id} author={names.get(record.author) || record.author} composer={composer} act={act} links={links} />)}</section>}
+        {!!asks.size && <section className="thread-questions" aria-label="Needs your answer">{records.filter((record) => asks.has(record.seq)).map((record) => <AskCard key={record.seq} record={record} ask={asks.get(record.seq)!} project={project.id} author={names.get(record.author) || record.author} act={act} links={links} />)}</section>}
         {messages.map((record) => <Record key={record.seq} record={record} entering={initialMaxSeq.current != null && record.seq > initialMaxSeq.current.seq} project={project} names={names} links={links} wakes={wakes} recordMap={recordMap} multiBot={multiBot} composer={composer} onOpenFile={onOpenFile} act={act} onWakeTerminal={onWakeTerminal} />)}
         {pending.map((item) => <article key={item.key} className="record-card is-owner is-pending"><div className="record-head"><span className="record-author is-owner">You</span><span className="record-sending inline-loading is-compact"><Icon name="spinner" size={11} className="spin-icon" />Sending…</span></div><RichText className="record-text" text={item.text} {...links} /></article>)}
         {(project.botSessions || []).filter((session) => !session.attention).map((session) => <Activity key={session.bot} session={session} name={names.get(session.bot) || session.bot} project={project.id} onTerminal={onTerminal} />)}
@@ -98,12 +101,21 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
 }
 
 function Record({ record, entering, project, names, links, wakes, recordMap, multiBot, composer, onOpenFile, act, onWakeTerminal }: any) {
+  const openMenu = useContextMenu();
   const content = typeof record.content === "string" ? {} : record.content as RecordContent & Record<string, any>; const body = typeof record.content === "string" ? record.content : content.text || "";
   if (content.type === "session_reset") return <div className="session-reset-divider" data-seq={record.seq} data-session-reset-bot={content.bot || ""} aria-label="New session" title={formatFullTime(record.at)}><span>{multiBot && content.bot ? `New session · ${names.get(content.bot) || content.bot}` : "New session"}</span></div>;
   const owner = record.author === "owner"; const author = owner ? "You" : names.get(record.author) || record.author; const wake = wakes.get(record.seq);
   const reply = content.reply_to && recordMap.get(content.reply_to); const attach = content.attachments as AttachmentRef[] | undefined;
   const replyButton = (event: React.MouseEvent<HTMLButtonElement>) => { event.stopPropagation(); composer.current?.replyTo(record, author); };
-  return <article className={`record-card${owner ? " is-owner" : ""}${entering ? " is-entering" : ""}`} data-seq={record.seq}>
+  return <article className={`record-card${owner ? " is-owner" : ""}${entering ? " is-entering" : ""}`} data-seq={record.seq}
+    onContextMenu={(event) => {
+      const selected = window.getSelection()?.toString() ?? "";
+      openMenu(event, [
+        ...(selected.trim() ? [{ label: "Copy selection", action: () => copyText(selected) }] : []),
+        ...(body ? [{ label: "Copy text", action: () => copyText(body) }] : []),
+        ...(!owner && !wake && body ? [{ kind: "separator" as const }, { label: "Reply", action: () => composer.current?.replyTo(record, author) }] : []),
+      ]);
+    }}>
     <div className="record-head"><span className={`record-author${owner ? " is-owner" : ""}`}>{author}</span>{multiBot && content.mentions?.length ? <span className="record-route">{content.mentions.map((id: string) => `@${names.get(id) || id}`).join(" ")}</span> : null}{record.at && <time className="record-time" title={formatFullTime(record.at)}>{formatClockTime(record.at)}</time>}{content.reply_to && <ReplyReference target={reply} onJump={() => jumpToRecord(document.querySelector("[data-thread-scroll]"), content.reply_to)} />}</div>
     {body && <RichText className="record-text" text={body} {...links} />}
     {attach && <AttachmentLinks scope="project" id={project.id} refs={attach} onOpenFile={onOpenFile} />}
@@ -113,14 +125,34 @@ function Record({ record, entering, project, names, links, wakes, recordMap, mul
   </article>;
 }
 
-function AskCard({ record, ask, project, author, composer, act, links }: any) {
-  const reply = () => composer.current?.replyTo(record, author);
-  return <div className="ask-card" data-seq={record.seq}><strong className="ask-head"><Icon name="alert" size={14} />Needs your answer</strong><RichText className="record-text ask-question" text={ask.text || (typeof record.content === "string" ? record.content : record.content.text) || ""} {...links} />{(ask.options as string[]).length > 0 && <div className="ask-options">{(ask.options as string[]).map((option) => <button key={option} type="button" className="ask-option" onClick={() => void act(() => transport.projectSend({ project, text: option, to: [ask.author], replyTo: record.seq, idempotencyKey: idempotency("ask-reply") }))}>{option}</button>)}</div>}<button type="button" className="primary" onClick={reply}>{ask.options.length ? "Write a reply" : "Reply"}</button></div>;
+function AskCard({ record, ask, project, author, act, links }: any) {
+  const question = ask.text || (typeof record.content === "string" ? record.content : record.content.text) || "";
+  return (
+    <DecisionCard
+      seq={record.seq}
+      authorLabel={record.author === "owner" ? "You" : `@${author}`}
+      question={question}
+      options={Array.isArray(ask.options) ? ask.options : []}
+      links={links}
+      onSubmit={(text) => act(() => transport.projectSend({
+        project,
+        text,
+        to: [ask.author],
+        replyTo: record.seq,
+        idempotencyKey: idempotency("ask-reply"),
+      }))}
+    />
+  );
 }
 
-function Attention({ session, project, name, onTerminal, act }: { session: BotSession; project: string; name: string; onTerminal?: ProjectThreadProps["onTerminal"]; act(fn: () => Promise<unknown>): Promise<void> }) {
+function Attention({ session, project, name, onTerminal, act }: { session: BotSession; project: string; name: string; onTerminal?: ProjectThreadProps["onTerminal"]; act(fn: () => Promise<unknown>): Promise<boolean> }) {
+  const confirm = useConfirm();
   const terminal = <button type="button" className={session.live ? "primary" : "secondary"} onClick={() => onTerminal?.(project, session.bot, name)}>Open terminal</button>;
-  const restart = <button type="button" className="secondary" onClick={() => { if (window.confirm(`Replace @${name}’s session? It starts again when there is unread work.`)) void act(() => transport.projectRestart({ project, bot: session.bot, confirm: true })); }}>Fresh restart</button>;
+  const restart = <button type="button" className="secondary" onClick={async () => {
+    if (await confirm({ title: `Restart @${name}’s session?`, message: "It will start again automatically when there is unread work.", confirmLabel: "Fresh restart", danger: true })) {
+      void act(() => transport.projectRestart({ project, bot: session.bot, confirm: true }));
+    }
+  }}>Fresh restart</button>;
   const retry = <button type="button" className={session.live ? "secondary" : "primary"} onClick={() => void act(() => transport.resetKnock({ project, bot: session.bot }))}>Retry delivery</button>;
   return <div className="attention-banner"><strong>Runtime attention · @{name}</strong><p>{session.attention}</p>
     {session.live ? <>{terminal}{restart}{retry}</> : <>{retry}{terminal}{restart}</>}</div>;

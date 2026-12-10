@@ -96,7 +96,7 @@ export function FilePreviewDrawer({ target, full, onToggleFull, onClose }: {
       <span className="drawer-name mono">{target?.title || target?.file || "Preview"}</span>
       {target?.scope === "task" && transport.capabilities.openFiles && <button type="button" className="drawer-action"
         onClick={() => transport.taskFilesOpen({ task: target.id }).catch(() => {})}>Open folder</button>}
-      <button type="button" className="drawer-action" onClick={onToggleFull}>{full ? "Restore" : "Expand"}</button>
+      <button type="button" className="icon-button" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} onClick={onToggleFull}><Icon name={full ? "collapse" : "expand"} size={15} /></button>
       <button type="button" className="drawer-close" aria-label="Close preview" onClick={onClose}><Icon name="close" size={15} /></button>
     </div>
     <div className="drawer-preview-body">

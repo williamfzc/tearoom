@@ -1,9 +1,11 @@
 // Task status and Bot assignment controls in the Side Peek.
 // Each mutation routes through the parent refresh and error policy.
 import { Fragment, useRef, useState } from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import type { TaskDetail, TaskSummary, BotSummary } from "../../ipc/types";
 import { taskStatusLabels } from "../../presentation";
 import { Icon } from "../../components/Icon";
+import { Select } from "../../components/Select";
 
 const isClosed = (status: string) => status === "delivered" || status === "canceled";
 const prompts: Record<string, [string, string]> = {
@@ -35,7 +37,7 @@ function TaskStatus({ task, save }: { task: TaskSummary | TaskDetail; save(set: 
   const [pending, setPending] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  const select = useRef<HTMLSelectElement>(null);
+  const select = useRef<HTMLButtonElement>(null);
   const choices = Object.entries(taskStatusLabels).filter(([value]) => value !== "reopened" || isClosed(task.status));
   const close = () => { setPending(""); select.current?.focus(); };
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -47,15 +49,13 @@ function TaskStatus({ task, save }: { task: TaskSummary | TaskDetail; save(set: 
   };
   return <>
     <label className="meta-label" htmlFor={`task-status-${task.id}`}>Status</label>
-    <select ref={select} name="status" id={`task-status-${task.id}`} className="status-select" aria-label="Status" value={task.status}
-      onChange={(event) => {
-        const next = event.target.value;
+    <Select ref={select} name="status" id={`task-status-${task.id}`} className="status-select" aria-label="Status" value={task.status}
+      options={choices.map(([value, label]) => ({ value, label }))}
+      onChange={(next) => {
         if (next === task.status) return;
         if (["waiting", "delivered", "canceled", "reopened"].includes(next) || (next === "in_progress" && isClosed(task.status))) { setPending(next); setReason(""); return; }
         void save(next, "");
-      }}>
-      {choices.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select>
+      }} />
     {pending && <form className="task-status-form" onKeyDown={(event) => {
       if (event.key !== "Escape") return;
       event.preventDefault(); close();
@@ -81,24 +81,26 @@ function TaskAssignees({ task, bots, assign, unassign }: {
   assign(botId: string, handoff?: boolean): Promise<boolean>; unassign(botId: string): Promise<boolean>;
 }) {
   const open = !isClosed(task.status);
-  const picker = useRef<HTMLDetailsElement>(null);
-  const choose = (bot: BotSummary, handoff: boolean) => {
-    if (picker.current) picker.current.open = false;
-    void assign(bot.id, handoff);
-  };
+  const candidates = bots.filter((bot) => open || !task.assignees.includes(bot.id));
   return <>
     <span className="meta-label">Assigned</span>
     <div className="assignee-strip">
       {task.assignees.map((id) => { const name = bots.find((bot) => bot.id === id)?.name || id; return <span className="assignee-pill" key={id}>
         <span>@{name}</span><button className="assignee-remove" aria-label={`Unassign @${name}`} type="button" onClick={() => void unassign(id)}><Icon name="close" size={11} /></button>
       </span>; })}
-      <details className="assignee-picker" ref={picker}>
-        <summary className="assignee-add" title="Assign Bot" aria-label="Assign Bot">+ Assign</summary>
-        <div className="menu-panel assignee-menu">{bots.filter((bot) => open || !task.assignees.includes(bot.id)).map((bot) => <Fragment key={bot.id}>
-          {!task.assignees.includes(bot.id) && <button className="menu-item" type="button" onClick={() => choose(bot, false)}>Assign @{bot.name}</button>}
-          {open && <button className="menu-item" type="button" onClick={() => choose(bot, true)}>Hand off to @{bot.name}</button>}
-        </Fragment>)}</div>
-      </details>
+      <DropdownMenu.Root modal={false}>
+        <DropdownMenu.Trigger asChild>
+          <button type="button" className="assignee-add" title="Assign Bot" aria-label="Assign Bot">+ Assign</button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className="menu-panel floating-menu assignee-menu" align="start" sideOffset={4}>
+            {candidates.length ? candidates.map((bot) => <Fragment key={bot.id}>
+              {!task.assignees.includes(bot.id) && <DropdownMenu.Item className="menu-item" onSelect={() => void assign(bot.id, false)}>Assign @{bot.name}</DropdownMenu.Item>}
+              {open && <DropdownMenu.Item className="menu-item" onSelect={() => void assign(bot.id, true)}>Hand off to @{bot.name}</DropdownMenu.Item>}
+            </Fragment>) : <span className="helper-text" style={{ padding: "var(--space-1) var(--space-2)" }}>No Bots available</span>}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
     </div>
   </>;
 }
@@ -148,8 +150,8 @@ function TaskWorkspace({ task, save, editing: controlledEditing, onEditingChange
         <span className="task-workspace-path" title={fullPath}>{label}</span>
         {task.workspaceBranch && <span className="task-workspace-badge is-branch" title={`Git branch: ${task.workspaceBranch}`}>{task.workspaceBranch}</span>}
         <div className="task-workspace-actions">
-          <button type="button" className="text-btn task-workspace-btn" onClick={startEdit} aria-label="Edit Task workspace">Edit</button>
-          {onOpen && <button type="button" className="text-btn task-workspace-btn" onClick={onOpen} aria-label="Open Task workspace">Open</button>}
+          <button type="button" className="task-workspace-btn" onClick={startEdit} aria-label="Edit Task workspace">Edit</button>
+          {onOpen && <button type="button" className="task-workspace-btn" onClick={onOpen} aria-label="Open Task workspace">Open</button>}
         </div>
       </div>
     ) : (

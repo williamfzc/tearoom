@@ -10,9 +10,21 @@ import "./styles/bot-tabs.css";
 import "./styles/motion.css";
 import "./styles/home.css";
 import { Shell } from "./Shell";
+import { ContextMenuProvider } from "./components/ContextMenu";
+import { ConfirmProvider } from "./components/WorkspaceDialog";
 import { RemoteRoot } from "./components/PairGate";
 import { transport } from "./ipc/transport";
 
+if (!transport.capabilities.isRemote && /Mac/i.test(navigator.platform || navigator.userAgent)) {
+  document.documentElement.dataset.platform = "macos-desktop";
+}
+
 const root = document.getElementById("root");
 if (!root) throw new Error("Tearoom renderer host is missing");
-createRoot(root).render(transport.capabilities.isRemote ? <RemoteRoot /> : <Shell />);
+createRoot(root).render(
+  <ConfirmProvider>
+    <ContextMenuProvider>
+      {transport.capabilities.isRemote ? <RemoteRoot /> : <Shell />}
+    </ContextMenuProvider>
+  </ConfirmProvider>,
+);

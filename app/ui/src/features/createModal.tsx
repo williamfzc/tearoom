@@ -7,6 +7,7 @@ import { transport } from "../ipc/transport";
 import type { AgentDto, BotSummary, TaskSummary, WorkspaceSnapshot } from "../ipc/types";
 import { BotForm } from "./bots/BotForm";
 import { Icon } from "../components/Icon";
+import { Select } from "../components/Select";
 
 export type CreateKind = "project" | "bot" | "task";
 
@@ -30,8 +31,12 @@ function BotCreate({ onCancel, onBot }: CreateModalProps) {
   const [agents, setAgents] = useState<AgentDto[]>([]);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => { let active = true; void transport.agents().then((result) => { if (active) setAgents(result?.agents || []); }).catch(() => { if (active) setAgents([]); }).finally(() => { if (active) setLoaded(true); }); return () => { active = false; }; }, []);
-  if (!loaded) return <div className="panel-box onboarding-card"><h1 className="room-title">Create a Bot</h1><p className="inline-loading" role="status"><Icon name="spinner" size={14} className="spin-icon" />Finding local Agents…</p></div>;
-  return <div className="panel-box onboarding-card"><h1 className="room-title">Create a Bot</h1>
+  if (!loaded) return <div className="panel-box onboarding-card">
+    <div className="modal-head"><h2>Create a Bot</h2><button type="button" className="icon-button" aria-label="Close" onClick={onCancel}><Icon name="close" size={15} /></button></div>
+    <p className="inline-loading" role="status"><Icon name="spinner" size={14} className="spin-icon" />Finding local Agents…</p>
+  </div>;
+  return <div className="panel-box onboarding-card">
+    <div className="modal-head"><h2>Create a Bot</h2><button type="button" className="icon-button" aria-label="Close" onClick={onCancel}><Icon name="close" size={15} /></button></div>
     <BotForm mode="create" agents={agents} submitLabel="Create Bot" onCancel={onCancel} onSubmit={async ({ name, command, soul }) => { const created = await transport.botCreate({ name, command, soul: soul || null }); await onBot(created); }} />
   </div>;
 }
@@ -49,7 +54,8 @@ function ProjectCreate({ onCancel, onProject }: CreateModalProps) {
     finally { setBusy(false); }
   }
   return <form className="modal-form" id="project-composer" onSubmit={submit}>
-    <h2>New Project</h2><input autoFocus className="text-input" name="title" required placeholder="Project title" aria-label="Project title" value={title} onChange={(event) => setTitle(event.target.value)} />
+    <div className="modal-head"><h2>New Project</h2><button type="button" className="icon-button" aria-label="Close" onClick={onCancel}><Icon name="close" size={15} /></button></div>
+    <input autoFocus className="text-input" name="title" required placeholder="Project title" aria-label="Project title" value={title} onChange={(event) => setTitle(event.target.value)} />
     {error && <p className="error" role="status">{error}</p>}
     <div className="inline-form"><button className="primary" disabled={busy}>Create Project</button><button type="button" className="secondary" onClick={onCancel}>Cancel</button></div>
   </form>;
@@ -75,8 +81,9 @@ function TaskCreate({ snapshot, projectId, onCancel, onTask }: CreateModalProps)
   }
   const toggle = (id: string) => setAssigned((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   return <form className="modal-form" id="task-composer" onSubmit={submit}>
-    <h2>New Task</h2>
-    <select autoFocus={!projectId} className="text-input" name="project" aria-label="Project" value={owner} onChange={(event) => setOwner(event.target.value)}>{snapshot.projects.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}</select>
+    <div className="modal-head"><h2>New Task</h2><button type="button" className="icon-button" aria-label="Close" onClick={onCancel}><Icon name="close" size={15} /></button></div>
+    <Select autoFocus={!projectId} className="text-input" name="project" aria-label="Project" value={owner} onChange={setOwner}
+      options={snapshot.projects.map((project) => ({ value: project.id, label: project.title }))} />
     <input autoFocus={Boolean(projectId)} className="text-input" name="title" required placeholder="Task title" aria-label="Task title" value={title} onChange={(event) => setTitle(event.target.value)} />
     <textarea className="text-area" name="description" placeholder="Completion criteria (optional)" aria-label="Completion criteria" value={description} onChange={(event) => setDescription(event.target.value)} />
     <input className="text-input" name="workspace" placeholder="Workspace directory (optional — defaults to tasks/<id>)" aria-label="Workspace directory" value={workspace} onChange={(event) => setWorkspace(event.target.value)} />
