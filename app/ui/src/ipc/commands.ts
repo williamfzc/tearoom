@@ -3,11 +3,12 @@
 import type {
   AgentList, AttachmentRef, ChannelRef, FileContent, FilePreview, Id, PanelStatus, PanelTarget,
   ProjectDetail, ProjectStatus, ProjectWake, RecordDto, RuntimeStatus, ScopedFiles, TaskDetail, TerminalEvent,
-  WorkerDto, WorkerPolicy, WorkspaceSnapshot,
+  ThemeConfig, WorkerDto, WorkerPolicy, WorkspaceSnapshot,
 } from "./types";
 
 export interface CommandArgs {
   workspace_snapshot: undefined;
+  theme_update: { appearance?: string; theme?: string };
   available_agents: undefined;
   agent_probe: { command: string[]; timeoutSecs?: number; cwd?: string };
   hc_template_save: { name: string; command: string; description?: string; readyQuiet: boolean };
@@ -74,6 +75,7 @@ export interface CommandArgs {
 
 export interface CommandResult {
   workspace_snapshot: WorkspaceSnapshot;
+  theme_update: ThemeConfig;
   available_agents: AgentList;
   agent_probe: { botReady?: boolean; cwd?: string; observedState?: string | null; exited?: boolean; exitCode?: number | null; output?: string | null; recommendation?: string };
   bot_create: { id: Id };

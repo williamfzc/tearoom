@@ -1451,4 +1451,28 @@ fn desktop_ipc_task_workspace_and_worktree_prompt_policy() {
     );
     let snap = ok("workspace_snapshot", json!({}));
     assert_eq!(snap["workerPolicy"]["worktreePrompt"], true, "{snap}");
+
+    // Theme config defaults in workspace_snapshot, persists to theme.toml, and preserves manual overrides.
+    assert_eq!(snap["theme"]["appearance"], "system", "{snap}");
+    assert_eq!(snap["theme"]["theme"], "celadon", "{snap}");
+    let updated_theme = ok(
+        "theme_update",
+        json!({"appearance": "light", "theme": "stone"}),
+    );
+    assert_eq!(updated_theme["appearance"], "light");
+    assert_eq!(updated_theme["theme"], "stone");
+    let theme_path = sandbox.root.join("theme.toml");
+    assert!(theme_path.is_file(), "expected {}", theme_path.display());
+    std::fs::write(
+        &theme_path,
+        "appearance = \"light\"\ntheme = \"stone\"\n\n[dark]\naccent = \"#57B598\"\n",
+    )
+    .unwrap();
+    let updated_preset = ok("theme_update", json!({"theme": "slate"}));
+    assert_eq!(updated_preset["appearance"], "light");
+    assert_eq!(updated_preset["theme"], "slate");
+    assert_eq!(updated_preset["dark"]["accent"], "#57B598");
+    let snap_after_theme = ok("workspace_snapshot", json!({}));
+    assert_eq!(snap_after_theme["theme"]["theme"], "slate");
+    assert_eq!(snap_after_theme["theme"]["dark"]["accent"], "#57B598");
 }

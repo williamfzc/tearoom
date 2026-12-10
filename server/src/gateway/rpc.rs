@@ -32,6 +32,10 @@ pub async fn dispatch(Path(command): Path<String>, body: Bytes) -> ApiResult {
     let payload = parse_body(&body)?;
     match command.as_str() {
         "workspace_snapshot" => map_res(dashboard::workspace_snapshot().await),
+        "theme_update" => {
+            let a: ThemeUpdateArgs = parse_args(payload)?;
+            map_res(dashboard::theme_update(a.appearance, a.theme).await)
+        }
         "available_agents" => map_res(agent_discovery::available_agents().await),
         "agent_probe" => {
             let a: AgentProbeArgs = parse_args(payload)?;

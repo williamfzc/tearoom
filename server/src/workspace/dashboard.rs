@@ -19,6 +19,24 @@ pub async fn workspace_snapshot() -> Result<Value, String> {
         .map_err(|e| format!("workspace snapshot failed: {e}"))?
 }
 
+pub async fn theme_update(
+    appearance: Option<String>,
+    theme: Option<String>,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        let root = Store::workspace_root()?;
+        let cfg = tearoom::store::theme::update_theme_config(
+            &root,
+            appearance.as_deref(),
+            theme.as_deref(),
+        )?;
+        serde_json::to_value(cfg).map_err(anyhow::Error::from)
+    })
+    .await
+    .map_err(|e| format!("theme update failed: {e}"))?
+    .map_err(|e| format!("{e:#}"))
+}
+
 pub fn cached_store(root: &Path) -> Result<Store> {
     static CACHE: OnceLock<Mutex<Option<(PathBuf, u64, Store)>>> = OnceLock::new();
     let path = root.join("tearoom.sqlite");
@@ -59,6 +77,7 @@ pub(crate) fn snapshot_json_at(root: &Path) -> Result<Value> {
             "initialized": false, "home": root, "serviceError": null,
             "bots": [], "projects": [], "runningWakes": [],
             "workspaceTags": [],
+            "theme": tearoom::store::theme::read_theme_config(root),
             "workerPolicy": tearoom::store::worker_policy::WorkerPolicy::default()
         }));
     }
@@ -134,6 +153,7 @@ pub(crate) fn snapshot_json_at(root: &Path) -> Result<Value> {
     Ok(json!({
         "initialized": true, "home": store.root(), "serviceError": service_err,
         "workspaceTags": tags, "workerPolicy": store.worker_policy()?,
+        "theme": tearoom::store::theme::read_theme_config(store.root()),
         "bots": bot_json, "projects": project_json, "runningWakes": running_wakes
     }))
 }
@@ -308,6 +328,8 @@ mod tests {
         let empty = snapshot_json_at(dir.path()).unwrap();
         assert_eq!(empty["initialized"], false);
         assert_eq!(empty["runningWakes"], json!([]));
+        assert_eq!(empty["theme"]["appearance"], "system");
+        assert_eq!(empty["theme"]["theme"], "celadon");
 
         let store = Store::open_or_init(dir.path()).unwrap();
         let bot = store.create_bot("Lead", &["pi".into()]).unwrap();

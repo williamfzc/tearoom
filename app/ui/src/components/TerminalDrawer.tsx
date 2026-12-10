@@ -19,8 +19,17 @@ export interface TerminalDrawerHandle {
 type Session = { target: PanelTarget; label: string };
 type StatusTone = "working" | "needs" | "ready" | "waking" | "off";
 
-const DARK = { background: "#111110", foreground: "#F2F0EA", cursor: "#F2F0EA" };
-const LIGHT = { background: "#FAF9F5", foreground: "#141413", cursor: "#141413" };
+const DARK = { background: "#131514", foreground: "#EFF2EE", cursor: "#EFF2EE" };
+const LIGHT = { background: "#FAF9F6", foreground: "#1A211E", cursor: "#1A211E" };
+
+function terminalTheme() {
+  const root = document.documentElement;
+  const fallback = root.dataset.appearance === "light" ? LIGHT : DARK;
+  const styles = getComputedStyle(root);
+  const bg = styles.getPropertyValue("--bg").trim() || fallback.background;
+  const ink = styles.getPropertyValue("--ink").trim() || fallback.foreground;
+  return { background: bg, foreground: ink, cursor: ink };
+}
 
 function sameTarget(left: PanelTarget | null, right: PanelTarget) {
   return Boolean(left && left.project === right.project && left.task === right.task && left.bot === right.bot
@@ -145,9 +154,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
       requestAnimationFrame(() => { clearTimeout(bound); resolve(); });
     });
     if (run !== generation.current || !hostRef.current) return;
-    const root = document.documentElement;
-    const colors = root.dataset.appearance === "light" ? LIGHT : DARK;
-    const instance = new Terminal({ theme: colors, fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12 });
+    const instance = new Terminal({ theme: terminalTheme(), fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12 });
     const addon = new FitAddon();
     instance.loadAddon(addon);
     hostRef.current.replaceChildren();
@@ -218,9 +225,9 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     if (hostRef.current) observer?.observe(hostRef.current);
     const appearance = new MutationObserver(() => {
       const current = terminal.current;
-      if (current) current.options.theme = document.documentElement.dataset.appearance === "light" ? LIGHT : DARK;
+      if (current) current.options.theme = terminalTheme();
     });
-    appearance.observe(document.documentElement, { attributes: true, attributeFilter: ["data-appearance"] });
+    appearance.observe(document.documentElement, { attributes: true, attributeFilter: ["data-appearance", "data-theme", "style"] });
     const onVisibility = () => {
       viewer.current?.focus(!document.hidden);
       if (!document.hidden) fit();

@@ -104,11 +104,21 @@ export interface RunningWakeSummary {
   kind: "worker" | "command";
 }
 
+export type ThemeName = "celadon" | "ink" | "stone" | "slate";
+export interface ThemeConfig {
+  appearance: "system" | "light" | "dark";
+  theme: ThemeName;
+  dark?: Record<string, string>;
+  light?: Record<string, string>;
+  error?: string;
+}
+
 export interface WorkspaceSnapshot {
   initialized: boolean;
   home: string;
   serviceError: string | null;
   workspaceTags: string[];
+  theme?: ThemeConfig;
   workerPolicy: WorkerPolicy;
   bots: BotSummary[];
   projects: ProjectSummary[];

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { transport } from "../ipc/transport";
 import type { AgentDto, WorkspaceSnapshot } from "../ipc/types";
+import { syncThemeConfig, themeSyncEpoch } from "./appearance";
 import { readWorkspaceSelection, type ProjectRead, type TaskRead } from "./workspace-reads";
 
 export type Route = { kind: "home" | "settings" | "project" | "bot"; id: string | null };
@@ -40,6 +41,7 @@ export function useWorkspace() {
 
   const refresh = useCallback(async () => {
     const token = ++sequence.current;
+    const themeEpoch = themeSyncEpoch();
     pending.current = true;
     try {
       const [data, discovered] = await Promise.all([
@@ -47,6 +49,7 @@ export function useWorkspace() {
         cachedAgents.current.length ? null : transport.agents().catch(() => null),
       ]);
       if (token !== sequence.current) return;
+      if (data.theme) syncThemeConfig(data.theme, themeEpoch);
       if (discovered?.agents.length) setAgents(cachedAgents.current = discovered.agents);
       const route = survivingRoute(data, selected.current.route);
       const taskId = data.projects.some((project) => project.tasks.some((task) => task.id === selected.current.taskId))

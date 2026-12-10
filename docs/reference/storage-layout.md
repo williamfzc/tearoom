@@ -22,6 +22,7 @@ overridable via `TEAROOM_HOME`.
 ```text
 ~/.tearoom/                           (or $TEAROOM_HOME)
   tearoom.sqlite                      SQLite (WAL, user_version = 6)
+  theme.toml                          Optional appearance/theme preset & token overrides
   bots/
     <bot_id>/
       SOUL.md                         owner-written identity, purpose, standing rules
@@ -310,3 +311,6 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
 - **`tasks/<task_id>/files/`** holds task-scoped deliverables, logs,
   screenshots, and `.html` walkthroughs (`TEAROOM_TASK_FILES`), serving as the
   default `cwd` for Workers bound to that Task.
+- **`theme.toml`** is an optional workspace configuration file holding
+  `appearance` (`system` | `light` | `dark`), `theme` (`celadon` | `ink` |
+  `stone` | `slate`), and optional `[dark]` / `[light]` CSS token overrides.

@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentDto, WorkerPolicy } from "../../ipc/types";
 import { transport } from "../../ipc/transport";
-import { appearancePreference, setAppearance, type Appearance } from "../../state/appearance";
 import { sendModePreference, setSendMode, type SendMode } from "../../state/sendMode";
 import { Icon } from "../../components/Icon";
 import { RuntimeRecovery } from "./RuntimeRecovery";
 import { RemoteAccess } from "./RemoteAccess";
+import { ThemeSettings } from "./ThemeSettings";
 
 const DEFAULT_POLICY: WorkerPolicy = {
   defaultAgent: "pi",
@@ -32,8 +32,6 @@ const SETTINGS_SECTIONS = [
 ] as const;
 
 export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, onSave, onRecovered }: WorkspaceSettingsProps) {
-  const [appearance, setPreferredAppearance] = useState(appearancePreference());
-  const [appearanceFeedback, setAppearanceFeedback] = useState("");
   const [sendMode, setPreferredSendMode] = useState(sendModePreference());
   const [sendModeFeedback, setSendModeFeedback] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
@@ -66,22 +64,7 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
         </nav>
         <div className="settings-content">
           <section id="settings-general" className="settings-group">
-            <label className="settings-row">
-              <span className="settings-label">Appearance</span>
-              <select
-                className="text-input"
-                name="appearance"
-                value={appearance}
-                onChange={(event) => {
-                  const value = event.currentTarget.value as Appearance;
-                  setPreferredAppearance(value);
-                  setAppearanceFeedback(setAppearance(value) ? "" : "Appearance changed for this session.");
-                }}
-              >
-                <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-              </select>
-            </label>
-            <p className="helper-text settings-feedback" role="status">{appearanceFeedback}</p>
+            <ThemeSettings />
             <label className="settings-row">
               <span className="settings-label">When a Bot is working</span>
               <select

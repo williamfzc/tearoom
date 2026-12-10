@@ -4,6 +4,13 @@ use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ThemeUpdateArgs {
+    pub appearance: Option<String>,
+    pub theme: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AgentProbeArgs {
     pub command: Vec<String>,
     pub timeout_secs: Option<u64>,

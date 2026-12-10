@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <!-- macOS icon grid: 824x824 body centered on a 1024 canvas, r=185 -->
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="#161616"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#17201C"/>
 
   <!-- AI sparkle rising from the teacup -->
   <path
     d="M472 240 Q482 316 548 326 Q482 336 472 412 Q462 336 396 326 Q462 316 472 240 Z"
     fill="none"
-    stroke="#F5F5F3"
+    stroke="#57B598"
     stroke-width="26"
     stroke-linecap="round"
     stroke-linejoin="round"
@@ -16,7 +16,7 @@
   <path
     d="M300 470 H644 Q660 470 660 486 C660 634 584 726 472 726 C448 726 424 722 402 714 L346 756 Q334 764 338 750 L350 688 C308 646 284 574 284 486 Q284 470 300 470 Z"
     fill="none"
-    stroke="#F5F5F3"
+    stroke="#EFF2EE"
     stroke-width="34"
     stroke-linecap="round"
     stroke-linejoin="round"
@@ -26,7 +26,7 @@
   <path
     d="M656 520 C714 514 744 542 740 584 C736 626 692 652 624 646"
     fill="none"
-    stroke="#F5F5F3"
+    stroke="#EFF2EE"
     stroke-width="34"
     stroke-linecap="round"
     stroke-linejoin="round"

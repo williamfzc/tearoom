@@ -24,6 +24,7 @@ mod desktop {
     pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 'static {
         tauri::generate_handler![
             dashboard::workspace_snapshot,
+            dashboard::theme_update,
             agent_discovery::available_agents,
             agent_discovery::agent_probe,
             agent_discovery::hc_template_save,

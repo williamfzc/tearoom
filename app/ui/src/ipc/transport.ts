@@ -159,6 +159,7 @@ export const transport = {
   openTerminal: (target: PanelTarget, cols: number, rows: number, handlers: TerminalHandlers): Promise<TerminalHandle> =>
     isTauriRuntime() ? tauriOpenTerminal(target, cols, rows, handlers) : httpOpenTerminal(target, cols, rows, handlers),
   snapshot: () => call("workspace_snapshot"),
+  themeUpdate: (args: Args<"theme_update">) => call("theme_update", args),
   agents: () => call("available_agents"),
   agentProbe: (args: Args<"agent_probe">) => call("agent_probe", args),
   hcTemplateSave: (args: Args<"hc_template_save">) => call("hc_template_save", args),

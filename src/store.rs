@@ -18,6 +18,7 @@ pub mod task_mail;
 mod task_status;
 pub mod task_workspace;
 pub mod tasks;
+pub mod theme;
 pub mod wake_db;
 pub mod wake_rows;
 mod worker_launch;

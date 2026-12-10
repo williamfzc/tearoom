@@ -57,7 +57,8 @@ svg { flex: none; }
   display: flex; align-items: center; min-height: var(--topbar-h);
   padding: 40px calc(var(--rail-inset) + var(--space-3)) var(--space-3); -webkit-app-region: drag;
 }
-.rail-brand { font-size: var(--text-md); font-weight: 700; letter-spacing: -0.02em; }
+.rail-brand { display: inline-flex; align-items: center; gap: 7px; font-size: var(--text-md); font-weight: 700; letter-spacing: -0.02em; }
+.rail-brand-mark { flex: none; }
 .rail-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-1) var(--rail-inset) var(--space-3); }
 .rail-group { margin-top: 0; padding-bottom: 0; }
 .rail-group-head { display: flex; align-items: center; justify-content: space-between; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); }

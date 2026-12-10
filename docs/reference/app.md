@@ -213,8 +213,10 @@ composers have no native resize corner.
   needed), keeping only **Settings** pinned in the rail footer. Implicit
   direct-chat Projects never appear under **Projects**.
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
-  macOS). **Appearance** applies System, Light, or Dark to the workspace and
-  terminal and remembers the selection locally. **Workers / Agents** shows
+  macOS). **Appearance** (`system`, `light`, `dark`) and **Theme** (`celadon`,
+  `ink`, `stone`, `slate`) apply to the workspace and terminal and persist in
+  `$TEAROOM_HOME/theme.toml` (which also accepts optional `[dark]` and
+  `[light]` token overrides). **Workers / Agents** shows
   the Agents currently allowed for Task and Wake execution. An **Advanced ·
   Runtime & recovery** disclosure stays collapsed when healthy and expands
   automatically on runtime errors; it reports live Tearoom service and hc

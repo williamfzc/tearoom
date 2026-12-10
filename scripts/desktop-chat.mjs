@@ -46,6 +46,13 @@ async function runScenario(name, body, options = {}) {
       taskRecords: new Map(), taskSessions: new Map(), files: new Map(), calls: [], panels: new Map(), idempotency: new Map(),
       failNextProjectSend: false, failNextUpload: false, uploads: new Map(), stall: null,
       serviceError: "", runtime: { serviceRunning: true, hcReachable: true, hcSocket: "/tmp/tearoom-hc.sock" },
+      theme: (() => {
+        try {
+          const saved = sessionStorage.getItem("tearoom.mock.theme");
+          if (saved) return JSON.parse(saved);
+        } catch {}
+        return { appearance: "system", theme: "celadon" };
+      })(),
       workerPolicy: { defaultAgent: "pi", allowCustomCommand: false, agents: { pi: { allowed: true, model: null } } },
       // Mirrors app/src/remote/mod.rs RemoteState: one invite plus one session.
       // suppressConnected lets a test hold the renderer's status stale until cancel.
@@ -142,7 +149,7 @@ async function runScenario(name, body, options = {}) {
         startedMs: w.running.startedMs,
         kind: w.worker ? "worker" : "command",
       }))),
-      workerPolicy: state.workerPolicy, serviceError: state.serviceError || null,
+      workerPolicy: state.workerPolicy, theme: state.theme, serviceError: state.serviceError || null,
     });
     const detailProject = (id) => {
       const item = project(id);
@@ -340,6 +347,15 @@ async function runScenario(name, body, options = {}) {
           return { agents: [...installed, ...notInstalled] };
         }
         if (command === "workspace_snapshot") return snapshot();
+        if (command === "theme_update") {
+          state.theme = {
+            ...state.theme,
+            ...(args.appearance ? { appearance: args.appearance } : {}),
+            ...(args.theme ? { theme: args.theme } : {}),
+          };
+          try { sessionStorage.setItem("tearoom.mock.theme", JSON.stringify(state.theme)); } catch {}
+          return state.theme;
+        }
         if (command === "worker_policy_update") {
           state.workerPolicy = args.policy;
           return { policy: state.workerPolicy };
@@ -1731,6 +1747,10 @@ await runScenario("Agent picker + workspace Settings at the minimum desktop widt
   check("Settings exposes System, Light, and Dark appearance choices",
     await appearance.locator("option").evaluateAll((nodes) => nodes.map((node) => node.value).sort().join(",")
       === "dark,light,system"));
+  const themeSelect = page.locator("#workspace-view .workspace-settings select[name='theme']");
+  check("Settings exposes Celadon, Ink, Warm Stone, and Slate theme presets",
+    await themeSelect.locator("option").evaluateAll((nodes) => nodes.map((node) => node.value).sort().join(",")
+      === "celadon,ink,slate,stone"));
   const piModel = page.locator("input[name='worker_model_pi']");
   check("Settings starts with the saved Pi Worker Agent only",
     await piModel.isVisible()
@@ -1796,16 +1816,23 @@ await runScenario("Agent picker + workspace Settings at the minimum desktop widt
 
   await appearance.selectOption("light");
   await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
+  const initialAccent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+  await themeSelect.selectOption("stone");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "stone");
+  const stoneAccent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+  check("Settings applies theme preset changes immediately",
+    stoneAccent !== initialAccent);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-workspace-settings.png" });
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector("#app:not([hidden])");
-  await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "light" && document.documentElement.dataset.theme === "stone");
   check("Settings preference persists across a full reload",
-    await page.evaluate(() => document.documentElement.dataset.appearance) === "light");
+    await page.evaluate(() => document.documentElement.dataset.appearance === "light" && document.documentElement.dataset.theme === "stone"));
   await page.keyboard.press("Control+,");
   await page.waitForSelector("#workspace-view .workspace-settings select[name='appearance']");
-  check("reopened Settings reflects the persisted appearance choice",
-    await page.locator("#workspace-view .workspace-settings select[name='appearance']").inputValue() === "light");
+  check("reopened Settings reflects the persisted appearance and theme choice",
+    await page.locator("#workspace-view .workspace-settings select[name='appearance']").inputValue() === "light"
+    && await page.locator("#workspace-view .workspace-settings select[name='theme']").inputValue() === "stone");
 }, { viewport: { width: 760, height: 620 }, colorScheme: "dark", reducedMotion: true });
 
 await runScenario("Task keyboard focus at the minimum desktop width", async (page) => {

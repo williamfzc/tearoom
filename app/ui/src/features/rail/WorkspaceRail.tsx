@@ -74,7 +74,17 @@ export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate
   return (
     <>
       <header className="rail-head" data-tauri-drag-region="deep">
-        <span className="rail-brand">Tearoom</span>
+        <span className="rail-brand">
+          <svg className="rail-brand-mark" viewBox="0 0 1024 1024" width={18} height={18} fill="none" aria-hidden="true">
+            <path d="M472 190 Q484 286 566 298 Q484 310 472 406 Q460 310 378 298 Q460 286 472 190 Z"
+              stroke="var(--accent)" strokeWidth="56" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M270 468 H674 Q696 468 696 490 C696 672 602 786 472 786 C442 786 414 780 388 770 L316 822 Q300 832 306 814 L322 738 C272 686 248 598 248 490 Q248 468 270 468 Z"
+              stroke="currentColor" strokeWidth="62" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M692 528 C768 520 808 556 802 612 C796 666 740 698 652 690"
+              stroke="currentColor" strokeWidth="62" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          Tearoom
+        </span>
       </header>
       <div id="rail-scroll" className="rail-scroll">
         <button id="workspace-home-button" className="rail-item rail-home-item" type="button"

@@ -10,7 +10,7 @@ Visual and layout contract for Tearoom's desktop UI (`app/ui/`).
 
 ## Aesthetic Thesis
 
-Tearoom is a calm, high-signal, low-noise monochrome workspace instrument. Both dark and light appearances prioritize scannable typography, crisp hairline structure, and unambiguous alignment over decorative chrome. Color never exists for decoration: neutral grays carry hierarchy, and amber is reserved exclusively for moments that genuinely require human attention (`Needs you`).
+Tearoom is a calm, high-signal, low-noise workspace instrument built on the **95% tinted-neutral / 5% micro-accent** principle. Both dark and light appearances use subtle surface color temperature (never stark dead-gray wireframes), scannable typography, crisp hairline structure, and unambiguous alignment over decorative chrome. Primary buttons remain high-contrast neutral ink/ivory (`--btn-primary-bg`), restrained micro-accent (`--accent`) marks active work, links, focus rings, and the teacup brand sparkle across four built-in themes (`celadon` default, `ink`, `stone`, `slate` configured in `$TEAROOM_HOME/theme.toml`), and amber (`--warn`) remains strictly reserved for moments that genuinely require human attention (`Needs you`).
 
 ## Occam's Razor (Default to Removal)
 
@@ -37,7 +37,8 @@ Do not add a visual element unless removing it loses necessary meaning or an imm
 - `--ink`: Primary titles, body copy, and active controls.
 - `--muted`: Secondary labels, descriptions, inactive navigation items, and metadata.
 - `--faint`: Quietest metadata (timestamps, section labels, counters, column headers).
-- `--accent` / `--accent-soft`: Neutral high-contrast focus and active-worker indicator (never a saturated brand hue).
+- `--btn-primary-bg` / `--btn-primary-hover` / `--btn-primary-ink`: High-contrast neutral ink/ivory primary buttons (never saturated color fills).
+- `--accent` / `--accent-soft`: Restrained micro-accent for focus rings, inline Task/reply links, active-worker indicators (`.live-dot.is-working` and subtle 4% strip tint), and the brand teacup sparkle across themes (`celadon`, `ink`, `stone`, `slate` via `data-theme`, with optional `[dark]` / `[light]` token overrides in `$TEAROOM_HOME/theme.toml`).
 - `--warn` / `--warn-bg`: **Strictly reserved for `Needs you` states** (open Decisions, blocked/error terminals, attention badges, and attention counts).
 - `--ok`: Live ready / passed status indicators.
 - `--danger` / `--danger-bg`: Destructive actions, errors, and failed states.
@@ -95,7 +96,7 @@ All spacing derives from the 4px scale (`--space-1` through `--space-8`). Every 
 
 ## Component Guardrails & Explicit Refusals
 
-- **No decorative gradients or colored chrome:** Buttons, rails, and headers stay monochrome (`--btn-primary-bg`, `--surface`, `--hover`); never introduce saturated brand colors or gradient fills.
+- **No decorative gradients, rainbow avatars, or colored button blocks:** Primary buttons, rails, Bot avatars, and headers stay within the restrained tinted-neutral surface palette (`--btn-primary-bg`, `--surface`, `--hover`); never introduce decorative gradients, multi-color Bot rainbows, or large saturated brand blocks.
 - **No heavy card-in-card nesting:** Lists and task groups use `1px` hairlines (`--border`) instead of boxed drop-shadow cards.
 - **No ad-hoc pixel spacing:** Use `--space-*` and layout tokens from `tokens.css`; never invent one-off margins or paddings that break shared axes.
 - **No nested unaligned paddings:** Never pad a header differently from the rows beneath it; column headers and row cells must share the same grid tracks and edges.
