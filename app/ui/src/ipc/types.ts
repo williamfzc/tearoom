@@ -121,13 +121,24 @@ export interface ProjectDetail extends ProjectSummary {
 }
 export interface ProjectWake {
   seq: number;
+  author?: string;
   text?: string;
+  life?: "wait" | "routine";
+  task?: Id | null;
   to?: Id[];
   schedule?: { kind: string; cron?: string; tz?: string; seconds?: number; at?: string } | null;
-  worker?: { notify?: string } | null;
+  run?: { command: string[]; cwd?: string | null; timeout_secs?: number | null } | null;
+  when?: "success" | "failure" | null;
+  once?: boolean;
+  until?: string | null;
+  worker?: { command?: string[]; cwd?: string | null; prompt?: string; notify?: string } | null;
   paused?: boolean;
+  dormant?: boolean;
   nextRun?: string | null;
-  lastOutcome?: { ending?: string } | null;
+  running?: { occurrence: number; name: string; startedMs: number } | null;
+  lastCheck?: { at: string; exitCode?: number | null } | null;
+  lastOutcome?: { ending?: string; at?: string; text?: string; tail?: string } | null;
+  occurrences?: number;
 }
 export interface BotSession {
   bot: Id;
@@ -143,6 +154,8 @@ export interface TaskDetail extends Omit<TaskSummary, "workers" | "projectId"> {
   project_id: Id;
   status_note?: string;
   waiting_wake_seq?: number | null;
+  waitingWake?: ProjectWake | null;
+  botSessions?: BotSession[];
   files: string[];
   workers?: WorkerDto[];
 }
@@ -153,6 +166,7 @@ export interface WorkerDto {
   id: Id;
   task_id: Id;
   caller_project_id: Id | null;
+  caller_task_id?: Id | null;
   caller_bot_id: Id | null;
   command: string[];
   cwd: string;
@@ -223,6 +237,7 @@ export type FilePreview =
 
 export interface PanelTarget {
   project?: Id;
+  task?: Id;
   bot?: Id;
   worker?: Id;
   wake?: { project?: Id; bot?: Id; seq: number; occurrence: number };

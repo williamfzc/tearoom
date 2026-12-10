@@ -1,0 +1,91 @@
+# DESIGN.md
+
+Visual and layout contract for Tearoom's desktop UI (`app/ui/`).
+
+## Scope & Single Source of Truth
+
+- **Visual & layout contract:** This file owns the aesthetic thesis, token semantics, surface hierarchy, spacing rhythm, alignment grids, component guardrails, and visual refusals for `app/ui/`.
+- **Token values:** [app/ui/src/styles/tokens.css](app/ui/src/styles/tokens.css) is the sole authoritative source for raw CSS custom property values (colors, type stacks, spacing, radii, shadows, and layout track dimensions). Reference token names here; never duplicate raw hex values that can drift.
+- **Behavior & architecture:** Product behavior is governed by [docs/reference/app.md](docs/reference/app.md); desktop renderer architecture and dependency boundaries stay in [docs/architecture/desktop-frontend.md](docs/architecture/desktop-frontend.md).
+
+## Aesthetic Thesis
+
+Tearoom is a calm, high-signal, low-noise monochrome workspace instrument. Both dark and light appearances prioritize scannable typography, crisp hairline structure, and unambiguous alignment over decorative chrome. Color never exists for decoration: neutral grays carry hierarchy, and amber is reserved exclusively for moments that genuinely require human attention (`Needs you`).
+
+## Token Semantics
+
+### Surfaces & Borders
+- `--bg`: Primary main canvas background (Project Board, Bot Direct Chat, Settings).
+- `--rail-bg`: Subtle tonal step separating the left navigation rail from the main canvas.
+- `--sheet-bg`: Surface for right-hand auxiliary panels (`Task Side Peek`, `Terminal / File Drawer`).
+- `--surface`: Elevated controls, input frames, cards, and popovers/menus.
+- `--surface-subtle`: Quiet fills for pill tracks, inline code, and icon wells.
+- `--hover` / `--active-tint`: Subtle interactive state shifts; active selection uses a clean filled tint without heavy accent borders.
+- `--border` / `--border-strong`: Hairline (`1px`) structural dividers and focused control outlines.
+
+### Ink & Semantic Accents
+- `--ink`: Primary titles, body copy, and active controls.
+- `--muted`: Secondary labels, descriptions, inactive navigation items, and metadata.
+- `--faint`: Quietest metadata (timestamps, section labels, counters, column headers).
+- `--accent` / `--accent-soft`: Neutral high-contrast focus and active-worker indicator (never a saturated brand hue).
+- `--warn` / `--warn-bg`: **Strictly reserved for `Needs you` states** (open Decisions, blocked/error terminals, attention badges, and attention counts).
+- `--ok`: Live ready / passed status indicators.
+- `--danger` / `--danger-bg`: Destructive actions, errors, and failed states.
+
+### Typography
+- **UI Sans:** `--font-sans` (`Google Sans Flex` Latin WOFF2 with platform CJK and system UI fallbacks). Bold/semibold titles (`--text-lg` / `--text-xl`, tight negative tracking) establish hierarchy against quiet metadata (`--text-xs` / `--text-2xs`).
+- **Monospace & Numeric:** `--font-mono` for `#number` task IDs, CLI paths, terminal contexts, and diagnostic logs. Use `font-variant-numeric: tabular-nums` on all counters, elapsed timers, and relative timestamps so columns never jitter.
+
+### Elevation & Radii
+- Flat surfaces separated by `1px` hairlines (`--border`) are the default.
+- `--shadow-md` and `--shadow-sheet` are strictly for floating overlays (menus, modals, lightbox, narrow-screen overlay sheets).
+- Radii follow `--radius-sm` (compact controls/tags), `--radius-md` (rows/buttons/inputs), `--radius-lg` (cards/composer), and `--radius-xl` (modals).
+
+## Spacing, Rhythm & Alignment Rules
+
+All spacing derives from the 4px scale (`--space-1` through `--space-8`). Every pane, list, and form aligns to explicit shared axes rather than ad-hoc nested padding.
+
+### 1. Pane Topbar Alignment
+- `.f6-head` (main workspace), `.peek-bar` (Task Side Peek), and `.drawer-head` (terminal/file drawer) are locked to `height: var(--topbar-h)` (`56px`) with `padding-block: 0` and `align-items: center`. Their `1px` bottom hairline must form a continuous horizontal line across split panes.
+- `.room-title` uses `line-height: 1.2` so titles never stretch `.f6-head` past `--topbar-h`.
+- `.rail-head` preserves `40px` top clearance (`padding: 40px calc(var(--rail-inset) + var(--space-3)) var(--space-3)`) below macOS `titleBarStyle: "Overlay"` traffic lights while aligning its brand text to the rail's left axis.
+
+### 2. Left Rail Axis & Vertical Rhythm
+- All text and section labels in the left rail share a single **`20px` left axis**: `--rail-inset` (`8px`) on `.rail-scroll` and `.rail-footer`, plus `--space-3` (`12px`) horizontal padding on `.rail-group-head`, `.rail-item`, and `.rail-bot-item`.
+- `.rail-head` uses `calc(var(--rail-inset) + var(--space-3))` horizontal padding so `Tearoom`, `PROJECTS`, project titles, `BOTS`, bot rows, and `Settings` align along the same vertical guide.
+- `PROJECTS` and `BOTS` stack naturally inside the single `#rail-scroll` container with uniform vertical rhythm (`margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border)` on `.rail-bots-section`; never `margin-top: auto`). Only `Settings` stays pinned in `.rail-footer`.
+- Section `+` triggers (`.rail-add`) sit comfortably inside `.rail-group-head` right padding without hugging or clipping the rail edge.
+
+### 3. Canvas Content Axis & Interactive Row Bleed
+- All primary content edges inside `.f6-canvas` (header title/actions, filter bar, group titles, Bot Direct Chat transcript, and composer dock) align strictly to `[0 .. 100%]` inside `--canvas-px` horizontal padding.
+- In Bot Direct Chat, `.thread-records` renders before `.thread-minimap` so messages align flush at `0px` with the Bot header and composer dock; `.thread-minimap` sits on the right edge and opens `.minimap-popover` leftward (`right: calc(100% + var(--space-2))`).
+- Interactive full-width rows (`.task-row`, `.group-more`) use negative horizontal bleed (`--row-bleed: var(--space-3)`) via `margin-inline: calc(-1 * var(--row-bleed))` and `width: calc(100% + 2 * var(--row-bleed))` with matching `--row-bleed` horizontal padding. Hover and selected fills breathe outward without indenting content off the canvas grid.
+- `.settings-nav` offsets left by `-var(--space-3)` on desktop so `.settings-nav-item` text (`padding: var(--space-2) var(--space-3)`) aligns flush with the `Settings` heading at `0px`.
+
+### 4. Project Task Board Grid
+- `.task-filters` uses quiet `28px` ghost controls (subtle/transparent borders until hover or focus). All `select.text-input` controls use `appearance: none` with a single CSS downward chevron so macOS WebKit never renders native double arrows.
+- Group headers (`NEEDS YOU`, `IN PROGRESS`, `WAITING`, `TO DO`, `DONE`, `CANCELED`) structure the board directly without a redundant `Task / Status` column header bar.
+- `.task-row` uses a 3-column grid: `grid-template-columns: var(--board-glyph-col) minmax(0, 1fr) var(--board-status-col)` with `gap: var(--space-3)`.
+- Column 1 (`--board-glyph-col`: `18px`) holds a bare, crisp 18px status glyph/dot with a transparent background (no circular background well).
+- Column 3 (`--board-status-col`: `168px`) right-aligns `.task-row-side` (`justify-items: end; text-align: right;`) flush to `100%`. Outside `NEEDS YOU`, rows omit the group's own status text and show only `@assignee · Just now` or active worker state.
+- `.group-title` uses zero horizontal padding so group titles align at `0px` with the Project title, Filter bar, and glyph edge, while the disclosure chevron aligns at `100%`.
+- `.group-more` indents its label to `calc(var(--row-bleed) + var(--board-glyph-col) + var(--space-3))` so `Show N more` aligns directly beneath task titles.
+
+### 5. Task Side Peek Key-Value Axis
+- `.task-meta-strip` (`Status`, `Assigned`) and `.task-overview` (`Goal`, `Progress`) share `grid-template-columns: var(--meta-label-w) minmax(0, 1fr)` (`72px` label column + `--space-3` column gap).
+- Labels in column 1 share unified typography (`--text-xs`, weight `500`, `--faint`); values in column 2 (selects, wrapped assignee pills, `+ Assign`, goal, and progress) stay strictly in column 2 without colliding empty labels.
+- `.task-bot-sessions` surfaces live, unread, or attention-needing Task Bot side-threads in a compact hairline strip (amber strictly on `is-needs`); idle/cold tasks remain uncluttered, with session actions accessible in the Task `⋯` menu.
+- `.task-tabs` sits on a full-width bottom hairline (`border-bottom: 1px solid var(--border)`) separating task metadata from `Activity`, `Workers`, and `Files`, using `--active-tint` / `--ink` for the selected tab.
+
+### Motion & Loading
+- **Tokens:** `--ease-out` (`cubic-bezier(0.16, 1, 0.3, 1)`) governs entrances (sheets, modals, floating menus, incoming messages) across `--dur-fast` (`120ms`), `--dur-base` (`180ms`), and `--dur-slow` (`260ms`); `--ease-in-out` governs state shifts and calm breathing loops.
+- **Calm loading indicators:** Never use expanding radar-ping rings (`scale(2+)`) or linear top-edge gradient sweep bars. Active working states use restrained opacity/halo breathing on `.live-dot`, a staggered 3-dot pulse (`.working-dots`) inside active working cards, and a rounded-stroke SVG spinner matching `Icon.tsx`'s `1.8` stroke weight inside the send button.
+- **Reduced motion:** Every keyframe animation is wrapped in `@media (prefers-reduced-motion: no-preference)` so `prefers-reduced-motion: reduce` disables motion cleanly.
+
+## Component Guardrails & Explicit Refusals
+
+- **No decorative gradients or colored chrome:** Buttons, rails, and headers stay monochrome (`--btn-primary-bg`, `--surface`, `--hover`); never introduce saturated brand colors or gradient fills.
+- **No heavy card-in-card nesting:** Lists and task groups use `1px` hairlines (`--border`) instead of boxed drop-shadow cards.
+- **No ad-hoc pixel spacing:** Use `--space-*` and layout tokens from `tokens.css`; never invent one-off margins or paddings that break shared axes.
+- **No nested unaligned paddings:** Never pad a header differently from the rows beneath it; column headers and row cells must share the same grid tracks and edges.
+- **No amber outside `Needs you`:** Do not use `--warn` or `--warn-bg` for normal running states, counts, or decorative badges.

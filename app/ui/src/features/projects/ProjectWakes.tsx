@@ -3,42 +3,24 @@
 import { useState } from "react";
 import { transport } from "../../ipc/transport";
 import type { BotSummary, ProjectWake } from "../../ipc/types";
-
-function scheduleLabel(schedule: ProjectWake["schedule"]) {
-  if (!schedule) return "wait";
-  if (schedule.kind === "cron") return schedule.tz ? `cron ${schedule.cron} (${schedule.tz})` : `cron ${schedule.cron}`;
-  if (schedule.kind === "every") return `every ${schedule.seconds}s`;
-  if (schedule.kind === "at") return `at ${schedule.at}`;
-  if (schedule.kind === "in") return `in ${schedule.seconds}s`;
-  return "command wait";
-}
-
-function nextRunLabel(nextRun?: string | null) {
-  if (!nextRun) return "";
-  const timestamp = Date.parse(nextRun);
-  if (Number.isNaN(timestamp)) return `next ${nextRun}`;
-  const seconds = Math.max(0, Math.round((timestamp - Date.now()) / 1000));
-  if (seconds < 60) return `next in ${seconds}s`;
-  if (seconds < 3600) return `next in ${Math.ceil(seconds / 60)}m`;
-  if (seconds < 86400) return `next in ${Math.ceil(seconds / 3600)}h`;
-  return `next ${new Date(timestamp).toLocaleString()}`;
-}
+import { wakeNextRunLabel, wakeScheduleLabel } from "../../presentation";
 
 interface Props {
   project: string;
   wakes: ProjectWake[];
   bots: BotSummary[];
+  onWakeTerminal?: (project: string, seq: number, occurrence: number) => void;
   onRefresh?: () => Promise<unknown> | void;
   onError?: (error: unknown) => void;
 }
 
-function WakeRow({ project, wake, bots, onRefresh, onError }: Omit<Props, "wakes"> & { wake: ProjectWake }) {
+function WakeRow({ project, wake, bots, onWakeTerminal, onRefresh, onError }: Omit<Props, "wakes"> & { wake: ProjectWake }) {
   const [busy, setBusy] = useState(false);
   const names = (wake.to ?? []).map((id) => `@${bots.find((bot) => bot.id === id)?.name ?? id}`).join(" ");
   const meta = [
-    scheduleLabel(wake.schedule), names,
+    wakeScheduleLabel(wake.schedule), names,
     wake.worker ? `worker (${wake.worker.notify || "on_failure"})` : "bot knock",
-    wake.paused ? "paused" : nextRunLabel(wake.nextRun),
+    wake.paused ? "paused" : wakeNextRunLabel(wake.nextRun),
     wake.lastOutcome?.ending && `last ${wake.lastOutcome.ending}`,
   ].filter(Boolean).join(" · ");
   async function run(action: typeof transport.wakePause) {
@@ -54,6 +36,8 @@ function WakeRow({ project, wake, bots, onRefresh, onError }: Omit<Props, "wakes
       <span className="task-row-note">{meta}</span>
     </span>
     <span className="head-actions">
+      {wake.running?.name && onWakeTerminal && <button type="button" className="terminal-trigger" aria-label="Open Wake terminal"
+        onClick={() => onWakeTerminal(project, wake.seq, wake.running!.occurrence)}>&gt;_</button>}
       <button type="button" className="secondary" disabled={busy} onClick={() => void run(wake.paused ? transport.wakeResume : transport.wakePause)}>
         {wake.paused ? "Resume" : "Pause"}
       </button>
@@ -65,10 +49,11 @@ function WakeRow({ project, wake, bots, onRefresh, onError }: Omit<Props, "wakes
 
 export function ProjectWakes({ wakes, ...props }: Props) {
   const [open, setOpen] = useState(true);
-  if (!wakes.length) return null;
+  const projectWakes = wakes.filter((wake) => !wake.task);
+  if (!projectWakes.length) return null;
   return <details className="task-group wake-group" open={open}
     onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary className="group-title">Wakes {wakes.length}</summary>
-    <div className="task-group-body">{wakes.map((wake) => <WakeRow key={wake.seq} {...props} wake={wake} />)}</div>
+    <summary className="group-title">Wakes {projectWakes.length}</summary>
+    <div className="task-group-body">{projectWakes.map((wake) => <WakeRow key={wake.seq} {...props} wake={wake} />)}</div>
   </details>;
 }

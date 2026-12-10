@@ -140,3 +140,31 @@ export function agentDisplayName(command: unknown) {
   if (!base) return "";
   return base === "pi-real" ? "pi" : base;
 }
+
+function formatInterval(seconds?: number): string {
+  if (!seconds) return "0s";
+  if (seconds % 3600 === 0) return `${seconds / 3600}h`;
+  if (seconds % 60 === 0) return `${seconds / 60}m`;
+  return `${seconds}s`;
+}
+
+export function wakeScheduleLabel(schedule?: { kind: string; cron?: string; tz?: string; seconds?: number; at?: string } | null): string {
+  if (!schedule) return "wait";
+  if (schedule.kind === "cron") return schedule.tz ? `cron ${schedule.cron} (${schedule.tz})` : `cron ${schedule.cron}`;
+  if (schedule.kind === "every") return `every ${formatInterval(schedule.seconds)}`;
+  if (schedule.kind === "in") return `in ${formatInterval(schedule.seconds)}`;
+  if (schedule.kind === "at") return schedule.at ? `at ${new Date(schedule.at).toLocaleString()}` : "at";
+  if (schedule.kind === "now") return "now";
+  return "command wait";
+}
+
+export function wakeNextRunLabel(nextRun?: string | null): string {
+  if (!nextRun) return "";
+  const timestamp = Date.parse(nextRun);
+  if (Number.isNaN(timestamp)) return `next ${nextRun}`;
+  const seconds = Math.max(0, Math.round((timestamp - Date.now()) / 1000));
+  if (seconds < 60) return `next in ${seconds}s`;
+  if (seconds < 3600) return `next in ${Math.ceil(seconds / 60)}m`;
+  if (seconds < 86400) return `next in ${Math.ceil(seconds / 3600)}h`;
+  return `next ${new Date(timestamp).toLocaleString()}`;
+}

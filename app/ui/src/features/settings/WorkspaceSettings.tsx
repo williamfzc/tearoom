@@ -47,7 +47,7 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
 
   return (
     <>
-      <header className="f6-head"><h1 className="room-title" tabIndex={-1}>Settings</h1></header>
+      <header className="f6-head" data-tauri-drag-region="deep"><h1 className="room-title" tabIndex={-1}>Settings</h1></header>
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
           {SETTINGS_SECTIONS.map((section) => (

@@ -16,6 +16,7 @@ interface Props {
   activeTaskId: string | null;
   onTask?: (id: string) => void;
   onCreateTask?: (id: string) => void;
+  onWakeTerminal?: (project: string, seq: number, occurrence: number) => void;
   onRefresh?: () => Promise<unknown> | void;
   onDelete?: () => Promise<unknown> | void;
   onError?: (error: unknown) => void;
@@ -73,7 +74,7 @@ function ProjectMenu({ project, onDelete, onError }: Pick<Props, "project" | "on
   </Dropdown.Root>;
 }
 
-export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, onCreateTask, onRefresh, onDelete, onError }: Props) {
+export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, onCreateTask, onWakeTerminal, onRefresh, onDelete, onError }: Props) {
   const wakes = detail?.openWakes ?? [];
   const running = project.counts?.activeWorkers ?? 0;
   return <section className="f6-canvas project-workspace">
@@ -89,6 +90,6 @@ export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, 
     </header>
     <ProjectBoard project={{ ...project, openWakes: wakes }} tasks={project.tasks} bots={bots}
       activeTaskId={activeTaskId} onTask={onTask} onCreateTask={onCreateTask} />
-    <ProjectWakes project={project.id} wakes={wakes} bots={bots} onRefresh={onRefresh} onError={onError} />
+    <ProjectWakes project={project.id} wakes={wakes} bots={bots} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
   </section>;
 }

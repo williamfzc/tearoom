@@ -111,6 +111,10 @@ function EventRecord({ record, bots, taskId, recordsById, onReply, onOpenFile, l
   if (kind === "task_updated") return <TaskUpdated record={record} content={content} bots={bots} />;
   if (kind === "task_status") return <TaskStatus record={record} content={content} bots={bots} />;
   if (kind === "worker_policy_denied") return <CompactEvent record={record} dot="is-warn" text={`Worker blocked by policy: ${String(content.reason || content.requested || "not allowed")}`} />;
+  if (kind === "session_reset") {
+    const who = content.bot ? ` · @${botName(bots, String(content.bot))}` : "";
+    return <div className="session-reset-divider" data-seq={record.seq} data-session-reset-bot={String(content.bot || "")} aria-label="New task session" title={formatFullTime(record.at)}><span>New task session{who}</span></div>;
+  }
   return <Message record={record} bots={bots} taskId={taskId} recordsById={recordsById} links={links} onReply={onReply} onOpenFile={onOpenFile} />;
 }
 

@@ -117,8 +117,9 @@ The changed module has a clear owner.
 The dependency direction still runs one way.
 The lasting knowledge is in `docs/` as OKF-shaped Markdown, with links to the
 source of truth.
-Check product intent against [product.md](docs/product.md), shipped commands
-against [cli.md](docs/reference/cli.md), implementation gaps against
+Check product intent against [product.md](docs/product.md), visual and layout
+changes against [DESIGN.md](DESIGN.md), shipped commands against
+[cli.md](docs/reference/cli.md), implementation gaps against
 [status.md](docs/architecture/status.md), and evidence against
 [evaluations.md](docs/evaluations.md). When behavior changes, verify the
 relevant contract against the implementation and run the applicable checks.

@@ -22,6 +22,7 @@ interface Props {
   onWakeTerminal?: (project: string, seq: number, occurrence: number) => void;
   onTask?: (id: string) => void;
   onOpenFile?: (target: PreviewTarget) => void;
+  onOpenSchedules?: (bot: BotSummary) => void;
   onOpenSettings?: (bot: BotSummary) => void;
   onAddBot?: () => void;
   onRefresh?: () => Promise<unknown> | unknown;
@@ -72,7 +73,7 @@ function RecoveryMenu({ bot, project, onTerminal, onRefresh, onError }: Pick<Pro
 }
 
 export function BotDirectPage(props: Props) {
-  const { bot, directProject, agents, records, tasks, onTerminal, onWakeTerminal, onTask, onOpenFile, onOpenSettings, onAddBot, onRefresh, onError } = props;
+  const { bot, directProject, agents, records, tasks, onTerminal, onWakeTerminal, onTask, onOpenFile, onOpenSchedules, onOpenSettings, onAddBot, onRefresh, onError } = props;
   if (!bot) return <section className="f6-canvas project-workspace is-thread bot-direct-page">
     <header className="f6-head" data-tauri-drag-region="deep"><div className="f6-head-left" /><div className="head-actions" /></header>
     <div className="empty-panel"><p className="muted">No bots yet. Create a Bot to connect an Agent CLI.</p>
@@ -90,6 +91,9 @@ export function BotDirectPage(props: Props) {
         <span className="bot-model-badge">{summarizeBot(bot, agents)}</span>
       </div>
       <div className="head-actions">
+        <button type="button" className="secondary" onClick={() => onOpenSchedules?.(bot)}>
+          {directProject?.openWakes?.length ? `Schedules ${directProject.openWakes.length}` : "Schedules"}
+        </button>
         <button type="button" className="secondary" onClick={() => onOpenSettings?.(bot)}>Settings</button>
         {bot.directProjectId && <RecoveryMenu bot={bot} project={bot.directProjectId} onTerminal={onTerminal} onRefresh={onRefresh} onError={onError} />}
       </div>

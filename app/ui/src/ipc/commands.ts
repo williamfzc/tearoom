@@ -2,7 +2,7 @@
 // Command arguments use Tauri's camelCase keys and responses follow their Rust serializers.
 import type {
   AgentList, AttachmentRef, ChannelRef, FileContent, FilePreview, Id, PanelStatus, PanelTarget,
-  ProjectDetail, ProjectStatus, RecordDto, RuntimeStatus, ScopedFiles, TaskDetail, TerminalEvent,
+  ProjectDetail, ProjectStatus, ProjectWake, RecordDto, RuntimeStatus, ScopedFiles, TaskDetail, TerminalEvent,
   WorkerDto, WorkerPolicy, WorkspaceSnapshot,
 } from "./types";
 
@@ -32,6 +32,8 @@ export interface CommandArgs {
   task_delete: { task: Id; confirm: boolean };
   task_detail: { task: Id };
   task_records: { task: Id; after?: number; tail?: number };
+  task_bot_restart: { task: Id; bot: Id; confirm?: boolean; newSession?: boolean };
+  task_bot_new_session: { task: Id; bot: Id; confirm?: boolean };
   worker_list: { task?: Id; state?: string };
   worker_spawn: { task: Id; agent?: string; command?: string[]; prompt: string; cwd?: string; idempotencyKey?: string };
   worker_policy_update: { policy: WorkerPolicy };
@@ -55,6 +57,14 @@ export interface CommandArgs {
   remote_start: { origin?: string };
   remote_cancel: undefined;
   remote_stop: undefined;
+  wake_create: {
+    project: Id; text: string; task?: Id; to?: Id[];
+    cron?: string; tz?: string; every?: number; inSecs?: number; at?: string; until?: string;
+    run?: string[]; runCwd?: string; when?: "success" | "failure"; once?: boolean; timeoutSecs?: number;
+    workerAgent?: string; workerModel?: string; workerPrompt?: string; workerCwd?: string;
+    notify?: "always" | "on_failure" | "never"; idempotencyKey?: string;
+  };
+  wake_show: { project: Id; wakeSeq: number };
   wake_pause: { project: Id; wakeSeq: number };
   wake_resume: { project: Id; wakeSeq: number };
   wake_trigger: { project: Id; wakeSeq: number };
@@ -74,6 +84,8 @@ export interface CommandResult {
   project_records: { records: RecordDto[] };
   task_detail: TaskDetail;
   task_records: { records: RecordDto[] };
+  task_bot_restart: { task: Id; bot: Id; panel: string; restarted?: boolean; new_session?: boolean; seq?: number; acknowledged?: number };
+  task_bot_new_session: { task: Id; bot: Id; new_session: boolean; seq: number; acknowledged: number; panel: string };
   worker_list: { workers: WorkerDto[] };
   worker_policy_update: { policy: WorkerPolicy };
   runtime_status: RuntimeStatus;
@@ -92,5 +104,7 @@ export interface CommandResult {
   bot_file_read: FileContent;
   project_file_preview: FilePreview;
   task_file_preview: FilePreview;
+  wake_create: RecordDto;
+  wake_show: ProjectWake;
   [command: string]: unknown;
 }

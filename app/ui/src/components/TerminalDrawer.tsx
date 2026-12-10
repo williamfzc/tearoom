@@ -24,9 +24,8 @@ const encode = (text: string) => btoa(Array.from(new TextEncoder().encode(text),
 const decode = (text: string) => Uint8Array.from(atob(text), (ch) => ch.charCodeAt(0));
 
 function sameTarget(left: PanelTarget | null, right: PanelTarget) {
-  return Boolean(left && left.project === right.project && left.bot === right.bot
-    && left.worker === right.worker && left.wake?.seq === right.wake?.seq
-    && left.wake?.occurrence === right.wake?.occurrence);
+  return Boolean(left && left.project === right.project && left.task === right.task && left.bot === right.bot
+    && left.worker === right.worker && left.wake?.seq === right.wake?.seq && left.wake?.occurrence === right.wake?.occurrence);
 }
 
 function statusTone(state: string): StatusTone {
@@ -249,9 +248,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   useEffect(() => {
     const drawer = drawerRef.current;
     if (!drawer) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.stopPropagation(); close(); }
-    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); close(); } };
     drawer.addEventListener("keydown", onKeyDown);
     return () => drawer.removeEventListener("keydown", onKeyDown);
   }, [close]);
@@ -266,6 +263,9 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
       if (target.worker) {
         await transport.workerStop({ worker: target.worker });
         if (run === generation.current) setFeedback("Stop requested.");
+      } else if (target.task && target.bot) {
+        await transport.taskBotRestart({ task: target.task, bot: target.bot, confirm: true });
+        if (run === generation.current) show(target, current.label);
       } else if (target.project && target.bot) {
         await transport.projectRestart({ project: target.project, bot: target.bot, confirm: true });
         if (run === generation.current) show(target, current.label);

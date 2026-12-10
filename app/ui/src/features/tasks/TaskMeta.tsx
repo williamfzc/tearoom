@@ -77,17 +77,19 @@ function TaskAssignees({ task, bots, assign, unassign }: {
     if (picker.current) picker.current.open = false;
     void assign(bot.id, handoff);
   };
-  return <div className="assignee-strip"><span className="meta-label">Assigned</span>
-    {task.assignees.map((id) => { const name = bots.find((bot) => bot.id === id)?.name || id; return <span className="assignee-pill" key={id}>
-      <span>@{name}</span><button className="assignee-remove" aria-label={`Unassign @${name}`} type="button" onClick={() => void unassign(id)}>×</button>
-    </span>; })}
-    <details className="assignee-picker" ref={picker}>
-      <summary className="assignee-add" title="Assign Bot" aria-label="Assign Bot">+ Assign</summary>
-      <div className="menu-panel assignee-menu">{bots.filter((bot) => open || !task.assignees.includes(bot.id)).map((bot) => <Fragment key={bot.id}>
-        {!task.assignees.includes(bot.id) && <button className="menu-item" type="button" onClick={() => choose(bot, false)}>Assign @{bot.name}</button>}
-        {open && <button className="menu-item" type="button" onClick={() => choose(bot, true)}>Hand off to @{bot.name}</button>}
-      </Fragment>)}</div>
-    </details>
-    {!task.assignees.length && <span className="muted">Unassigned</span>}
-  </div>;
+  return <>
+    <span className="meta-label">Assigned</span>
+    <div className="assignee-strip">
+      {task.assignees.map((id) => { const name = bots.find((bot) => bot.id === id)?.name || id; return <span className="assignee-pill" key={id}>
+        <span>@{name}</span><button className="assignee-remove" aria-label={`Unassign @${name}`} type="button" onClick={() => void unassign(id)}>×</button>
+      </span>; })}
+      <details className="assignee-picker" ref={picker}>
+        <summary className="assignee-add" title="Assign Bot" aria-label="Assign Bot">+ Assign</summary>
+        <div className="menu-panel assignee-menu">{bots.filter((bot) => open || !task.assignees.includes(bot.id)).map((bot) => <Fragment key={bot.id}>
+          {!task.assignees.includes(bot.id) && <button className="menu-item" type="button" onClick={() => choose(bot, false)}>Assign @{bot.name}</button>}
+          {open && <button className="menu-item" type="button" onClick={() => choose(bot, true)}>Hand off to @{bot.name}</button>}
+        </Fragment>)}</div>
+      </details>
+    </div>
+  </>;
 }

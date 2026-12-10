@@ -91,7 +91,7 @@ function TaskRow({ task, bots, activeTaskId, onTask }: {
   const summary = (activity?.kind === "worker_active" && activity.text)
     || (activity?.kind !== "worker_active" && activity?.kind !== "task_created" && activity?.text)
     || task.statusNote || task.status_note || String(task.description || "").split("\n")[0];
-  const showState = reasons.length > 0 || !(task.workers?.active > 0);
+  const showState = reasons.length > 0;
   return <button type="button" className={`task-row${!reasons.length && task.workers?.active > 0 ? " is-live" : ""}`}
     data-task-id={task.id} aria-current={task.id === activeTaskId ? "true" : undefined}
     onClick={() => onTask?.(task.id)}>
@@ -174,7 +174,6 @@ function TaskGroups({ project, tasks, bots, activeTaskId, onTask, onClear }: Pro
     <button type="button" className="secondary" onClick={onClear}>Clear filters</button>
   </div>;
   return <>
-    {visible.length > 0 && <div className="task-board-columns"><span aria-hidden="true" /><span>Task</span><span className="task-row-side">Status</span></div>}
     {groups.filter(([, , rows]) => rows.length).map(([key, label, rows, defaultOpen]) => (
       <TaskGroup key={`${project.id}:${key}`} groupKey={`${project.id}:${key}`} label={label} rows={rows}
         bots={bots} activeTaskId={activeTaskId} onTask={onTask} defaultOpen={defaultOpen} />

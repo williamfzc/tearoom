@@ -9,6 +9,7 @@ import { FilePreviewDrawer, type PreviewTarget } from "./components/MediaPreview
 import type { TerminalDrawerHandle } from "./components/TerminalDrawer";
 import { WorkspaceRail } from "./features/rail/WorkspaceRail";
 import { CreateModal, type CreateKind } from "./features/createModal";
+import { BotSchedulesModal } from "./features/bots/BotSchedulesModal";
 import { BotSettingsModal } from "./features/bots/BotSettingsModal";
 import { BotDirectPage } from "./features/bots/BotDirectPage";
 import { ProjectWorkspace } from "./features/projects/ProjectWorkspace";
@@ -17,7 +18,7 @@ import { WorkspaceSettings } from "./features/settings/WorkspaceSettings";
 import { useWorkspace, type Route } from "./state/useWorkspace";
 import { copyText } from "./presentation";
 
-type Modal = { kind: CreateKind; projectId?: string } | { kind: "bot-settings"; bot: BotSummary };
+type Modal = { kind: CreateKind; projectId?: string } | { kind: "bot-settings"; bot: BotSummary } | { kind: "bot-schedules"; bot: BotSummary };
 
 function focus(selector: string) {
   document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
@@ -160,11 +161,15 @@ export function Shell() {
           data-action="open-runtime-recovery" onClick={() => navigate("settings", null)}>Runtime &amp; recovery</button>}
       </p>}
       peek={activeTask && <TaskInspector key={activeTask.id} task={activeTask}
+        projectId={taskProjectId}
         projectTitle={projects.find((project) => project.id === taskProjectId)?.title}
         bots={bots} records={currentTaskRead?.records ?? []} workers={currentTaskRead?.workers ?? []}
+        waitingWake={("waitingWake" in activeTask ? activeTask.waitingWake : undefined) ?? currentProjectRead?.detail?.openWakes?.find((w) => w.task === activeTask.id || ("waiting_wake_seq" in activeTask && w.seq === activeTask.waiting_wake_seq)) ?? null}
         activeFile={previewFile?.scope === "task" && previewFile.id === activeTask.id ? previewFile.file : null}
         onOpenFile={openFile} tasks={tasks} onTask={openTask}
         onClose={closeTask} onTerminal={(worker, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ worker }, name); }}
+        onBotTerminal={(task, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ task, bot }, name); }}
+        onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
         onDelete={async () => { closeTask(); await refresh(); }}
         onCopyCli={async (target) => copyText(target.joinRecipe || (await transport.taskDetail({ task: target.id })).joinRecipe)}
         onRefresh={refresh} onError={reportError} />}>
@@ -175,11 +180,13 @@ export function Shell() {
         tasks={tasks} agents={agents} onTask={openTask} onOpenFile={openFile}
         onTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
         onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
+        onOpenSchedules={(bot) => openModal({ kind: "bot-schedules", bot })}
         onOpenSettings={(bot) => openModal({ kind: "bot-settings", bot })}
         onAddBot={() => openCreate("bot")} onRefresh={refresh} onError={reportError} />
       : activeProject ? <ProjectWorkspace key={activeProject.id} project={activeProject}
         detail={currentProjectRead?.detail} bots={bots} activeTaskId={taskId}
         onTask={openTask} onCreateTask={() => openCreate("task", activeProject.id)}
+        onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
         onRefresh={refresh} onDelete={refresh} onError={reportError} />
       : <section className="f6-canvas home-empty">
         <h1 className="room-title">Start your workspace</h1>
@@ -189,11 +196,16 @@ export function Shell() {
         </div>
       </section>}
     </WorkspacePanes>
-    {modal && <WorkspaceDialog label={modal.kind === "bot-settings" ? `${modal.bot.name} Settings` : `New ${modal.kind}`}
+    {modal && <WorkspaceDialog label={modal.kind === "bot-settings" ? `${modal.bot.name} Settings` : modal.kind === "bot-schedules" ? `${modal.bot.name} Schedules` : `New ${modal.kind}`}
       returnFocus={modalFocus} onClose={() => setModal(null)}>
       {modal.kind === "bot-settings" ? <BotSettingsModal bot={modal.bot} agents={agents}
         onCancel={() => setModal(null)} onSaved={async () => { setModal(null); await refresh(); }}
         onDeleted={async () => { navigate("home", null); await refresh(); }} />
+      : modal.kind === "bot-schedules" ? <BotSchedulesModal bot={modal.bot}
+        wakes={currentProjectRead?.id === modal.bot.directProjectId ? (currentProjectRead.detail.openWakes ?? []) : []}
+        agents={agents} workerPolicy={snapshot.workerPolicy} onCancel={() => setModal(null)}
+        onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
+        onChanged={refresh} />
       : <CreateModal kind={modal.kind} snapshot={snapshot} projectId={modal.projectId} onCancel={() => setModal(null)}
         onBot={async (created) => { navigate("bot", created.id); }}
         onProject={async (id) => { navigate("project", id); }}

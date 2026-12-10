@@ -83,7 +83,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <button type="button" className="icon-button composer-attach" aria-label="Attach files" title="Attach files" onClick={() => attachmentRef.current?.trigger()}><Icon name="attach" size={16} /></button>
         {props.description}
       </div>
-      <button ref={submitRef} className={`primary composer-send${busy ? " is-sending" : ""}`} type="submit" aria-label={props.submitLabel} title={props.submitLabel} disabled={busy || (!draft.text.trim() && !attachments.ready) || attachments.waiting > 0}>{busy ? <span className="send-spinner" aria-hidden="true" /> : <Icon name="send" size={15} />}</button>
+      <button ref={submitRef} className={`primary composer-send${busy ? " is-sending" : ""}`} type="submit" aria-label={props.submitLabel} title={props.submitLabel} disabled={busy || (!draft.text.trim() && !attachments.ready) || attachments.waiting > 0}>{busy ? <span className="send-spinner" aria-hidden="true"><Icon name="spinner" size={15} /></span> : <Icon name="send" size={15} />}</button>
     </div>
   </form>;
 });

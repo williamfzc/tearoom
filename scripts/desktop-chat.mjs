@@ -43,7 +43,7 @@ async function runScenario(name, body, options = {}) {
     const state = {
       initialized: false, nextProject: 1, nextTask: 1, nextWorker: 1,
       bots: [], projects: [], tasks: [], workers: [], projectRecords: new Map(),
-      taskRecords: new Map(), files: new Map(), calls: [], panels: new Map(), idempotency: new Map(),
+      taskRecords: new Map(), taskSessions: new Map(), files: new Map(), calls: [], panels: new Map(), idempotency: new Map(),
       failNextProjectSend: false, failNextUpload: false, uploads: new Map(), stall: null,
       serviceError: "", runtime: { serviceRunning: true, hcReachable: true, hcSocket: "/tmp/tearoom-hc.sock" },
       workerPolicy: { defaultAgent: "pi", allowCustomCommand: false, agents: { pi: { allowed: true, model: null } } },
@@ -134,7 +134,36 @@ async function runScenario(name, body, options = {}) {
         })),
       };
     };
-    const detailTask = (id) => ({ ...task(id), workers: state.workers.filter((x) => x.task_id === id).map(workerWire) });
+    const detailTask = (id) => {
+      const item = task(id);
+      const proj = project(item.projectId);
+      const waitingWake = item.waiting_wake_seq != null
+        ? (proj?.openWakes || []).find((w) => w.seq === item.waiting_wake_seq) ?? null
+        : null;
+      const sessionMap = state.taskSessions.get(id) || new Map();
+      const orderedBotIds = [...item.assignees];
+      for (const bid of sessionMap.keys()) if (!orderedBotIds.includes(bid)) orderedBotIds.push(bid);
+      const botSessions = orderedBotIds.map((botId) => {
+        const seeded = sessionMap.get(botId);
+        const panelInfo = state.panels.get(`task:${id}:${botId}`);
+        return {
+          bot: botId,
+          panel: seeded?.panel ?? `task:${id}:${botId}`,
+          live: seeded?.live ?? Boolean(panelInfo?.live),
+          status: seeded?.status ?? panelInfo?.state ?? null,
+          activity: seeded?.activity ?? null,
+          attention: seeded?.attention ?? "",
+          unread: seeded?.unread ?? 0,
+        };
+      });
+      return {
+        ...item,
+        waiting_wake_seq: item.waiting_wake_seq ?? null,
+        waitingWake,
+        botSessions,
+        workers: state.workers.filter((x) => x.task_id === id).map(workerWire),
+      };
+    };
 
     window.__STATE__ = state;
     window.__MOCK__ = {
@@ -155,9 +184,55 @@ async function runScenario(name, body, options = {}) {
       },
       wake(projectId, text = "Run nightly checks") {
         const item = project(projectId);
-        const rec = addRecord("project", projectId, item.bots[0], { wake: { text, schedule: { kind: "in", seconds: 600 }, status: "open" } });
+        const rec = addRecord("project", projectId, item.bots[0] || "owner", { wake: { text, schedule: { kind: "in", seconds: 600 }, status: "open" } });
         item.openWakes = [...(item.openWakes || []), { seq: rec.seq, text, schedule: { kind: "in", seconds: 600 }, status: "open" }];
         return rec.seq;
+      },
+      seedWake(projectId, overrides = {}) {
+        const item = project(projectId);
+        const rec = addRecord("project", projectId, overrides.author || item.bots[0] || "owner", {
+          text: overrides.text || "Scheduled wake",
+          wake: { text: overrides.text || "Scheduled wake" },
+        });
+        const entry = {
+          seq: rec.seq,
+          author: rec.author,
+          text: overrides.text || "Scheduled wake",
+          life: overrides.life || "routine",
+          task: overrides.task ?? null,
+          to: overrides.to || (item.bots.length ? [item.bots[0]] : []),
+          schedule: overrides.schedule || { kind: "cron", cron: "0 9 * * *", tz: "UTC" },
+          run: overrides.run ?? null,
+          when: overrides.when ?? null,
+          once: Boolean(overrides.once),
+          worker: overrides.worker ?? null,
+          paused: Boolean(overrides.paused),
+          dormant: Boolean(overrides.dormant),
+          nextRun: overrides.nextRun ?? new Date(Date.now() + 3600_000).toISOString(),
+          running: overrides.running ?? null,
+          lastOutcome: overrides.lastOutcome ?? null,
+        };
+        item.openWakes = [...(item.openWakes || []), entry];
+        if (entry.task) {
+          const t = task(entry.task);
+          if (t) {
+            t.waiting_wake_seq = rec.seq;
+            t.status = "waiting";
+            t.statusNote = entry.text;
+            t.status_note = entry.text;
+            syncProject(item);
+          }
+        }
+        return entry;
+      },
+      setWakeRunning(projectId, seq, running) {
+        const item = project(projectId);
+        const w = (item?.openWakes || []).find((entry) => entry.seq === Number(seq));
+        if (w) w.running = running;
+      },
+      setTaskSession(taskId, botId, session) {
+        if (!state.taskSessions.has(taskId)) state.taskSessions.set(taskId, new Map());
+        state.taskSessions.get(taskId).set(botId, { ...session });
       },
       attention(projectId, botId) {
         const item = project(projectId);
@@ -315,10 +390,97 @@ async function runScenario(name, body, options = {}) {
           if (state.failNextProjectSend) { state.failNextProjectSend = false; throw new Error("lost response after commit"); }
           return rec;
         }
+        if (command === "wake_create") {
+          const item = project(args.project);
+          if (args.idempotencyKey && state.idempotency.has(args.idempotencyKey)) return state.idempotency.get(args.idempotencyKey);
+          const schedule = args.cron
+            ? { kind: "cron", cron: args.cron, tz: args.tz || undefined }
+            : args.every
+              ? { kind: "every", seconds: Number(args.every) }
+              : args.inSecs
+                ? { kind: "in", seconds: Number(args.inSecs) }
+                : args.at
+                  ? { kind: "at", at: args.at }
+                  : { kind: "now" };
+          const life = args.cron || (args.every && !args.once) ? "routine" : "wait";
+          const rec = addRecord("project", item.id, "owner", { text: args.text, wake: { ...args, schedule } });
+          const nextRun = args.inSecs
+            ? new Date(Date.now() + Number(args.inSecs) * 1000).toISOString()
+            : args.every
+              ? new Date(Date.now() + Number(args.every) * 1000).toISOString()
+              : args.cron
+                ? new Date(Date.now() + 3600_000).toISOString()
+                : null;
+          const entry = {
+            seq: rec.seq,
+            author: "owner",
+            text: args.text,
+            life,
+            task: args.task ?? null,
+            to: args.to || [],
+            schedule,
+            run: args.run?.length ? { command: [...args.run], cwd: args.runCwd ?? null } : null,
+            when: args.when ?? null,
+            once: Boolean(args.once),
+            worker: args.workerPrompt ? {
+              command: [args.workerAgent || "pi", ...(args.workerModel ? ["--model", args.workerModel] : [])],
+              prompt: args.workerPrompt,
+              notify: args.notify || "on_failure",
+            } : null,
+            paused: false,
+            dormant: false,
+            nextRun,
+            running: null,
+            lastOutcome: null,
+          };
+          item.openWakes = [...(item.openWakes || []), entry];
+          if (args.task) {
+            const bound = task(args.task);
+            if (bound) {
+              bound.status = "waiting";
+              bound.statusNote = args.text;
+              bound.status_note = args.text;
+              bound.waiting_wake_seq = rec.seq;
+              bound.updated = now();
+              syncProject(item);
+            }
+          }
+          if (args.idempotencyKey) state.idempotency.set(args.idempotencyKey, rec);
+          return rec;
+        }
+        if (command === "wake_show") {
+          const item = project(args.project);
+          return (item?.openWakes || []).find((w) => w.seq === Number(args.wakeSeq)) || null;
+        }
+        if (command === "wake_pause" || command === "wake_resume") {
+          const item = project(args.project);
+          const w = (item?.openWakes || []).find((entry) => entry.seq === Number(args.wakeSeq));
+          if (w) w.paused = command === "wake_pause";
+          return { seq: Number(args.wakeSeq), paused: Boolean(w?.paused) };
+        }
+        if (command === "wake_trigger") {
+          const item = project(args.project);
+          const w = (item?.openWakes || []).find((entry) => entry.seq === Number(args.wakeSeq));
+          if (w) w.lastOutcome = { ending: "fired", at: now(), text: w.text };
+          return { triggered: true, wakeSeq: Number(args.wakeSeq) };
+        }
         if (command === "wake_cancel") {
           const item = project(args.project);
-          item.openWakes = (item.openWakes || []).filter((w) => w.seq !== Number(args.wakeSeq));
-          return { canceled: true, wakeSeq: Number(args.wakeSeq) };
+          const seq = Number(args.wakeSeq);
+          const existing = (item?.openWakes || []).find((w) => w.seq === seq);
+          item.openWakes = (item.openWakes || []).filter((w) => w.seq !== seq);
+          if (existing?.task) {
+            const bound = task(existing.task);
+            if (bound && bound.waiting_wake_seq === seq) {
+              bound.waiting_wake_seq = null;
+              bound.status = "in_progress";
+              bound.statusNote = "";
+              bound.status_note = "";
+              bound.updated = now();
+              syncProject(item);
+            }
+          }
+          return { canceled: true, wakeSeq: seq };
         }
         if (command === "task_create") {
           const id = `task-${state.nextTask++}`;
@@ -365,6 +527,25 @@ async function runScenario(name, body, options = {}) {
           state.tasks = state.tasks.filter((x) => x.id !== args.task);
           if (item) syncProject(project(item.projectId));
           return { deleted: args.task };
+        }
+        if (command === "task_bot_new_session" || (command === "task_bot_restart" && args.newSession)) {
+          const rec = addRecord("task", args.task, "owner", {
+            type: "session_reset", bot: args.bot, text: "Started a new task session",
+          });
+          const sMap = state.taskSessions.get(args.task);
+          if (sMap?.has(args.bot)) {
+            const cur = sMap.get(args.bot);
+            sMap.set(args.bot, { ...cur, live: false, status: null, attention: "", unread: 0 });
+          }
+          return { task: args.task, bot: args.bot, new_session: true, seq: rec.seq, acknowledged: 1, panel: `task:${args.task}:${args.bot}` };
+        }
+        if (command === "task_bot_restart") {
+          const sMap = state.taskSessions.get(args.task);
+          if (sMap?.has(args.bot)) {
+            const cur = sMap.get(args.bot);
+            sMap.set(args.bot, { ...cur, attention: "" });
+          }
+          return { task: args.task, bot: args.bot, panel: `task:${args.task}:${args.bot}`, restarted: true };
         }
         if (command === "worker_list") return { workers: state.workers.filter((x) => !args.task || x.task_id === args.task).map(workerWire) };
         if (command === "worker_spawn") {
@@ -425,7 +606,10 @@ async function runScenario(name, body, options = {}) {
           const p = [...state.panels.values()][0]; if (p) p.state = "ready"; return { ok: true };
         }
         if (command === "panel_info") {
-          const key = args.worker ? `worker:${args.worker}` : `${args.project}:${args.bot}`;
+          const key = args.worker ? `worker:${args.worker}`
+            : args.wake ? `wake:${args.project}:${args.wake.seq}:${args.wake.occurrence}`
+              : args.task ? `task:${args.task}:${args.bot}`
+                : `${args.project}:${args.bot}`;
           const info = state.panels.get(key) || { panel: "demo", live: true, state: "ready" };
           return { panel: info.panel || "demo", live: info.live !== false, status: info.state || "ready", reason: info.reason || "", session: key };
         }
@@ -1668,6 +1852,405 @@ await runScenario("Unified composer mentions, IME, multiline, undo, and drafts",
   check("an empty focused editor survives polling without losing focus",
     await reopened.evaluate((node) => node === document.activeElement && node.textContent === ""));
 });
+
+await runScenario("Bot Schedules modal lifecycle and Wake terminal", async (page) => {
+  await openWorkspace(page);
+  await createBotViaRail(page, "GLM-5.3-Flash");
+  const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
+  const directId = await page.evaluate(() => window.__STATE__.bots[0].directProjectId);
+
+  const schedulesBtn = page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: /^Schedules(?:\s+\d+)?$/ });
+  await schedulesBtn.click();
+  const dialog = page.locator("#modal-host .modal-form");
+  await dialog.waitFor();
+  check("Bot Schedules modal opens empty with guidance copy",
+    (await dialog.textContent()).includes("@pi · Schedules")
+    && (await dialog.textContent()).includes("No standing schedules on @pi yet."));
+
+  // Seed an existing schedule with prompt, precheck command, tail output, and a running terminal.
+  const seeded = await page.evaluate(([did, bid]) => window.__MOCK__.seedWake(did, {
+    text: "Nightly test patrol",
+    schedule: { kind: "cron", cron: "0 2 * * *", tz: "UTC" },
+    to: [bid],
+    run: { command: ["scripts/check.sh", "--quick"] },
+    when: "failure",
+    worker: { command: ["pi"], prompt: "Investigate any failing integration test.", notify: "on_failure" },
+    running: { occurrence: 4, name: "tr-wake-patrol", startedMs: Date.now() - 8000 },
+    lastOutcome: { ending: "done", tail: "ok: 42 checks passed\n0 regressions" },
+  }), [directId, botId]);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.waitForSelector("#modal-host", { state: "hidden" });
+  await page.locator(`#rail-bots .rail-bot-item[data-bot-id="${botId}"]`).click();
+  await page.waitForFunction(() => document.querySelector("#workspace-view .bot-direct-page")?.textContent.includes("Schedules 1"));
+  await schedulesBtn.click();
+  await dialog.waitFor();
+
+  const patrolCard = dialog.locator(".schedule-card").filter({ hasText: "Nightly test patrol" });
+  await patrolCard.waitFor();
+  check("existing schedule renders metadata and collapsed details",
+    (await patrolCard.textContent()).includes(`e${seeded.seq}`)
+    && (await patrolCard.textContent()).includes("Running")
+    && !(await patrolCard.locator(".schedule-tail").isVisible()));
+  await patrolCard.locator(".schedule-details > summary").click();
+  check("expanding schedule details reveals precheck command, Worker prompt, and tail output",
+    await patrolCard.locator(".schedule-tail").isVisible()
+    && (await patrolCard.textContent()).includes("scripts/check.sh --quick")
+    && (await patrolCard.textContent()).includes("Investigate any failing integration test.")
+    && (await patrolCard.locator(".schedule-tail").textContent()).includes("42 checks passed"));
+
+  // Create a new cron + isolated Worker schedule with precheck command.
+  await dialog.getByRole("button", { name: "+ New schedule", exact: true }).click();
+  await dialog.getByLabel("Schedule name").fill("Daily repository summary");
+  await dialog.getByLabel("Cron expression").fill("30 9 * * 1-5");
+  await dialog.getByLabel("Timezone").fill("Asia/Shanghai");
+  await dialog.getByLabel("Worker prompt").fill("Summarize merged PRs and open blockers.");
+  await dialog.locator("details.onboarding-advanced > summary").click();
+  await dialog.getByLabel("Command", { exact: true }).fill("git status --short");
+  await dialog.getByRole("button", { name: "Save schedule", exact: true }).click();
+
+  const dailyCard = dialog.locator(".schedule-card").filter({ hasText: "Daily repository summary" });
+  await dailyCard.waitFor();
+  check("creating a cron/worker schedule invokes wake_create with full payload and shows it in the list",
+    await page.evaluate(([did, bid]) => {
+      const call = [...window.__STATE__.calls].reverse().find((c) => c.cmd === "wake_create");
+      return call?.args?.project === did
+        && call.args.text === "Daily repository summary"
+        && call.args.cron === "30 9 * * 1-5"
+        && call.args.tz === "Asia/Shanghai"
+        && call.args.workerAgent === "pi"
+        && call.args.workerPrompt === "Summarize merged PRs and open blockers."
+        && call.args.notify === "on_failure"
+        && call.args.to?.[0] === bid
+        && JSON.stringify(call.args.run) === JSON.stringify(["git", "status", "--short"])
+        && call.args.when === "failure"
+        && typeof call.args.idempotencyKey === "string";
+    }, [directId, botId])
+    && (await dialog.locator(".schedule-card").count()) === 2);
+
+  // Pause -> Resume -> Run now -> Cancel on the newly created schedule.
+  await dailyCard.getByRole("button", { name: "Pause", exact: true }).click();
+  await dailyCard.getByRole("button", { name: "Resume", exact: true }).waitFor();
+  check("Pause invokes wake_pause and updates card state to Paused",
+    (await dailyCard.locator(".schedule-status").textContent()) === "Paused"
+    && await page.evaluate(() => window.__STATE__.calls.some((c) => c.cmd === "wake_pause")));
+
+  await dailyCard.getByRole("button", { name: "Resume", exact: true }).click();
+  await dailyCard.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  check("Resume invokes wake_resume and restores active status",
+    await page.evaluate(() => window.__STATE__.calls.some((c) => c.cmd === "wake_resume")));
+
+  await dailyCard.getByRole("button", { name: "Run now", exact: true }).click();
+  await page.waitForFunction(() => window.__STATE__.calls.some((c) => c.cmd === "wake_trigger"));
+  check("Run now invokes wake_trigger", true);
+
+  await dailyCard.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dailyCard.waitFor({ state: "detached" });
+  check("Cancel invokes wake_cancel and removes the schedule from the list",
+    await page.evaluate(() => window.__STATE__.calls.some((c) => c.cmd === "wake_cancel")));
+
+  // Open live Wake terminal from the running patrol schedule.
+  await patrolCard.getByRole("button", { name: "Open Wake terminal", exact: true }).click();
+  await page.waitForSelector("#modal-host", { state: "hidden" });
+  await page.waitForSelector("#drawer:not([hidden])");
+  await page.waitForFunction(([did, seq]) => window.__STATE__.calls.some(({ cmd, args }) =>
+    cmd === "attach_panel" && args.project === did && args.wake?.seq === seq && args.wake?.occurrence === 4), [directId, seeded.seq]);
+  check("Wake terminal trigger closes the modal and attaches the live Wake terminal", true);
+});
+
+await runScenario("Task Wait strip lifecycle, command wait, and ProjectWakes isolation", async (page) => {
+  await openWorkspace(page);
+  await createBotViaRail(page, "GLM-5.3-Flash");
+  await createZeroBotProject(page, "Wait Board");
+  const projectId = await page.evaluate(() => window.__STATE__.projects.find((p) => !p.directBotId).id);
+  const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
+  await createTask(page, "Await external vendor", "Wait for reply or verification script.");
+  const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
+
+  // Add wait… must NOT be offered on a `todo` Task.
+  const taskMenuBtn = page.locator("#side-peek").getByRole("button", { name: "Task menu", exact: true });
+  await taskMenuBtn.click();
+  check("Add wait… is hidden on todo Tasks",
+    await page.getByRole("menuitem", { name: "Add wait…", exact: true }).count() === 0);
+  await page.keyboard.press("Escape");
+
+  // Transition to in_progress -> Add wait… becomes available.
+  await page.locator("#side-peek select[name='status']").selectOption("in_progress");
+  await page.waitForFunction((tid) => window.__STATE__.tasks.find((t) => t.id === tid)?.status === "in_progress", taskId);
+  await taskMenuBtn.click();
+  const addWaitItem = page.getByRole("menuitem", { name: "Add wait…", exact: true });
+  await addWaitItem.waitFor();
+  await addWaitItem.click();
+
+  // Create a timer wait (30 minutes).
+  const waitForm = page.locator("#side-peek .task-wait-form");
+  await waitForm.waitFor();
+  await waitForm.getByLabel("After").fill("30");
+  await waitForm.getByLabel("Unit").selectOption("minutes");
+  await waitForm.getByLabel("Wait note").fill("Check vendor email reply");
+  await waitForm.getByRole("button", { name: "Start wait", exact: true }).click();
+
+  const waitStrip = page.locator("#side-peek .wait-strip");
+  await waitStrip.waitFor();
+  const waitSeq = Number(await waitStrip.getAttribute("data-wake-seq"));
+  check("timer wait invokes wake_create with task binding and renders monochrome wait-strip",
+    await page.evaluate(([pid, tid, bid]) => {
+      const call = [...window.__STATE__.calls].reverse().find((c) => c.cmd === "wake_create");
+      return call?.args?.project === pid
+        && call.args.task === tid
+        && call.args.inSecs === 1800
+        && call.args.to?.[0] === bid
+        && call.args.text === "Check vendor email reply";
+    }, [projectId, taskId, botId])
+    && (await waitStrip.locator(".wait-strip-badge").textContent()) === "Waiting"
+    && (await waitStrip.locator(".wait-strip-title").textContent()) === "Check vendor email reply"
+    && (await waitStrip.textContent()).includes("Wakes @pi"));
+
+  // Add wait… is hidden while a wait is already active.
+  await taskMenuBtn.click();
+  check("Add wait… is hidden while the Task already has an active wait",
+    await page.getByRole("menuitem", { name: "Add wait…", exact: true }).count() === 0);
+  await page.keyboard.press("Escape");
+
+  // Task-bound wake must NOT leak into Project Board's ProjectWakes section.
+  check("Task-bound wake is hidden from Project Board ProjectWakes",
+    await page.locator("#workspace-view .wake-group").count() === 0);
+  // An unlinked Project-level wake still appears in ProjectWakes while the Task-bound wait stays hidden.
+  await page.evaluate((pid) => window.__MOCK__.wake(pid, "Project-level nightly check"), projectId);
+  await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
+  await page.waitForSelector("#workspace-view .wake-group");
+  check("ProjectWakes renders only unlinked Project wakes and excludes Task-bound waits",
+    await page.locator("#workspace-view .wake-row").count() === 1
+    && (await page.locator("#workspace-view .wake-row").textContent()).includes("Project-level nightly check")
+    && !(await page.locator("#workspace-view .wake-group").textContent()).includes("Check vendor email reply"));
+
+  // Run now and live terminal (>_) on the active wait strip.
+  await waitStrip.getByRole("button", { name: "Run now", exact: true }).click();
+  await page.waitForFunction((seq) => window.__STATE__.calls.some((c) => c.cmd === "wake_trigger" && c.args.wakeSeq === seq), waitSeq);
+  check("TaskWaitStrip Run now invokes wake_trigger for the bound wait", true);
+
+  await page.evaluate(([pid, seq]) => window.__MOCK__.setWakeRunning(pid, seq, {
+    occurrence: 2, name: "tr-wait-live", startedMs: Date.now() - 3000,
+  }), [projectId, waitSeq]);
+  await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
+  const waitTermBtn = waitStrip.getByRole("button", { name: "Open Wait terminal", exact: true });
+  await waitTermBtn.waitFor();
+  await waitTermBtn.click();
+  await page.waitForSelector("#drawer:not([hidden])");
+  await page.waitForFunction(([pid, seq]) => window.__STATE__.calls.some(({ cmd, args }) =>
+    cmd === "attach_panel" && args.project === pid && args.wake?.seq === seq && args.wake?.occurrence === 2), [projectId, waitSeq]);
+  check("TaskWaitStrip >_ button opens the live Wake terminal", true);
+  await page.locator("#drawer-close").click();
+  await page.waitForSelector("#drawer", { state: "hidden" });
+
+  // Cancel wait returns Task to in_progress and allows creating a command wait.
+  await waitStrip.getByRole("button", { name: "Cancel wait", exact: true }).click();
+  await waitStrip.waitFor({ state: "detached" });
+  check("Cancel wait clears the wait strip and resumes the Task to in_progress",
+    await page.evaluate(([seq, tid]) => window.__STATE__.calls.some((c) => c.cmd === "wake_cancel" && c.args.wakeSeq === seq)
+      && window.__STATE__.tasks.find((t) => t.id === tid)?.status === "in_progress", [waitSeq, taskId]));
+
+  // Create a command wait.
+  await taskMenuBtn.click();
+  await page.getByRole("menuitem", { name: "Add wait…", exact: true }).click();
+  await waitForm.waitFor();
+  await waitForm.getByLabel("Wait for").selectOption("command");
+  await waitForm.getByLabel("Command", { exact: true }).fill("./scripts/verify.sh --fast");
+  await waitForm.getByLabel("Wait note").fill("Wait for verify script");
+  await waitForm.getByRole("button", { name: "Start wait", exact: true }).click();
+  await waitStrip.waitFor();
+  check("command wait invokes wake_create with run argv and renders the command in wait-strip",
+    await page.evaluate(([pid, tid]) => {
+      const call = [...window.__STATE__.calls].reverse().find((c) => c.cmd === "wake_create");
+      return call?.args?.project === pid
+        && call.args.task === tid
+        && call.args.inSecs === undefined
+        && JSON.stringify(call.args.run) === JSON.stringify(["./scripts/verify.sh", "--fast"]);
+    }, [projectId, taskId])
+    && (await waitStrip.textContent()).includes("./scripts/verify.sh --fast")
+    && (await waitStrip.locator(".wait-strip-title").textContent()) === "Wait for verify script");
+});
+
+await runScenario("DESIGN.md layout invariants: 56px topbars, rail axis, responsive bounds", async (page) => {
+  await openWorkspace(page);
+  await createBotViaRail(page, "GLM-5.3-Flash");
+  await createZeroBotProject(page, "Alignment Check");
+  await createTask(page, "Verify visual grid", "Check 56px topbars and left rail axis.");
+  const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
+  await page.evaluate((tid) => window.__TAURI_INTERNALS__.invoke("worker_spawn", {
+    task: tid, agent: "pi", prompt: "Inspect alignment",
+  }), taskId);
+  await page.getByRole("tab", { name: /^Workers/ }).click();
+  const workerTerm = page.locator("#side-peek .active-worker-row button[aria-label='Open Worker terminal']").first();
+  await workerTerm.waitFor();
+  await workerTerm.click();
+  await page.waitForSelector("#drawer:not([hidden])");
+
+  const alignment = await page.evaluate(() => {
+    const f6 = document.querySelector("#workspace-view .f6-head")?.getBoundingClientRect();
+    const peek = document.querySelector("#side-peek .peek-bar")?.getBoundingClientRect();
+    const drawer = document.querySelector("#drawer .drawer-head")?.getBoundingClientRect();
+    const railHead = document.querySelector(".rail-head");
+    const railHeadPaddingTop = railHead ? parseFloat(getComputedStyle(railHead).paddingTop) : 0;
+    const railProjectsGroup = document.querySelector("#rail-scroll .rail-group")?.getBoundingClientRect();
+    const railBotsSection = document.querySelector("#rail-scroll .rail-bots-section");
+    const railBotsRect = railBotsSection?.getBoundingClientRect();
+    const railBotsMarginTop = railBotsSection ? getComputedStyle(railBotsSection).marginTop : "";
+    const railBrand = document.querySelector(".rail-brand")?.getBoundingClientRect();
+    const railSections = [...document.querySelectorAll(".rail-section")].map((n) => n.getBoundingClientRect().left);
+    const railProjectTitle = document.querySelector("#rail-projects .rail-item-title")?.getBoundingClientRect();
+    const railBotDot = document.querySelector("#rail-bots .rail-bot-item .live-dot")?.getBoundingClientRect();
+    const settingsIcon = document.querySelector("#workspace-settings-button svg")?.getBoundingClientRect();
+    const glyph = document.querySelector(".task-row .task-row-glyph");
+    const glyphStyle = glyph ? getComputedStyle(glyph) : null;
+    const glyphRect = glyph?.getBoundingClientRect();
+    return {
+      heights: [f6?.height, peek?.height, drawer?.height],
+      bottoms: [f6?.bottom, peek?.bottom, drawer?.bottom],
+      railHeadPaddingTop,
+      railSectionGap: railProjectsGroup && railBotsRect ? railBotsRect.top - railProjectsGroup.bottom : 999,
+      railBotsMarginTop,
+      railBrandLeft: railBrand?.left,
+      railSections,
+      railProjectLeft: railProjectTitle?.left,
+      railBotLeft: railBotDot?.left,
+      settingsLeft: settingsIcon?.left,
+      boardColumnsCount: document.querySelectorAll(".task-board-columns").length,
+      glyphBg: glyphStyle?.backgroundColor,
+      glyphWidth: glyphRect?.width,
+      nonNeedsRowStateCount: document.querySelectorAll(".task-row .task-row-state").length,
+    };
+  });
+  check("split-pane topbars lock to 56px with a continuous bottom hairline",
+    alignment.heights.every((h) => typeof h === "number" && Math.abs(h - 56) <= 1)
+    && Math.abs(alignment.bottoms[0] - alignment.bottoms[1]) <= 1
+    && Math.abs(alignment.bottoms[1] - alignment.bottoms[2]) <= 1,
+    JSON.stringify(alignment));
+  check("left rail has 40px top clearance, uniform PROJECTS/BOTS rhythm, and 20px left axis",
+    alignment.railHeadPaddingTop >= 40
+    && alignment.railSectionGap >= 0 && alignment.railSectionGap <= 40
+    && typeof alignment.railBrandLeft === "number"
+    && Math.abs(alignment.railBrandLeft - 20) <= 2
+    && alignment.railSections.length >= 2
+    && [...alignment.railSections, alignment.railProjectLeft, alignment.railBotLeft, alignment.settingsLeft]
+      .every((left) => typeof left === "number" && Math.abs(left - alignment.railBrandLeft) <= 2),
+    JSON.stringify(alignment));
+  check("decluttered Project Board omits redundant column header, circular glyph well, and repeated status text",
+    alignment.boardColumnsCount === 0
+    && alignment.glyphBg === "rgba(0, 0, 0, 0)"
+    && typeof alignment.glyphWidth === "number" && alignment.glyphWidth <= 20
+    && alignment.nonNeedsRowStateCount === 0,
+    JSON.stringify(alignment));
+
+  await page.locator("#drawer-close").click();
+  await page.waitForSelector("#drawer", { state: "hidden" });
+
+  // Zero horizontal overflow across desktop widths 760px..1920px on Project Board + Side Peek and Bot Direct Chat.
+  for (const width of [760, 980, 1024, 1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.waitForTimeout(100);
+    const ok = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")]
+      .every((node) => node.scrollWidth <= node.clientWidth + 1));
+    check(`${width}px Project Board + Task Peek has zero horizontal overflow`, ok);
+  }
+  await page.locator("#side-peek .peek-bar button[aria-label='Close Task']").click();
+  await page.waitForSelector("#side-peek", { state: "hidden" });
+  const directId = await page.evaluate(() => window.__STATE__.bots[0].directProjectId);
+  const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
+  await page.evaluate(async ([did, bid]) => {
+    await window.__TAURI_INTERNALS__.invoke("project_send", { project: did, as: bid, text: "First reply aligned at canvas left" });
+    await window.__TAURI_INTERNALS__.invoke("project_send", { project: did, as: bid, text: "Second reply for minimap alignment check" });
+  }, [directId, botId]);
+  await page.locator("#rail-bots .rail-bot-item").first().click();
+  await page.waitForSelector("#workspace-view .bot-direct-page .thread-minimap");
+  const minimapLayout = await page.evaluate(() => {
+    const title = document.querySelector("#workspace-view .room-title")?.getBoundingClientRect();
+    const record = document.querySelector("#workspace-view .record-card:not(.is-owner)")?.getBoundingClientRect();
+    const records = document.querySelector("#workspace-view .thread-records")?.getBoundingClientRect();
+    const minimap = document.querySelector("#workspace-view .thread-minimap")?.getBoundingClientRect();
+    return { titleLeft: title?.left, recordLeft: record?.left, recordsRight: records?.right, minimapLeft: minimap?.left };
+  });
+  check("Bot Direct Chat places minimap on the right and flush-aligns messages with the header",
+    typeof minimapLayout.minimapLeft === "number"
+    && typeof minimapLayout.recordLeft === "number"
+    && minimapLayout.minimapLeft > minimapLayout.recordLeft + 100
+    && Math.abs(minimapLayout.recordLeft - minimapLayout.titleLeft) <= 2,
+    JSON.stringify(minimapLayout));
+  for (const width of [760, 1024, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.waitForTimeout(100);
+    const ok = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")]
+      .every((node) => node.scrollWidth <= node.clientWidth + 1));
+    check(`${width}px Bot Direct Chat has zero horizontal overflow`, ok);
+  }
+}, { viewport: { width: 1440, height: 820 }, colorScheme: "dark" });
+
+await runScenario("Task Side-Thread UI: botSessions strip, task terminal, and New task session", async (page) => {
+  await openWorkspace(page);
+  await createBotViaRail(page, "GLM-5.3-Flash");
+  await createZeroBotProject(page, "Side Threads");
+  const projectId = await page.evaluate(() => window.__STATE__.projects.find((p) => !p.directBotId).id);
+  const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
+  await createTask(page, "Isolated side-thread task", "Verify task-scoped Bot session controls.");
+  const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
+
+  // Assign @pi; while cold/idle, no task-bot-sessions strip clutters the Task Side Peek.
+  await page.locator("#side-peek .assignee-picker > summary").click();
+  await page.locator("#side-peek .assignee-menu").getByRole("button", { name: "Assign @pi", exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 1);
+  check("cold Task Bot session keeps Task Side Peek uncluttered",
+    await page.locator("#side-peek .task-bot-sessions").count() === 0);
+
+  // Live working Task side-thread appears in .task-bot-sessions with terminal trigger.
+  await page.evaluate(([tid, bid]) => window.__MOCK__.setTaskSession(tid, bid, {
+    live: true, status: "working", activity: "Running isolated tests", unread: 0, attention: "",
+  }), [taskId, botId]);
+  await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
+  const botRow = page.locator(`#side-peek .task-bot-row[data-task-bot="${botId}"]`);
+  await botRow.waitFor();
+  check("live Task side-thread renders in TaskBotThreads with status and terminal trigger",
+    (await botRow.textContent()).includes("@pi")
+    && (await botRow.textContent()).includes("Working · Running isolated tests")
+    && await botRow.getByRole("button", { name: "Open @pi task terminal", exact: true }).isVisible());
+
+  // Clicking >_ attaches the exact { task, bot } terminal target.
+  await botRow.getByRole("button", { name: "Open @pi task terminal", exact: true }).click();
+  await page.waitForSelector("#drawer:not([hidden])");
+  await page.waitForFunction(([tid, bid]) => window.__STATE__.calls.some(({ cmd, args }) =>
+    cmd === "attach_panel" && args.task === tid && args.bot === bid && !args.project && !args.worker), [taskId, botId]);
+  check("Task Bot terminal trigger opens the { task, bot } side-thread terminal", true);
+  await page.locator("#drawer-close").click();
+  await page.waitForSelector("#drawer", { state: "hidden" });
+
+  // Blocked / attention Task side-thread raises amber is-needs strip with Open terminal and Restart.
+  await page.evaluate(([tid, bid]) => window.__MOCK__.setTaskSession(tid, bid, {
+    live: true, status: "blocked", activity: "Waiting on approval", unread: 1, attention: "Needs approval",
+  }), [taskId, botId]);
+  await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
+  await page.waitForSelector(`#side-peek .task-bot-row.is-needs[data-task-bot="${botId}"]`);
+  check("blocked Task side-thread shows needs-you styling with Open terminal and Restart",
+    await botRow.getByRole("button", { name: "Open @pi task terminal", exact: true }).isVisible()
+    && await botRow.getByRole("button", { name: "Restart", exact: true }).isVisible());
+
+  await botRow.getByRole("button", { name: "Restart", exact: true }).click();
+  await page.waitForFunction(([tid, bid]) => window.__STATE__.calls.some(({ cmd, args }) =>
+    cmd === "task_bot_restart" && args.task === tid && args.bot === bid && args.confirm === true), [taskId, botId]);
+  check("Restart button on TaskBotThreads invokes confirmed task_bot_restart", true);
+
+  // Task ⋯ menu exposes Open Bot terminal, New task session, and Restart task session.
+  const taskMenuBtn = page.locator("#side-peek").getByRole("button", { name: "Task menu", exact: true });
+  await taskMenuBtn.click();
+  check("Task menu exposes Task side-thread session controls",
+    await page.getByRole("menuitem", { name: "Open Bot terminal", exact: true }).isVisible()
+    && await page.getByRole("menuitem", { name: "New task session", exact: true }).isVisible()
+    && await page.getByRole("menuitem", { name: "Restart task session", exact: true }).isVisible());
+  await page.getByRole("menuitem", { name: "New task session", exact: true }).click();
+  await page.waitForSelector("#side-peek .session-reset-divider");
+  check("New task session invokes task_bot_new_session and renders session_reset divider in Activity",
+    await page.evaluate(([tid, bid]) => window.__STATE__.calls.some(({ cmd, args }) =>
+      cmd === "task_bot_new_session" && args.task === tid && args.bot === bid && args.confirm === true), [taskId, botId])
+    && (await page.locator("#side-peek .session-reset-divider").textContent()).includes("New task session")
+    && (await page.locator("#side-peek .session-reset-divider").textContent()).includes("@pi"));
+}, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
 server.close();
 if (scenarioFilter && ranScenarios === 0) {
