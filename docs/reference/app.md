@@ -51,21 +51,27 @@ Task workspaces) from **Bots** (direct conversational command centers):
 - **Layer 0 (Project Task Board or Bot Direct Chat):**
   - Selecting a **Project** renders a pure single-row header (inline-editable
     title, `+ New task`, `⋯` menu with `Copy CLI link` and `Delete Project` —
-    zero `Chat` tabs and zero Bot badges) above a Task filter bar (search,
-    status, tag, and `Needs your attention` when Tasks exist) and
-    hairline-grouped Tasks (`Needs you`, `In progress`, `Waiting`, `To do`,
-    `Done` collapsed by default when active tasks exist with `Show N more`,
-    `Canceled` collapsed). Each row's timestamp follows its latest Task
-    activity and advances its relative time without a full board refresh.
+    zero `Chat` tabs and zero Bot badges) above a quiet Task filter bar
+    (search, single-chevron status/tag selects, and `Needs your attention` when
+    Tasks exist) and hairline-grouped Tasks (`Needs you`, `In progress`,
+    `Waiting`, `To do`, `Done` collapsed by default when active tasks exist
+    with `Show N more`, `Canceled` collapsed) with bare 18px status glyphs and
+    no redundant `Task / Status` header bar or repeated group status labels
+    outside `Needs you`. Any unlinked Project-level Wakes appear below the
+    groups (with `Pause`/`Resume`, `Run now`, `Cancel`, and `>_` when running);
+    Task-bound Waits live inside their Task Side Peek instead. Each row's
+    timestamp follows its latest Task activity and advances its relative time
+    without a full board refresh.
   - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
     implicit direct Project (`direct_bot_id`): a clean single-row header (Bot
-    name, `Agent · Model`, live status dot, `Settings`, and a
+    name, `Agent · Model`, live status dot, `Schedules`, `Settings`, and a
     compact `⋯` menu with **Open terminal**, **New session**, **Restart Bot
-    session**, and **Retry / reset delivery**), a
-    Markdown stream with inline cross-project `#number` Task links, up to nine
-    navigation dots for clicking or dragging through turns, an inline
-    `is working…` status, and a docked `Enter`-to-send composer. The status
-    surfaces **Open terminal** when the session needs attention or input.
+    session**, and **Retry / reset delivery**), a left-aligned Markdown stream
+    with inline cross-project `#number` Task links, up to nine right-edge
+    navigation dots (opening their turn preview leftward for clicking or
+    dragging through turns), an inline `is working…` status, and a docked
+    `Enter`-to-send composer. The status surfaces **Open terminal** when the
+    session needs attention or input.
     Open questions remain in the transcript above the composer with their
     reply controls. Reply to a message to see its context while writing, and
     use **View original** to jump back from a reply. Older messages headed
@@ -75,27 +81,38 @@ Task workspaces) from **Bots** (direct conversational command centers):
     Records, acknowledges the old inbox backlog, resets delivery retries, and
     replaces the PTY after confirmation; **Restart Bot session** replaces only
     the PTY process and **Retry / reset delivery** clears knock backoff.
+    **Schedules** opens the Bot's standing automation modal (backed by Wakes on
+    its `direct_project`) to list, inspect prompts/commands/last output tails,
+    open live wake terminals (`>_`), pause/resume, run now, cancel, or create
+    cron/interval/one-shot schedules targeting an isolated Worker or the Bot.
 - **Layer 1 (High-Signal Task Side Peek):** selecting a Task from a Project
   board, a `#number` link in Bot Direct Chat, or a link in another Task comment
   opens the focused **Task Side Peek** (`Esc`/`×` dismisses and restores focus).
   Opening a Task closes the current file preview. The peek holds `#number` + `⋯`
-  (**Copy CLI link**, **Edit title & criteria**, **Delete Task**) + `×`, the
-  owning Project and title, a compact single-row **Status + Assignees** bar
-  (inline `Status` select and clickable `@assignee` pills + `+ Assign` toggle),
-  and aligned **Goal**
-  and **Progress** rows when those values are available. Progress comes from
-  recorded status reasons, Bot notes, and Worker results. Normal running Workers
-  live in the **Workers** tab (marked with a live green dot while active); above
-  the tabs, only a `blocked` / `error` active terminal raises an amber **Needs
-  you** strip with **Open terminal**. Lost or
-  unconfirmed runs remain in **Workers** and project-level Needs-you triage.
-  **Hand off** on an
-  open Task queues it for the chosen Bot and shows the handoff in **Activity**.
-  **Assigned** lists the responsible Bots; Workers are temporary execution
-  records and do not change that list.
-  The scrollable **Activity** tab
-  shows human and Bot comments, status transitions, handoffs, and policy
-  denials (with expandable long updates and routine `task_created` /
+  (**Copy CLI link**, **Edit title & criteria**, **Add wait…** when
+  `in_progress` without an active wait, per-Bot **Open Bot terminal** /
+  **New task session** / **Restart task session** when Bots are assigned or
+  active on the Task, **Delete Task**) + `×`, the owning Project and title, a
+  compact **Status + Assignees** strip (inline `Status` select and clickable
+  `@assignee` pills + `+ Assign` toggle), a conditional **Task Bot sessions**
+  strip (surfacing only live, unread, or attention-needing `(Task, Bot)`
+  side-threads with `>_` terminal trigger or amber **Open terminal** +
+  **Restart** when blocked/needing attention, leaving cold Tasks uncluttered),
+  an active **Wait** strip (when `waiting_wake_seq` is bound, showing the wait
+  note, countdown or command, live `>_` terminal trigger when running, `Run
+  now`, and `Cancel wait`) or inline **Add wait…** form (timer or command exit
+  waking a chosen Bot), and aligned **Goal** and **Progress** rows when those
+  values are available. Progress comes from recorded status reasons, Bot notes,
+  and Worker results. Normal running Workers live in the **Workers** tab
+  (marked with a live green dot while active); above the tabs, only a `blocked`
+  / `error` active terminal raises an amber **Needs you** strip with **Open
+  terminal**. Lost or unconfirmed runs remain in **Workers** and project-level
+  Needs-you triage. **Hand off** on an open Task queues it for the chosen Bot
+  and shows the handoff in **Activity**. **Assigned** lists the responsible
+  Bots; Workers are temporary execution records and do not change that list.
+  The scrollable **Activity** tab shows human and Bot comments, status
+  transitions, handoffs, `session_reset` **New task session** dividers, and
+  policy denials (with expandable long updates and routine `task_created` /
   non-handoff `task_updated` events grouped and collapsed by default).
   The **Workers** tab lists active Workers at the top (clicking a row or `>_`
   opens its live terminal, plus **Stop**) and settled runs below as expandable
@@ -133,11 +150,13 @@ Task workspaces) from **Bots** (direct conversational command centers):
   reopening the Task while the app remains loaded.
 - **Layer 2 (Terminal & File Preview Split View):** the right-hand third pane
   is shared between live `hc` terminals (`tearoom::hc::attach`) and file
-  previews. Choosing **Open terminal** from a Bot's `⋯` menu, clicking **Open
-  terminal** on a blocked session, or selecting an active Worker in the
-  **Workers** tab attaches its live terminal (`Esc`/`×` detaches without
-  stopping running processes); clicking a previewable Task file or attachment
-  opens it at full pane height with expand/fullscreen and `Esc`/`×` dismissal.
+  previews. Choosing **Open terminal** from a Bot's `⋯` menu, **Open Bot
+  terminal** / `>_` on a Task Bot side-thread (`{ task, bot }`), `>_` on a
+  running Wake, clicking **Open terminal** on a blocked session, or selecting
+  an active Worker in the **Workers** tab attaches its live terminal
+  (`Esc`/`×` detaches without stopping running processes); clicking a
+  previewable Task file or attachment opens it at full pane height with
+  expand/fullscreen and `Esc`/`×` dismissal.
 - **Seamless macOS window chrome:** Tauri overlay titlebar
   (`titleBarStyle: "Overlay"`, `hiddenTitle: true`).
 
@@ -163,11 +182,13 @@ composers have no native resize corner.
 
 ### Navigation & views
 
-- **Navigation rail:** split into two sections — **Projects**
-  above (`+`, title + amber `Needs you` count) and **Bots** below (`+`, status
-  dot with a text label, Bot name with model/status tooltip, and pending
-  direct-chat question count when a reply is needed). Implicit direct-chat
-  Projects never appear under **Projects**.
+- **Navigation rail:** stacked cleanly below macOS overlay traffic lights
+  (`40px` top clearance) inside one shared scroll area — **Projects** above
+  (`+`, title + amber `Needs you` count) and **Bots** directly below with a
+  subtle hairline divider (`+`, status dot with a text label, Bot name with
+  model/status tooltip, and pending direct-chat question count when a reply is
+  needed), keeping only **Settings** pinned in the rail footer. Implicit
+  direct-chat Projects never appear under **Projects**.
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
   macOS). **Appearance** applies System, Light, or Dark to the workspace and
   terminal and remembers the selection locally. **Workers / Agents** shows
@@ -228,17 +249,19 @@ refusals verbatim.
   active Worker counts, workspace tags), `available_agents` (probed local CLI
   catalog, `herdr-core` templates, readiness tiers, `baseCommand`, and
   discovered `models`), `agent_probe`, `hc_template_save`, `project_detail` /
-  `project_records`, `task_detail` / `task_records`, `worker_list`,
-  `panel_info`.
+  `project_records`, `task_detail` (including `botSessions` and `waitingWake`)
+  / `task_records`, `worker_list`, `wake_show`, `panel_info` (supporting
+  Project Bot, Task Bot `{ task, bot }`, Worker, and Wake targets).
 - **CLI-backed mutations:** `bot_create`, `bot_update`, `bot_delete`,
   `project_create` (optional `bots`), `project_update`, `project_delete`,
   `project_restart` (optional `new_session`), `project_new_session`,
   `project_send`, `task_create` (optional `assign_bots`),
   `task_update` (`assign_bots` / `unassign_bots`), `task_status`, `task_note`
-  (`to` / `reply_to` / `quiet`), `task_delete`, `worker_spawn`, `worker_stop`,
+  (`to` / `reply_to` / `quiet`), `task_delete`, `task_bot_restart` (optional
+  `new_session`), `task_bot_new_session`, `worker_spawn`, `worker_stop`,
   `reset_knock`, `runtime_status`, `service_restart`, `hc_restart`
-  (requires `confirm: true`), `wake_pause`, `wake_resume`, `wake_trigger`,
-  `wake_cancel`.
+  (requires `confirm: true`), `wake_create`, `wake_pause`, `wake_resume`,
+  `wake_trigger`, `wake_cancel`.
 - **Scoped files & terminal drawer:** `bot_files_list`, `bot_file_read`,
   `bot_file_write` (`bots/<id>/` containment; generated guides read-only),
   `project_files_open`, `task_files_open`, `task_file_preview`

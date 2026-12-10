@@ -48,9 +48,11 @@ workspace under `TEAROOM_SERVICE_DIR` (`XDG_STATE_HOME` derived).
 `PRAGMA user_version = 6`.
 
 - **Open and init gate:** `Store::open` refuses missing workspaces (exit 4)
-  and applies idempotent additive Format-6 schema extensions (`projects.direct_bot_id`,
-  `task_assignees`, and missing implicit direct Projects for existing Bots)
-  without changing `PRAGMA user_version = 6`; `bot create` initializes the
+  and applies idempotent additive Format-6 schema extensions (`workspace_settings`,
+  `projects.direct_bot_id`, `task_assignees`, `task_bot_inbox`,
+  `task_bot_knocks`, `active_task_bot_panels`, `workers.caller_task_id`, and
+  missing implicit direct Projects for existing Bots) without changing
+  `PRAGMA user_version = 6`; `bot create` or `project create` initializes the
   workspace on first write (`0700` on Unix). Any retired format — Format-5
   `tearoom.sqlite` (`user_version = 5`), Format-4 `store.json`, legacy SQLite
   2/3, or unknown versions — is refused with exit 4 and zero in-place
@@ -70,6 +72,13 @@ CREATE TABLE bots (
 CREATE TABLE counters (
     name  TEXT    PRIMARY KEY, -- 'project_number', 'task_number'
     value INTEGER NOT NULL
+);
+
+CREATE TABLE workspace_settings (
+    key        TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL
 );
 
 CREATE TABLE projects (
@@ -104,9 +113,9 @@ CREATE TABLE tasks (
 CREATE INDEX idx_tasks_project_status ON tasks(project_id, status);
 
 CREATE TABLE task_assignees (
-    task_id  TEXT    NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    bot_id   TEXT    NOT NULL REFERENCES bots(id)  ON DELETE CASCADE,
-    position INTEGER NOT NULL,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    bot_id  TEXT NOT NULL REFERENCES bots(id)  ON DELETE CASCADE,
+    created TEXT NOT NULL,
     PRIMARY KEY (task_id, bot_id)
 );
 CREATE INDEX idx_task_assignees_bot ON task_assignees(bot_id);
@@ -181,10 +190,46 @@ CREATE TABLE active_bot_panels (
     PRIMARY KEY (project_id, bot_id)
 );
 
+CREATE TABLE task_bot_inbox (
+    task_id    TEXT    NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    bot_id     TEXT    NOT NULL REFERENCES bots(id)  ON DELETE CASCADE,
+    inbox_seq  INTEGER NOT NULL, -- dense monotonic per (task_id, bot_id)
+    source_key TEXT    NOT NULL, -- e.g. 'task_note:<task>:<seq>', 'task_assignment:<task>:<seq>', 'worker:<wid>', 'wake:<proj>:<seq>:<occ>'
+    kind       TEXT    NOT NULL CHECK (kind IN ('message','worker_done','wake')),
+    ref_id     TEXT    NOT NULL, -- task:id:seq, worker_id, or wake firing seq
+    summary    TEXT    NOT NULL DEFAULT '',
+    created    TEXT    NOT NULL,
+    acked_at   TEXT    NULL,
+    PRIMARY KEY (task_id, bot_id, inbox_seq),
+    UNIQUE (task_id, bot_id, source_key)
+);
+CREATE INDEX idx_task_bot_inbox_unread ON task_bot_inbox(task_id, bot_id, inbox_seq)
+    WHERE acked_at IS NULL;
+
+CREATE TABLE task_bot_knocks (
+    task_id        TEXT    NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    bot_id         TEXT    NOT NULL REFERENCES bots(id)  ON DELETE CASCADE,
+    panel          TEXT    NOT NULL,
+    in_flight      INTEGER NOT NULL DEFAULT 0,
+    last_knock_seq INTEGER NOT NULL DEFAULT 0,
+    launch_fails   INTEGER NOT NULL DEFAULT 0,
+    knock_retries  INTEGER NOT NULL DEFAULT 0,
+    next_retry_ms  INTEGER NOT NULL DEFAULT 0,
+    attention      TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (task_id, bot_id)
+);
+
+CREATE TABLE active_task_bot_panels (
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    bot_id  TEXT NOT NULL REFERENCES bots(id)  ON DELETE CASCADE,
+    PRIMARY KEY (task_id, bot_id)
+);
+
 CREATE TABLE workers (
     id                TEXT    PRIMARY KEY, -- w-<8hex>
     task_id           TEXT    NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     caller_project_id TEXT    NULL REFERENCES projects(id) ON DELETE SET NULL,
+    caller_task_id    TEXT    NULL REFERENCES tasks(id)    ON DELETE SET NULL,
     caller_bot_id     TEXT    NULL,
     command_json      TEXT    NOT NULL,
     cwd               TEXT    NOT NULL,
@@ -243,7 +288,7 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
 
 | Stream | Kind | Exact JSON shape |
 |---|---|---|
-| `bot_inbox` `source_key` / `ref_id` | Task comment wakeup | `source_key = 'task_note:<task>:<seq>'`, `kind = 'message'`, `ref_id = 'task:<task>:<seq>'` (on each notified Bot's direct Project mailbox) |
+| `task_bot_inbox` `source_key` / `ref_id` | Task comment / handoff wakeup | `source_key = 'task_note:<task>:<seq>'` (or `'task_assignment:<task>:<seq>'`), `kind = 'message'`, `ref_id = 'task:<task>:<seq>'` (on each notified Bot's Task side-thread mailbox) |
 | Project / Task | Plain note | `"<text>"` |
 | Project | Addressed message | `{"text":"...","mentions":["<bot-id>\|owner"],"reply_to":42}` |
 | Project / Task | Structured ask | `{"text":"<question>","mentions":["owner"],"ask":{"options":["<opt1>","<opt2>"]}}` |

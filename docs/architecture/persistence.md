@@ -26,12 +26,14 @@ transactional state:
   artifact directories stay plain files so the owner, Bots, and Workers can
   read and write them directly.
 - **SQLite (`tearoom.sqlite`, `user_version = 6`):**
-  - Core entities: `bots`, `counters`, `projects`, `project_bots`, `tasks`,
-    `task_tags`.
+  - Core entities: `bots`, `counters`, `workspace_settings`, `projects`,
+    `project_bots`, `tasks`, `task_tags`, `task_assignees`.
   - Append-only streams: `project_records`, `task_records`, `idempotency`
     (with native SQLite foreign keys and `ON DELETE CASCADE`).
   - Runtime mailbox, Worker & Wake bookkeeping: `bot_inbox`, `bot_knocks`,
-    `active_bot_panels`, `workers`, `wake_runs`, `wake_progress`.
+    `active_bot_panels`, `task_bot_inbox`, `task_bot_knocks`,
+    `active_task_bot_panels`, `workers` (including `caller_task_id`),
+    `wake_runs`, `wake_progress`.
 - There are no per-project `.tearoom` directories, no Room hierarchy tables,
   no JSON sidecar state files, and no credential/admission files.
 
@@ -60,12 +62,13 @@ Every Project or Task Record append executes inside one SQLite
 4. Assigns the next dense `seq` for that stream and commits `*_records` and
    `idempotency` atomically.
 
-`Store::start_new_session` extends that transaction for the Project stream:
-when the Record type is `session_reset`, the same `BEGIN IMMEDIATE` writes the
-owner boundary, acknowledges every unread row that existed before it for the
-resolved `(Project, Bot)`, and clears that pair's knock retry columns. The
-Record carries `inbox_through` as the highest inbox sequence at the boundary;
-rows committed by later transactions remain unread.
+`Store::start_new_session` (Project stream) and `Store::start_new_task_session`
+(Task stream) extend that transaction for `session_reset`: the same
+`BEGIN IMMEDIATE` writes the owner boundary, acknowledges every unread row that
+existed before it for the resolved `(Project, Bot)` or `(Task, Bot)`, and clears
+that pair's knock retry columns. The Record carries `inbox_through` as the
+highest inbox sequence at the boundary; rows committed by later transactions
+remain unread.
 
 ### Explicit `tasks.status` with atomic audit
 
@@ -81,7 +84,8 @@ immutable `task_status` Record in `task_records` inside one `BEGIN IMMEDIATE`
 transaction**, including:
 
 - Explicit `task status --set ...` transitions (closing a Task also records
-  stop intent on active Workers and refuses new spawns);
+  stop intent on active Workers, refuses new spawns, acknowledges remaining
+  `task_bot_inbox` mail, and clears Task side-thread knock state);
 - Automatic `todo` → `in_progress` promotion on `worker spawn` (refused on
   closed Tasks);
 - Automatic `in_progress` → `waiting` (binding `tasks.waiting_wake_seq`) and

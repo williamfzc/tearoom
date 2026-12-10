@@ -25,6 +25,7 @@ This index only routes readers.
 | Path | What lives there |
 |---|---|
 | [product.md](product.md) | Authoritative product: Bot, Project, Task, Worker, push-hook delivery, invariants, refusals |
+| [DESIGN.md](../DESIGN.md) | Visual design system, spacing rhythm, alignment axes, and desktop UI guardrails |
 | [evaluations.md](evaluations.md) | Proof source: S1–S10 journeys, E1–E11 registry, hand-run evidence |
 | [domain/](domain/index.md) | Entity fields, S1–S10 user stories, and open questions |
 | [architecture/](architecture/index.md) | Layers, Format-6 persistence, Bot sessions, Worker lifecycle, Wakes, and status |

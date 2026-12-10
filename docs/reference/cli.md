@@ -49,6 +49,10 @@ tearoom task show --task <task> [--observe]
 tearoom task delete --task <task> [--confirm]
 tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>...] [--quiet] [--reply-to <seq>] [--idempotency-key <key>]
 tearoom task read --task <task> [--after e<seq>] [--tail <n>]
+tearoom task inbox --task <task> [--bot <bot>] [--all]
+tearoom task inbox ack --task <task> [--bot <bot>] --up-to <inbox-seq>
+tearoom task restart --task <task> --bot <bot> [--confirm] [--new-session]
+tearoom task new-session --task <task> --bot <bot> --confirm
 
 tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
 tearoom worker policy [show]
@@ -175,40 +179,57 @@ Otherwise it uses `owner`.
 - `task create --project <p> --title <t> [--description <d>] [--tag <tag>...] [--assign <bot>...]`
   creates a Task in status `todo` with monotonic `#number`, normalized tags,
   explicitly assigned Bots, and `tasks/<id>/files/`. Add `--handoff` to
-  exactly one `--assign <bot>` to queue a handoff to that Bot's direct inbox.
-  A Task stays in To do until someone starts it.
+  exactly one `--assign <bot>` to queue a handoff to that Bot's Task
+  side-thread inbox (`task_bot_inbox`). A Task stays in To do until someone
+  starts it.
 - `task update --task <t>` edits `--title`, `--description`, tags (`--add-tag`,
   `--remove-tag`), and assignees (`--assign`, `--unassign`).
   Use `--handoff` with exactly one `--assign <bot>` to queue a handoff to that
-  assigned Bot, including when it was already assigned. Plain `--assign` only
-  records responsibility. A handoff to the current Bot records the claim
-  without enqueueing a self-wake.
+  assigned Bot's Task side-thread inbox, including when it was already
+  assigned. Plain `--assign` only records responsibility. A handoff to the
+  current Bot records the claim without enqueueing a self-wake.
 - `task status --task <t> --set <status> --text <reason>` runs through the
   Store's Task transition guard, atomically updating `tasks.status`,
   `status_note`, and `waiting_wake_seq` and appending a `task_status` Record to
   `task_records`. A closed Task only moves back to `in_progress` (`reopened`,
   or `in_progress` with a reason); on an open Task `reopened` is a plain move
   to `in_progress`. Moving to `delivered` or `canceled` records stop intent on
-  all active Workers on that Task, refuses new spawns, and closes its bound
-  one-shot wake. Non-blank `--text` is required for `waiting`, `delivered`,
-  `canceled`, and reopening a closed Task.
+  all active Workers on that Task, refuses new spawns, closes its bound
+  one-shot wake, and acknowledges Task side-thread mail so live `(Task, Bot)`
+  terminals tear down immediately on the next service tick without affecting
+  other Tasks or Direct Chat. Non-blank `--text` is required for `waiting`,
+  `delivered`, `canceled`, and reopening a closed Task.
 - `task list [--project <p>] [--status ...] [--tag ...] [--query <text>]`
   prints matching Tasks as JSONL, with `assignees`, live Worker summary, and
   `needs_you` reasons.
 - `task show --task <t> [--observe]` prints Task metadata, `status`,
-  `status_note`, `tags`, `assignees`, `openAsks`, `filesDir`, `workers[]`,
-  `joinRecipe` (the same workspace exports as the Project recipe, then `tearoom
-  task show --task '#<number>'`), and live `needs_you` reasons (`ask`, `blocked`,
-  `attention` — the three sources defined in
+  `status_note`, `tags`, `assignees`, `botSessions`, `openAsks`, `filesDir`,
+  `workers[]`, `joinRecipe` (the same workspace exports as the Project recipe,
+  then `tearoom task show --task '#<number>'`), and live `needs_you` reasons
+  (`ask`, `blocked`, `attention` — the three sources defined in
   [product.md](../product.md#desktop-workspace)).
 - `task note` appends a comment, structured ask (`--to @owner [--ask-option
   ...]`), or reply (`--reply-to <seq>`) Record to `task_records` (refused for
   `TEAROOM_WORKER` targeting any Task other than `TEAROOM_TASK`). Unless
   `--quiet` is passed, non-Worker notes notify every Bot in `task.assignees`
-  plus explicit `--to @bot` targets (excluding `author`) on their direct session
-  inbox and activate the local service on demand.
+  plus explicit `--to @bot` targets (excluding `author`) on their isolated Task
+  side-thread inbox (`task_bot_inbox`) and activate the local service on demand.
 - `task read --task <t> [--after e<seq>] [--tail <n>]` prints JSONL Task
   Records purely without saving any cursor.
+- `task inbox --task <t> [--bot <bot>] [--all]` is **strictly read-only**:
+  prints unacknowledged `task_bot_inbox` items (defaulting `--bot` from
+  `TEAROOM_ACTOR`, `--all` includes acknowledged items) ordered by `inbox_seq`.
+- `task inbox ack --task <t> [--bot <bot>] --up-to <inbox-seq>` explicitly marks
+  `task_bot_inbox` rows with `inbox_seq <= <inbox-seq>` as acknowledged and
+  resets knock retry backoff without touching items arriving after
+  `<inbox-seq>`.
+- `task restart --task <t> --bot <bot> [--confirm] [--new-session]` stops that
+  `(Task, Bot)` side-thread `hc` terminal cleanly and resets its knock backoff
+  (refusing a `working` session unless `--confirm` is passed). Pass
+  `--new-session` (or use `task new-session --task <t> --bot <bot> --confirm`)
+  to atomically append an owner-authored `session_reset` Task Record,
+  acknowledge pre-existing unread `task_bot_inbox` items, and clear knock
+  retries before stopping the panel.
 - `task delete --task <t> [--confirm]` deletes the Task, its `task_records`,
   Workers, and `tasks/<id>/files/`.
 
@@ -235,8 +256,10 @@ Otherwise it uses `owner`.
     passed. The `pi` Worker preset adds the bundled lifecycle extension; Wake
     Workers use the same resolver. `--command` supplies full argv verbatim and
     substitutes `{prompt}` for non-OSC launch-with-prompt exit settlement).
-  - A Bot's Worker completion returns to its invoking Project inbox. The
-    CLI uses the Bot's direct inbox when its invoking Project is unavailable.
+  - A Bot's Worker completion returns to its invoking Task side-thread inbox
+    (`caller_task_id`, bound when `TEAROOM_TASK` and `TEAROOM_ACTOR` are set)
+    or its invoking Project inbox; the CLI falls back to the Bot's direct inbox
+    when neither invoking scope is set.
   - Atomically promotes a `todo` Task to `in_progress` (appending `task_status`),
     inserts the `workers` row + `worker_spawn` Record (returning the original
     `worker_id` on identical `--idempotency-key` retry), and starts the local

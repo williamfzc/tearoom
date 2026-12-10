@@ -48,7 +48,7 @@ restrained dependency budget:
 | Build tool | `Vite` (static SPA output to `app/dist/`) | Official Tauri v2 recommendation; fast HMR in `tauri dev`, clean static assets for WebView |
 | Language | `TypeScript` (`strict: true`, `noUncheckedIndexedAccess: true`) | Static contract across the ~48 Tauri IPC commands and view props |
 | UI framework | `React 19` | Declarative DOM reconciliation; first-class ecosystem for all required desktop primitives; highest accuracy for AI-assisted maintenance |
-| Styling | CSS with shared [desktop tokens](../../app/ui/src/styles/tokens.css) | Both themes use a neutral palette with amber for Needs you. Bold titles, quiet metadata, and filled pill selections establish hierarchy. |
+| Styling | CSS with [DESIGN.md](../../DESIGN.md) and shared [desktop tokens](../../app/ui/src/styles/tokens.css) | Both themes use a neutral palette with amber for Needs you. Bold titles, quiet metadata, and filled pill selections establish hierarchy. |
 | Editor | `@tiptap/react` (+ Document, Paragraph, Text, HardBreak, History, Placeholder, Mention) | Replaces hand-bundled `vendor/composer.min.js` and manual `MutationObserver` cleanup |
 | Pane layout | `react-resizable-panels` | Replaces hand-rolled pointer/keyboard resize formulas while enforcing bounded widths |
 | Overlays & menus | `@radix-ui/react-dialog`, `@radix-ui/react-dropdown-menu` | Accessible focus trapping, `Esc` dismissal, focus return, and viewport-safe positioning |
