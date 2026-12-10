@@ -5,13 +5,12 @@
 //! the caller.
 use super::attachments;
 use super::bots::resolve_bot_tx;
-use super::inbox::Source;
+use super::inbox::{enqueue_bot_direct_tx, Source};
 use super::knocks::reset_knock_tx;
 use super::projects::resolve_project_tx;
 use super::record_effects::{apply_wake_effects, apply_wake_firing, enqueue_mentions};
 use super::streams::{append_tx, used_key_tx, Stream};
 use super::task_events::with_woke_recipients;
-use super::task_mail::enqueue_task_tx;
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{AppendRequest, Record, RUNTIME_AUTHOR, WAKE_EVENT_TYPE};
@@ -119,8 +118,8 @@ impl Store {
         self.append_task_comment(task_ref, req, &[])
     }
 
-    /// Append a Task Record and atomically notify assigned/mentioned Bots on
-    /// their Task side-thread mailboxes when the Task is open.
+    /// Append a Task Record and atomically notify assigned/mentioned Bots in
+    /// their Direct Project mailboxes when the Task is open.
     pub fn append_task_comment(
         &self,
         task_ref: &str,
@@ -160,16 +159,16 @@ impl Store {
                 .unwrap_or("")
                 .trim();
             let summary = if text.is_empty() {
-                format!("#{} {}", task.number, task.title)
+                format!("Task #{} {}", task.number, task.title)
             } else {
-                format!("#{} {}: {text}", task.number, task.title)
+                format!("Task #{} {}: {text}", task.number, task.title)
             };
             let source = Source::TaskComment {
                 task: &task.id,
                 seq: appended.record.seq,
             };
             for bot_id in &seen {
-                enqueue_task_tx(&tx, &task.id, bot_id, source, &summary)?;
+                enqueue_bot_direct_tx(&tx, bot_id, source, &summary)?;
             }
         }
         let record = appended.record;
@@ -275,10 +274,14 @@ mod tests {
         assert_eq!(updated.status, TaskStatus::InProgress);
         assert_eq!(updated.waiting_wake_seq, None);
         let direct = store.bot_direct_project(&bot.id).unwrap().unwrap();
-        assert!(store.inbox(&direct, &bot.id, false).unwrap().is_empty());
-        let inbox = store.task_inbox(&task.id, &bot.id, false).unwrap();
+        assert!(store
+            .task_inbox(&task.id, &bot.id, false)
+            .unwrap()
+            .is_empty());
+        let inbox = store.inbox(&direct, &bot.id, false).unwrap();
         assert_eq!(inbox.len(), 1);
         assert_eq!(inbox[0].kind, "wake");
         assert_eq!(inbox[0].ref_id, wake_rec.seq.to_string());
+        assert!(inbox[0].summary.contains(&format!("Task #{}", task.number)));
     }
 }

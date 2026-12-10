@@ -23,38 +23,41 @@ export interface TaskInspectorProps {
   records: RecordDto[]; workers: WorkerDto[]; onClose(): void;
   activeFile?: string | null; onOpenFile?(target: PreviewTarget): void;
   onTerminal(workerId: string, label: string): void;
-  onBotTerminal?(taskId: string, botId: string, label: string): void;
+  onBotTerminal?(projectId: string, botId: string, label: string): void;
   onWakeTerminal?(project: string, seq: number, occurrence: number): void;
   onDelete(taskId: string): Promise<void>;
   onRefresh(): Promise<void>; onError(error: unknown | null): void;
 }
 
-function TaskBotThreads({ task, sessions, bots, onBotTerminal, mutate }: {
-  task: TaskSummary | TaskDetail; sessions: BotSession[]; bots: BotSummary[];
-  onBotTerminal?(taskId: string, botId: string, label: string): void;
-  mutate(operation: () => Promise<unknown>): Promise<boolean>;
+function TaskBotThreads({ sessions, bots, onBotTerminal }: {
+  sessions: BotSession[]; bots: BotSummary[];
+  onBotTerminal?(projectId: string, botId: string, label: string): void;
 }) {
   const visible = sessions.filter((s) => s.live || Boolean(s.attention) || s.unread > 0);
   if (!visible.length) return null;
-  return <section className="task-bot-sessions" aria-label="Task Bot sessions">
+  return <section className="task-bot-sessions" aria-label="Assigned Bot sessions">
     {visible.map((session) => {
-      const name = bots.find((bot) => bot.id === session.bot)?.name || session.bot;
+      const botInfo = bots.find((bot) => bot.id === session.bot);
+      const name = botInfo?.name || session.bot;
+      const directProjectId = botInfo?.directProjectId;
       const live = botLiveState({ status: session.status, activity: session.activity, unread: session.unread }, session);
       const needs = live.tone === "needs";
       const detail = live.detail ? `${live.label} · ${live.detail}` : live.label;
-      return <div key={session.bot} className={`task-bot-row${needs ? " is-needs" : ""}`} data-task-bot={session.bot}>
+      const openTerminal = onBotTerminal && directProjectId
+        ? () => onBotTerminal(directProjectId, session.bot, `@${name}`)
+        : undefined;
+      return <div key={session.bot} className={`task-bot-row${needs ? " is-needs" : ""}`} data-task-bot={session.bot}
+        onClick={openTerminal}>
         <span className={`live-dot is-${live.tone}`} aria-hidden="true" />
         <span className="task-bot-name">@{name}</span>
         <span className="task-bot-status" title={detail}>{detail}</span>
         {session.queued && <span className="task-bot-queued" title={`Delivered when @${name} is ready`}>Queued</span>}
         <div className="task-bot-actions">
-          {onBotTerminal && <button type="button" className={needs ? "secondary" : "terminal-trigger"}
-            aria-label={`Open @${name} task terminal`} title={`Open @${name} task terminal`}
-            onClick={() => onBotTerminal(task.id, session.bot, `@${name} · #${task.number}`)}>
+          {openTerminal && <button type="button" className={needs ? "secondary" : "terminal-trigger"}
+            aria-label={`Open @${name} terminal`} title={`Open @${name} terminal`}
+            onClick={(event) => { event.stopPropagation(); openTerminal(); }}>
             {needs ? "Open terminal" : <Icon name="terminal" size={14} />}
           </button>}
-          {needs && <button type="button" className="secondary"
-            onClick={() => void mutate(() => transport.taskBotRestart({ task: task.id, bot: session.bot, confirm: true }))}>Restart</button>}
         </div>
       </div>;
     })}
@@ -108,7 +111,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       workspace={(path) => mutate(() => transport.taskUpdate({ task: task.id, workspace: path }))}
       editingWorkspace={editingWorkspace} onEditingWorkspaceChange={setEditingWorkspace}
       openWorkspace={transport.capabilities.openFiles ? () => { void transport.taskWorkspaceOpen({ task: task.id }).catch(onError); } : undefined} />
-    <TaskBotThreads task={task} sessions={botSessions} bots={bots} onBotTerminal={onBotTerminal} mutate={mutate} />
+    <TaskBotThreads sessions={botSessions} bots={bots} onBotTerminal={onBotTerminal} />
     <TaskWaitStrip projectId={projectId} waitingWake={waitingWake} bots={bots}
       onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
     <ActiveWorkers task={task} workers={workers} onTerminal={onTerminal} mutate={mutate} />

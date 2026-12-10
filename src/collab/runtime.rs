@@ -57,16 +57,6 @@ pub trait Runtime {
     fn status(&self, panel: &str) -> Result<PanelStatus>;
     fn launch(&self, panel: &str, project_id: &str, bot: &Bot, workspace_root: &Path)
         -> Result<()>;
-    fn launch_task(
-        &self,
-        _panel: &str,
-        _task_id: &str,
-        _project_id: &str,
-        _bot: &Bot,
-        _workspace_root: &Path,
-    ) -> Result<()> {
-        Ok(())
-    }
     fn stop(&self, panel: &str) -> Result<()>;
     fn bot_terminal(
         &self,
@@ -85,11 +75,6 @@ pub trait Runtime {
     ) -> Result<Option<(String, PanelStatus)>> {
         let status = self.status(panel)?;
         Ok((status != PanelStatus::Missing).then(|| (panel.to_owned(), status)))
-    }
-    /// Live `(Task, Bot)` side-thread terminals owned by this workspace as
-    /// `(panel_name, address)` pairs, so orphan panels can be reclaimed.
-    fn live_task_bot_terminals(&self) -> Result<Vec<(String, String)>> {
-        Ok(Vec::new())
     }
     fn stop_project(&self, project_id: &str) -> Result<Vec<String>>;
     fn submit(&self, panel: &str, task: &str, status: PanelStatus) -> Result<SubmitResult>;
@@ -175,17 +160,6 @@ impl Runtime for HcRuntime {
         self.launch_project_bot(panel, project_id, bot, workspace_root)
     }
 
-    fn launch_task(
-        &self,
-        panel: &str,
-        task_id: &str,
-        project_id: &str,
-        bot: &Bot,
-        workspace_root: &Path,
-    ) -> Result<()> {
-        self.launch_task_bot(panel, task_id, project_id, bot, workspace_root)
-    }
-
     fn stop(&self, panel: &str) -> Result<()> {
         match self
             .client
@@ -213,29 +187,6 @@ impl Runtime for HcRuntime {
         bot: &str,
     ) -> Result<Option<(String, PanelStatus)>> {
         self.lookup_bot_terminal(panel, "tearoom.task", task_id, bot)
-    }
-
-    fn live_task_bot_terminals(&self) -> Result<Vec<(String, String)>> {
-        let Some(label) = self.workspace_label.as_deref() else {
-            return Ok(Vec::new());
-        };
-        Ok(self
-            .live_terminals()?
-            .into_iter()
-            .filter_map(|t| {
-                let name = t["name"].as_str()?;
-                let labels = &t["labels"];
-                if t["state"] != "live"
-                    || !name.starts_with("tr-t-")
-                    || labels["tearoom.workspace"].as_str() != Some(label)
-                    || labels["tearoom.task"].as_str().is_none()
-                    || labels["tearoom.bot"].as_str().is_none()
-                {
-                    return None;
-                }
-                Some((name.to_owned(), t["address"].as_str()?.to_owned()))
-            })
-            .collect())
     }
 
     fn stop_project(&self, project_id: &str) -> Result<Vec<String>> {

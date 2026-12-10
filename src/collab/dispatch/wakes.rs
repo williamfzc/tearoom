@@ -861,9 +861,17 @@ mod tests {
             store.resolve_task(&t_mixed.id).unwrap().status,
             TaskStatus::InProgress
         );
-        let survivor_mail = store.task_inbox(&t_mixed.id, &survivor.id, false).unwrap();
+        let survivor_direct = store.bot_direct_project(&survivor.id).unwrap().unwrap();
+        assert!(store
+            .task_inbox(&t_mixed.id, &survivor.id, false)
+            .unwrap()
+            .is_empty());
+        let survivor_mail = store.inbox(&survivor_direct, &survivor.id, false).unwrap();
         assert_eq!(survivor_mail.len(), 1);
         assert_eq!(survivor_mail[0].kind, "wake");
+        assert!(survivor_mail[0]
+            .summary
+            .contains(&format!("Task #{}", t_mixed.number)));
     }
 
     #[test]

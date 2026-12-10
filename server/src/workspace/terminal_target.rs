@@ -6,9 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::ErrorKind;
 use std::time::Duration;
-use tearoom::collab::{
-    panel_name, stable_label, task_panel_name, terminal_report, workspace_label,
-};
+use tearoom::collab::{panel_name, stable_label, terminal_report, workspace_label};
 use tearoom::hc::{HcClient, HcError};
 use tearoom::store::Store;
 
@@ -102,20 +100,23 @@ impl Target {
                 })
             }
             (None, Some(task), Some(bot), None, None) => {
-                let task = store.resolve_task(task)?;
+                let _task = store.resolve_task(task)?;
                 let bot = store.resolve_bot(bot)?;
+                let direct = store
+                    .bot_direct_project(&bot.id)?
+                    .context("Bot has no direct Project")?;
                 let attention = store
-                    .task_bot_mailboxes(Some(&task.id))?
+                    .bot_mailboxes(Some(&direct))?
                     .into_iter()
                     .find(|mail| mail.bot_id == bot.id)
                     .map(|mail| mail.attention)
                     .unwrap_or_default();
                 Ok(Self {
-                    name: task_panel_name(store.root(), &task.id, &bot.id)?,
+                    name: panel_name(store.root(), &direct, &bot.id)?,
                     address: None,
                     workspace,
                     labels: vec![
-                        ("tearoom.task", stable_label(&task.id)),
+                        ("tearoom.project", stable_label(&direct)),
                         ("tearoom.bot", stable_label(&bot.id)),
                     ],
                     command: bot.command,

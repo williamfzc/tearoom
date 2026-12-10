@@ -2143,10 +2143,10 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
     policy.allow_custom_command = true;
     store.save_worker_policy(&mut policy, "owner").unwrap();
     assert!(store
-        .inbox(&lead_direct, &lead_id, false)
+        .task_inbox(&task_id, &lead_id, false)
         .unwrap()
         .is_empty());
-    let lead_assignment = store.task_inbox(&task_id, &lead_id, false).unwrap();
+    let lead_assignment = store.inbox(&lead_direct, &lead_id, false).unwrap();
     assert_eq!(lead_assignment.len(), 1);
     assert_eq!(
         lead_assignment[0].source_key,
@@ -2176,8 +2176,11 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         ],
     );
     assert_eq!(updated["assignees"], serde_json::json!([lead_id, rev_id]));
-    assert!(store.inbox(&rev_direct, &rev_id, false).unwrap().is_empty());
-    let rev_assignment = store.task_inbox(&task_id, &rev_id, false).unwrap();
+    assert!(store
+        .task_inbox(&task_id, &rev_id, false)
+        .unwrap()
+        .is_empty());
+    let rev_assignment = store.inbox(&rev_direct, &rev_id, false).unwrap();
     assert_eq!(rev_assignment.len(), 1);
     assert_eq!(
         rev_assignment[0].source_key,
@@ -2197,18 +2200,18 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         root,
         &["task", "update", "--task", &task_id, "--assign", &rev_id],
     );
-    assert_eq!(store.task_inbox(&task_id, &rev_id, false).unwrap().len(), 1);
+    assert_eq!(store.inbox(&rev_direct, &rev_id, false).unwrap().len(), 1);
 
     // Clear the assignment handoffs via CLI so the comment assertions below
     // only cover the task-note delivery.
     ok(
         root,
         &[
-            "task",
+            "project",
             "inbox",
             "ack",
-            "--task",
-            &task_id,
+            "--project",
+            &lead_direct,
             "--bot",
             &lead_id,
             "--up-to",
@@ -2216,7 +2219,7 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         ],
     );
     store
-        .ack_task_inbox(&task_id, &rev_id, rev_assignment[0].inbox_seq)
+        .ack_inbox(&rev_direct, &rev_id, rev_assignment[0].inbox_seq)
         .unwrap();
 
     // Bot asks owner a question on the Task (`--to @owner` skips waking bots).
@@ -2251,7 +2254,7 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         1
     );
 
-    // Owner comment via Store delivers to both assignees' Task side-thread inboxes.
+    // Owner comment via Store delivers to both assignees' Direct Project inboxes.
     let reply_body = serde_json::json!({"text": "Go ahead", "reply_to": ask_seq}).to_string();
     let comment_rec = store
         .append_task_comment(
@@ -2272,15 +2275,18 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
             .len(),
         0
     );
-    let lead_mail = store.task_inbox(&task_id, &lead_id, false).unwrap();
-    let rev_mail = store.task_inbox(&task_id, &rev_id, false).unwrap();
+    let lead_mail = store.inbox(&lead_direct, &lead_id, false).unwrap();
+    let rev_mail = store.inbox(&rev_direct, &rev_id, false).unwrap();
     assert_eq!(lead_mail.len(), 1);
     assert_eq!(rev_mail.len(), 1);
     assert!(store
-        .inbox(&lead_direct, &lead_id, false)
+        .task_inbox(&task_id, &lead_id, false)
         .unwrap()
         .is_empty());
-    assert!(store.inbox(&rev_direct, &rev_id, false).unwrap().is_empty());
+    assert!(store
+        .task_inbox(&task_id, &rev_id, false)
+        .unwrap()
+        .is_empty());
     assert_eq!(
         lead_mail[0].source_key,
         format!("task_note:{task_id}:{}", comment_rec.seq)
@@ -2290,19 +2296,16 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         format!("task:{task_id}:{}", comment_rec.seq)
     );
 
-    // Quiet CLI comment never enqueues Task inbox items.
+    // Quiet CLI comment never enqueues inbox items.
     ok(
         root,
         &[
             "task", "note", "--task", &task_id, "--text", "silent", "--quiet",
         ],
     );
-    assert_eq!(
-        store.task_inbox(&task_id, &lead_id, false).unwrap().len(),
-        1
-    );
+    assert_eq!(store.inbox(&lead_direct, &lead_id, false).unwrap().len(), 1);
 
-    // Worker spawned from a Task side-thread binds caller_task_id and calls back to Task inbox.
+    // Worker spawned with caller_task_id still delivers its settlement callback to the Bot's Direct Project inbox.
     let unassign = ok(
         root,
         &["task", "update", "--task", &task_id, "--unassign", &rev_id],
@@ -2345,8 +2348,11 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
             None,
         )
         .unwrap();
-    assert_eq!(store.task_inbox(&task_id, &rev_id, false).unwrap().len(), 2);
-    assert!(store.inbox(&rev_direct, &rev_id, false).unwrap().is_empty());
+    assert_eq!(store.inbox(&rev_direct, &rev_id, false).unwrap().len(), 2);
+    assert!(store
+        .task_inbox(&task_id, &rev_id, false)
+        .unwrap()
+        .is_empty());
     assert_eq!(
         store.resolve_task(&task_id).unwrap().assignees,
         vec![lead_id.clone()]
@@ -2354,7 +2360,7 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
 
     // An explicit handoff may ping an existing assignee without changing
     // ownership or relying on a field-level assignment diff.
-    let before = store.task_inbox(&task_id, &lead_id, false).unwrap().len();
+    let before = store.inbox(&lead_direct, &lead_id, false).unwrap().len();
     ok(
         root,
         &[
@@ -2367,7 +2373,7 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
             "--handoff",
         ],
     );
-    let inbox = store.task_inbox(&task_id, &lead_id, false).unwrap();
+    let inbox = store.inbox(&lead_direct, &lead_id, false).unwrap();
     assert_eq!(inbox.len(), before + 1);
     let seq: i64 = db(root)
         .query_row(
@@ -2381,14 +2387,14 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
         format!("task_assignment:{task_id}:{seq}")
     );
 
-    // task new-session --confirm appends session_reset and acks old Task inbox items.
+    // project new-session --confirm on Direct Project appends session_reset and acks old Direct/Task inbox items.
     let reset = ok(
         root,
         &[
-            "task",
+            "project",
             "new-session",
-            "--task",
-            &task_id,
+            "--project",
+            &lead_direct,
             "--bot",
             &lead_id,
             "--confirm",
@@ -2397,7 +2403,7 @@ fn task_assignees_wake_via_direct_inbox_and_clear_task_asks() {
     assert_eq!(reset["new_session"], true);
     assert_eq!(reset["acknowledged"], 2);
     assert!(store
-        .task_inbox(&task_id, &lead_id, false)
+        .inbox(&lead_direct, &lead_id, false)
         .unwrap()
         .is_empty());
 }

@@ -3,8 +3,8 @@
 //! that cannot be reached only leaves the message queued for the normal pump;
 //! nothing here may fail the write.
 
+use super::panel_name;
 use super::runtime::{PanelStatus, Runtime};
-use super::{panel_name, task_panel_name};
 use crate::core::{Task, OWNER_AUTHOR};
 use crate::store::Store;
 use anyhow::Result;
@@ -35,13 +35,14 @@ pub fn project_prompt(project: &str, bot: &str) -> String {
     )
 }
 
-pub fn task_prompt(task: &Task, bot: &str) -> String {
+pub fn task_prompt(direct_project: &str, task: &Task, bot: &str) -> String {
     format!(
-        "[TEAROOM FOLLOW-UP] A follow-up arrived while you are working in Task #{number}.\n\
-         Read inbox: \"$TEAROOM_CLI\" task inbox --task {id} --bot {bot}\n\
-         Treat it as the next instruction once your current step is safe; keep work already in flight. Reply on this Task via \"$TEAROOM_CLI\" task note --task {id} --text \"...\"; terminal output is not delivered.\n\
+        "[TEAROOM FOLLOW-UP] A follow-up arrived for Task #{number} while you are working.\n\
+         Read inbox: \"$TEAROOM_CLI\" project inbox --project {direct_project} --bot {bot}\n\
+         Inspect Task #{number} as needed: \"$TEAROOM_CLI\" task read --task {id} --tail 10\n\
+         Treat it as the next instruction once your current step is safe; keep work already in flight. Reply on Task #{number} via \"$TEAROOM_CLI\" task note --task {id} --text \"...\" (never mix Task replies into Direct Chat); terminal output is not delivered.\n\
          After handling it, acknowledge the highest contiguous handled inbox_seq:\n\
-         \"$TEAROOM_CLI\" task inbox ack --task {id} --bot {bot} --up-to INBOX_SEQ",
+         \"$TEAROOM_CLI\" project inbox ack --project {direct_project} --bot {bot} --up-to INBOX_SEQ",
         number = task.number,
         id = task.id,
     )
@@ -73,7 +74,7 @@ pub fn deliver_project(
     Ok(delivered)
 }
 
-/// Nudge each addressed Bot whose isolated Task side-thread is working.
+/// Nudge each addressed Bot whose Direct Project warm session is working.
 pub fn deliver_task(
     store: &Store,
     runtime: &impl Runtime,
@@ -82,12 +83,15 @@ pub fn deliver_task(
 ) -> Result<usize> {
     let mut delivered = 0;
     for bot in bots {
-        let panel = task_panel_name(store.root(), &task.id, bot)?;
+        let Some(direct_project) = store.bot_direct_project(bot)? else {
+            continue;
+        };
+        let panel = panel_name(store.root(), &direct_project, bot)?;
         if let Some((address, PanelStatus::Working)) =
-            runtime.task_bot_terminal(&panel, &task.id, bot)?
+            runtime.bot_terminal(&panel, &direct_project, bot)?
         {
             if runtime
-                .submit_follow_up(&address, &task_prompt(task, bot))?
+                .submit_follow_up(&address, &task_prompt(&direct_project, task, bot))?
                 .accepted
             {
                 delivered += 1;
@@ -198,8 +202,9 @@ mod tests {
     }
 
     #[test]
-    fn task_follow_up_reads_the_task_inbox() {
+    fn task_follow_up_nudges_direct_session_and_reads_direct_inbox() {
         let (_dir, store, project, bot) = seeded();
+        let direct = store.bot_direct_project(&bot).unwrap().unwrap();
         let task = store
             .create_task_with_author(
                 &project,
@@ -220,6 +225,10 @@ mod tests {
         );
         let prompts = runtime.prompts.borrow();
         assert!(prompts[0].contains(&format!("Task #{}", task.number)));
-        assert!(prompts[0].contains(&format!("task inbox --task {} --bot {bot}", task.id)));
+        assert!(prompts[0].contains(&format!("project inbox --project {direct} --bot {bot}")));
+        assert!(prompts[0].contains(&format!("task note --task {}", task.id)));
+        assert!(prompts[0].contains(&format!(
+            "project inbox ack --project {direct} --bot {bot} --up-to INBOX_SEQ"
+        )));
     }
 }

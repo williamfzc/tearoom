@@ -1,17 +1,15 @@
-//! Process-level journey proving Step 2 Task Side-Thread Context Isolation:
-//! (a) Direct Chat stays one continuous session across turns;
-//! (b) Task #1 and Task #2 for the same Bot spawn two distinct hc terminals
-//!     in `bots/<id>/` with isolated contexts and never pollute Direct Chat;
-//! (c) Closing Task #1 immediately tears down Task #1's terminal while Task #2
-//!     and Direct Chat stay live;
-//! (d) Deleting open Task #2 while its terminal is live reclaims the orphan
-//!     terminal on the next tick while Direct Chat stays live.
+//! Process-level journey proving Model B (Unified Bot Hot-Session Inbox):
+//! (a) Direct Chat, Task #1 handoff, and Task #2 handoff all drain through the
+//!     Bot's single warm Direct Project `hc` terminal (same PID across turns);
+//! (b) Zero `tr-t-*` Task side-thread terminals are ever launched;
+//! (c) Closing Task #1 and deleting Task #2 keep the Bot's warm Direct Chat
+//!     terminal live without disruption.
 
 use super::*;
 
 #[test]
 #[ignore = "starts an isolated service and hc"]
-fn task_side_threads_isolate_two_tasks_and_direct_chat_and_teardown_on_close() {
+fn task_handoffs_and_direct_chat_share_one_warm_session_without_tr_t_panels() {
     let sb = ServiceSandbox::new();
     let bot_row = json(&sb.success(&[
         "bot",
@@ -56,24 +54,28 @@ fn task_side_threads_isolate_two_tasks_and_direct_chat_and_teardown_on_close() {
     ])));
 
     let direct_panel = tearoom::collab::panel_name(&sb.home, &direct, &bot).unwrap();
-    let task1_panel = tearoom::collab::task_panel_name(&sb.home, &task1, &bot).unwrap();
-    let task2_panel = tearoom::collab::task_panel_name(&sb.home, &task2, &bot).unwrap();
-    assert_ne!(direct_panel, task1_panel);
-    assert_ne!(direct_panel, task2_panel);
-    assert_ne!(task1_panel, task2_panel);
-
-    // (a) Direct Chat runs continuously across two turns in one process.
     let direct_files = sb.files_dir(&direct);
     let direct_marker = direct_files.join(format!("ran-{bot}"));
-    sb.send_to(&direct, "@lead", "Hello in Direct Chat");
-    sb.wait_for("Direct Chat session handled first turn", || {
+
+    // Both Task handoffs drain through the single Direct Project warm session.
+    sb.wait_for("Direct session drained both Task handoffs", || {
         sb.bot_live(&direct, &bot)
             && sb.inbox(&direct, &bot, false).is_empty()
             && direct_marker.exists()
     });
-    let m_direct_1: Value =
+    let m_first: Value =
         serde_json::from_str(&fs::read_to_string(&direct_marker).unwrap()).unwrap();
-    let direct_pid = m_direct_1["pid"].as_u64().unwrap();
+    let direct_pid = m_first["pid"].as_u64().unwrap();
+    let bot_home = fs::canonicalize(sb.home.join("bots").join(&bot)).unwrap();
+    assert_eq!(m_first["cwd"], bot_home.display().to_string());
+    assert!(!sb.task_bot_live(&task1, &bot));
+    assert!(!sb.task_bot_live(&task2, &bot));
+    assert!(sb
+        .terminals()
+        .iter()
+        .all(|t| !t["name"].as_str().unwrap_or("").starts_with("tr-t-")));
+
+    // Wait for Direct Chat to settle idle, then send a Direct Chat message and a Task comment.
     sb.wait_for("Direct Chat went idle", || {
         sb.terminals().iter().any(|t| {
             t["name"] == direct_panel.as_str()
@@ -81,52 +83,35 @@ fn task_side_threads_isolate_two_tasks_and_direct_chat_and_teardown_on_close() {
                 && tearoom::collab::terminal_report(t).state == Some("idle")
         })
     });
-    sb.send_to(&direct, "@lead", "Second turn in Direct Chat");
-    sb.wait_for("Direct Chat handled second turn in same process", || {
-        fs::read_to_string(direct_files.join("batches"))
-            .map(|b| b.lines().count() == 2)
-            .unwrap_or(false)
-            && sb.inbox(&direct, &bot, false).is_empty()
-    });
-    let m_direct_2: Value =
-        serde_json::from_str(&fs::read_to_string(&direct_marker).unwrap()).unwrap();
-    assert_eq!(m_direct_2["pid"].as_u64(), Some(direct_pid));
-
-    // (b) Task #1 and Task #2 spawn two distinct hc terminals in bots/<id>/ without touching Direct Chat.
-    let t1_files = sb.task_files_dir(&task1);
-    let t2_files = sb.task_files_dir(&task2);
-    let t1_marker = t1_files.join(format!("ran-{bot}"));
-    let t2_marker = t2_files.join(format!("ran-{bot}"));
+    let batches_before = fs::read_to_string(direct_files.join("batches"))
+        .map(|b| b.lines().count())
+        .unwrap_or(0);
+    sb.send_to(&direct, "@lead", "Hello in Direct Chat");
+    sb.success(&[
+        "task",
+        "note",
+        "--task",
+        &task1,
+        "--text",
+        "Follow up on Task One",
+    ]);
     sb.wait_for(
-        "Task #1 and Task #2 side-threads drained their handoffs",
+        "Direct Chat handled subsequent turns in same process",
         || {
-            sb.task_bot_live(&task1, &bot)
-                && sb.task_bot_live(&task2, &bot)
-                && sb.task_inbox(&task1, &bot, false).is_empty()
-                && sb.task_inbox(&task2, &bot, false).is_empty()
-                && t1_marker.exists()
-                && t2_marker.exists()
+            fs::read_to_string(direct_files.join("batches"))
+                .map(|b| b.lines().count() > batches_before)
+                .unwrap_or(false)
+                && sb.inbox(&direct, &bot, false).is_empty()
         },
     );
-    let m_t1: Value = serde_json::from_str(&fs::read_to_string(&t1_marker).unwrap()).unwrap();
-    let m_t2: Value = serde_json::from_str(&fs::read_to_string(&t2_marker).unwrap()).unwrap();
-    let t1_pid = m_t1["pid"].as_u64().unwrap();
-    let t2_pid = m_t2["pid"].as_u64().unwrap();
-    assert_ne!(t1_pid, direct_pid, "Task #1 must not share Direct Chat PID");
-    assert_ne!(t2_pid, direct_pid, "Task #2 must not share Direct Chat PID");
-    assert_ne!(
-        t1_pid, t2_pid,
-        "Task #1 and Task #2 must be distinct processes"
-    );
-    assert_eq!(m_t1["task"], task1);
-    assert_eq!(m_t2["task"], task2);
-    let bot_home = fs::canonicalize(sb.home.join("bots").join(&bot)).unwrap();
-    assert_eq!(m_t1["cwd"], bot_home.display().to_string());
-    assert_eq!(m_t2["cwd"], bot_home.display().to_string());
-    // Direct Chat only ever received its two Direct messages.
-    assert_eq!(sb.inbox(&direct, &bot, true).len(), 2);
+    let m_second: Value =
+        serde_json::from_str(&fs::read_to_string(&direct_marker).unwrap()).unwrap();
+    assert_eq!(m_second["pid"].as_u64(), Some(direct_pid));
+    assert_eq!(sb.inbox(&direct, &bot, true).len(), 4);
+    assert!(sb.task_inbox(&task1, &bot, true).is_empty());
+    assert!(sb.task_inbox(&task2, &bot, true).is_empty());
 
-    // (c) Closing Task #1 stops Task #1's terminal while Task #2 and Direct Chat stay live.
+    // Closing Task #1 and deleting Task #2 leave the Bot's warm Direct Chat terminal live.
     sb.success(&[
         "task",
         "status",
@@ -137,19 +122,8 @@ fn task_side_threads_isolate_two_tasks_and_direct_chat_and_teardown_on_close() {
         "--text",
         "Shipped Task One",
     ]);
-    sb.wait_for("Task #1 terminal torn down on close", || {
-        !sb.task_bot_live(&task1, &bot)
-    });
-    sb.hold_absent("Task #2 or Direct Chat stopped when Task #1 closed", || {
-        !sb.task_bot_live(&task2, &bot) || !sb.bot_live(&direct, &bot)
-    });
-
-    // (d) Deleting open Task #2 reclaims its orphan terminal while Direct Chat stays live.
     sb.success(&["task", "delete", "--task", &task2, "--confirm"]);
-    sb.wait_for("Task #2 orphan terminal torn down on delete", || {
-        !sb.task_bot_live(&task2, &bot)
-    });
-    sb.hold_absent("Direct Chat stopped when Task #2 was deleted", || {
+    sb.hold_absent("Direct Chat stopped when Tasks closed/deleted", || {
         !sb.bot_live(&direct, &bot)
     });
 }

@@ -2,7 +2,6 @@
 
 use super::doorbell::project_doorbell as doorbell;
 use super::runtime::{PanelStatus, Runtime};
-use super::task_inbox::DEFAULT_TASK_IDLE_MS;
 use super::{bot_home::ensure_bot_home, hc_templates, panel_name};
 use crate::store::{knocks::BotMailbox, Store};
 use anyhow::{bail, Context, Result};
@@ -14,7 +13,6 @@ pub(super) const MAX_RETRIES: u32 = 3;
 #[derive(Default)]
 pub struct InboxPump {
     idle_since: BTreeMap<String, u64>,
-    pub(super) task_idle_since: BTreeMap<(String, String), u64>,
     pub(super) knocked_sessions: BTreeSet<String>,
 }
 
@@ -26,18 +24,6 @@ impl InboxPump {
         runtime: &impl Runtime,
         now_ms: u64,
         idle_ms: u64,
-    ) -> Result<bool> {
-        self.tick_with_task_idle(store, runtime, now_ms, idle_ms, DEFAULT_TASK_IDLE_MS)
-    }
-
-    /// Tick both Project mailboxes (`idle_ms`) and Task side-threads (`task_idle_ms`).
-    pub fn tick_with_task_idle(
-        &mut self,
-        store: &Store,
-        runtime: &impl Runtime,
-        now_ms: u64,
-        idle_ms: u64,
-        task_idle_ms: u64,
     ) -> Result<bool> {
         let mut ready_projects: BTreeMap<String, bool> = BTreeMap::new();
         let mut releasable = Vec::new();
@@ -78,21 +64,13 @@ impl InboxPump {
                 store.clear_bot_panel(&project, &bot)?;
             }
         }
-        let task_active = match self.tick_tasks(store, runtime, now_ms, task_idle_ms) {
-            Ok(active) => active,
-            Err(error) => {
-                first_error.get_or_insert(error);
-                false
-            }
-        };
         if let Some(error) = first_error {
             return Err(error);
         }
-        let project_active = store
+        Ok(store
             .bot_mailboxes(None)?
             .iter()
-            .any(|row| row.active || (row.member && row.unread > 0 && row.attention.is_empty()));
-        Ok(project_active || task_active)
+            .any(|row| row.active || (row.member && row.unread > 0 && row.attention.is_empty())))
     }
 
     pub fn restart(
@@ -338,6 +316,26 @@ mod tests {
             assert!(!prompt.contains("project read"));
             assert!(!prompt.contains("summary"));
             assert!(!prompt.contains("saving a Plan"));
+            assert!(!prompt.contains("Task items are in this inbox"));
+        }
+
+        let mut task_note_item = item(6, "message");
+        task_note_item.source_key = "task_note:task-1:2".into();
+        task_note_item.ref_id = "task:task-1:2".into();
+        let mut task_handoff_item = item(7, "message");
+        task_handoff_item.source_key = "task_assignment:task-1:1".into();
+        task_handoff_item.ref_id = "task:task-1:1".into();
+        let mut worker_item = item(8, "worker_done");
+        worker_item.source_key = "worker:w-123".into();
+        worker_item.ref_id = "w-123".into();
+
+        for task_item in [task_note_item, task_handoff_item, worker_item] {
+            let prompt = doorbell(&box_of(1), &[task_item], false, false);
+            assert!(prompt.contains("Task items are in this inbox"));
+            assert!(prompt.contains("task note --task <task> --text"));
+            assert!(prompt.contains("never mix Task replies into Direct Chat"));
+            assert!(prompt.contains("record new requirements back on that Task's comments"));
+            assert!(prompt.contains("worker spawn --task <task>"));
         }
     }
 

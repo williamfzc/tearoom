@@ -1,5 +1,4 @@
-//! Shared Bot terminal launch and label-verified lookup for Project sessions
-//! and isolated Task side-threads.
+//! Bot terminal launch and label-verified lookup for Project sessions.
 use super::{HcRuntime, PanelStatus};
 use crate::core::Bot;
 use anyhow::{bail, Context, Result};
@@ -32,46 +31,6 @@ impl HcRuntime {
         ];
         let labels = json!({
             "tearoom.project": stable_label(project_id),
-            "tearoom.bot": stable_label(&bot.id)
-        });
-        self.launch_bot_terminal(panel, bot, workspace_root, &extra, labels)
-    }
-
-    pub(super) fn launch_task_bot(
-        &self,
-        panel: &str,
-        task_id: &str,
-        project_id: &str,
-        bot: &Bot,
-        workspace_root: &Path,
-    ) -> Result<()> {
-        let extra = [
-            ("TEAROOM_WORKER", String::new()),
-            ("TEAROOM_ACTOR", bot.id.clone()),
-            ("TEAROOM_TASK", task_id.to_owned()),
-            (
-                "TEAROOM_TASK_FILES",
-                workspace_root
-                    .join("tasks")
-                    .join(task_id)
-                    .join("files")
-                    .display()
-                    .to_string(),
-            ),
-            ("TEAROOM_PROJECT", project_id.to_owned()),
-            (
-                "TEAROOM_PROJECT_FILES",
-                workspace_root
-                    .join("projects")
-                    .join(project_id)
-                    .join("files")
-                    .display()
-                    .to_string(),
-            ),
-            ("TEAROOM_HOME", workspace_root.display().to_string()),
-        ];
-        let labels = json!({
-            "tearoom.task": stable_label(task_id),
             "tearoom.bot": stable_label(&bot.id)
         });
         self.launch_bot_terminal(panel, bot, workspace_root, &extra, labels)

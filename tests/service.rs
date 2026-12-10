@@ -267,14 +267,6 @@ impl ServiceSandbox {
         jsonl(&self.success(&["worker", "list", "--task", task]))
     }
 
-    fn task_files_dir(&self, task: &str) -> PathBuf {
-        fs::canonicalize(&self.home)
-            .unwrap()
-            .join("tasks")
-            .join(task)
-            .join("files")
-    }
-
     fn task_inbox(&self, task: &str, bot: &str, all: bool) -> Vec<Value> {
         let mut args = vec!["task", "inbox", "--task", task, "--bot", bot];
         if all {

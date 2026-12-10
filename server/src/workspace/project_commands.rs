@@ -1,7 +1,7 @@
 //! Workspace Project reads and CLI-backed invariant mutations.
 use super::blocked_panels::{panel_activities, panel_states};
 use super::cli_runner::{cli_json, parse_send_values, push_opt};
-use super::dashboard::{cached_store, task_bot_panels};
+use super::dashboard::cached_store;
 use anyhow::Result;
 use serde_json::{json, Value};
 use tearoom::collab::needs::{project_reasons, TaskThreads};
@@ -191,8 +191,6 @@ fn detail(reference: &str) -> Result<Value> {
     let workers = store.list_workers(None)?;
     let tasks = store.list_tasks(Some(&project.id), None)?;
     let mailboxes = store.bot_mailboxes(Some(&project.id))?;
-    let task_mailboxes = store.task_bot_mailboxes(None)?;
-    let task_panels = task_bot_panels(store.root(), &tasks, &task_mailboxes);
     let states = panel_states();
     let activities = panel_activities();
     let open_asks = tearoom::collab::project_open_asks(&records);
@@ -222,10 +220,7 @@ fn detail(reference: &str) -> Result<Value> {
         &mailboxes,
         &tasks,
         &workers,
-        TaskThreads {
-            panels: &task_panels,
-            mailboxes: &task_mailboxes,
-        },
+        TaskThreads::default(),
         |panel| states.get(panel).map(String::as_str),
     );
     Ok(

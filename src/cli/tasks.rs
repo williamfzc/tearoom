@@ -191,7 +191,6 @@ fn list(raw: &[String]) -> Result<()> {
     };
     let store = open_store()?;
     let all_workers = store.list_workers(None)?;
-    let all_mailboxes = store.task_bot_mailboxes(None)?;
     let rows = store.list_tasks(
         (!a.get("project").is_empty()).then_some(a.get("project")),
         status,
@@ -205,7 +204,7 @@ fn list(raw: &[String]) -> Result<()> {
             .cloned()
             .collect();
         let asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
-        let row = task_row(&store, &task, &asks, &task_workers, &all_mailboxes)?;
+        let row = task_row(&store, &task, &asks, &task_workers)?;
         let needs = row["needsYou"]
             .as_array()
             .is_some_and(|items| !items.is_empty());

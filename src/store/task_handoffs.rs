@@ -1,8 +1,7 @@
 //! Task creation and edit Records, with assignment handoffs committed atomically.
 use super::bots::resolve_bot_tx;
-use super::inbox::Source;
+use super::inbox::{enqueue_bot_direct_tx, Source};
 use super::streams::{append_tx, Stream};
-use super::task_mail::enqueue_task_tx;
 use crate::core::{AppendRequest, Task};
 use anyhow::Result;
 use rusqlite::Transaction;
@@ -134,9 +133,8 @@ fn append_assignment_event(
     };
     for id in woke {
         let bot = resolve_bot_tx(tx, id)?;
-        enqueue_task_tx(
+        enqueue_bot_direct_tx(
             tx,
-            &task.id,
             &bot.id,
             source,
             &format!("Task #{} assigned to you: {}", task.number, task.title),

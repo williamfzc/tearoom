@@ -175,7 +175,7 @@ export function Shell() {
         activeFile={previewFile?.scope === "task" && previewFile.id === activeTask.id ? previewFile.file : null}
         onOpenFile={openFile} tasks={tasks} onTask={openTask}
         onClose={closeTask} onTerminal={(worker, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ worker }, name); }}
-        onBotTerminal={(task, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ task, bot }, name); }}
+        onBotTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
         onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
         onDelete={async () => { closeTask(); await refresh(); }}
         onRefresh={refresh} onError={reportError} />}>

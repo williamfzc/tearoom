@@ -175,14 +175,14 @@ async function runScenario(browser, { name, body, options = {} }) {
         ? (proj?.openWakes || []).find((w) => w.seq === item.waiting_wake_seq) ?? null
         : null;
       const sessionMap = state.taskSessions.get(id) || new Map();
-      const orderedBotIds = [...item.assignees];
-      for (const bid of sessionMap.keys()) if (!orderedBotIds.includes(bid)) orderedBotIds.push(bid);
-      const botSessions = orderedBotIds.map((botId) => {
+      const botSessions = item.assignees.map((botId) => {
+        const directId = bot(botId)?.directProjectId;
         const seeded = sessionMap.get(botId);
-        const panelInfo = state.panels.get(`task:${id}:${botId}`);
+        const panelKey = directId ? `${directId}:${botId}` : `task:${id}:${botId}`;
+        const panelInfo = state.panels.get(panelKey);
         return {
           bot: botId,
-          panel: seeded?.panel ?? `task:${id}:${botId}`,
+          panel: seeded?.panel ?? panelKey,
           live: seeded?.live ?? Boolean(panelInfo?.live),
           status: seeded?.status ?? panelInfo?.state ?? null,
           activity: seeded?.activity ?? null,
@@ -2023,13 +2023,14 @@ scenario("Task Wait strip lifecycle, command wait, and ProjectWakes isolation", 
     && (await waitStrip.locator(".wait-strip-title").textContent()) === "Wait for verify script");
 });
 
-scenario("Task Side-Thread UI: botSessions strip and task terminal", async (page, check) => {
+scenario("Task Bot Sessions UI: warm Direct session strip and direct terminal", async (page, check) => {
   await openWorkspace(page);
   await createBotViaRail(page, "GLM-5.3-Flash");
-  await createZeroBotProject(page, "Side Threads");
+  await createZeroBotProject(page, "Unified Sessions");
   const projectId = await page.evaluate(() => window.__STATE__.projects.find((p) => !p.directBotId).id);
   const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
-  await createTask(page, "Isolated side-thread task", "Verify task-scoped Bot session controls.");
+  const directProjectId = await page.evaluate(() => window.__STATE__.bots[0].directProjectId);
+  await createTask(page, "Warm direct session task", "Verify task reflects assigned Bot warm Direct session.");
   const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
 
   // Assign @pi; while cold/idle, no task-bot-sessions strip clutters the Task Side Peek.
@@ -2039,48 +2040,43 @@ scenario("Task Side-Thread UI: botSessions strip and task terminal", async (page
   check("cold Task Bot session keeps Task Side Peek uncluttered",
     await page.locator("#side-peek .task-bot-sessions").count() === 0);
 
-  // Live working Task side-thread appears in .task-bot-sessions with terminal trigger.
+  // Live working Bot Direct session appears in .task-bot-sessions with terminal trigger and accurate deliveryHint.
   await page.evaluate(([tid, bid]) => window.__MOCK__.setTaskSession(tid, bid, {
     live: true, status: "working", activity: "Running isolated tests", unread: 0, attention: "",
   }), [taskId, botId]);
   await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
   const botRow = page.locator(`#side-peek .task-bot-row[data-task-bot="${botId}"]`);
   await botRow.waitFor();
-  check("live Task side-thread renders in TaskBotThreads with status and terminal trigger",
+  check("live warm Direct session renders in TaskBotThreads with status and terminal trigger",
     (await botRow.textContent()).includes("@pi")
     && (await botRow.textContent()).includes("Working · Running isolated tests")
-    && await botRow.getByRole("button", { name: "Open @pi task terminal", exact: true }).isVisible());
+    && await botRow.getByRole("button", { name: "Open @pi terminal", exact: true }).isVisible());
+  const hintText = await page.locator(`#task-comment-hint-${taskId}`).textContent();
+  check("Task comment deliveryHint reflects working Direct session for queue vs follow-up",
+    hintText.includes("@pi") && hintText.toLowerCase().includes("queue"));
 
-  // Clicking >_ attaches the exact { task, bot } terminal target.
-  await botRow.getByRole("button", { name: "Open @pi task terminal", exact: true }).click();
+  // Clicking >_ opens the Bot's Direct Project terminal ({ project: directProjectId, bot }).
+  await botRow.getByRole("button", { name: "Open @pi terminal", exact: true }).click();
   await page.waitForSelector("#drawer:not([hidden])");
-  await page.waitForFunction(([tid, bid]) => window.__STATE__.calls.some(({ cmd, args }) =>
-    cmd === "attach_panel" && args.task === tid && args.bot === bid && !args.project && !args.worker), [taskId, botId]);
-  check("Task Bot terminal trigger opens the { task, bot } side-thread terminal", true);
+  await page.waitForFunction(([did, bid]) => window.__STATE__.calls.some(({ cmd, args }) =>
+    cmd === "attach_panel" && args.project === did && args.bot === bid && !args.task && !args.worker), [directProjectId, botId]);
+  check("Task Bot terminal trigger opens the Bot's Direct Project warm terminal", true);
   check("Task Bot terminal drawer keeps no restart action in its top bar",
     await page.locator("#drawer-stop").count() === 0 && await page.locator("#drawer-restart").count() === 0);
   await page.locator("#drawer-close").click();
   await page.waitForSelector("#drawer", { state: "hidden" });
 
-  // Blocked / attention Task side-thread raises amber is-needs strip with Open terminal and Restart.
+  // Blocked / attention Direct session raises amber is-needs strip with Open terminal only (no per-Task Restart).
   await page.evaluate(([tid, bid]) => window.__MOCK__.setTaskSession(tid, bid, {
     live: true, status: "blocked", activity: "Waiting on approval", unread: 1, attention: "Needs approval",
   }), [taskId, botId]);
   await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
   await page.waitForSelector(`#side-peek .task-bot-row.is-needs[data-task-bot="${botId}"]`);
-  check("blocked Task side-thread shows needs-you styling with Open terminal and Restart",
-    await botRow.getByRole("button", { name: "Open @pi task terminal", exact: true }).isVisible()
-    && await botRow.getByRole("button", { name: "Restart", exact: true }).isVisible());
+  check("blocked Direct session shows needs-you styling with Open terminal and no misleading Restart button",
+    await botRow.getByRole("button", { name: "Open @pi terminal", exact: true }).isVisible()
+    && await botRow.getByRole("button", { name: "Restart", exact: true }).count() === 0);
 
-  const taskBotRestartsBefore = await page.evaluate(([tid, bid]) =>
-    window.__STATE__.calls.filter(({ cmd, args }) => cmd === "task_bot_restart" && args.task === tid && args.bot === bid && args.confirm === true).length,
-  [taskId, botId]);
-  await botRow.getByRole("button", { name: "Restart", exact: true }).click();
-  await page.waitForFunction(([tid, bid, before]) => window.__STATE__.calls.filter(({ cmd, args }) =>
-    cmd === "task_bot_restart" && args.task === tid && args.bot === bid && args.confirm === true).length > before, [taskId, botId, taskBotRestartsBefore]);
-  check("Restart button on TaskBotThreads invokes confirmed task_bot_restart", true);
-
-  // Task ⋯ menu keeps Edit and Delete only; session recovery stays on TaskBotThreads.
+  // Task ⋯ menu keeps Edit and Delete only.
   const taskMenuBtn = page.locator("#side-peek").getByRole("button", { name: "Task menu", exact: true });
   await taskMenuBtn.click();
   check("Task menu keeps only Edit and Delete",

@@ -58,13 +58,13 @@ fn task_handoff_wakes_the_assigned_bot_and_its_worker_returns_to_it() {
     ]);
 
     sb.wait_for("assigned Bot handled the Task handoff", || {
-        let items = sb.task_inbox(&task, &bot, true);
+        let items = sb.inbox(&direct, &bot, true);
         items.len() == 1 && !items[0]["acked_at"].is_null()
     });
-    let items = sb.task_inbox(&task, &bot, true);
+    let items = sb.inbox(&direct, &bot, true);
     assert_eq!(items[0]["source_key"], format!("task_assignment:{task}:2"));
     assert_eq!(items[0]["ref_id"], format!("task:{task}:2"));
-    assert!(sb.inbox(&direct, &bot, true).is_empty());
+    assert!(sb.task_inbox(&task, &bot, true).is_empty());
 
     let event = jsonl(&sb.success(&["task", "read", "--task", &task]))
         .into_iter()
@@ -105,12 +105,12 @@ fn task_handoff_wakes_the_assigned_bot_and_its_worker_returns_to_it() {
     let worker = json(&out);
     sb.wait_for("the Bot acknowledged its Worker result", || {
         sb.workers(&task)[0]["state"] == "done"
-            && sb.task_inbox(&task, &bot, true).iter().any(|item| {
+            && sb.inbox(&direct, &bot, true).iter().any(|item| {
                 item["source_key"] == format!("worker:{}", id(&worker))
                     && !item["acked_at"].is_null()
             })
     });
-    assert!(sb.inbox(&direct, &bot, true).is_empty());
+    assert!(sb.task_inbox(&task, &bot, true).is_empty());
     assert!(sb.inbox(&project, &bot, true).is_empty());
 }
 

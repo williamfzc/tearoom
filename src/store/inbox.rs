@@ -2,8 +2,7 @@
 //! as the event that caused it and leaves only through an explicit ack, so a
 //! Bot that crashes after reading finds every item still unacknowledged.
 use super::bots::resolve_bot_tx;
-use super::projects::resolve_project_tx;
-use super::task_mail::enqueue_task_tx;
+use super::projects::{bot_direct_project_tx, resolve_project_tx};
 use super::tasks::resolve_task_tx;
 use super::Store;
 use crate::core::{Worker, WorkerState};
@@ -112,6 +111,22 @@ pub(super) fn enqueue_tx(
     Ok(())
 }
 
+/// Insert one unread item into a Bot's Direct Project mailbox inside the
+/// originating event's transaction. Returns `true` when the Bot has a Direct
+/// Project and the enqueue statement ran.
+pub(super) fn enqueue_bot_direct_tx(
+    tx: &Transaction<'_>,
+    bot_id: &str,
+    source: Source<'_>,
+    summary: &str,
+) -> Result<bool> {
+    let Some(direct_project_id) = bot_direct_project_tx(tx, bot_id)? else {
+        return Ok(false);
+    };
+    enqueue_tx(tx, &direct_project_id, bot_id, source, summary)?;
+    Ok(true)
+}
+
 /// Validate a Worker's caller binding (owner, Project Bot, or Task Bot).
 pub(super) fn validate_worker_caller_tx(
     tx: &Transaction<'_>,
@@ -138,8 +153,8 @@ pub(super) fn validate_worker_caller_tx(
     }
 }
 
-/// Deliver a settled Worker's callback to its caller Task side-thread or Project
-/// mailbox when still reachable and permitted by `notify_policy`.
+/// Deliver a settled Worker's callback to its caller Bot's Direct Project or
+/// invoking Project mailbox when still reachable and permitted by `notify_policy`.
 pub(super) fn deliver_worker_callback_tx<'a>(
     tx: &Transaction<'_>,
     worker: &Worker,
@@ -160,20 +175,24 @@ pub(super) fn deliver_worker_callback_tx<'a>(
     let mut woke = Vec::new();
     let mut suppressed = None;
     if let (Some(task), Some(bot)) = (&worker.caller_task_id, &worker.caller_bot_id) {
-        let open_task: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND status NOT IN ('delivered','canceled'))",
-            [task],
-            |r| r.get(0),
-        )?;
+        let open_task: Option<i64> = tx
+            .query_row(
+                "SELECT number FROM tasks WHERE id=?1 AND status NOT IN ('delivered','canceled')",
+                [task],
+                |r| r.get(0),
+            )
+            .ok();
         let bot_exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?1)",
             [bot],
             |r| r.get(0),
         )?;
-        if open_task && bot_exists {
+        if let (Some(task_number), true) = (open_task, bot_exists) {
             if policy_allows {
-                enqueue_task_tx(tx, task, bot, Source::Worker(&worker.id), summary)?;
-                woke.push(bot.clone());
+                let task_summary = format!("Task #{task_number}: {summary}");
+                if enqueue_bot_direct_tx(tx, bot, Source::Worker(&worker.id), &task_summary)? {
+                    woke.push(bot.clone());
+                }
             } else {
                 suppressed = notify_policy;
             }

@@ -1,7 +1,7 @@
-//! Per-(Task, Bot) side-thread mailbox: durable enqueue, read, explicit ack,
-//! session reset, and Task-close drain. Mirrors `inbox.rs` for Task scope.
+//! Legacy per-(Task, Bot) mailbox compatibility helpers (schema tables kept
+//! intact for backward compatibility with existing Format-6 SQLite databases).
+//! Model B routes all new Task events into each Bot's Direct Project `bot_inbox`.
 use super::bots::resolve_bot_tx;
-use super::inbox::{concise, Source};
 use super::streams::{append_tx, Stream};
 use super::task_knocks::reset_task_knock_tx;
 use super::tasks::resolve_task_tx;
@@ -26,36 +26,9 @@ pub struct TaskInboxItem {
     pub acked_at: Option<String>,
 }
 
-/// Insert one unread item into a `(Task, Bot)` side-thread mailbox unless its
-/// source already landed. Runs inside the originating event's transaction.
-pub(super) fn enqueue_task_tx(
-    tx: &Transaction<'_>,
-    task_id: &str,
-    bot_id: &str,
-    source: Source<'_>,
-    summary: &str,
-) -> Result<()> {
-    tx.execute(
-        "INSERT OR IGNORE INTO task_bot_inbox
-           (task_id,bot_id,inbox_seq,source_key,kind,ref_id,summary,created)
-         VALUES (?1,?2,(SELECT COALESCE(MAX(inbox_seq),0)+1 FROM task_bot_inbox
-                        WHERE task_id=?1 AND bot_id=?2),?3,?4,?5,?6,?7)",
-        params![
-            task_id,
-            bot_id,
-            source.key(),
-            source.kind(),
-            source.reference(),
-            concise(summary),
-            Utc::now().to_rfc3339(),
-        ],
-    )?;
-    Ok(())
-}
-
-/// Acknowledge all pending Task side-thread mail and clear knock state when a
-/// Task closes (`delivered` or `canceled`). Live panel rows remain so the pump
-/// stops their terminals on its next tick.
+/// Acknowledge any legacy pending Task mailbox rows and clear knock state when
+/// a Task closes (`delivered` or `canceled`). Never touches the Bot's shared
+/// Direct Chat mailbox or active panel.
 pub(super) fn close_task_mailboxes_tx(tx: &Transaction<'_>, task_id: &str) -> Result<()> {
     let now = Utc::now().to_rfc3339();
     tx.execute(
@@ -221,7 +194,7 @@ mod tests {
 
         let store = Store::open(dir.path()).unwrap();
         assert_eq!(store.resolve_bot("bot-old").unwrap().name, "alpha");
-        assert!(store.bot_direct_project("bot-old").unwrap().is_some());
+        let direct = store.bot_direct_project("bot-old").unwrap().unwrap();
         assert_eq!(store.resolve_task("task-old").unwrap().title, "Keep me");
         assert!(store
             .task_inbox("task-old", "bot-old", false)
@@ -239,17 +212,19 @@ mod tests {
                 &["bot-old".into()],
             )
             .unwrap();
-        assert_eq!(
-            store
-                .task_inbox("task-old", "bot-old", false)
-                .unwrap()
-                .len(),
-            1
-        );
+        assert!(store
+            .task_inbox("task-old", "bot-old", false)
+            .unwrap()
+            .is_empty());
+        let direct_mail = store.inbox(&direct, "bot-old", false).unwrap();
+        assert_eq!(direct_mail.len(), 1);
+        assert_eq!(direct_mail[0].source_key, "task_note:task-old:1");
+        assert_eq!(direct_mail[0].ref_id, "task:task-old:1");
+        assert!(direct_mail[0].summary.contains("Task #1"));
     }
 
     #[test]
-    fn task_routing_worker_callback_and_close_teardown_stay_isolated() {
+    fn task_events_route_to_direct_inbox_with_task_identity_and_close_keeps_direct_chat() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_or_init(dir.path()).unwrap();
         store.allow_all_worker_commands_for_tests();
@@ -281,12 +256,25 @@ mod tests {
             )
             .unwrap();
 
-        // Direct Chat stays empty; each Task has only its own assignment item.
-        assert!(store.inbox(&direct, &bot.id, false).unwrap().is_empty());
-        assert_eq!(store.task_inbox(&t1.id, &bot.id, false).unwrap().len(), 1);
-        assert_eq!(store.task_inbox(&t2.id, &bot.id, false).unwrap().len(), 1);
+        // Both Task handoffs route into the Bot's single Direct Project inbox; task_bot_inbox stays empty.
+        assert!(store.task_inbox(&t1.id, &bot.id, false).unwrap().is_empty());
+        assert!(store.task_inbox(&t2.id, &bot.id, false).unwrap().is_empty());
+        let handoffs = store.inbox(&direct, &bot.id, false).unwrap();
+        assert_eq!(handoffs.len(), 2);
+        assert_eq!(
+            handoffs[0].source_key,
+            format!("task_assignment:{}:1", t1.id)
+        );
+        assert_eq!(handoffs[0].ref_id, format!("task:{}:1", t1.id));
+        assert!(handoffs[0].summary.contains("Task #1"));
+        assert_eq!(
+            handoffs[1].source_key,
+            format!("task_assignment:{}:1", t2.id)
+        );
+        assert_eq!(handoffs[1].ref_id, format!("task:{}:1", t2.id));
+        assert!(handoffs[1].summary.contains("Task #2"));
 
-        // Direct Chat message routes only to Direct Chat.
+        // Direct Chat message lands in the same unified inbox with distinct msg: source_key.
         store
             .append_project(
                 &direct,
@@ -298,10 +286,13 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(store.inbox(&direct, &bot.id, false).unwrap().len(), 1);
-        assert_eq!(store.task_inbox(&t1.id, &bot.id, false).unwrap().len(), 1);
+        let after_direct = store.inbox(&direct, &bot.id, false).unwrap();
+        assert_eq!(after_direct.len(), 3);
+        assert!(after_direct[2]
+            .source_key
+            .starts_with(&format!("msg:{direct}:")));
 
-        // Worker spawned from Task #1 delivers its settlement callback to Task #1 only.
+        // Worker spawned with caller_task_id routes its settlement callback into Direct Project inbox too.
         let worker = store
             .spawn_worker(&WorkerSpawn {
                 task: t1.id.clone(),
@@ -318,29 +309,18 @@ mod tests {
         store
             .settle_worker(&worker.id, WorkerState::Done, Some(0), None, None)
             .unwrap();
-        let t1_mail = store.task_inbox(&t1.id, &bot.id, false).unwrap();
-        assert_eq!(t1_mail.len(), 2);
-        assert_eq!(t1_mail[1].kind, "worker_done");
-        assert_eq!(store.inbox(&direct, &bot.id, false).unwrap().len(), 1);
-        assert_eq!(store.task_inbox(&t2.id, &bot.id, false).unwrap().len(), 1);
+        assert!(store.task_inbox(&t1.id, &bot.id, false).unwrap().is_empty());
+        let after_worker = store.inbox(&direct, &bot.id, false).unwrap();
+        assert_eq!(after_worker.len(), 4);
+        assert_eq!(after_worker[3].kind, "worker_done");
+        assert_eq!(after_worker[3].source_key, format!("worker:{}", worker.id));
+        assert_eq!(after_worker[3].ref_id, worker.id);
+        assert!(after_worker[3].summary.contains("Task #1"));
 
-        // New Task session appends session_reset and acks pre-existing Task #2 mail only.
-        let (reset_rec, acked) = store.start_new_task_session(&t2.id, &bot.id).unwrap();
-        assert_eq!(acked, 1);
-        assert!(store.task_inbox(&t2.id, &bot.id, false).unwrap().is_empty());
-        let records = store.read_task(&t2.id, 0, None).unwrap();
-        let last = records.iter().find(|r| r.seq == reset_rec.seq).unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(last.content.get()).unwrap()["type"],
-            "session_reset"
-        );
-        assert_eq!(store.task_inbox(&t1.id, &bot.id, false).unwrap().len(), 2);
-
-        // Closing Task #1 acks Task #1 unread mail while leaving Direct Chat untouched.
+        // Closing Task #1 does not clear the Bot's shared Direct Chat inbox.
         store
             .transition_task(&t1.id, TaskStatus::Delivered, "Shipped", OWNER_AUTHOR, "")
             .unwrap();
-        assert!(store.task_inbox(&t1.id, &bot.id, false).unwrap().is_empty());
-        assert_eq!(store.inbox(&direct, &bot.id, false).unwrap().len(), 1);
+        assert_eq!(store.inbox(&direct, &bot.id, false).unwrap().len(), 4);
     }
 }

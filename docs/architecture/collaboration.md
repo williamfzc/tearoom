@@ -1,12 +1,12 @@
 ---
 type: architecture
-title: Project Bot sessions and mailbox push-hook delivery
-description: Project Bot sessions, isolated Task side-threads, read-only mailboxes with explicit ack, aggregated doorbell push hooks, Task-based recovery, idle release, and local service.
+title: Project Bot sessions and unified mailbox push-hook delivery
+description: Model B unified Bot warm sessions (Direct Project session + parallel Workers), read-only mailboxes with explicit ack, aggregated doorbell push hooks, Task-based recovery, idle release, and local service.
 tags: [architecture, collaboration, hc, inbox, hooks]
 timestamp: 2026-12-10
 ---
 
-# Bot sessions, Task side-threads, and mailbox push-hook delivery
+# Bot sessions and unified mailbox push-hook delivery
 
 This document defines the control-plane runtime for **Bot** sessions inside
 **Projects** and **Tasks** over `herdr core` (`hc`). Task-bound execution Workers are defined
@@ -14,7 +14,7 @@ in [workers.md](workers.md), standing command/timer triggers in
 [wakes.md](wakes.md), Format-6 persistence in [persistence.md](persistence.md),
 and implementation gaps in [status.md](status.md#format-6-cutover).
 
-## One `hc` session per `(Project, Bot)` or `(Task, Bot)`
+## One warm `hc` session per Bot (Model B)
 
 Every Bot process Tearoom starts runs in its home directory (`bots/<id>/`),
 sharing `SOUL.md`, `MEMORY.md`, and `memory/` while receiving its scoped
@@ -24,25 +24,26 @@ environment through `herdr core`'s `terminal.run` `env` map (never wrapping
 `command` names one), executing the exact `command` argv stored in
 `tearoom.sqlite` verbatim:
 
-- **Direct Chat & Project sessions `(project, project_id, bot_id)`:** each Bot
-  runs one continuous `hc` conversation session on its implicit `direct_project`
-  (and legacy multi-Bot roster Projects keep one isolated session per
+- **Unified Direct Chat warm session `(project, direct_project_id, bot_id)`:**
+  each Bot runs one continuous warm `hc` session on its implicit
+  `direct_project` (and legacy multi-Bot roster Projects keep one session per
   `(Project, Bot)` pair), with `TEAROOM_ACTOR=<bot-id>`,
   `TEAROOM_PROJECT=<project-id>`,
   `TEAROOM_PROJECT_FILES=<workspace>/projects/<project-id>/files`, optional
   `TEAROOM_HOME=<root>`, and `hc` labels `tearoom.workspace`, `tearoom.project`,
   and `tearoom.bot`.
-- **Isolated Task side-threads `(task, task_id, bot_id)`:** Task conversations
-  never pollute Direct Chat or sibling Tasks. Task comments (`task note`), Task
-  assignment handoffs (`--handoff`), decoupled Task-bound Wake firings, and
-  settlement callbacks from Workers spawned inside a Task side-thread
-  (`caller_task_id`, auto-bound when `TEAROOM_TASK` + `TEAROOM_ACTOR` are set)
-  all route into that Bot's Task-scoped mailbox (`task_bot_inbox`) and wake a
-  deterministic per-`(Task, Bot)` `hc` terminal (`tr-t-…`) launched in
-  `bots/<id>/` with `TEAROOM_ACTOR=<bot-id>`, `TEAROOM_TASK=<task-id>`,
-  `TEAROOM_TASK_FILES=<workspace>/tasks/<task-id>/files`,
-  `TEAROOM_PROJECT=<project-id>`, and `hc` labels `tearoom.workspace`,
-  `tearoom.task`, and `tearoom.bot`.
+- **Task events route into the Bot's Direct Project mailbox (no `tr-t-*` cold
+  side-threads):** Task comments (`task note`), Task assignment handoffs
+  (`--handoff`), decoupled Task-bound Wake firings, and Worker settlement
+  callbacks (`caller_task_id` or `caller_project_id`) all commit atomically into
+  the target Bot's Direct Project `bot_inbox` with Task-preserving `source_key`,
+  `ref_id`, and `summary` (`task_note:<task>:<seq>`,
+  `task_assignment:<task>:<seq>`, `worker:<wid>`, `Task #<N>: ...`). Tearoom
+  never launches separate `tr-t-*` side-thread terminals; heavier coding or
+  research work runs in parallel one-shot **Workers** (`tr-w-*`) in the Task's
+  `workspace`. Legacy `task_bot_inbox` / `task_bot_knocks` /
+  `active_task_bot_panels` tables remain untouched in SQLite for backward
+  compatibility with existing databases.
 - **Single-Bot Projects = direct chat:** a Project with one member Bot works
   identically to a multi-Bot Project. Owner messages without `--to` resolve at
   write time into explicit `mentions: [<bot-id>]` (shown clearly in the UI
@@ -55,7 +56,7 @@ environment through `herdr core`'s `terminal.run` `env` map (never wrapping
   `unknown`, `not running`); `HcError::is_not_found` is the single check for a
   missing terminal.
 
-## Mailboxes (`bot_inbox` / `task_bot_inbox`) and doorbell hooks
+## Mailbox (`bot_inbox`) and doorbell hooks
 
 Instead of replaying every message, Worker callback, and Wake firing as
 individual serialized PTY writes (which forces N separate LLM turns when N
@@ -63,39 +64,41 @@ Workers finish together and leaks `unknown` per-message queue adjudication onto
 humans), Tearoom separates **durable inbox state** from **lightweight doorbell
 knocks**:
 
-1. **Events commit to `bot_inbox` or `task_bot_inbox` atomically.** Every
-   Project mention, Task comment/handoff, Worker settlement callback, and Wake
-   firing inserts a row into the scoped mailbox in the **same SQLite
-   transaction** as the originating event, carrying:
-   - `(project_id, bot_id)` for Direct Chat / Project sessions or
-     `(task_id, bot_id)` for Task side-threads;
+1. **Events commit to `bot_inbox` atomically.** Every Project mention, Task
+   comment/handoff, Worker settlement callback, and Wake firing inserts a row
+   into the recipient Bot's Direct Project (or invoking Project) `bot_inbox` in
+   the **same SQLite transaction** as the originating event, carrying:
+   - `(project_id, bot_id)` where `project_id` is the Bot's implicit
+     `direct_project` for Direct Chat and all Task-originated notifications;
    - monotonic `inbox_seq` per recipient pair;
    - stable unique `source_key` (`msg:<project>:<seq>`, `task_note:<task>:<seq>`,
      `task_assignment:<task>:<seq>`, `worker:<wid>`, or
      `wake:<project>:<wake_seq>:<occ>`) preventing duplicate inbox rows across
-     replays or retries;
-   - `kind` (`message`, `worker_done`, `wake`), concise `summary`, and
-     `acked_at` (`NULL` while unread).
-2. **`project inbox` and `task inbox` are strictly read-only; acknowledgment is
-   explicit.** Reading never mutates state — if a Bot crashes right after
-   reading 4 items, all 4 remain unacknowledged and stay eligible for
-   re-knocking. After handling the batch and recording progress or delivery on
-   the affected Tasks, the Bot calls:
+     replays or retries without colliding with Direct Chat messages;
+   - `kind` (`message`, `worker_done`, `wake`), `ref_id` (`<seq>`,
+     `task:<task>:<seq>`, or `<wid>`), concise `summary` (prefixed with
+     `Task #<N>` for Task events), and `acked_at` (`NULL` while unread).
+2. **`project inbox` is strictly read-only; acknowledgment is explicit.**
+   Reading never mutates state — if a Bot crashes right after reading 4 items,
+   all 4 remain unacknowledged and stay eligible for re-knocking. After handling
+   the batch and recording progress or delivery on the affected Tasks, the Bot
+   calls:
    ```text
    tearoom project inbox ack --project <p> --up-to <inbox_seq>
-   tearoom task inbox ack --task <t> --bot <b> --up-to <inbox_seq>
    ```
    Acknowledging is bounded strictly by the `inbox_seq` returned in that read,
    so events arriving concurrently after the read are never swallowed.
 3. **At most one doorbell knock in flight per session.** Whenever `bot_inbox`
-   or `task_bot_inbox` holds unread items (`acked_at IS NULL`) and no knock is
-   in flight, the service ensures the matching `(Project, Bot)` or `(Task, Bot)`
-   `hc` session is running and ready, then injects
-   [one aggregated doorbell](../../src/collab/doorbell.rs) with the unread
-   counts and the scoped inbox and acknowledgment commands. A Task side-thread
-   doorbell names `#<number>`, directs the Bot to `task inbox`, `task read`,
-   `task note`, and `task inbox ack`, and instructs it never to mix in unrelated
-   Tasks or Direct Chat. A new session also gets a reminder to read its role and
+   holds unread items (`acked_at IS NULL`) and no knock is in flight, the
+   service ensures the matching `(Project, Bot)` `hc` session is running and
+   ready, then injects [one aggregated doorbell](../../src/collab/doorbell.rs)
+   with the unread counts and the inbox and acknowledgment commands. Whenever
+   unread items include Task comments, Task handoffs, Task wakes, or Worker
+   callbacks, the doorbell additionally instructs the Bot to reply on each
+   referenced Task via `task note --task <task>` (never mixing Task replies into
+   Direct Chat), record rework back on the existing Task instead of creating
+   duplicates, and prefer delegating heavier coding/research work to a Worker in
+   the Task's workspace. A new session also gets a reminder to read its role and
    [recover ongoing work from Tasks](#resume-from-tasks).
 4. **Backoff and budget instead of per-message `unknown` adjudication.**
    Each retry asks the Bot to read the current mailbox:
@@ -126,15 +129,17 @@ knocks**:
      See [agent-integration.md](../reference/agent-integration.md#onboarding-custom-models-and-unsupported-clis).
 6. **Immediate follow-up (`--follow-up`) is delivery intent, not stored
    state.** `project send --follow-up` and `task note --follow-up` commit the
-   Record and mailbox rows exactly like a queued message; only then does the
-   CLI best-effort nudge each addressed Bot whose session is already `working`,
-   with an explicit `[TEAROOM FOLLOW-UP]` prompt guarded by `if: "working"`
-   ([follow_up.rs](../../src/collab/follow_up.rs)). The prompt points at the
-   same inbox, so the Bot still reads and acknowledges the durable item; a
-   refusal (the terminal settled first) is a no-op and the normal doorbell
-   delivers the message on the next tick. An idle Bot behaves like a plain
-   send. The desktop Composer maps Enter and Cmd/Ctrl+Enter to queue versus
-   follow-up while a Bot works.
+   Record and `bot_inbox` rows exactly like a queued message; only then does the
+   CLI best-effort nudge each addressed Bot whose Direct Project (or invoking
+   Project) warm session is already `working`, with an explicit
+   `[TEAROOM FOLLOW-UP]` prompt guarded by `if: "working"`
+   ([follow_up.rs](../../src/collab/follow_up.rs)). For `task note --follow-up`,
+   the prompt points at the Bot's Direct Project `project inbox` and instructs
+   it to reply on `Task #<N>` via `task note --task <id>`. A refusal (the
+   terminal settled first) is a no-op and the normal doorbell delivers the
+   message on the next tick. An idle Bot behaves like a plain send. The desktop
+   Composer maps Enter and Cmd/Ctrl+Enter to queue versus follow-up while a Bot
+   works.
 
 ## Trust framing
 
@@ -151,51 +156,40 @@ knocks**:
 4. **Lifecycle hooks observe state only:** OSC 7501 reports state and short
    activity text, never injecting hidden prompts.
 
-## Continuity, idle release, Task-close teardown, and explicit replacement
+## Continuity, idle release, Task close, and explicit replacement
 
-A live `(Project, Bot)` or `(Task, Bot)` session keeps one conversation across
-knocks until its idle limit or Task closure releases it. Plain replacement is
-available via `tearoom project restart --project <p> --bot <bot>` and
-`tearoom task restart --task <t> --bot <bot>`, refusing a working process
-unless `--confirm` authorizes the replacement. The desktop surfaces recovery
-only where it is needed: **Fresh restart** / **Retry delivery** on the
-attention banner and **Restart** on a blocked Task Bot side-thread.
+A live `(Project, Bot)` warm session keeps one continuous conversation across
+Direct Chat and Task knocks until its idle limit releases it. Plain replacement
+is available via `tearoom project restart --project <p> --bot <bot>`, refusing a
+working process unless `--confirm` authorizes the replacement. On Task views,
+clicking a Bot session row opens that Bot's Direct session terminal cleanly
+without exposing per-Task restart controls that could unexpectedly tear down the
+shared Direct session.
 
 For a confused context or wedged delivery, **new session**
-(`tearoom project new-session --project <p> --bot <b> --confirm` or
-`tearoom task new-session --task <t> --bot <b> --confirm`, equivalent to
+(`tearoom project new-session --project <p> --bot <b> --confirm`, equivalent to
 `restart --new-session`) extends replacement with a durable `session_reset`
-Record authored by `owner` and scoped by `bot` on the Project or Task stream.
-One Store transaction appends that boundary, acknowledges all pre-existing
-unread inbox rows for that pair, and resets knock state; later inbox arrivals
-are left untouched. Older Records remain immutable, and the desktop renders the
-Record as a subtle **New session** / **New task session** divider. Generated
-Bot instructions and the first fresh-session doorbell prompt define Records
-after the latest boundary for that Bot as active conversation context.
-With no running service, the boundary and inbox transaction still commits and
-the CLI stops a reachable panel directly.
+Record authored by `owner` and scoped by `bot` on the Project stream. One Store
+transaction appends that boundary, acknowledges all pre-existing unread inbox
+rows for that pair, and resets knock state; later inbox arrivals are left
+untouched. Older Records remain immutable, and the desktop renders the Record as
+a subtle **New session** divider. Generated Bot instructions and the first
+fresh-session doorbell prompt define Records after the latest boundary for that
+Bot as active conversation context. With no running service, the boundary and
+inbox transaction still commits and the CLI stops a reachable panel directly.
 
-- **Idle Bot session release:**
-  - **Direct Chat / Project sessions:** when every Bot session of a Project has
-    been observed `idle` or `done` with zero unread `bot_inbox` items and no
-    knock in flight for `TEAROOM_IDLE_SECS` (`1800s` default), the service
-    stops those terminals and clears `active_bot_panels` once `hc` confirms the
-    kill.
-  - **Task side-thread sessions:** each `(Task, Bot)` terminal tracks its own
-    idle clock independently and releases after `TEAROOM_TASK_IDLE_SECS`
-    (`600s` default, 10 minutes) once observed `idle` or `done` with zero
-    unread `task_bot_inbox` items and no knock in flight, clearing
-    `active_task_bot_panels` without affecting sibling Tasks or Direct Chat.
-  - Working, blocked, missing, or unreporting panels are never released by
-    inactivity.
-- **Immediate teardown on Task close:** moving a Task to `delivered` or
-  `canceled` atomically acknowledges remaining unread `task_bot_inbox` rows and
-  clears knock state in `transition_task_tx`, and the next pump tick immediately
-  stops every live `(task_id, bot_id)` `hc` terminal for that Task while leaving
-  all other Tasks and Direct Chat untouched.
+- **Idle Bot session release:** when every Bot session of a Project (including a
+  Bot's Direct Project) has been observed `idle` or `done` with zero unread
+  `bot_inbox` items and no knock in flight for `TEAROOM_IDLE_SECS` (`1800s`
+  default), the service stops those terminals and clears `active_bot_panels`
+  once `hc` confirms the kill. Working, blocked, missing, or unreporting panels
+  are never released by inactivity.
+- **Task close (`delivered` / `canceled`):** moving a Task to a closed state
+  stops its active Workers and ends its bound one-shot Wake without tearing down
+  any Bot's shared Direct Chat terminal.
 - **Clean cold start:** the next doorbell knock after idle release or restart
-  launches a fresh process that reads its scoped inbox (`project inbox` or
-  `task inbox`) and [resumes from Tasks](#resume-from-tasks).
+  launches a fresh process that reads `project inbox` and
+  [resumes from Tasks](#resume-from-tasks).
 
 ### Resume from Tasks
 
@@ -231,9 +225,8 @@ what, who finished what, and who was woken next**:
   tags, or Bot assignees (`assigned` / `unassigned`), recording `author` and
   only the fields that actually changed. An explicit handoff records
   `handoff` and the actual queued recipients in `woke`; creation and edits
-  enqueue those handoffs atomically in the recipients' Task side-thread
-  inboxes (`task_bot_inbox`). Each handoff points to the originating Task
-  Record.
+  enqueue those handoffs atomically in each recipient Bot's Direct Project
+  mailbox (`bot_inbox`). Each handoff points to the originating Task Record.
 - **`task_status`:** committed on every status transition (`from`, `to`, `text`,
   `trigger`: `manual | worker_spawn | wake_registered | wake_fired |
   wake_canceled`), carrying `wake_seq` / `wake_occurrence` and any `woke` Bots
@@ -249,9 +242,9 @@ what, who finished what, and who was woken next**:
   to `bot_inbox`, and `notify_policy` / `notify_suppressed` when intentionally
   quiet).
 - **Task comments (`task note`):** record `woke: [bot_id, ...]` matching the
-  exact Bots atomically enqueued into `task_bot_inbox` in that transaction
-  (empty when `--quiet` or `--to @owner` only), alongside `mentions`,
-  `reply_to`, and `ask`.
+  exact Bots atomically enqueued into their Direct Project `bot_inbox` in that
+  transaction (empty when `--quiet` or `--to @owner` only), alongside
+  `mentions`, `reply_to`, and `ask`.
 
 ## Local collaboration service
 
@@ -265,7 +258,7 @@ flowchart TD
     cli -->|reads & appends| store[Format-6 SQLite + Files]
     service --> store
     service <-->|terminal RPC| hc[herdr-core runtime]
-    hc --> bots["Bot sessions: (Project, Bot) & (Task, Bot) in bots/id"]
+    hc --> bots["Bot warm sessions: (Project, Bot) in bots/id"]
     hc --> workers["Worker sessions: worker_id in tasks/id/files"]
     hc --> wakes["Wake command terminals"]
 ```
@@ -273,19 +266,17 @@ flowchart TD
 - **Start on demand & recovery entry:** starts automatically after any
   addressed `project send`, `task note`, `task create/update --handoff`,
   `worker spawn`, Wake registration, or explicit `service start`. On startup,
-  the service immediately scans `bot_inbox` and `task_bot_inbox` for
-  unacknowledged items, reconciles all non-terminal `workers` and `wake_runs`
-  against live `hc` snapshots, and resumes pending work without waiting for a
-  new CLI write.
+  the service immediately scans `bot_inbox` for unacknowledged items, reconciles
+  all non-terminal `workers` and `wake_runs` against live `hc` snapshots, and
+  resumes pending work without waiting for a new CLI write.
 - **Pump loop (500 ms):** advances `workers` (launch, settlement, teardown of
   stopped/settled terminals), ticks `wakes`, pumps doorbell knocks for
-  `(Project, Bot)` and `(Task, Bot)` sessions with unacknowledged mail, tears
-  down closed-Task side-threads, and sweeps idle Bot sessions.
+  `(Project, Bot)` sessions with unacknowledged mail, and sweeps idle Bot
+  sessions.
 - **Idle self-exit:** when zero live Bot sessions, zero unacknowledged
-  `bot_inbox` / `task_bot_inbox` items (excluding budget-exhausted sessions
-  waiting on human intervention), zero active/uncleaned Workers, and zero
-  active Wakes remain for `TEAROOM_IDLE_SECS`, the service runs stop cleanup
-  and exits cleanly.
+  `bot_inbox` items (excluding budget-exhausted sessions waiting on human
+  intervention), zero active/uncleaned Workers, and zero active Wakes remain for
+  `TEAROOM_IDLE_SECS`, the service runs stop cleanup and exits cleanly.
 - **Stop & cleanup (`service stop`):** stops all Tearoom-owned Bot, Worker, and
   Wake terminals carrying this workspace's owner label, marks interrupted
   `running` Workers `lost`, clears `active_bot_panels`,

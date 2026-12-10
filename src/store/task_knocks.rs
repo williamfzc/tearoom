@@ -4,7 +4,7 @@ use super::bots::resolve_bot_tx;
 use super::tasks::resolve_task_tx;
 use super::Store;
 use anyhow::Result;
-use rusqlite::{params, TransactionBehavior};
+use rusqlite::params;
 use serde::Serialize;
 
 /// One Task side-thread mailbox as a service tick sees it.
@@ -59,57 +59,6 @@ impl Store {
         )?;
         let rows = stmt.query_map([task], read_mailbox)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    }
-
-    /// Compare-and-set Task knock state; an intervening ack wins.
-    pub(crate) fn update_task_knock(
-        &self,
-        old: &TaskBotMailbox,
-        next: &TaskBotMailbox,
-    ) -> Result<bool> {
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let inserted = tx.execute(
-            "INSERT OR IGNORE INTO task_bot_knocks(task_id,bot_id,panel)
-             SELECT t.id,b.id,?3 FROM tasks t, bots b
-             WHERE t.id=?1 AND b.id=?2 AND t.status NOT IN ('delivered','canceled')",
-            params![next.task_id, next.bot_id, next.panel],
-        )?;
-        if inserted == 0 && old.panel.is_empty() {
-            return Ok(false);
-        }
-        let changed = tx.execute(
-            "UPDATE task_bot_knocks
-             SET in_flight=?3,last_knock_seq=?4,launch_fails=?5,knock_retries=?6,next_retry_ms=?7,attention=?8
-             WHERE task_id=?1 AND bot_id=?2 AND in_flight=?9 AND last_knock_seq=?10
-               AND launch_fails=?11 AND knock_retries=?12 AND next_retry_ms=?13 AND attention=?14
-               AND EXISTS(SELECT 1 FROM task_bot_inbox
-                          WHERE task_id=?1 AND bot_id=?2 AND acked_at IS NULL)",
-            params![
-                next.task_id,
-                next.bot_id,
-                next.in_flight,
-                next.last_knock_seq,
-                next.launch_fails,
-                next.knock_retries,
-                next.next_retry_ms,
-                next.attention,
-                old.in_flight,
-                old.last_knock_seq,
-                old.launch_fails,
-                old.knock_retries,
-                old.next_retry_ms,
-                old.attention,
-            ],
-        )?;
-        if changed != 0 && next.active && !old.active {
-            tx.execute(
-                "INSERT OR IGNORE INTO active_task_bot_panels(task_id,bot_id) VALUES(?1,?2)",
-                params![next.task_id, next.bot_id],
-            )?;
-        }
-        tx.commit()?;
-        Ok(changed != 0)
     }
 
     pub fn reset_task_knock(&self, task_id: &str, bot_id: &str) -> Result<()> {
@@ -167,7 +116,6 @@ fn read_mailbox(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskBotMailbox> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{AppendRequest, OWNER_AUTHOR};
 
     #[test]
     fn reset_task_knock_resolves_number_and_name_refs() {
@@ -178,46 +126,20 @@ mod tests {
         let task = store.create_task(&project.id, "First", "", &[]).unwrap();
         assert_eq!(task.number, 1);
 
+        // Seed a legacy task_bot_knocks row to verify cleanup compatibility.
         store
-            .append_task_comment(
-                &task.id,
-                AppendRequest {
-                    author: OWNER_AUTHOR,
-                    content: &serde_json::json!({"text": "ping"}).to_string(),
-                    idempotency_key: "",
-                    allow_runtime_author: false,
-                },
-                std::slice::from_ref(&bot.id),
+            .conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO task_bot_knocks
+                   (task_id,bot_id,panel,in_flight,launch_fails,knock_retries,next_retry_ms,attention)
+                 VALUES (?1,?2,'tr-t-test',1,3,3,9999,'could not be woken')",
+                params![task.id, bot.id],
             )
             .unwrap();
-
-        let old = store
-            .task_bot_mailboxes(Some(&task.id))
-            .unwrap()
-            .into_iter()
-            .next()
-            .unwrap();
-        let mut next = old.clone();
-        next.panel = "tr-t-test".into();
-        next.in_flight = true;
-        next.launch_fails = 3;
-        next.knock_retries = 3;
-        next.next_retry_ms = 9_999;
-        next.attention = "could not be woken".into();
-        assert!(store.update_task_knock(&old, &next).unwrap());
+        assert_eq!(store.task_bot_mailboxes(Some(&task.id)).unwrap().len(), 1);
 
         store.reset_task_knock("#1", "@lead").unwrap();
-
-        let after = store
-            .task_bot_mailboxes(Some(&task.id))
-            .unwrap()
-            .into_iter()
-            .next()
-            .unwrap();
-        assert!(after.attention.is_empty());
-        assert!(!after.in_flight);
-        assert_eq!(after.launch_fails, 0);
-        assert_eq!(after.knock_retries, 0);
-        assert_eq!(after.next_retry_ms, 0);
+        assert!(store.task_bot_mailboxes(Some(&task.id)).unwrap().is_empty());
     }
 }

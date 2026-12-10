@@ -1128,7 +1128,7 @@ fn desktop_wake_create_show_and_decoupled_task_wait_round_trip() {
 }
 
 #[test]
-fn desktop_task_side_thread_sessions_terminal_target_and_reset_commands() {
+fn desktop_task_bot_sessions_project_warm_direct_session_and_terminal_target() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let sandbox = Sandbox::new();
     let app = build_app();
@@ -1138,22 +1138,23 @@ fn desktop_task_side_thread_sessions_terminal_target_and_reset_commands() {
     let invoke = |cmd, args| invoke_json(&webview, cmd, args);
     let ok = |cmd, args| invoke(cmd, args).unwrap_or_else(|error| panic!("{cmd}: {error}"));
 
-    let bot = ok(
+    let bot_row = ok(
         "bot_create",
         json!({"name": "Builder", "command": ["/bin/false"]}),
     );
-    let bot = identifier(&bot);
+    let bot = identifier(&bot_row);
+    let direct = bot_row["directProjectId"].as_str().unwrap();
     let project = ok("project_create", json!({"title": "Board"}));
     let project = identifier(&project);
     let task = ok(
         "task_create",
-        json!({"project": project, "title": "Isolated work", "assignBots": [bot], "handoff": true}),
+        json!({"project": project, "title": "Unified warm session", "assignBots": [bot], "handoff": true}),
     );
     let task = identifier(&task);
 
-    // task_detail includes botSessions with expected panel name and unread count.
+    // task_detail includes botSessions pointing to the Bot's Direct Project warm session.
     let store = Store::open(&sandbox.root).unwrap();
-    let expected_panel = tearoom::collab::task_panel_name(store.root(), task, bot).unwrap();
+    let expected_panel = tearoom::collab::panel_name(store.root(), direct, bot).unwrap();
     let detail = ok("task_detail", json!({"task": task}));
     let sessions = detail["botSessions"].as_array().unwrap();
     assert_eq!(sessions.len(), 1);
@@ -1162,18 +1163,18 @@ fn desktop_task_side_thread_sessions_terminal_target_and_reset_commands() {
     assert_eq!(sessions[0]["unread"], 1);
     assert_eq!(sessions[0]["live"], false);
 
-    // Launch a live hc terminal for the Task side-thread and inspect/attach via { task, bot }.
+    // Launch a live hc terminal for the Bot's Direct Project and inspect/attach via both { project, bot } and { task, bot }.
     sandbox.hc(&["ls", "--json"]);
     let workspace = tearoom::collab::workspace_label(store.root()).unwrap();
     let client = tearoom::hc::HcClient::new(&sandbox.socket);
-    let live_task_bot = client
+    let live_direct_bot = client
         .call_existing(
             "terminal.run",
             json!({
                 "name": expected_panel,
                 "labels": {
                     "tearoom.workspace": workspace,
-                    "tearoom.task": tearoom::collab::stable_label(task),
+                    "tearoom.project": tearoom::collab::stable_label(direct),
                     "tearoom.bot": tearoom::collab::stable_label(bot)
                 },
                 "argv": ["/bin/sh", "-c", r#"printf '\033]7501;state=idle\007'; exec sleep 60"#],
@@ -1187,7 +1188,7 @@ fn desktop_task_side_thread_sessions_terminal_target_and_reset_commands() {
         let info = ok("panel_info", json!({"task": task, "bot": bot}));
         if info["live"] == true && info["status"] == "idle" {
             assert_eq!(info["panel"], expected_panel);
-            assert_eq!(info["address"], live_task_bot["address"]);
+            assert_eq!(info["address"], live_direct_bot["address"]);
             break;
         }
         assert!(std::time::Instant::now() < deadline, "{info}");
@@ -1200,27 +1201,26 @@ fn desktop_task_side_thread_sessions_terminal_target_and_reset_commands() {
     assert_eq!(attached["panel"], expected_panel);
     ok("detach_panel", json!({"session": attached["session"]}));
 
-    // task_bot_restart stops the live Task side-thread panel.
-    let restarted = ok("task_bot_restart", json!({"task": task, "bot": bot}));
-    assert_eq!(restarted["restarted"], true);
-    assert_eq!(restarted["panel"], expected_panel);
-    let after_restart = ok("panel_info", json!({"task": task, "bot": bot}));
-    assert_eq!(after_restart["live"], false);
-
-    // task_bot_new_session requires confirm, then appends session_reset and acks unread mail.
-    assert!(invoke("task_bot_new_session", json!({"task": task, "bot": bot})).is_err());
+    // project_new_session on Direct Project requires confirm, stops the panel, and acks unread mail.
+    assert!(invoke(
+        "project_new_session",
+        json!({"project": direct, "bot": bot})
+    )
+    .is_err());
     let reset = ok(
-        "task_bot_new_session",
-        json!({"task": task, "bot": bot, "confirm": true}),
+        "project_new_session",
+        json!({"project": direct, "bot": bot, "confirm": true}),
     );
     assert_eq!(reset["new_session"], true);
     assert_eq!(reset["acknowledged"], 1);
+    let after_reset = ok("panel_info", json!({"project": direct, "bot": bot}));
+    assert_eq!(after_reset["live"], false);
     let detail_after = ok("task_detail", json!({"task": task}));
     assert_eq!(detail_after["botSessions"][0]["unread"], 0);
 }
 
 #[test]
-fn desktop_task_side_thread_blocked_and_attention_surface_in_needs_you() {
+fn desktop_direct_session_attention_does_not_double_count_across_tasks() {
     struct MissingRuntime;
     impl tearoom::collab::runtime::Runtime for MissingRuntime {
         fn status(&self, _: &str) -> anyhow::Result<tearoom::collab::runtime::PanelStatus> {
@@ -1255,36 +1255,34 @@ fn desktop_task_side_thread_blocked_and_attention_surface_in_needs_you() {
         invoke_json(&webview, cmd, args).unwrap_or_else(|error| panic!("{cmd}: {error}"))
     };
 
-    let bot = ok(
+    let bot_row = ok(
         "bot_create",
         json!({"name": "Builder", "command": ["/bin/false"]}),
     );
-    let bot = identifier(&bot);
+    let bot = identifier(&bot_row);
+    let direct = bot_row["directProjectId"].as_str().unwrap();
     let project = ok("project_create", json!({"title": "Board"}));
     let project = identifier(&project);
-    let task = ok(
+    let task1 = ok(
         "task_create",
-        json!({"project": project, "title": "Blocked side-thread", "assignBots": [bot], "handoff": true}),
+        json!({"project": project, "title": "First assigned task", "assignBots": [bot], "handoff": true}),
     );
-    let task = identifier(&task);
+    let task1 = identifier(&task1);
+    let task2 = ok(
+        "task_create",
+        json!({"project": project, "title": "Second assigned task", "assignBots": [bot]}),
+    );
+    let _task2 = identifier(&task2);
 
     let store = Store::open(&sandbox.root).unwrap();
     let mut pump = tearoom::collab::inbox::InboxPump::default();
     for tick in 1..=4_u64 {
-        pump.tick_with_task_idle(&store, &MissingRuntime, tick * 1_000, 1_800_000, 600_000)
+        pump.tick(&store, &MissingRuntime, tick * 1_000, 1_800_000)
             .unwrap();
     }
 
-    let listed: Value = serde_json::from_slice(
-        &sandbox
-            .cli(&["task", "list", "--status", "needs_you"])
-            .stdout,
-    )
-    .unwrap();
-    assert_eq!(listed["id"], task);
-    assert_eq!(listed["needsYou"], json!(["attention"]));
-
-    let expected_panel = tearoom::collab::task_panel_name(store.root(), task, bot).unwrap();
+    // Direct Project mailbox attention surfaces on the Bot, NOT duplicated onto unrelated Tasks.
+    let expected_panel = tearoom::collab::panel_name(store.root(), direct, bot).unwrap();
     sandbox.hc(&["ls", "--json"]);
     let workspace = tearoom::collab::workspace_label(store.root()).unwrap();
     let client = tearoom::hc::HcClient::new(&sandbox.socket);
@@ -1295,7 +1293,7 @@ fn desktop_task_side_thread_blocked_and_attention_surface_in_needs_you() {
                 "name": expected_panel,
                 "labels": {
                     "tearoom.workspace": workspace,
-                    "tearoom.task": tearoom::collab::stable_label(task),
+                    "tearoom.project": tearoom::collab::stable_label(direct),
                     "tearoom.bot": tearoom::collab::stable_label(bot)
                 },
                 "argv": ["/bin/sh", "-c", r#"printf '\033]7501;state=blocked:kind=permission\007'; exec sleep 60"#],
@@ -1305,53 +1303,70 @@ fn desktop_task_side_thread_blocked_and_attention_surface_in_needs_you() {
         )
         .unwrap();
 
-    let has_reason = |list: &Value, kind: &str| {
-        list.as_array().is_some_and(|items| {
-            items
-                .iter()
-                .any(|r| r["reason"] == kind && r["bot"] == bot && r["task"] == task)
-        })
-    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
     loop {
         let snap = ok("workspace_snapshot", json!({}));
-        let card = &snap["projects"][0];
-        let task_card = &card["tasks"][0];
-        if has_reason(&task_card["needsYou"], "blocked")
-            && has_reason(&task_card["needsYou"], "attention")
+        let bot_card = &snap["bots"][0];
+        if bot_card["status"] == "blocked"
+            && !bot_card["attention"].as_str().unwrap_or("").is_empty()
         {
-            assert_eq!(card["counts"]["needsYou"], 2);
-            assert!(has_reason(&card["needsYou"], "blocked"));
-            assert!(has_reason(&card["needsYou"], "attention"));
+            let card = &snap["projects"][0];
+            assert_eq!(card["counts"]["needsYou"], 0);
+            assert_eq!(card["tasks"][0]["needsYou"], json!([]));
+            assert_eq!(card["tasks"][1]["needsYou"], json!([]));
+            assert_eq!(card["tasks"][0]["botThreads"]["working"], 0);
+            assert_eq!(card["tasks"][1]["botThreads"]["working"], 0);
+
+            // Meanwhile task_detail still reflects the assigned Bot's warm Direct session state.
+            let detail = ok("task_detail", json!({"task": task1}));
+            assert_eq!(detail["botSessions"][0]["status"], "blocked");
+            assert!(!detail["botSessions"][0]["attention"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty());
             break;
         }
         assert!(std::time::Instant::now() < deadline, "{snap}");
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 
-    let detail = ok("task_detail", json!({"task": task}));
-    assert!(has_reason(&detail["needsYou"], "attention"));
-    assert!(has_reason(&detail["needsYou"], "blocked"));
+    let has_bot_reason = |list: &Value, kind: &str| {
+        list.as_array()
+            .is_some_and(|items| items.iter().any(|r| r["reason"] == kind && r["bot"] == bot))
+    };
+    let direct_view = ok("project_detail", json!({"project": direct}));
+    assert!(has_bot_reason(&direct_view["needsYou"], "attention"));
+    assert!(has_bot_reason(&direct_view["needsYou"], "blocked"));
     let project_view = ok("project_detail", json!({"project": project}));
-    assert!(has_reason(&project_view["needsYou"], "attention"));
-    assert!(has_reason(&project_view["needsYou"], "blocked"));
+    assert_eq!(project_view["needsYou"], json!([]));
 
     let cli_task: Value = serde_json::from_slice(
         &sandbox
-            .cli(&["task", "show", "--task", task, "--observe"])
+            .cli(&["task", "show", "--task", task1, "--observe"])
             .stdout,
     )
     .unwrap();
-    assert!(has_reason(&cli_task["needs_you"], "attention"));
-    assert!(has_reason(&cli_task["needs_you"], "blocked"));
+    assert_eq!(cli_task["needs_you"], json!([]));
+    assert_eq!(cli_task["botSessions"][0]["status"], "blocked");
+    assert!(!cli_task["botSessions"][0]["attention"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty());
+    let cli_direct: Value = serde_json::from_slice(
+        &sandbox
+            .cli(&["project", "show", "--project", direct, "--observe"])
+            .stdout,
+    )
+    .unwrap();
+    assert!(has_bot_reason(&cli_direct["needs_you"], "attention"));
+    assert!(has_bot_reason(&cli_direct["needs_you"], "blocked"));
     let cli_project: Value = serde_json::from_slice(
         &sandbox
             .cli(&["project", "show", "--project", project, "--observe"])
             .stdout,
     )
     .unwrap();
-    assert!(has_reason(&cli_project["needs_you"], "attention"));
-    assert!(has_reason(&cli_project["needs_you"], "blocked"));
+    assert_eq!(cli_project["needs_you"], json!([]));
 }
 
 #[test]

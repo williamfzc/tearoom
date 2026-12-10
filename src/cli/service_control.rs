@@ -145,7 +145,6 @@ fn start_hc_service_terminal() -> Result<bool> {
         "HC_SOCKET",
         "TEAROOM_HOME",
         "TEAROOM_IDLE_SECS",
-        "TEAROOM_TASK_IDLE_SECS",
         "XDG_CONFIG_HOME",
         "XDG_RUNTIME_DIR",
         "XDG_STATE_HOME",

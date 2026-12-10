@@ -60,14 +60,8 @@ impl Store {
     }
 
     pub fn bot_direct_project(&self, bot_id: &str) -> Result<Option<String>> {
-        self.conn()?
-            .query_row(
-                "SELECT id FROM projects WHERE direct_bot_id=?1",
-                [bot_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(Into::into)
+        let conn = self.conn()?;
+        bot_direct_project_tx(&conn, bot_id)
     }
 
     pub fn get_project(&self, project_id: &str) -> Result<Option<Project>> {
@@ -112,19 +106,14 @@ impl Store {
             .collect()
     }
 
-    /// Every Project in the workspace, including each Bot's implicit direct Project.
     pub fn list_all_projects(&self) -> Result<Vec<Project>> {
         let conn = self.conn()?;
-        let mut statement =
-            conn.prepare(&format!("SELECT {COLUMNS} FROM projects ORDER BY number"))?;
-        let projects = statement
+        let mut s = conn.prepare(&format!("SELECT {COLUMNS} FROM projects ORDER BY number"))?;
+        let rows = s
             .query_map([], read_project)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        drop(statement);
-        projects
-            .into_iter()
-            .map(|project| with_members(&conn, project))
-            .collect()
+        drop(s);
+        rows.into_iter().map(|p| with_members(&conn, p)).collect()
     }
 
     /// Edit the title and optional Bot membership. Direct Projects keep their
@@ -211,6 +200,20 @@ impl Store {
     pub fn ensure_project_files_dir(&self, id: &str) -> Result<()> {
         Store::ensure_dir(&self.project_files_dir(id))
     }
+}
+
+/// Look up a Bot's implicit Direct Project inside an active SQLite transaction.
+pub(super) fn bot_direct_project_tx(
+    conn: &rusqlite::Connection,
+    bot_id: &str,
+) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM projects WHERE direct_bot_id=?1",
+            [bot_id],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// Resolve a Project by id, `#number`, or unique title.

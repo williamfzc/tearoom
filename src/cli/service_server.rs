@@ -39,16 +39,11 @@ pub(super) fn serve() -> Result<()> {
 
     let mut state = read_state()?;
     let idle_seconds = parse_idle_seconds(std::env::var("TEAROOM_IDLE_SECS").ok().as_deref());
-    let task_idle_seconds = std::env::var("TEAROOM_TASK_IDLE_SECS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|secs| *secs > 0)
-        .unwrap_or(600);
     let idle_label = idle_seconds.map_or_else(|| "disabled".to_owned(), |secs| secs.to_string());
     super::append_log(
         "INFO",
         &format!(
-            "service started (pid={}, socket={}, idle_secs={idle_label}, task_idle_secs={task_idle_seconds})",
+            "service started (pid={}, socket={}, idle_secs={idle_label})",
             std::process::id(),
             socket.display()
         ),
@@ -87,7 +82,7 @@ pub(super) fn serve() -> Result<()> {
         }
 
         if !state.stopping {
-            match pulse(&mut state, &mut pump, idle_seconds, task_idle_seconds) {
+            match pulse(&mut state, &mut pump, idle_seconds) {
                 Ok(true) => match super::try_operation_lock() {
                     Ok(Some(_operation)) => {
                         super::append_log("INFO", "idle timeout reached; stopping service");
@@ -151,7 +146,6 @@ fn pulse(
     state: &mut ServiceState,
     current: &mut Option<WorkspacePump>,
     idle_seconds: Option<u64>,
-    task_idle_seconds: u64,
 ) -> Result<bool> {
     let Some(ws) = &mut state.workspace else {
         *current = None;
@@ -190,12 +184,11 @@ fn pulse(
     }
     let wake_result = pump.wakes.tick(&dispatcher.store, &dispatcher.runtime, now);
     let bot_idle_ms = idle_seconds.unwrap_or(1800).saturating_mul(1000);
-    let inbox_result = pump.inbox.tick_with_task_idle(
+    let inbox_result = pump.inbox.tick(
         &dispatcher.store,
         &dispatcher.runtime,
         now.timestamp_millis().max(0) as u64,
         bot_idle_ms,
-        task_idle_seconds.saturating_mul(1000),
     );
     let mut errors = Vec::new();
     if let Err(error) = worker_result {

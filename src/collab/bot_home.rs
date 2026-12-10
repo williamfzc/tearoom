@@ -68,17 +68,18 @@ fn generated_guide(bot: &Bot) -> String {
 - Keep task scratch and evidence in `$TEAROOM_TASK_FILES` and shared context in `$TEAROOM_PROJECT_FILES`.
 
 ## Project mailbox
-- Start with unread work: `tearoom project inbox --project <project>`. Use the inbox references to find the relevant Project Records, Task handoffs, Task notes, or Worker results.
-- Read history as needed: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]`. A `session_reset` Record for your Bot starts a new conversation boundary: treat Records after the latest one as active context and read older Records only when needed.
+- Your single Direct Project inbox (`tearoom project inbox --project <project>`) receives Direct Chat messages, Task handoffs (`task_assignment:<task>:<seq>`), Task comments (`task_note:<task>:<seq>`), Task wakes, and Worker completion callbacks (`worker:<id>`).
+- Read history as needed: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]` or `tearoom task read --task <task> [--tail <n>]`. A `session_reset` Record for your Bot starts a new conversation boundary: treat Records after the latest one as active context and read older Records only when needed.
 - Resume from open Tasks and their activity. Check relevant Project messages, Worker results, and Wakes before continuing.
+- Reply to Direct Chat via `tearoom project send --project <project> --text "..." [--to @<bot|owner>]`. Reply to Task comments, handoffs, or callbacks on that Task via `tearoom task note --task <task> --text "..."` (never mix Task replies into Direct Chat).
 - After handling a batch, acknowledge its exact bound: `tearoom project inbox ack --project <project> --up-to <inbox-seq>`.
-- Send a message or wake: `tearoom project send --project <project> --text "..." [--to @<bot|owner>]`.
 - A body `@name` is text; use `--to` for explicit addressing. Use `--json` for asks and wakes.
 
 ## Coordination discipline
 - Treat `--to @bot` as a wakeup doorbell, never a CC; pass `--quiet` for FYI notes that require no turn.
 - Cite prior Task or Project Records by `e<seq>` and files in `$TEAROOM_TASK_FILES` rather than copy-pasting long Worker reports into follow-up prompts.
 - When a request carries research, fix, implementation, or other progress intent, create or take the Task and advance it yourself or via a Worker; leave it in To do only when the owner explicitly asks to defer it.
+- For rework on an existing Task, record new requirements back on that Task's comments (reopen it if closed) instead of opening duplicate Tasks, and prefer delegating heavier coding or research work to a Worker (`tearoom worker spawn --task <task>`) in the Task's workspace to keep this warm session light.
 - Before spawning, query `tearoom worker policy show` for allowed Agents, the default Agent, and any forced model; never bypass policy with a direct shell call.
 - Prevent file collisions across parallel code-editing Workers by assigning disjoint files or separate `git worktree` `--cwd` paths, and keep review Workers read-only.
 

@@ -212,25 +212,21 @@ fn detail(reference: &str) -> Result<Value> {
     let store = cached_store(&Store::workspace_root()?)?;
     let task = store.resolve_task(reference)?;
     let workers = store.list_workers(Some(&task.id))?;
-    let mailboxes = store.task_bot_mailboxes(Some(&task.id))?;
     let states = panel_states();
     let activities = panel_activities();
     let asks = tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?);
-    let mut bots = task.assignees.clone();
-    for mailbox in &mailboxes {
-        if !bots.contains(&mailbox.bot_id) {
-            bots.push(mailbox.bot_id.clone());
-        }
-    }
-    let mut task_panels = Vec::with_capacity(bots.len());
-    let bot_sessions = bots
+    let bot_sessions = task
+        .assignees
         .iter()
         .map(|bot| {
-            let panel = tearoom::collab::task_panel_name(store.root(), &task.id, bot).ok();
-            if let Some(name) = &panel {
-                task_panels.push((task.id.clone(), bot.clone(), name.clone()));
-            }
-            let m = mailboxes.iter().find(|x| x.bot_id == *bot);
+            let direct_id = store.bot_direct_project(bot).ok().flatten();
+            let panel = direct_id
+                .as_deref()
+                .and_then(|did| tearoom::collab::panel_name(store.root(), did, bot).ok());
+            let mailbox = direct_id
+                .as_deref()
+                .and_then(|did| store.bot_mailboxes(Some(did)).ok())
+                .and_then(|rows| rows.into_iter().find(|x| x.bot_id == *bot));
             let status = panel.as_ref().and_then(|name| states.get(name));
             let activity = panel.as_ref().and_then(|name| activities.get(name));
             json!({
@@ -239,9 +235,9 @@ fn detail(reference: &str) -> Result<Value> {
                 "live": status.is_some(),
                 "status": status,
                 "activity": activity,
-                "unread": m.map_or(0, |x| x.unread),
-                "attention": m.map_or("", |x| x.attention.as_str()),
-                "queued": m.is_some_and(|x| x.latest > x.last_knock_seq),
+                "unread": mailbox.as_ref().map_or(0, |x| x.unread),
+                "attention": mailbox.as_ref().map_or("", |x| x.attention.as_str()),
+                "queued": mailbox.as_ref().is_some_and(|x| x.latest > x.last_knock_seq),
             })
         })
         .collect::<Vec<_>>();
@@ -269,13 +265,12 @@ fn detail(reference: &str) -> Result<Value> {
         None
     };
     out["waitingWake"] = json!(waiting_wake);
+    // Bot Direct session attention/blocked states surface once on the Bot's
+    // Direct Project card rather than duplicating across every assigned Task.
     out["needsYou"] = json!(task_reasons(
         &asks,
         &workers,
-        TaskThreads {
-            panels: &task_panels,
-            mailboxes: &mailboxes,
-        },
+        TaskThreads::default(),
         |panel| states.get(panel).map(String::as_str),
     ));
     Ok(out)

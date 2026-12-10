@@ -3,9 +3,8 @@
 //! moves the Task bound to it — parking on registration, released when the
 //! wake is canceled or replaced, resumed when it fires.
 use super::bots::resolve_bot_tx;
-use super::inbox::{enqueue_tx, Source};
+use super::inbox::{enqueue_bot_direct_tx, enqueue_tx, Source};
 use super::task_events::TaskStatusMeta;
-use super::task_mail::enqueue_task_tx;
 use super::task_status::transition_task_tx;
 use super::tasks::resolve_task_tx;
 use crate::core::{Project, Record, TaskStatus, RUNTIME_AUTHOR, WAKE_EVENT_TYPE};
@@ -23,7 +22,7 @@ pub(super) fn said(value: &Value) -> &str {
 
 /// Every Bot a Record addresses gets one unread inbox row. `owner` is not a
 /// mailbox: asking the owner raises `Needs you` instead. Task-bound wake
-/// firings on decoupled Projects route to the Bot's Task side-thread mailbox.
+/// firings on decoupled Projects route to the Bot's Direct Project mailbox.
 pub(super) fn enqueue_mentions(
     tx: &Transaction<'_>,
     project: &Project,
@@ -64,12 +63,17 @@ pub(super) fn enqueue_mentions(
         if on_project {
             enqueue_tx(tx, &project.id, bot, source, summary)?;
         } else if let Some(task_id) = wake_task_id {
-            let open = resolve_task_tx(tx, task_id)
-                .map(|task| !task.status.is_closed())
-                .unwrap_or(false);
-            if open {
-                if let Ok(resolved) = resolve_bot_tx(tx, bot) {
-                    enqueue_task_tx(tx, task_id, &resolved.id, source, summary)?;
+            if let Ok(task) = resolve_task_tx(tx, task_id) {
+                if !task.status.is_closed() {
+                    if let Ok(resolved) = resolve_bot_tx(tx, bot) {
+                        let trimmed = summary.trim();
+                        let task_summary = if trimmed.is_empty() {
+                            format!("Task #{} {}", task.number, task.title)
+                        } else {
+                            format!("Task #{} {}: {trimmed}", task.number, task.title)
+                        };
+                        enqueue_bot_direct_tx(tx, &resolved.id, source, &task_summary)?;
+                    }
                 }
             }
         }
