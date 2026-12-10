@@ -216,14 +216,13 @@ composers have no native resize corner.
   (`~/.config/herdr-core/templates/*.md`), **Not installed** (full coding-CLI
   roster including `agy`, `claude`, `codex`, `pi`, `opencode`, `gemini`,
   `cursor`, `trae`, `omp`, `amp`, `goose`, `copilot`, `kimi`, `kiro`, `crush`,
-  `grok`, `qoder`, `aider`), and **Custom command** — plus a live **Model**
-  picker, a **Reasoning effort / Thinking level** selector for supported CLIs
-  (`claude`, `codex`, `agy`, `pi`, `omp`) serialized into `command` argv,
-  inline readiness tier hint, one-click `hc` quiet template creation
-  (`hc_template_save`) for non-OSC CLIs, editable `name`, Role & instructions
-  (`SOUL.md`), raw launch `command` argv + live **Test readiness**
-  (`agent_probe`) under **▸ Advanced**, **Save** / **Create Bot**, and
-  **Delete Bot** — with zero Project membership UI.
+  `grok`, `qoder`, `aider`), and **Custom command** — plus an editable `name`,
+  directly editable launch `command` argv (so `--model`, `--effort`, or any CLI
+  flags pass straight through without per-CLI pickers) with inline readiness
+  tier hint and live **Test readiness** (`agent_probe`), one-click `hc` quiet
+  template creation (`hc_template_save`) for non-OSC CLIs, Role & instructions
+  (`SOUL.md`), **Save** / **Create Bot**, and **Delete Bot** — with zero
+  Project membership UI.
 - **Wakes view (projection):** a collapsible view over Project Wake Records
   ([wakes.md](../architecture/wakes.md)) shown when a Project has open Wakes,
   displaying schedule, `@bot` recipients, next run time, last outcome/tail,
@@ -253,8 +252,8 @@ refusals verbatim.
 - **Reads:** `workspace_snapshot` (bots with `directProjectId`, user Projects,
   indexed tasks with `assignees`, `openAsks`, live `needsYou` reasons and
   active Worker counts, workspace tags), `available_agents` (probed local CLI
-  catalog, `herdr-core` templates, readiness tiers, `baseCommand`, and
-  discovered `models`), `agent_probe`, `hc_template_save`, `project_detail` /
+  catalog, `herdr-core` templates, readiness tiers, `baseCommand`, and default
+  `command`), `agent_probe`, `hc_template_save`, `project_detail` /
   `project_records`, `task_detail` (including `botSessions` and `waitingWake`)
   / `task_records`, `worker_list`, `wake_show`, `panel_info` (supporting
   Project Bot, Task Bot `{ task, bot }`, Worker, and Wake targets).

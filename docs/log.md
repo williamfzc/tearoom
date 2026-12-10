@@ -8,6 +8,25 @@ timestamp: 2026-12-10
 
 # Change log
 
+## 2026-12-10 — Drop per-harness model and effort pickers in favor of direct launch commands
+
+Maintaining per-CLI model cache parsers (`claude`, `codex`, `trae`, `pi`,
+`opencode`, `agy`), live stdout probes, and per-harness `--effort`/`--thinking`
+flag tables introduced brittle harness coupling that drifts across CLI versions
+and duplicated what `herdr` / `herdr-core` already delegates to raw launch
+commands and templates.
+
+**Choice:** reverse the 2026-12-06 model-picker and 2026-12-09 effort-picker
+additions: remove `agent_models.rs`, `agent_model_probe.rs`, `agent_models`
+IPC/RPC, `ModelPicker.tsx`, and `EFFORT_SPECS`, and expose the `Launch command`
+textarea directly in `BotForm.tsx` alongside the Agent/`herdr-core` template
+selector and **Test readiness** probe.
+
+**Refused:** continuing to reverse-engineer per-CLI model caches or effort flag
+conventions outside `herdr-core`.
+**Reopen** if `herdr` or `herdr-core` introduces a harness-neutral capability
+contract for models or reasoning levels.
+
 ## 2026-12-10 — Ship Phase 1a headless tearoom-server and unified Web UI transport
 
 Implemented Phase 1a of [remote-servers.md](architecture/remote-servers.md) in a

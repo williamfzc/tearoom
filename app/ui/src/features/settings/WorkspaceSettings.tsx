@@ -221,7 +221,7 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
         </details>
       </div>
       <div className="settings-worker-rows">
-        {allowed.length ? allowed.map((id, index) => {
+        {allowed.length ? allowed.map((id) => {
           const agent = catalog.find((candidate) => candidate.id === id);
           const rule = draft.agents[id]!;
           return (
@@ -233,14 +233,10 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
                   type="text"
                   value={rule.model || ""}
                   placeholder="Default model"
-                  list={`worker-models-${index}`}
                   name={`worker_model_${id}`}
                   aria-label={`Worker model for ${agent?.name || id}`}
                   onChange={(event) => updateRule(id, { allowed: true, model: event.currentTarget.value || null })}
                 />
-                <datalist id={`worker-models-${index}`}>
-                  {(agent?.models || []).map((model) => <option value={model} key={model} />)}
-                </datalist>
                 <button className="secondary worker-remove" type="button" aria-label={`Remove ${agent?.name || id} from Worker Agents`}
                   onClick={() => updateRule(id, { ...rule, allowed: false })}>Remove</button>
               </span>

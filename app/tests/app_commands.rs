@@ -958,58 +958,13 @@ fn desktop_terminal_viewers_follow_exact_bot_worker_and_wake_instances() {
 }
 
 #[test]
-fn available_agents_discovers_local_models_and_base_commands() {
+fn available_agents_discovers_local_clis_and_templates() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let sandbox = Sandbox::new();
-    let tracked = [
-        "HOME",
-        "XDG_CONFIG_HOME",
-        "ANTHROPIC_MODEL",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-        "ANTHROPIC_SMALL_FAST_MODEL",
-    ];
-    let saved_env: Vec<(&str, Option<std::ffi::OsString>)> =
-        tracked.iter().map(|&k| (k, std::env::var_os(k))).collect();
-    for &k in &tracked[1..] {
-        std::env::remove_var(k);
-    }
+    let saved_home = std::env::var_os("HOME");
+    let saved_xdg = std::env::var_os("XDG_CONFIG_HOME");
+    std::env::remove_var("XDG_CONFIG_HOME");
     let fake_home = sandbox.temp.path().join("fake-home");
-    std::fs::create_dir_all(fake_home.join(".pi/agent")).unwrap();
-    std::fs::write(
-        fake_home.join(".pi/agent/settings.json"),
-        r#"{"defaultModel":"GLM-5.3-Flash"}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        fake_home.join(".pi/agent/models.json"),
-        r#"{"providers":{"bigmodel":{"models":[{"id":"GLM-5.3-Flash"},{"id":"GLM-5.3"}]}}}"#,
-    )
-    .unwrap();
-    std::fs::create_dir_all(fake_home.join(".codex")).unwrap();
-    std::fs::write(
-        fake_home.join(".codex/config.toml"),
-        "model = \"gpt-6.2-sol\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        fake_home.join(".codex/models_cache.json"),
-        r#"{"models":[{"slug":"gpt-6.2-sol","visibility":"list"},{"slug":"hidden-one","visibility":"hide"},{"slug":"gpt-6-luna","visibility":"list"}]}"#,
-    )
-    .unwrap();
-    std::fs::create_dir_all(fake_home.join(".claude")).unwrap();
-    std::fs::write(
-        fake_home.join(".claude/settings.json"),
-        r#"{"model":"sonnet","env":{"ANTHROPIC_DEFAULT_SONNET_MODEL":"claude-sonnet-4","CLAUDE_CODE_MODEL_CAPABILITIES":"claude-sonnet-4=x;claude-opus-4=x"}}"#,
-    )
-    .unwrap();
-    std::fs::create_dir_all(fake_home.join(".config/opencode")).unwrap();
-    std::fs::write(
-        fake_home.join(".config/opencode/opencode.json"),
-        r#"{"model":"anthropic/claude-sonnet-4","provider":{"anthropic":{"models":{"claude-haiku-4":{}}}}}"#,
-    )
-    .unwrap();
     std::fs::create_dir_all(fake_home.join(".config/herdr-core/templates")).unwrap();
     std::fs::write(
         fake_home.join(".config/herdr-core/templates/trae.md"),
@@ -1027,11 +982,13 @@ fn available_agents_discovers_local_models_and_base_commands() {
         json!({"name": "my-custom", "command": "my-cli --fast", "description": "Custom", "readyQuiet": true}),
     );
     let res = invoke_json(&webview, "available_agents", json!({}));
-    for (k, prev) in saved_env {
-        match prev {
-            Some(val) => std::env::set_var(k, val),
-            None => std::env::remove_var(k),
-        }
+    match saved_home {
+        Some(val) => std::env::set_var("HOME", val),
+        None => std::env::remove_var("HOME"),
+    }
+    match saved_xdg {
+        Some(val) => std::env::set_var("XDG_CONFIG_HOME", val),
+        None => std::env::remove_var("XDG_CONFIG_HOME"),
     }
     let saved = saved.unwrap();
     assert_eq!(saved["readyQuiet"], true);
@@ -1039,8 +996,6 @@ fn available_agents_discovers_local_models_and_base_commands() {
     let by_id = |id: &str| agents.iter().find(|a| a["id"] == id).unwrap().clone();
     assert_eq!(by_id("template:my-custom")["readiness"], "hc_quiet");
     let pi = by_id("pi");
-    assert_eq!(pi["detectedModel"], "GLM-5.3-Flash");
-    assert_eq!(pi["models"], json!(["GLM-5.3-Flash", "GLM-5.3"]));
     let pi_base = pi["baseCommand"].as_array().unwrap();
     assert_eq!(pi_base.len(), 1);
     let pi_bin = Path::new(pi_base[0].as_str().unwrap())
@@ -1050,24 +1005,11 @@ fn available_agents_discovers_local_models_and_base_commands() {
         .unwrap();
     assert!(pi_bin == "pi" || pi_bin == "pi-real", "{pi_base:?}");
     let codex = by_id("codex");
-    assert_eq!(codex["models"], json!(["gpt-6.2-sol", "gpt-6-luna"]));
     assert!(codex["baseCommand"]
         .as_array()
         .unwrap()
         .iter()
         .any(|x| x == "--no-daemon"));
-    let claude = by_id("claude");
-    assert_eq!(claude["detectedModel"], "claude-sonnet-4");
-    assert_eq!(
-        claude["models"],
-        json!(["claude-sonnet-4", "claude-opus-4"])
-    );
-    let opencode = by_id("opencode");
-    assert_eq!(opencode["detectedModel"], "anthropic/claude-sonnet-4");
-    assert_eq!(
-        opencode["models"],
-        json!(["anthropic/claude-sonnet-4", "anthropic/claude-haiku-4"])
-    );
     let trae = by_id("template:trae");
     assert_eq!(trae["name"], "trae (hc template · quiet)");
     assert_eq!(trae["baseCommand"], json!(["trae"]));

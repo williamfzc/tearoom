@@ -141,7 +141,6 @@
 .bot-fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 @media (max-width: 560px) { .bot-fields-grid { grid-template-columns: 1fr; } }
 .onboarding-card .muted { margin: 2px 0 var(--space-4); font-size: var(--text-sm); }
-.model-wrap { display: grid; gap: var(--space-2); }
 .bot-field { display: block; margin-top: var(--space-2); }
 .bot-field .field-label { margin-top: 0; }
 

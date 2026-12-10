@@ -88,7 +88,7 @@ Two structural invariants govern the server:
 
 The workspace command handlers (`dashboard`, `bot_commands`, `project_commands`,
 `task_commands`, `worker_commands`, `wake_commands`, `runtime_commands`,
-`scoped_files`, `agent_discovery`, `agent_models`, `blocked_panels`,
+`scoped_files`, `agent_discovery`, `blocked_panels`,
 `cli_runner`, and `terminal_target`) now live in the Tauri-free `server/`
 (`tearoom-server`) crate under `server/src/workspace/`, while `app/src/` delegates
 to them as a thin Tauri IPC adapter and the synchronous core `tearoom` crate

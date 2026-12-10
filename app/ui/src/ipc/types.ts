@@ -199,8 +199,6 @@ export interface AgentDto {
   hasTemplate?: boolean;
   templateName?: string;
   description?: string;
-  detectedModel: string | null;
-  models: string[];
   baseCommand: string[];
   command: string[];
 }

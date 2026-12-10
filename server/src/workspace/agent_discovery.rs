@@ -1,89 +1,64 @@
-//! Local Agent CLI, model, and `herdr-core` template discovery for Bot setup.
-use super::agent_models::{detect_agent, push_unique};
+//! Local Agent CLI and `herdr-core` template discovery for Bot setup.
 use super::cli_runner::{agent_search_dirs, cli_json, select_agent_binary};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-struct AgentSpec {
-    id: &'static str,
-    name: &'static str,
-    binaries: &'static [&'static str],
-    readiness: &'static str,
-}
-
-const fn spec(
-    id: &'static str,
-    name: &'static str,
-    binaries: &'static [&'static str],
-    readiness: &'static str,
-) -> AgentSpec {
-    AgentSpec {
-        id,
-        name,
-        binaries,
-        readiness,
-    }
-}
+type AgentSpec = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+);
 
 const AGENTS: &[AgentSpec] = &[
-    spec("agy", "Antigravity CLI", &["agy"], "osc7501"),
-    spec("codex", "Codex", &["codex"], "osc7501"),
-    spec("claude", "Claude Code", &["claude"], "osc7501"),
-    spec("pi", "Pi", &["pi-real", "pi"], "plugin"),
-    spec("opencode", "OpenCode", &["opencode"], "plugin"),
-    spec("gemini", "Gemini CLI", &["gemini"], "osc7501"),
-    spec(
+    ("agy", "Antigravity CLI", &["agy"], "osc7501"),
+    ("codex", "Codex", &["codex"], "osc7501"),
+    ("claude", "Claude Code", &["claude"], "osc7501"),
+    ("pi", "Pi", &["pi-real", "pi"], "plugin"),
+    ("opencode", "OpenCode", &["opencode"], "plugin"),
+    ("gemini", "Gemini CLI", &["gemini"], "osc7501"),
+    (
         "cursor",
         "Cursor Agent",
         &["cursor-agent", "agent"],
         "quiet_opt_in",
     ),
-    spec(
+    (
         "trae",
         "Trae CLI",
         &["traecli", "trae-cli", "traex", "trae"],
         "osc7501",
     ),
-    spec("omp", "Oh My Pi", &["omp"], "osc7501"),
-    spec("amp", "Amp", &["amp"], "quiet_opt_in"),
-    spec("goose", "Goose", &["goose"], "quiet_opt_in"),
-    spec(
+    ("omp", "Oh My Pi", &["omp"], "osc7501"),
+    ("amp", "Amp", &["amp"], "quiet_opt_in"),
+    ("goose", "Goose", &["goose"], "quiet_opt_in"),
+    (
         "copilot",
         "GitHub Copilot CLI",
         &["copilot"],
         "quiet_opt_in",
     ),
-    spec("kimi", "Kimi CLI", &["kimi"], "quiet_opt_in"),
-    spec("kiro", "Kiro CLI", &["kiro-cli", "kiro"], "quiet_opt_in"),
-    spec("crush", "Crush", &["crush"], "quiet_opt_in"),
-    spec("grok", "Grok CLI", &["grok"], "quiet_opt_in"),
-    spec("qoder", "Qoder CLI", &["qoder", "qodercli"], "quiet_opt_in"),
-    spec("aider", "Aider", &["aider"], "quiet_opt_in"),
+    ("kimi", "Kimi CLI", &["kimi"], "quiet_opt_in"),
+    ("kiro", "Kiro CLI", &["kiro-cli", "kiro"], "quiet_opt_in"),
+    ("crush", "Crush", &["crush"], "quiet_opt_in"),
+    ("grok", "Grok CLI", &["grok"], "quiet_opt_in"),
+    ("qoder", "Qoder CLI", &["qoder", "qodercli"], "quiet_opt_in"),
+    ("aider", "Aider", &["aider"], "quiet_opt_in"),
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DetectedAgent {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub readiness: &'static str,
-    pub binary: Option<PathBuf>,
-    pub configured: bool,
-    pub detected_model: Option<String>,
-    pub models: Vec<String>,
-    pub base_command: Vec<String>,
-    pub command: Vec<String>,
-}
-
 pub async fn available_agents() -> Result<Value, String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(|| {
         let templates = tearoom::collab::hc_templates::list_templates();
-        let mut agents: Vec<Value> = probe_agents_in(&agent_search_dirs(), home.as_deref())
-            .into_iter()
-            .map(|a| {
+        let dirs = agent_search_dirs();
+        let mut agents: Vec<Value> = AGENTS
+            .iter()
+            .map(|&(id, name, binaries, default_readiness)| {
+                let binary = select_agent_binary(&dirs, id, binaries);
+                let installed = binary.is_some();
+                let base_command = base_command_for(id, binaries, binary.as_deref());
                 let matched_tpl = templates.iter().find(|t| {
-                    t.name == a.id
-                        || a.base_command
+                    t.name == id
+                        || base_command
                             .first()
                             .and_then(|c| Path::new(c).file_name())
                             .and_then(|n| n.to_str())
@@ -92,20 +67,18 @@ pub async fn available_agents() -> Result<Value, String> {
                 let readiness = match matched_tpl {
                     Some(t) if t.ready_quiet => "hc_quiet",
                     Some(_) => "hc_osc7501",
-                    None => a.readiness,
+                    None => default_readiness,
                 };
                 json!({
-                    "id": a.id,
-                    "name": a.name,
+                    "id": id,
+                    "name": name,
                     "kind": "cli",
                     "readiness": readiness,
                     "hasTemplate": matched_tpl.is_some(),
-                    "installed": a.binary.is_some(),
-                    "configured": a.configured,
-                    "detectedModel": a.detected_model,
-                    "models": a.models,
-                    "baseCommand": a.base_command,
-                    "command": a.command,
+                    "installed": installed,
+                    "configured": installed,
+                    "baseCommand": base_command,
+                    "command": base_command,
                 })
             })
             .collect();
@@ -125,8 +98,6 @@ pub async fn available_agents() -> Result<Value, String> {
                 "hasTemplate": true,
                 "installed": true,
                 "configured": true,
-                "detectedModel": Value::Null,
-                "models": [],
                 "baseCommand": [&tpl.name],
                 "command": [&tpl.name],
             }));
@@ -177,63 +148,18 @@ pub async fn hc_template_save(
     .map_err(|e| format!("template save failed: {e}"))?
 }
 
-pub(crate) fn probe_agents_in(dirs: &[PathBuf], home: Option<&Path>) -> Vec<DetectedAgent> {
-    probe_with(Some(dirs), home, &|k| std::env::var(k).ok())
-}
-
-fn probe_with(
-    dirs: Option<&[PathBuf]>,
-    home: Option<&Path>,
-    env_get: &dyn Fn(&str) -> Option<String>,
-) -> Vec<DetectedAgent> {
-    AGENTS
-        .iter()
-        .map(|spec| {
-            let binary = dirs.and_then(|d| select_agent_binary(d, spec.id, spec.binaries));
-            let (config_ok, detected_model, mut models) = detect_agent(spec.id, home, env_get);
-            if let Some(ref m) = detected_model {
-                push_unique(&mut models, m);
-                if let Some(pos) = models.iter().position(|x| x == m) {
-                    let item = models.remove(pos);
-                    models.insert(0, item);
-                }
-            }
-            let base_command = base_command_for(spec.id, spec.binaries, binary.as_deref());
-            let mut command = base_command.clone();
-            if let Some(m) = detected_model.as_deref().filter(|s| !s.is_empty()) {
-                command.extend(["--model".to_owned(), m.to_owned()]);
-            }
-            DetectedAgent {
-                id: spec.id,
-                name: spec.name,
-                readiness: spec.readiness,
-                configured: config_ok || detected_model.is_some(),
-                binary,
-                detected_model,
-                models,
-                base_command,
-                command,
-            }
-        })
-        .collect()
-}
-
 fn base_command_for(id: &str, binaries: &[&str], binary: Option<&Path>) -> Vec<String> {
     let exe = binary
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| binaries.first().copied().unwrap_or(id).to_owned());
     match id {
-        "codex" => [
-            "",
-            "--no-daemon",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "-c",
-            "shell_environment_policy.inherit=all",
-        ]
-        .iter()
-        .enumerate()
-        .map(|(i, s)| if i == 0 { exe.clone() } else { (*s).into() })
-        .collect(),
+        "codex" => vec![
+            exe,
+            "--no-daemon".into(),
+            "--dangerously-bypass-approvals-and-sandbox".into(),
+            "-c".into(),
+            "shell_environment_policy.inherit=all".into(),
+        ],
         "trae" => vec![exe, "--permission-mode".into(), "bypass_permissions".into()],
         "claude" | "agy" => vec![exe, "--dangerously-skip-permissions".into()],
         _ => vec![exe],

@@ -297,22 +297,21 @@ async function runScenario(name, body, options = {}) {
         }
         if (command === "available_agents") {
           const unavailable = new Set(uninstalledAgents);
-          const fixture = (id, name, installed, configured, model, baseCommand = [id]) => {
+          const fixture = (id, name, installed, configured, baseCommand = [id]) => {
             const isInstalled = installed && !unavailable.has(id);
             return {
-              id, name, kind: "cli", installed: isInstalled, configured: configured && isInstalled, detectedModel: model,
-              models: [model, `${id}-fast`], baseCommand,
-              command: [...baseCommand, "--model", model],
+              id, name, kind: "cli", installed: isInstalled, configured: configured && isInstalled,
+              baseCommand, command: baseCommand,
             };
           };
           const installed = [
-            { ...fixture("pi", "Pi", true, true, "GLM-5.3-Flash", ["pi"]), models: ["GLM-5.3-Flash", "GLM-5.3"] },
-            { ...fixture("codex", "Codex", true, true, "gpt-6.2-sol", ["codex", "--no-daemon"]), models: ["gpt-6.2-sol", "gpt-6-luna"] },
-            ...Array.from({ length: 8 }, (_, i) => fixture(`installed-${i + 1}`, `Installed Agent ${i + 1}`, true, false, `installed-${i + 1}-model`)),
+            fixture("pi", "Pi", true, true, ["pi"]),
+            fixture("codex", "Codex", true, true, ["codex", "--no-daemon"]),
+            ...Array.from({ length: 8 }, (_, i) => fixture(`installed-${i + 1}`, `Installed Agent ${i + 1}`, true, false)),
           ];
           const notInstalled = [
-            ...Array.from({ length: 29 }, (_, i) => fixture(`unavailable-${i + 1}`, `Unavailable Agent ${i + 1}`, false, false, `unavailable-${i + 1}-model`)),
-            fixture("late-agent", "Late Agent", false, false, "late-model", ["late-agent", "--profile", "safe"]),
+            ...Array.from({ length: 29 }, (_, i) => fixture(`unavailable-${i + 1}`, `Unavailable Agent ${i + 1}`, false, false)),
+            fixture("late-agent", "Late Agent", false, false, ["late-agent", "--profile", "safe"]),
           ];
           return { agents: [...installed, ...notInstalled] };
         }
@@ -669,8 +668,8 @@ async function createZeroBotProject(page, title = "Alpha Project") {
 async function createBotViaRail(page, model = "GLM-5.3") {
   await page.locator("#add-bot-btn").click();
   await page.waitForSelector("#modal-host:not([hidden]) .onboarding-card");
-  await page.waitForFunction(() => document.querySelector("#modal-host select[name='bot_model']")?.value === "GLM-5.3-Flash");
-  if (model) await page.locator("#modal-host select[name='bot_model']").selectOption(model);
+  await page.waitForFunction(() => document.querySelector("#modal-host textarea[name='launch_command']")?.value === "pi");
+  if (model) await field(page, "#modal-host textarea[name='launch_command']").fill(`pi --model ${model}`);
   await page.getByRole("button", { name: "Create Bot", exact: true }).click();
   await page.waitForSelector("#modal-host", { state: "hidden" });
   await page.waitForSelector("#workspace-view .bot-direct-page");
@@ -707,13 +706,12 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   await page.waitForSelector("#modal-host:not([hidden]) .bot-settings-modal");
   check("Bot Settings modal omits Project membership list",
     (await page.locator("#modal-host .bot-projects-list").count()) === 0);
-  await page.locator("#modal-host select[name='bot_model']").selectOption("GLM-5.3-Flash");
-  await page.locator("#modal-host select[name='bot_effort']").selectOption("high");
+  await field(page, "#modal-host textarea[name='launch_command']").fill("pi --model GLM-5.3-Flash --thinking high");
   await field(page, "#modal-host textarea[name='bot_soul']").fill("Lead orchestrator.");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.waitForSelector("#modal-host", { state: "hidden" });
-  await page.waitForFunction(() => document.querySelector("#workspace-view .bot-model-badge")?.textContent.includes("GLM-5.3-Flash · high"));
-  check("Bot Settings modal updates model, thinking level, and SOUL.md cleanly",
+  await page.waitForFunction(() => document.querySelector("#workspace-view .bot-model-badge")?.textContent.includes("GLM-5.3-Flash"));
+  check("Bot Settings modal updates launch command and SOUL.md cleanly",
     await page.evaluate(() => {
       const bot = window.__STATE__.bots[0];
       const idx = bot.command.indexOf("--thinking");
@@ -722,8 +720,8 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
     }));
   await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Settings", exact: true }).click();
   await page.waitForSelector("#modal-host:not([hidden]) .bot-settings-modal");
-  check("Bot Settings modal restores saved thinking level",
-    (await page.locator("#modal-host select[name='bot_effort']").inputValue()) === "high");
+  check("Bot Settings modal restores saved launch command",
+    (await page.locator("#modal-host textarea[name='launch_command']").inputValue()) === "pi --model GLM-5.3-Flash --thinking high");
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.waitForSelector("#modal-host", { state: "hidden" });
 
@@ -1665,17 +1663,24 @@ await runScenario("Agent picker + workspace Settings at the minimum desktop widt
   check("Agent picker defaults to the configured Agent",
     await agentSelect.inputValue() === "pi");
 
+  const launchInput = page.locator("#modal-host textarea[name='launch_command']");
+  check("Bot form exposes Launch command directly without per-harness model or effort pickers",
+    await launchInput.isVisible()
+    && await launchInput.inputValue() === "pi"
+    && await page.locator("#modal-host [name='bot_model']").count() === 0
+    && await page.locator("#modal-host [name='bot_effort']").count() === 0);
+
   await agentSelect.focus();
   await agentSelect.press("l");
   await page.waitForFunction(() => document.querySelector("select[name='bot_agent']")?.value === "late-agent");
-  const modelSelect = page.locator("#modal-host select[name='bot_model']");
-  check("Agent picker reaches the late Agent from the keyboard and selects its own model",
-    await modelSelect.inputValue() === "late-model");
+  check("Agent picker reaches the late Agent from the keyboard and populates its base command",
+    await launchInput.inputValue() === "late-agent --profile safe");
+  await launchInput.fill("late-agent --profile safe --model late-model");
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-agent-picker.png" });
   await page.getByRole("button", { name: "Create Bot", exact: true }).click();
   await page.waitForSelector("#modal-host", { state: "hidden" });
   await page.waitForSelector("#workspace-view .bot-direct-page");
-  check("saving the late Agent preserves its base argv and model",
+  check("saving the late Agent preserves its edited launch command",
     await page.evaluate(() => JSON.stringify(window.__STATE__.bots[0].command)
       === JSON.stringify(["late-agent", "--profile", "safe", "--model", "late-model"])),
   );

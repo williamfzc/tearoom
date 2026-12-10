@@ -123,6 +123,6 @@ jobs:
           for file in dist/release/*; do cmp "$file" "$verify_dir/${file##*/}"; done
           make release-check RELEASE_TAG="$GITHUB_REF_NAME" RELEASE_COMMIT="$GITHUB_SHA" RELEASE_DIR="$verify_dir"
           tar -xzf "$verify_dir/tearoom_${GITHUB_REF_NAME}_linux_amd64.tar.gz" -C "$verify_dir"
-          test "$("$verify_dir/tearoom" --version)" = "tearoom version=$GITHUB_REF_NAME commit=$GITHUB_SHA store-format=4"
+          test "$("$verify_dir/tearoom" --version)" = "tearoom version=$GITHUB_REF_NAME commit=$GITHUB_SHA store-format=6"
           verify_tag
           gh release edit "$GITHUB_REF_NAME" --draft=false

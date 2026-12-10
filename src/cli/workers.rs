@@ -270,7 +270,11 @@ pub(super) fn resolve_agent_command(preset: &str, model: &str) -> Result<Vec<Str
             command.extend(["--permission-mode", "bypass_permissions"].map(str::to_owned));
         }
         "claude" | "agy" => command.push("--dangerously-skip-permissions".into()),
-        "pi" if command_available("pi-real") => command[0] = "pi-real".into(),
+        "pi" => {
+            if command_available("pi-real") {
+                command[0] = "pi-real".into();
+            }
+        }
         "opencode" => {}
         _ if name.contains('/') || command_available(name) => {}
         _ => bail!("Agent preset {name:?} is not installed"),
