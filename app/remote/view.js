@@ -78,8 +78,12 @@ export function createView(root, state, actions) {
     return `<section class="state-screen"><div class="spinner" aria-hidden="true"></div><p>Opening Tearoom…</p></section>`;
   }
 
+  function brandMarkMarkup() {
+    return `<div class="brand-mark" aria-hidden="true"><svg viewBox="170 160 684 684" width="22" height="22" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M472 240 Q482 316 548 326 Q482 336 472 412 Q462 336 396 326 Q462 316 472 240 Z" stroke-width="42"/><path d="M300 470 H644 Q660 470 660 486 C660 634 584 726 472 726 C448 726 424 722 402 714 L346 756 Q334 764 338 750 L350 688 C308 646 284 574 284 486 Q284 470 300 470 Z" stroke-width="52"/><path d="M656 520 C714 514 744 542 740 584 C736 626 692 652 624 646" stroke-width="52"/></svg></div>`;
+  }
+
   function connectMarkup() {
-    return `<section class="state-screen"><div class="brand-mark" aria-hidden="true">T</div><h1>Connect to Tearoom</h1><p class="state-copy">Open the invitation from your desktop on this phone to read projects and talk with your Bots.</p>${noticeMarkup()}</section>`;
+    return `<section class="state-screen">${brandMarkMarkup()}<h1>Connect to Tearoom</h1><p class="state-copy">Open the invitation from your desktop on this phone to read projects and talk with your Bots.</p>${noticeMarkup()}</section>`;
   }
 
   function appMarkup() {
@@ -90,7 +94,7 @@ export function createView(root, state, actions) {
     if (state.screen === "home") body = homeMarkup();
     else if (state.screen === "project") body = projectMarkup();
     else body = taskMarkup();
-    return `<div class="app-shell"><header class="topbar"><div class="brand"><div class="brand-mark" aria-hidden="true">T</div><div class="brand-copy"><span class="brand-name">Tearoom</span><span class="brand-context">${escapeHtml(title)}</span></div></div><div class="top-actions"><button class="icon-button" type="button" data-action="refresh" aria-label="Refresh">↻</button><button class="text-button" type="button" data-action="logout">Log out</button></div></header><div class="content">${noticeMarkup()}${body}</div></div>`;
+    return `<div class="app-shell"><header class="topbar"><div class="brand">${brandMarkMarkup()}<div class="brand-copy"><span class="brand-name">Tearoom</span><span class="brand-context">${escapeHtml(title)}</span></div></div><div class="top-actions"><button class="icon-button" type="button" data-action="refresh" aria-label="Refresh">↻</button><button class="text-button" type="button" data-action="logout">Log out</button></div></header><div class="content">${noticeMarkup()}${body}</div></div>`;
   }
 
   function homeMarkup() {

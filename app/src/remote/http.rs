@@ -73,6 +73,10 @@ pub(super) fn router(state: RemoteState) -> Router {
                 )
             }),
         )
+        .route(
+            "/icon.svg",
+            get(|| async { asset("image/svg+xml", include_str!("../../icons/icon.svg")) }),
+        )
         .route("/api/session", get(session))
         .route("/api/pair", post(redeem))
         .route("/api/logout", post(logout))
