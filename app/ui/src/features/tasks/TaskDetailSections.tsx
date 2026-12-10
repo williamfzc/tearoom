@@ -8,19 +8,6 @@ import { TaskTimeline } from "./TaskTimeline";
 import type { PreviewTarget } from "../../components/MediaPreview";
 import { RichText, type TaskLinkProps } from "../../components/RichText";
 
-function progressText(task: TaskSummary | TaskDetail, records: RecordDto[]): string {
-  const report = [...records].reverse().find(({ author, content }) => {
-    if (!content || typeof content === "string" || typeof content.text !== "string"
-      || !content.text.trim() || content.ask) return false;
-    return ["task_status", "worker_report", "worker_done"].includes(String(content.type))
-      || (!content.type && author !== "owner" && author !== "tearoom");
-  });
-  const content = report?.content;
-  return (content && typeof content !== "string" ? content.text : undefined)
-    || ("statusNote" in task ? task.statusNote : undefined)
-    || ("status_note" in task ? task.status_note : undefined) || "";
-}
-
 function RichValue({ label, value, className }: { label: string; value: string; className: string }) {
   const lines = value.trim().split("\n").filter((line) => line.trim());
   const expandable = lines.length > 2 || value.length > 180;
@@ -29,11 +16,10 @@ function RichValue({ label, value, className }: { label: string; value: string; 
   </dd></>;
 }
 
-export function TaskOverview({ task, records }: { task: TaskSummary | TaskDetail; records: RecordDto[] }) {
-  const progress = progressText(task, records);
+export function TaskOverview({ task }: { task: TaskSummary | TaskDetail }) {
+  if (!task.description) return null;
   return <dl className="task-overview">
-    {task.description && <RichValue label="Goal" value={task.description} className="task-description criteria-box" />}
-    {progress && <RichValue label="Progress" value={progress} className="task-progress" />}
+    <RichValue label="Goal" value={task.description} className="task-description criteria-box" />
   </dl>;
 }
 

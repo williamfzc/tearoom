@@ -44,7 +44,6 @@ function matchesFilter(task: BoardTask, filter: Filters) {
 function TaskGlyph({ task, reasons, progress }: { task: BoardTask; reasons: string[]; progress: TaskProgress }) {
   if (reasons.length) return <span className="task-row-glyph"><span className="live-dot is-needs" role="img" aria-label="Needs attention" /></span>;
   if (progress.advancing) return <span className="task-row-glyph"><span className={`live-dot is-${progress.tone}`} role="img" aria-label={progress.label} /></span>;
-  if (status(task) === "in_progress") return <span className="task-row-glyph"><span className="live-dot is-idle" role="img" aria-label={progress.label} /></span>;
   const state = status(task);
   const iconName: Record<string, string> = {
     in_progress: "progress", waiting: "waiting", delivered: "done", todo: "todo", canceled: "canceled",
@@ -68,16 +67,9 @@ function TaskSignal({ task, bots, reasons, progress }: {
   if (reasons.length) return <span className="needs-you-badge">{reasons.map(needsYouLabel).join(" · ")}</span>;
   if (progress.advancing) {
     const activity = task.latestActivity?.kind === "worker_active" ? task.latestActivity : null;
-    return <span className="task-live-pill" title={[progress.label, activity?.agent].filter(Boolean).join(" · ")}>
-      <span className={`live-dot is-${progress.tone}`} aria-hidden="true" />
+    return <span className="task-live-text" title={[progress.label, activity?.agent].filter(Boolean).join(" · ")}>
       <span>{progress.label}</span>
       {activity?.startedMs != null && <LiveTime since={activity.startedMs} />}
-    </span>;
-  }
-  if (status(task) === "in_progress") {
-    return <span className="task-idle-pill" title="No active Worker or working Bot">
-      <span className="live-dot is-idle" aria-hidden="true" />
-      <span>{progress.label}</span>
     </span>;
   }
   const assignees = (task.assignees || []).slice(0, 2)
@@ -146,6 +138,7 @@ function TaskFilters({ tasks, value, update }: {
   tasks: BoardTask[]; value: Filters; update: (filters: Filters) => void;
 }) {
   const tags = [...new Set(tasks.flatMap((task) => task.tags || []))].sort();
+  const hasNeeds = tasks.some((task) => needs(task).length > 0);
   return <form className="task-filters" aria-label="Filter Tasks" onSubmit={(event) => event.preventDefault()}>
     <input className="text-input" type="search" value={value.query} placeholder="Filter Tasks"
       aria-label="Filter Tasks" onChange={(event) => update({ ...value, query: event.currentTarget.value })} />
@@ -155,16 +148,20 @@ function TaskFilters({ tasks, value, update }: {
       {Object.entries(taskStatusLabels).filter(([key]) => key !== "reopened")
         .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
     </select>
-    <select className="text-input" aria-label="Tag filter" value={value.tag}
-      onChange={(event) => update({ ...value, tag: event.currentTarget.value })}>
-      <option value="all">All tags</option>
-      {tags.map((tag) => <option key={tag} value={tag}>#{tag}</option>)}
-    </select>
-    <label className="task-filter-check">
-      <input type="checkbox" checked={value.needs} aria-label="Needs your attention"
-        onChange={(event) => update({ ...value, needs: event.currentTarget.checked })} />
-      Needs your attention
-    </label>
+    {(tags.length > 0 || value.tag !== "all") && (
+      <select className="text-input" aria-label="Tag filter" value={value.tag}
+        onChange={(event) => update({ ...value, tag: event.currentTarget.value })}>
+        <option value="all">All tags</option>
+        {tags.map((tag) => <option key={tag} value={tag}>#{tag}</option>)}
+      </select>
+    )}
+    {(hasNeeds || value.needs) && (
+      <label className="task-filter-check">
+        <input type="checkbox" checked={value.needs} aria-label="Needs your attention"
+          onChange={(event) => update({ ...value, needs: event.currentTarget.checked })} />
+        Needs your attention
+      </label>
+    )}
   </form>;
 }
 

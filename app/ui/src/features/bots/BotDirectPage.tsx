@@ -32,13 +32,14 @@ interface Props {
 
 function Status({ bot, project }: { bot: BotSummary; project?: ProjectDetail | null }) {
   const live = botLiveState(bot, project?.botSessions?.[0]);
+  if (!live.live) return null;
   return <span className={`state-pill is-compact is-${live.tone}`} title={live.detail || live.label}>
     <span className={`live-dot is-${live.tone}`} aria-hidden="true" />
     <span className="state-pill-text">{live.label}</span>
   </span>;
 }
 
-function BotMenu({ bot, project, onTerminal, onRefresh, onError }: Pick<Props, "bot" | "onTerminal" | "onRefresh" | "onError"> & { project: string }) {
+function BotMenu({ bot, project, showSchedules, onOpenSchedules, onTerminal, onRefresh, onError }: Pick<Props, "bot" | "onOpenSchedules" | "onTerminal" | "onRefresh" | "onError"> & { project: string; showSchedules?: boolean }) {
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -63,6 +64,7 @@ function BotMenu({ bot, project, onTerminal, onRefresh, onError }: Pick<Props, "
         <Icon name="more" />
       </button></DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={5}>
+        {showSchedules && item("Schedules", () => { setOpen(false); onOpenSchedules?.(bot); }, "schedules")}
         {item("Open terminal", () => { setOpen(false); onTerminal?.(project, bot.id, bot.name); }, "open-terminal")}
         {item("New session", () => void run(() => transport.projectNewSession({ project, bot: bot.id, confirm: true }), "New session started"), "new-session")}
       </DropdownMenu.Content></DropdownMenu.Portal>
@@ -82,6 +84,7 @@ export function BotDirectPage(props: Props) {
     id: bot.directProjectId, number: 0, title: bot.name, bots: [bot.id], created: "", filesDir: "", needsYou: [], joinRecipe: "",
     counts: { needsYou: 0, activeWorkers: 0, todo: 0, inProgress: 0, waiting: 0, delivered: 0, canceled: 0 }, tasks: [], botSessions: [],
   };
+  const scheduleCount = directProject?.openWakes?.length ?? 0;
   return <section className="f6-canvas project-workspace is-thread bot-direct-page">
     <header className="f6-head" data-tauri-drag-region="deep">
       <div className="f6-head-left">
@@ -90,11 +93,13 @@ export function BotDirectPage(props: Props) {
         <span className="bot-model-badge">{summarizeBot(bot, agents)}</span>
       </div>
       <div className="head-actions">
-        <button type="button" className="secondary" onClick={() => onOpenSchedules?.(bot)}>
-          {directProject?.openWakes?.length ? `Schedules ${directProject.openWakes.length}` : "Schedules"}
-        </button>
+        {scheduleCount > 0 && (
+          <button type="button" className="secondary" onClick={() => onOpenSchedules?.(bot)}>
+            {`Schedules ${scheduleCount}`}
+          </button>
+        )}
         <button type="button" className="secondary" onClick={() => onOpenSettings?.(bot)}>Settings</button>
-        {bot.directProjectId && <BotMenu bot={bot} project={bot.directProjectId} onTerminal={onTerminal} onRefresh={onRefresh} onError={onError} />}
+        {bot.directProjectId && <BotMenu bot={bot} project={bot.directProjectId} showSchedules={scheduleCount === 0} onOpenSchedules={onOpenSchedules} onTerminal={onTerminal} onRefresh={onRefresh} onError={onError} />}
       </div>
     </header>
     <div className="bot-thread-host" data-bot-thread={bot.id} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>

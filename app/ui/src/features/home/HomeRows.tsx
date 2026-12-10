@@ -106,8 +106,7 @@ export function RunningRow({ item, activeTaskId, onTask, onSelectProject, onSele
           {note && <span className="task-row-note">{note}</span>}
         </span>
         <span className="task-row-side">
-          <span className="task-live-pill">
-            <span className={`live-dot is-${item.progress.tone}`} aria-hidden="true" />
+          <span className="task-live-text">
             <span>{item.progress.label}</span>
             {item.startedMs != null && <LiveTime since={item.startedMs} />}
           </span>
@@ -128,8 +127,7 @@ export function RunningRow({ item, activeTaskId, onTask, onSelectProject, onSele
           {item.detail && <span className="task-row-note">{item.detail}</span>}
         </span>
         <span className="task-row-side">
-          <span className="task-live-pill">
-            <span className={`live-dot is-${item.tone}`} aria-hidden="true" />
+          <span className="task-live-text">
             <span>{item.label}</span>
           </span>
         </span>
@@ -155,8 +153,7 @@ export function RunningRow({ item, activeTaskId, onTask, onSelectProject, onSele
         </span>
       </button>
       <span className="task-row-side home-row-side-actions">
-        <span className="task-live-pill">
-          <span className="live-dot is-working" aria-hidden="true" />
+        <span className="task-live-text">
           <span>{wake.kind === "worker" ? "Wake worker" : "Wake"}</span>
           <LiveTime since={wake.startedMs} />
         </span>

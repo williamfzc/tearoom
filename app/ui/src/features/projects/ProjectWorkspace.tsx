@@ -71,7 +71,6 @@ function ProjectMenu({ project, onDelete, onError }: Pick<Props, "project" | "on
 
 export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, onCreateTask, onWakeTerminal, onRefresh, onDelete, onError }: Props) {
   const wakes = detail?.openWakes ?? [];
-  const running = project.counts?.activeWorkers ?? 0;
   const done = project.counts?.delivered ?? 0;
   const total = (project.counts?.todo ?? 0) + (project.counts?.inProgress ?? 0) + (project.counts?.waiting ?? 0) + done;
   return <section className="f6-canvas project-workspace">
@@ -79,7 +78,6 @@ export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, 
       <div className="f6-head-left">
         <ProjectHeading project={project} onRefresh={onRefresh} onError={onError} />
         {total > 0 && <span className="project-progress" aria-label={`${done} of ${total} tasks done`}>{done}/{total} done</span>}
-        {running > 0 && <span className="state-pill is-working is-compact"><span className="live-dot is-working" aria-hidden="true" />{running} running</span>}
       </div>
       <div className="head-actions">
         <button type="button" className="primary" onClick={() => onCreateTask?.(project.id)}>+ New task</button>

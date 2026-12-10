@@ -1,13 +1,11 @@
 // Active and settled Worker views for the Task Side Peek.
 // Normal runs live in the Workers tab; only blocked/errored Workers surface above tabs.
-import type { BotSession, RecordDto, TaskDetail, TaskSummary, WorkerDto } from "../../ipc/types";
+import type { RecordDto, TaskDetail, TaskSummary, WorkerDto } from "../../ipc/types";
 import { agentDisplayName, formatDuration } from "../../presentation";
 import { transport } from "../../ipc/transport";
 import { LiveTime } from "../../components/LiveTime";
 import { Icon } from "../../components/Icon";
 import { RichText } from "../../components/RichText";
-import { botLiveState } from "../../state/liveState";
-import { taskProgress } from "../../state/taskProgress";
 import { parseBotCommand } from "../bots/botCommands";
 
 const ACTIVE_STATES = new Set(["pending", "launching", "running"]);
@@ -16,30 +14,6 @@ const OUTCOMES: Record<string, string> = {
 };
 type Content = Record<string, unknown>;
 const contentOf = (record?: RecordDto): Content => !record || typeof record.content === "string" ? {} : record.content;
-
-// One-line Task progress: explicit Worker count and phase, or an idle state when
-// nothing advances. Closed Tasks without activity have no strip to show.
-export function TaskProgressStrip({ task, workers, botSessions }: {
-  task: TaskSummary | TaskDetail; workers: WorkerDto[]; botSessions: BotSession[];
-}) {
-  const active = workers.filter((worker) => ACTIVE_STATES.has(worker.state));
-  const phase = (state: string) => active.filter((worker) => worker.state === state).length;
-  const botWorking = botSessions.filter(
-    (session) => botLiveState(undefined, session).tone === "working",
-  ).length;
-  const progress = taskProgress({
-    status: task.status,
-    workers: {
-      active: active.length, settled: workers.length - active.length,
-      pending: phase("pending"), launching: phase("launching"), running: phase("running"),
-    },
-  }, botWorking);
-  if (!progress.advancing && task.status !== "in_progress" && task.status !== "waiting") return null;
-  return <div className={`task-progress-strip ${progress.advancing ? "is-advancing" : "is-idle"}`} role="status">
-    <span className={`live-dot is-${progress.tone}`} aria-hidden="true" />
-    <span className="task-progress-label">{progress.label}</span>
-  </div>;
-}
 
 export function ActiveWorkers({ task, workers, onTerminal }: {
   task: TaskSummary | TaskDetail; workers: WorkerDto[];

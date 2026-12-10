@@ -12,6 +12,16 @@ Visual and layout contract for Tearoom's desktop UI (`app/ui/`).
 
 Tearoom is a calm, high-signal, low-noise monochrome workspace instrument. Both dark and light appearances prioritize scannable typography, crisp hairline structure, and unambiguous alignment over decorative chrome. Color never exists for decoration: neutral grays carry hierarchy, and amber is reserved exclusively for moments that genuinely require human attention (`Needs you`).
 
+## Occam's Razor (Default to Removal)
+
+Do not add a visual element unless removing it loses necessary meaning or an immediate action. Every UI decision defaults to subtraction:
+
+1. **One fact, one place:** Never restate the same status, count, or identity across a header pill, group heading, row badge, and secondary label simultaneously.
+2. **Peer symmetry over lone ornaments:** Sibling items in the same rail, list, or toolbar share one visual grammar. Never attach an icon, dot, or badge to a single item whose peers carry none — drop the lone ornament rather than decorating peers to match.
+3. **Rest state is silent:** Idle, zero, cold, and normal states render nothing — no `0` badges, no `Idle`/`Normal` pills, no empty metadata strips. Surface chrome only when work is actively advancing or needs human attention.
+4. **Typography and alignment before boxes and pills:** Prefer bare text, whitespace, and `1px` hairlines over bordered pills, icon wells, and nested cards. Reserve pills for live status or interactive tokens that genuinely need a boundary.
+5. **Subtract before adding:** Before introducing a new control, badge, or section, check what existing element can carry it or be removed. Every addition must leave net visual noise lower or explicitly justified.
+
 ## Token Semantics
 
 ### Surfaces & Borders
@@ -38,7 +48,7 @@ Tearoom is a calm, high-signal, low-noise monochrome workspace instrument. Both 
 
 ### Elevation & Radii
 - Flat surfaces separated by `1px` hairlines (`--border`) are the default.
-- `--shadow-md` and `--shadow-sheet` are strictly for floating overlays (menus, modals, lightbox, narrow-screen overlay sheets).
+- `--shadow-md` and `--shadow-sheet` are strictly for floating overlays (menus, modals, lightbox, right-hand overlay sheets).
 - Radii follow `--radius-sm` (compact controls/tags), `--radius-md` (rows/buttons/inputs), `--radius-lg` (cards/composer), and `--radius-xl` (modals).
 
 ## Spacing, Rhythm & Alignment Rules
@@ -46,13 +56,13 @@ Tearoom is a calm, high-signal, low-noise monochrome workspace instrument. Both 
 All spacing derives from the 4px scale (`--space-1` through `--space-8`). Every pane, list, and form aligns to explicit shared axes rather than ad-hoc nested padding.
 
 ### 1. Pane Topbar Alignment
-- `.f6-head` (main workspace), `.peek-bar` (Task Side Peek), and `.drawer-head` (terminal/file drawer) are locked to `height: var(--topbar-h)` (`56px`) with `padding-block: 0` and `align-items: center`. Their `1px` bottom hairline must form a continuous horizontal line across split panes.
+- `.f6-head` (main workspace), `.peek-bar` (Task Side Peek), and `.drawer-head` (terminal/file overlay drawer) are locked to `height: var(--topbar-h)` (`56px`) with `padding-block: 0` and `align-items: center`. Their `1px` bottom hairline must form a continuous horizontal line across the workspace and overlay sheets without squeezing the main canvas.
 - `.room-title` uses `line-height: 1.2` so titles never stretch `.f6-head` past `--topbar-h`.
 - `.rail-head` preserves `40px` top clearance (`padding: 40px calc(var(--rail-inset) + var(--space-3)) var(--space-3)`) below macOS `titleBarStyle: "Overlay"` traffic lights while aligning its brand text to the rail's left axis.
 
 ### 2. Left Rail Axis & Vertical Rhythm
 - All text and section labels in the left rail share a single **`20px` left axis**: `--rail-inset` (`8px`) on `.rail-scroll` and `.rail-footer`, plus `--space-3` (`12px`) horizontal padding on `.rail-group-head`, `.rail-item`, and `.rail-bot-item`.
-- `.rail-head` uses `calc(var(--rail-inset) + var(--space-3))` horizontal padding so `Tearoom`, `PROJECTS`, project titles, `BOTS`, bot rows, and `Settings` align along the same vertical guide.
+- `.rail-head` uses `calc(var(--rail-inset) + var(--space-3))` horizontal padding so `Tearoom`, `Home` (`#workspace-home-button` at the top of `#rail-scroll` above `PROJECTS`), `PROJECTS`, project titles, `BOTS`, bot rows, and `Settings` align along the same vertical guide.
 - `PROJECTS` and `BOTS` stack naturally inside the single `#rail-scroll` container with uniform vertical rhythm (`margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border)` on `.rail-bots-section`; never `margin-top: auto`). Only `Settings` stays pinned in `.rail-footer`.
 - Section `+` triggers (`.rail-add`) sit comfortably inside `.rail-group-head` right padding without hugging or clipping the rail edge.
 
@@ -72,7 +82,7 @@ All spacing derives from the 4px scale (`--space-1` through `--space-8`). Every 
 - `.group-more` indents its label to `calc(var(--row-bleed) + var(--board-glyph-col) + var(--space-3))` so `Show N more` aligns directly beneath task titles.
 
 ### 5. Task Side Peek Key-Value Axis
-- `.task-meta-strip` (`Status`, `Assigned`) and `.task-overview` (`Goal`, `Progress`) share `grid-template-columns: var(--meta-label-w) minmax(0, 1fr)` (`72px` label column + `--space-3` column gap).
+- `.task-meta-strip` (`Status`, `Assigned`, and custom `Workspace` when bound) and `.task-overview` (`Goal`) share `grid-template-columns: var(--meta-label-w) minmax(0, 1fr)` (`72px` label column + `--space-3` column gap).
 - Labels in column 1 share unified typography (`--text-xs`, weight `500`, `--faint`); values in column 2 (selects, wrapped assignee pills, `+ Assign`, goal, and progress) stay strictly in column 2 without colliding empty labels.
 - `.task-bot-sessions` surfaces live, unread, or attention-needing Task Bot side-threads in a compact hairline strip (amber strictly on `is-needs`); idle/cold tasks remain uncluttered, with session actions accessible in the Task `⋯` menu.
 - `.task-tabs` sits on a full-width bottom hairline (`border-bottom: 1px solid var(--border)`) separating task metadata from `Activity`, `Workers`, and `Files`, using `--active-tint` / `--ink` for the selected tab.
@@ -90,3 +100,4 @@ All spacing derives from the 4px scale (`--space-1` through `--space-8`). Every 
 - **No ad-hoc pixel spacing:** Use `--space-*` and layout tokens from `tokens.css`; never invent one-off margins or paddings that break shared axes.
 - **No nested unaligned paddings:** Never pad a header differently from the rows beneath it; column headers and row cells must share the same grid tracks and edges.
 - **No amber outside `Needs you`:** Do not use `--warn` or `--warn-bg` for normal running states, counts, or decorative badges.
+- **No redundant chrome or lone ornaments:** Reject duplicated status labels/counters, zero/idle badges, and one-off icons on a single peer inside a text-only list.

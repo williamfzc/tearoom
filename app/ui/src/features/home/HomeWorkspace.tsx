@@ -43,19 +43,6 @@ export function HomeWorkspace({
       <header className="f6-head" data-tauri-drag-region="deep">
         <div className="f6-head-left">
           <h1 className="room-title">Home</h1>
-          {needsYou.length > 0 && (
-            <span className="home-summary-needs">
-              <span className="live-dot is-needs" aria-hidden="true" />
-              {needsYou.length} need you
-            </span>
-          )}
-          {running.length > 0 && (
-            <span className="state-pill is-working is-compact">
-              <span className="live-dot is-working" aria-hidden="true" />
-              {running.length} running
-            </span>
-          )}
-          {allClear && <span className="project-progress">All clear</span>}
         </div>
         <div className="head-actions">
           {snapshot.projects.length > 0

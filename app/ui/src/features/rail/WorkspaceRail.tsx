@@ -81,7 +81,6 @@ export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate
           aria-current={selected.kind === "home" ? "page" : undefined}
           aria-label={homeBadge.label}
           onClick={() => onNavigate("home", null)}>
-          <Icon name="home" size={15} />
           <span className="rail-item-title">Home</span>
           {homeBadge.dot && <span className={`live-dot is-${homeBadge.dot}`} aria-hidden="true" />}
           {homeBadge.count > 0 && <span className={`rail-count-${homeBadge.tone}`}>{homeBadge.count}</span>}

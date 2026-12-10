@@ -14,18 +14,20 @@ const prompts: Record<string, [string, string]> = {
   in_progress: ["Reopen Task", "Why reopen this Task?"],
 };
 
-export function TaskMeta({ task, bots, status, assign, unassign, workspace, openWorkspace }: {
+export function TaskMeta({ task, bots, status, assign, unassign, workspace, editingWorkspace, onEditingWorkspaceChange, openWorkspace }: {
   task: TaskSummary | TaskDetail; bots: BotSummary[];
   status(set: string, reason: string): Promise<boolean>;
   assign(botId: string, handoff?: boolean): Promise<boolean>;
   unassign(botId: string): Promise<boolean>;
   workspace(path: string): Promise<boolean>;
+  editingWorkspace?: boolean;
+  onEditingWorkspaceChange?(open: boolean): void;
   openWorkspace?: () => void;
 }) {
   return <div className="task-meta-strip">
     <TaskStatus task={task} save={status} />
     <TaskAssignees task={task} bots={bots} assign={assign} unassign={unassign} />
-    <TaskWorkspace task={task} save={workspace} onOpen={openWorkspace} />
+    <TaskWorkspace task={task} save={workspace} editing={editingWorkspace} onEditingChange={onEditingWorkspaceChange} onOpen={openWorkspace} />
   </div>;
 }
 
@@ -112,15 +114,23 @@ function compactWorkspacePath(full: string, isAuto: boolean): string {
   return `…/${parts.slice(-2).join("/")}`;
 }
 
-function TaskWorkspace({ task, save, onOpen }: {
+function TaskWorkspace({ task, save, editing: controlledEditing, onEditingChange, onOpen }: {
   task: TaskSummary | TaskDetail;
   save(path: string): Promise<boolean>;
+  editing?: boolean;
+  onEditingChange?(open: boolean): void;
   onOpen?: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [internalEditing, setInternalEditing] = useState(false);
   const [draft, setDraft] = useState(task.workspace ?? "");
   const [busy, setBusy] = useState(false);
+  const editing = controlledEditing ?? internalEditing;
+  const setEditing = (next: boolean) => {
+    setInternalEditing(next);
+    onEditingChange?.(next);
+  };
   const custom = Boolean(task.workspace?.trim());
+  if (!custom && !editing) return null;
   const fullPath = task.workspace?.trim() || task.workspaceDir || `tasks/${task.id}`;
   const label = compactWorkspacePath(fullPath, !custom);
   const startEdit = () => { setDraft(task.workspace ?? ""); setEditing(true); };
@@ -133,15 +143,18 @@ function TaskWorkspace({ task, save, onOpen }: {
   };
   return <>
     <span className="meta-label">Workspace</span>
-    <div className="task-workspace-strip">
-      <span className="task-workspace-path" title={fullPath}>{label}</span>
-      {task.workspaceBranch ? <span className="task-workspace-badge is-branch" title={`Git branch: ${task.workspaceBranch}`}>{task.workspaceBranch}</span>
-        : !custom && <span className="task-workspace-badge" title="Automatic Task workspace directory">auto</span>}
-      <div className="task-workspace-actions">
-        <button type="button" className="text-btn task-workspace-btn" onClick={startEdit} aria-label="Edit Task workspace">Edit</button>
-        {onOpen && <button type="button" className="text-btn task-workspace-btn" onClick={onOpen} aria-label="Open Task workspace">Open</button>}
+    {custom && !editing ? (
+      <div className="task-workspace-strip">
+        <span className="task-workspace-path" title={fullPath}>{label}</span>
+        {task.workspaceBranch && <span className="task-workspace-badge is-branch" title={`Git branch: ${task.workspaceBranch}`}>{task.workspaceBranch}</span>}
+        <div className="task-workspace-actions">
+          <button type="button" className="text-btn task-workspace-btn" onClick={startEdit} aria-label="Edit Task workspace">Edit</button>
+          {onOpen && <button type="button" className="text-btn task-workspace-btn" onClick={onOpen} aria-label="Open Task workspace">Open</button>}
+        </div>
       </div>
-    </div>
+    ) : (
+      <span className="task-workspace-path muted" title={fullPath}>{label}</span>
+    )}
     {editing && <form className="task-status-form task-workspace-form" onKeyDown={(event) => {
       if (event.key !== "Escape") return;
       event.preventDefault(); setEditing(false);

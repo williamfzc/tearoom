@@ -22,8 +22,7 @@
 .icon-button:hover { background: var(--hover); color: var(--ink); }
 
 .bot-model-badge {
-  font: var(--text-2xs) var(--font-mono); color: var(--muted); padding: 2px var(--space-2);
-  border-radius: 999px; border: 1px solid var(--border); background: var(--surface-subtle);
+  font: var(--text-xs) var(--font-mono); color: var(--faint);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; flex: 0 100 auto; min-width: 0;
 }
 
@@ -199,16 +198,12 @@ details.task-group > summary::-webkit-details-marker { display: none; }
 .task-row:not(.wake-row):hover::after, .task-row[aria-current="true"]::after, .task-row.is-live::after { opacity: 0; }
 .task-row.wake-row { grid-template-columns: minmax(0, 1fr) auto; cursor: default; border-radius: 0; }
 .task-row.wake-row:hover { background: transparent; }
-.task-live-pill, .task-idle-pill {
-  display: inline-flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-2); border-radius: 999px;
-  font-size: var(--text-2xs); font-weight: 500; white-space: nowrap; flex: none;
+.task-live-text {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  font-size: var(--text-xs); font-weight: 500; color: var(--accent);
+  font-variant-numeric: tabular-nums; white-space: nowrap; flex: none;
 }
-.task-live-pill {
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
-  background: var(--accent-soft); color: var(--accent);
-}
-.task-live-pill .live-elapsed { color: var(--accent); opacity: 0.85; }
-.task-idle-pill { border: 1px solid var(--border); background: transparent; color: var(--muted); }
+.task-live-text .live-elapsed { color: var(--muted); }
 .task-row-glyph { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--board-glyph-col); height: var(--board-glyph-col); background: transparent; color: var(--muted); }
 .task-row-glyph.in-progress { color: var(--accent); }
 .task-row-glyph.waiting, .task-row-glyph.todo, .task-row-glyph.canceled { color: var(--faint); }

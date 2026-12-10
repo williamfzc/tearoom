@@ -48,26 +48,41 @@ Task workspaces) from **Bots** (direct conversational command centers):
   the workspace immediately (no forced setup screen). Empty home, **New
   Project**, and **New Bot** modals create Projects and Bots independently in
   any order.
-- **Layer 0 (Project Task Board or Bot Direct Chat):**
+- **Layer 0 (Home, Project Task Board, or Bot Direct Chat):**
+  - Selecting **Home** at the top of the left rail (with a live amber
+    `Needs you` count or active `Running` count badge) opens the cross-project,
+    cross-Bot workspace overview with a clean `Home` header. It renders three
+    restrained sections over the existing entities: **Needs you** (open
+    Decisions, blocked/error terminals, and runtime attention across Tasks and
+    Bots, prioritizing open Decisions first), **Running** (advancing Tasks,
+    working/waking Direct Chat sessions, and active Wakes with live elapsed
+    timers and `>_` terminal triggers), and **Recently delivered** (latest
+    delivered Tasks across Projects, collapsed by default while work is active
+    and expanded automatically when all clear). Clicking a Task row opens its
+    **Task Side Peek** directly over Home without switching views; clicking a
+    Bot row navigates to that Bot's Direct Chat.
   - Selecting a **Project** renders a pure single-row header (inline-editable
-    title, `<done>/<total> done` progress counter when Tasks exist, active
-    `running` pill when Workers are in flight, `+ New task`, `⋯` menu with
-    `Delete Project` — zero `Chat` tabs and zero Bot
-    badges) above a quiet Task filter bar
-    (search, single-chevron status/tag selects, and `Needs your attention` when
-    Tasks exist) and hairline-grouped Tasks (`Needs you`, `In progress`,
+    title, `<done>/<total> done` progress counter when Tasks exist, `+ New task`,
+    `⋯` menu with `Delete Project` — zero `Chat` tabs and zero Bot badges)
+    above a quiet Task filter bar (search, single-chevron status select, tag
+    select only when tags exist, and `Needs your attention` only when open
+    needs exist) and hairline-grouped Tasks (`Needs you`, `In progress`,
     `Waiting`, `To do`, `Done` collapsed by default when active tasks exist
     with `Show N more`, `Canceled` collapsed) with bare 18px status glyphs and
     no redundant `Task / Status` header bar or repeated group status labels
-    outside `Needs you`. Any unlinked Project-level Wakes appear below the
-    groups (with `Pause`/`Resume`, `Run now`, `Cancel`, and `>_` when running);
-    Task-bound Waits live inside their Task Side Peek instead. Each row's
-    timestamp follows its latest Task activity and advances its relative time
-    without a full board refresh.
+    outside `Needs you`. Active rows show a single live dot on the left and
+    clean text timing on the right; idle `In progress` tasks fall back to their
+    assignee and timestamp without a separate `Idle` pill. Any unlinked
+    Project-level Wakes appear below the groups (with `Pause`/`Resume`, `Run
+    now`, `Cancel`, and `>_` when running); Task-bound Waits live inside their
+    Task Side Peek instead. Each row's timestamp follows its latest Task
+    activity and advances its relative time without a full board refresh.
   - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
     implicit direct Project (`direct_bot_id`): a clean single-row header (Bot
-    name, `Agent · Model`, live status dot, `Schedules`, `Settings`, and a
-    compact `⋯` menu with **Open terminal** and **New session**), a left-aligned Markdown stream
+    name, live status pill only while active or needing attention, quiet monospace
+    `Agent · Model` label, `Schedules N` when standing wakes exist, `Settings`,
+    and a compact `⋯` menu with **Schedules** when empty, **Open terminal**,
+    and **New session**), a left-aligned Markdown stream
     with inline cross-project `#number` Task links, up to nine right-edge
     navigation dots (opening their turn preview leftward for clicking or
     dragging through turns), an inline `is working…` status, and a docked
@@ -93,9 +108,10 @@ Task workspaces) from **Bots** (direct conversational command centers):
   board, a `#number` link in Bot Direct Chat, or a link in another Task comment
   opens the focused **Task Side Peek** (`Esc`/`×` dismisses and restores focus).
   Opening a Task closes the current file preview. The peek holds `#number` + `⋯`
-  (**Edit title & criteria**, **Delete Task**) + `×`, the owning Project and
-  title, a compact **Status + Assignees** strip (inline `Status` select and clickable
-  `@assignee` pills + `+ Assign` toggle), a conditional **Task Bot sessions**
+  (**Edit title & criteria**, **Set workspace…** / **Edit workspace**, **Delete Task**) + `×`, the owning Project and
+  title, a compact **Status + Assignees** strip (inline `Status` select, clickable
+  `@assignee` pills + `+ Assign` toggle, and **Workspace** shown only when bound
+  to a custom directory or while editing), a conditional **Task Bot sessions**
   strip (surfacing only live, unread, or attention-needing `(Task, Bot)`
   side-threads with `>_` terminal trigger or amber **Open terminal** +
   **Restart** when blocked/needing attention, and a restrained `Queued` chip
@@ -103,10 +119,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
   an active **Wait** strip (when `waiting_wake_seq` is bound, showing the wait
   note, countdown or command, live `>_` terminal trigger when running, `Run
   now`, and `Cancel wait`; Task-bound waits are created from the CLI with
-  `tearoom wake create --project <p> --task <t>`), and aligned **Goal** and
-  **Progress** rows when those
-  values are available. Progress comes from recorded status reasons, Bot notes,
-  and Worker results. Normal running Workers live in the **Workers** tab
+  `tearoom wake create --project <p> --task <t>`), and an aligned **Goal** row
+  when completion criteria are present. Normal running Workers live in the **Workers** tab
   (marked with a live green dot while active); above the tabs, only a `blocked`
   / `error` active terminal raises an amber **Needs you** strip with **Open
   terminal**. Lost or unconfirmed runs remain in **Workers** and project-level
@@ -160,8 +174,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
   contribute recipients. Per-conversation drafts retain the document, reply
   target, attachments, and idempotency key across polls and closing or
   reopening the Task while the app remains loaded.
-- **Layer 2 (Terminal & File Preview Split View):** the right-hand third pane
-  is shared between live `hc` terminals (`tearoom::hc::attach`) and file
+- **Layer 2 (Terminal & File Preview Overlay):** the right-hand overlay
+  drawer is shared between live `hc` terminals (`tearoom::hc::attach`) and file
   previews. Choosing **Open terminal** from a Bot's `⋯` menu, `>_` on a Task
   Bot side-thread (`{ task, bot }`), `>_` on a running Wake, clicking **Open
   terminal** on a blocked session, or selecting
@@ -174,16 +188,13 @@ Task workspaces) from **Bots** (direct conversational command centers):
 
 ### Pane layout and scrolling
 
-Navigation, Task detail, and Terminal share one pointer-capture and keyboard
-separator implementation; their widths are remembered locally. Above `980px`,
-Terminal is a docked right-hand sheet whose bounded width preserves at least
-`320px` for the main canvas. At `980px` and below it becomes a fixed overlay,
-and at `760px` and below it fills the window. Task detail is docked beside the
-canvas on wide windows with a reserved canvas width. It becomes an overlay at
-`980px` and below, and whenever Terminal is open, so Task detail and Terminal
-are never simultaneous resizable columns and at most one right-hand
-separator is visible. At `760px` and below Task detail fills the main work
-area.
+Only the left navigation rail is a split column beside the main workspace
+canvas; Task Side Peek, Terminal, and File Preview always open as right-hand
+overlay sheets so opening or resizing them never squeezes or reflows the active
+Home, Project, or Direct Chat canvas. Above `760px`, the topmost open overlay
+sheet exposes a left-edge pointer and keyboard resize handle
+(`ArrowLeft`/`ArrowRight`/`Home`/`End`) with locally remembered widths clamped
+to the stage. At `760px` and below, open sheets fill the workspace/window.
 
 Each region has one vertical scroll owner: the workspace view for the Project
 Task Board, the transcript records for Bot messages and open questions, the

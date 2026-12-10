@@ -99,7 +99,8 @@ app/
         workspace.ts       # polling, selection/route, draft preservation, mutation notice
       components/          # Composer, TerminalDrawer, MediaPreview, Attachments, Reply, LiveDot
       features/
-        rail/              # Projects + Bots rail
+        rail/              # Home + Projects + Bots rail
+        home/              # Global Workspace Home overview (Needs you, Running, Delivered)
         projects/          # Project Task Board, filters, Wakes, Project composer
         tasks/             # Task Side Peek, ActiveWorkersBar, Decisions, Activity Timeline, Files
         bots/              # Bot Direct Chat, Bot recovery menu, Bot Settings modal

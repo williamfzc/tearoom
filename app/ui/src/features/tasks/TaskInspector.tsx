@@ -10,7 +10,7 @@ import { TaskDetailSections, TaskOverview } from "./TaskDetailSections";
 import { TaskDecisions } from "./TaskDecisions";
 import { TaskMeta } from "./TaskMeta";
 import { TaskWaitStrip } from "./TaskWaitStrip";
-import { ActiveWorkers, TaskProgressStrip } from "./ActiveWorkers";
+import { ActiveWorkers } from "./ActiveWorkers";
 import { Composer, type ComposerHandle } from "../../components/Composer";
 import type { ReplyTarget } from "../../components/Reply";
 import { MediaPreview, type PreviewTarget } from "../../components/MediaPreview";
@@ -64,6 +64,7 @@ function TaskBotThreads({ task, sessions, bots, onBotTerminal, mutate }: {
 export function TaskInspector(props: TaskInspectorProps): ReactNode {
   const { task, loading, projectId, tasks, onTask, bots, waitingWake, records, workers, activeFile, onOpenFile, onClose, onTerminal, onBotTerminal, onWakeTerminal, onDelete, onRefresh, onError, projectTitle } = props;
   const [editing, setEditing] = useState(false);
+  const [editingWorkspace, setEditingWorkspace] = useState(false);
   const [typedNames, setTypedNames] = useState<Set<string>>(() => new Set());
   const sendMode = useSendMode();
   const composer = useRef<ComposerHandle>(null);
@@ -95,6 +96,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     <header className="peek-bar" data-tauri-drag-region="deep"><div className="peek-bar-left">{projectTitle && <span className="peek-project">{projectTitle}</span>}<span className="f6-number">#{task.number || ""}</span></div>
       <div className="head-actions"><DropdownMenu.Root><DropdownMenu.Trigger className="icon-button" aria-label="Task menu" title="Task menu"><Icon name="more" /></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={4}>
         <DropdownMenu.Item className="menu-item" onSelect={() => setEditing((value) => !value)}>Edit title &amp; criteria</DropdownMenu.Item>
+        <DropdownMenu.Item className="menu-item" onSelect={() => setEditingWorkspace(true)}>{task.workspace?.trim() ? "Edit workspace" : "Set workspace…"}</DropdownMenu.Item>
         <DropdownMenu.Separator className="menu-separator" />
         <DropdownMenu.Item className="menu-item danger" onSelect={async () => { if (window.confirm(`Delete Task #${task.number} “${task.title}”?`)) { await transport.taskDelete({ task: task.id, confirm: true }); await onDelete(task.id); } }}>Delete Task</DropdownMenu.Item>
       </DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root><button className="icon-button" aria-label="Close Task" type="button" onClick={onClose}><Icon name="close" size={15} /></button></div>
@@ -104,14 +106,14 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     <TaskMeta task={task} bots={bots} status={taskStatus} assign={assign}
       unassign={(id) => mutate(() => transport.taskUpdate({ task: task.id, unassignBots: [id] }))}
       workspace={(path) => mutate(() => transport.taskUpdate({ task: task.id, workspace: path }))}
+      editingWorkspace={editingWorkspace} onEditingWorkspaceChange={setEditingWorkspace}
       openWorkspace={transport.capabilities.openFiles ? () => { void transport.taskWorkspaceOpen({ task: task.id }).catch(onError); } : undefined} />
-    {!loading && <TaskProgressStrip task={task} workers={workers} botSessions={botSessions} />}
     <TaskBotThreads task={task} sessions={botSessions} bots={bots} onBotTerminal={onBotTerminal} mutate={mutate} />
     <TaskWaitStrip projectId={projectId} waitingWake={waitingWake} bots={bots}
       onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
     <ActiveWorkers task={task} workers={workers} onTerminal={onTerminal} mutate={mutate} />
     <TaskDecisions task={task} bots={bots} mutate={mutate} />
-    <TaskOverview task={task} records={records} />
+    <TaskOverview task={task} />
     <TaskDetailSections task={task} loading={loading} links={{ tasks, onTask }} records={records} workers={workers} bots={bots} onReply={onReply} onOpenFile={onOpenFile} onTerminal={onTerminal} mutate={mutate} renderFiles={() => files} />
   </div><div className="task-composer-dock"><Composer ref={composer} scope="task" id={task.id} storageKey={`task:${task.id}`} name="task_comment" formClass="task-comment-form" rowClass="task-comment-row" ariaLabel="Task comment" submitLabel="Send comment" placeholder="Write a comment…" candidates={bots} recipients={recipients}
     description={<span className="task-comment-hint" id={`task-comment-hint-${task.id}`}>{wakeHint}</span>}

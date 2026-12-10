@@ -109,15 +109,39 @@ async function runScenario(name, body, options = {}) {
         syncProject(item);
       }
     };
+    const taskWorkers = (tid) => {
+      const own = state.workers.filter((w) => w.task_id === tid);
+      const active = own.filter((w) => ["pending", "launching", "running"].includes(w.state)).length;
+      return {
+        active,
+        settled: own.length - active,
+        pending: own.filter((w) => w.state === "pending").length,
+        launching: own.filter((w) => w.state === "launching").length,
+        running: own.filter((w) => w.state === "running").length,
+      };
+    };
     const snapshot = () => ({
       initialized: state.initialized, home: "/tmp/tearoom-format6",
       workspaceTags: [...new Set(state.tasks.flatMap((x) => x.tags))].sort(),
       bots: state.bots.map((b) => {
         const key = `${b.directProjectId}:${b.id}`;
         const panel = state.panels.get(key);
-        return { ...b, status: panel ? { state: panel.state } : null, openAskCount: project(b.directProjectId)?.openAsks.length || 0, activeCount: state.workers.filter((w) => w.caller_bot_id === b.id && w.state === "running").length };
+        const openAsks = project(b.directProjectId)?.openAsks || [];
+        return { ...b, status: panel ? { state: panel.state } : null, openAskCount: openAsks.length, openAsks, activeCount: state.workers.filter((w) => w.caller_bot_id === b.id && w.state === "running").length };
       }),
-      projects: state.projects.filter((p) => !p.directBotId).map((p) => { syncProject(p); return { ...p, tasks: projectTasks(p.id).map((t) => ({ ...t })), bots: [...p.bots] }; }),
+      projects: state.projects.filter((p) => !p.directBotId).map((p) => { syncProject(p); return { ...p, tasks: projectTasks(p.id).map((t) => ({ ...t, workers: taskWorkers(t.id) })), bots: [...p.bots] }; }),
+      runningWakes: state.projects.flatMap((p) => (p.openWakes || []).filter((w) => w.running).map((w) => ({
+        projectId: p.id,
+        projectTitle: p.directBotId ? (bot(p.directBotId)?.name || p.title) : p.title,
+        botId: p.directBotId || null,
+        taskId: w.task ?? null,
+        seq: w.seq,
+        occurrence: w.running.occurrence,
+        name: w.running.name,
+        text: w.text || "Scheduled wake",
+        startedMs: w.running.startedMs,
+        kind: w.worker ? "worker" : "command",
+      }))),
       workerPolicy: state.workerPolicy, serviceError: state.serviceError || null,
     });
     const detailProject = (id) => {
@@ -842,6 +866,8 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
     await pending.getByText("Which task should we ship first?").isVisible()
     && await chat.getByText("Earlier coordination note", { exact: true }).isVisible()
     && await archived.getByRole("button", { name: "#1", exact: true }).isVisible());
+  await page.locator('#side-peek [aria-label="Close Task"]').click();
+  await page.waitForSelector("#side-peek", { state: "hidden" });
   const botMenu = page.getByRole("button", { name: "Bot menu" });
   await botMenu.click();
   const menu = page.getByRole("menu");
@@ -858,9 +884,13 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
     await page.evaluate((id) => window.__STATE__.calls.some(({ cmd, args }) =>
       cmd === "project_file_preview" && args.project === id && args.file.endsWith("plan.png")), directId));
   await page.locator(".preview-lightbox").getByRole("button", { name: "Close", exact: true }).click();
+  await message.getByRole("button", { name: "#1", exact: true }).click();
+  await page.waitForSelector("#side-peek:not([hidden])");
   check("active Worker stays in the single top bar while the owner handles a Decision",
     await page.locator("#side-peek .active-worker-row").filter({ hasText: "Verify the current change" }).isVisible()
     && await page.locator("#side-peek .timeline-live, #side-peek .workers-drawer").count() === 0);
+  await page.locator('#side-peek [aria-label="Close Task"]').click();
+  await page.waitForSelector("#side-peek", { state: "hidden" });
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-question-focus.png" });
   await pending.getByRole("button", { name: "Reply", exact: true }).click();
   const reply = page.getByRole("textbox", { name: "Direct message" });
@@ -965,7 +995,9 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
     }
     window.__MOCK__.noteTask(task, "Start the **#2** follow-up.\n\n" + "Context for the follow-up. ".repeat(22), bot, true);
   }, [directId, projectId, taskId, botId]);
+  await message.getByRole("button", { name: "#1", exact: true }).click();
   const peek = page.locator("#side-peek");
+  await peek.waitFor();
   await peek.getByRole("tab", { name: "Activity" }).click();
   const lastComment = peek.locator(".timeline-message").filter({ hasText: "Start the" });
   await lastComment.getByText("Show details", { exact: true }).click();
@@ -1113,14 +1145,11 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "Saved progress", bot, true), [taskId, piId]);
   await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "80/100 checks verified", bot, true), [taskId, piId]);
   await page.waitForTimeout(3100);
-  const taskProgress = page.locator("#side-peek .task-progress");
-  check("Task overview surfaces the latest named Bot progress",
-    await taskProgress.count() === 1
-    && (await taskProgress.textContent()).includes("80/100 checks verified")
-    && !(await taskProgress.textContent()).includes("You")
+  check("Task overview keeps Goal only without duplicating Activity progress",
+    await page.locator("#side-peek .task-progress").count() === 0
     && await page.evaluate(() => {
       const labels = [...document.querySelectorAll("#side-peek .task-overview dt")];
-      return labels.length > 0 && labels.every((dt) => {
+      return labels.length === 1 && labels.every((dt) => {
         const p = dt.nextElementSibling?.querySelector("p");
         return !p || Math.abs(dt.getBoundingClientRect().top - p.getBoundingClientRect().top) <= 6;
       });
@@ -1325,20 +1354,27 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
 
   await page.locator("#rail-bots .rail-bot-item").first().click();
   await page.waitForSelector("#workspace-view .bot-direct-page");
+  const viewWidthBeforeTerminal = await page.evaluate(() => document.getElementById("workspace-view").getBoundingClientRect().width);
   await page.getByRole("button", { name: "Bot menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Open terminal", exact: true }).click();
   await page.waitForSelector("#drawer:not([hidden])");
+  await page.waitForTimeout(300);
   const rects = await page.evaluate(() => ({
-    main: document.getElementById("main").getBoundingClientRect().toJSON(),
+    view: document.getElementById("workspace-view").getBoundingClientRect().toJSON(),
+    rail: document.getElementById("workspace-rail").getBoundingClientRect().toJSON(),
     drawer: document.getElementById("drawer").getBoundingClientRect().toJSON(),
-    title: document.querySelector("#workspace-view .room-title"),
+    innerWidth: window.innerWidth,
     titleFits: (() => {
       const node = document.querySelector("#workspace-view .room-title");
       return Boolean(node && node.scrollWidth <= node.clientWidth);
     })(),
   }));
-  check("Bot terminal opens in true Split View beside Direct Chat", rects.main.width > 360 && rects.drawer.width > 300 && rects.main.right <= rects.drawer.left + 1);
-  check("Short Bot title is not truncated beside Split View terminal", rects.titleFits);
+  check("Bot terminal opens as a right overlay without squeezing the main canvas",
+    Math.abs(rects.view.width - viewWidthBeforeTerminal) <= 1
+    && rects.drawer.width > 300 && rects.drawer.left >= rects.rail.right - 1
+    && rects.drawer.right <= rects.innerWidth + 1,
+    JSON.stringify({ viewWidthBeforeTerminal, rects }));
+  check("Short Bot title is not truncated beside overlay terminal", rects.titleFits);
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-light.png" });
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
 
@@ -1366,9 +1402,9 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
   };
   await openBotTerminal();
   await page.waitForSelector("#drawer:not([hidden])");
-  await openBotTerminal();
+  await page.keyboard.press("Escape");
   await page.waitForSelector("#drawer", { state: "hidden" });
-  check("clicking the same terminal target toggles the drawer closed", true);
+  check("Escape closes the overlay terminal drawer cleanly", true);
 
   await openBotTerminal();
   await page.waitForSelector("#drawer:not([hidden])");
@@ -1401,7 +1437,8 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
   await page.waitForSelector("#drawer-term .xterm-viewport");
   const initialDrawer = await page.evaluate(() => {
     const width = document.getElementById("drawer").getBoundingClientRect().width;
-    const max = innerWidth - document.querySelector(".rail").getBoundingClientRect().width - 320;
+    const stageWidth = Math.max(320, innerWidth - document.querySelector(".rail").getBoundingClientRect().width - 1);
+    const max = Math.max(320, stageWidth > 640 ? stageWidth - 320 : stageWidth > 440 ? stageWidth - 80 : stageWidth);
     return { width, max };
   });
   check("remembered oversized Terminal width is clamped",
@@ -1431,10 +1468,11 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
       const rail = document.querySelector(".rail");
       const visible = (node) => Boolean(node?.offsetWidth) && getComputedStyle(node).visibility !== "hidden";
       const drawerRect = drawer.getBoundingClientRect();
+      const stageWidth = Math.max(320, innerWidth - rail.getBoundingClientRect().width - 1);
       return {
         drawer: drawerRect.width,
         drawerInside: drawerRect.left >= -1 && drawerRect.right <= innerWidth + 1,
-        max: innerWidth - rail.getBoundingClientRect().width - 320,
+        max: Math.max(320, stageWidth > 640 ? stageWidth - 320 : stageWidth > 440 ? stageWidth - 80 : stageWidth),
         noPageOverflow: [document.documentElement, document.body, app].every((node) =>
           node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1),
         appOverflow: getComputedStyle(app).overflow,
@@ -1453,9 +1491,9 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
     });
     check(`${width}px: open Task Peek and Terminal cause no page overflow`,
       metrics.noPageOverflow && metrics.drawerInside && metrics.appOverflow === "hidden"
-      && (width <= 980 || metrics.drawer <= metrics.max + 1), JSON.stringify(metrics));
+      && (width <= 760 || metrics.drawer <= metrics.max + 1), JSON.stringify(metrics));
     check(`${width}px: at most one right-hand resize handle is visible`,
-      metrics.rightHandles === (width > 980 ? 1 : 0) && !metrics.peekHandleVisible);
+      metrics.rightHandles === (width > 760 ? 1 : 0) && !metrics.peekHandleVisible);
     check(`${width}px: Task comment composer has no native resize corner`, metrics.composerResize === "none");
     check(`${width}px: Terminal viewport is the drawer's only scroll area`,
       metrics.drawerOverflow === "hidden" && metrics.termOverflow === "hidden"
@@ -1522,6 +1560,7 @@ await runScenario("Resizable navigation, board, and Task panes", async (page) =>
   await openWorkspace(page);
   await createBotViaRail(page, "GLM-5.3-Flash");
   await createZeroBotProject(page, "Resizable workspace");
+  const boardWidthBeforePeek = await page.evaluate(() => document.getElementById("workspace-view").getBoundingClientRect().width);
   await createTask(page, "Check pane sizing", "Resize the navigation and Task panes without losing the Task.");
 
   const railResize = page.locator("#rail-resize");
@@ -1539,8 +1578,11 @@ await runScenario("Resizable navigation, board, and Task panes", async (page) =>
   const widths = () => page.evaluate(() => ({
     rail: document.querySelector(".rail")?.getBoundingClientRect().width || 0,
     peek: document.querySelector(".side-peek")?.getBoundingClientRect().width || 0,
+    view: document.getElementById("workspace-view")?.getBoundingClientRect().width || 0,
   }));
   const initial = await widths();
+  check("opening Task Side Peek does not squeeze the Project Board",
+    Math.abs(initial.view - boardWidthBeforePeek) <= 1);
   await railResize.focus();
   await page.keyboard.press("ArrowRight");
   await page.waitForFunction((before) => (document.querySelector(".rail")?.getBoundingClientRect().width || 0) > before, initial.rail);
@@ -1566,8 +1608,8 @@ await runScenario("Resizable navigation, board, and Task panes", async (page) =>
     Number(localStorage.getItem("tearoom.workspace-rail.width")) === Math.round(document.querySelector(".rail").getBoundingClientRect().width)
     && Number(localStorage.getItem("tearoom.side-peek.width")) === Math.round(document.querySelector(".side-peek").getBoundingClientRect().width)));
   await peekResize.press("End");
-  check("The board retains a usable width at the resize limit",
-    (await page.locator("#workspace-view").boundingBox()).width >= 315);
+  check("The board keeps its full stage width when Task Peek hits max width",
+    Math.abs((await page.locator("#workspace-view").boundingBox()).width - afterRail.view) <= 1);
   for (let step = 0; step < 7; step++) await peekResize.press("ArrowRight");
   await railResize.press("ArrowLeft");
   await page.evaluate(async () => {
@@ -1901,8 +1943,11 @@ await runScenario("Bot Schedules modal lifecycle and Wake terminal", async (page
   const botId = await page.evaluate(() => window.__STATE__.bots[0].id);
   const directId = await page.evaluate(() => window.__STATE__.bots[0].directProjectId);
 
-  const schedulesBtn = page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: /^Schedules(?:\s+\d+)?$/ });
-  await schedulesBtn.click();
+  const schedulesBtn = page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: /^Schedules\s+\d+$/ });
+  check("Bot header hides Schedules button while empty and tucks it in the Bot menu",
+    await schedulesBtn.count() === 0);
+  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Bot menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Schedules", exact: true }).click();
   const dialog = page.locator("#modal-host .modal-form");
   await dialog.waitFor();
   check("Bot Schedules modal opens empty with guidance copy",
@@ -2008,7 +2053,8 @@ await runScenario("Bot Schedules modal falls back to installed Worker agent when
   await page.waitForSelector("#modal-host", { state: "hidden" });
   await page.waitForSelector("#workspace-view .bot-direct-page");
 
-  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: /^Schedules(?:\s+\d+)?$/ }).click();
+  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Bot menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Schedules", exact: true }).click();
   const dialog = page.locator("#modal-host .modal-form");
   await dialog.waitFor();
   await dialog.getByRole("button", { name: "+ New schedule", exact: true }).click();
@@ -2143,6 +2189,7 @@ await runScenario("DESIGN.md layout invariants: 56px topbars, rail axis, respons
     const railBotsRect = railBotsSection?.getBoundingClientRect();
     const railBotsMarginTop = railBotsSection ? getComputedStyle(railBotsSection).marginTop : "";
     const railBrand = document.querySelector(".rail-brand")?.getBoundingClientRect();
+    const railHomeIcon = document.querySelector("#workspace-home-button .rail-item-title")?.getBoundingClientRect();
     const railSections = [...document.querySelectorAll(".rail-section")].map((n) => n.getBoundingClientRect().left);
     const railProjectTitle = document.querySelector("#rail-projects .rail-item-title")?.getBoundingClientRect();
     const railBotDot = document.querySelector("#rail-bots .rail-bot-item .live-dot")?.getBoundingClientRect();
@@ -2157,6 +2204,7 @@ await runScenario("DESIGN.md layout invariants: 56px topbars, rail axis, respons
       railSectionGap: railProjectsGroup && railBotsRect ? railBotsRect.top - railProjectsGroup.bottom : 999,
       railBotsMarginTop,
       railBrandLeft: railBrand?.left,
+      railHomeLeft: railHomeIcon?.left,
       railSections,
       railProjectLeft: railProjectTitle?.left,
       railBotLeft: railBotDot?.left,
@@ -2178,7 +2226,7 @@ await runScenario("DESIGN.md layout invariants: 56px topbars, rail axis, respons
     && typeof alignment.railBrandLeft === "number"
     && Math.abs(alignment.railBrandLeft - 20) <= 2
     && alignment.railSections.length >= 2
-    && [...alignment.railSections, alignment.railProjectLeft, alignment.railBotLeft, alignment.settingsLeft]
+    && [alignment.railHomeLeft, ...alignment.railSections, alignment.railProjectLeft, alignment.railBotLeft, alignment.settingsLeft]
       .every((left) => typeof left === "number" && Math.abs(left - alignment.railBrandLeft) <= 2),
     JSON.stringify(alignment));
   check("decluttered Project Board omits redundant column header, circular glyph well, and repeated status text",
@@ -2228,6 +2276,17 @@ await runScenario("DESIGN.md layout invariants: 56px topbars, rail axis, respons
     const ok = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")]
       .every((node) => node.scrollWidth <= node.clientWidth + 1));
     check(`${width}px Bot Direct Chat has zero horizontal overflow`, ok);
+  }
+  await page.locator("#workspace-home-button").click();
+  await page.waitForSelector("#workspace-view .home-workspace .f6-head");
+  const homeHeadHeight = await page.evaluate(() => document.querySelector("#workspace-view .home-workspace .f6-head")?.getBoundingClientRect().height);
+  check("Home header locks to 56px", typeof homeHeadHeight === "number" && Math.abs(homeHeadHeight - 56) <= 1, String(homeHeadHeight));
+  for (const width of [760, 1024, 1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.waitForTimeout(100);
+    const ok = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")]
+      .every((node) => node.scrollWidth <= node.clientWidth + 1));
+    check(`${width}px Home overview has zero horizontal overflow`, ok);
   }
 }, { viewport: { width: 1440, height: 820 }, colorScheme: "dark" });
 
@@ -2306,18 +2365,18 @@ await runScenario("Task Workspace property and Settings worktree prompt toggle",
   await createTask(page, "Track worktree", "Bind worktree as Task workspace.");
   const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
 
-  const wsStrip = page.locator("#side-peek .task-workspace-strip");
-  await wsStrip.waitFor();
-  check("default Task workspace shows tasks/<id> with auto badge",
-    (await wsStrip.textContent()).includes(`tasks/${taskId}`)
-    && (await wsStrip.locator(".task-workspace-badge").textContent()) === "auto");
+  check("default auto Task workspace stays hidden until explicitly configured",
+    await page.locator("#side-peek .task-workspace-strip").count() === 0);
 
-  await wsStrip.getByRole("button", { name: "Edit Task workspace", exact: true }).click();
+  await page.locator("#side-peek").getByRole("button", { name: "Task menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Set workspace…", exact: true }).click();
   const wsInput = page.locator('#side-peek input[name="workspace"]');
   await wsInput.fill("/Users/dev/repo/wt/demo");
   await page.locator("#side-peek").getByRole("button", { name: "Save workspace", exact: true }).click();
   await page.waitForFunction((tid) => window.__STATE__.calls.some(({ cmd, args }) =>
     cmd === "task_update" && args.task === tid && args.workspace === "/Users/dev/repo/wt/demo"), taskId);
+  const wsStrip = page.locator("#side-peek .task-workspace-strip");
+  await wsStrip.waitFor();
   check("bound worktree workspace renders compact path and branch badge",
     (await wsStrip.textContent()).includes("wt/demo")
     && await wsStrip.locator(".task-workspace-badge.is-branch").isVisible());
@@ -2333,6 +2392,69 @@ await runScenario("Task Workspace property and Settings worktree prompt toggle",
   await page.waitForFunction(() => window.__STATE__.calls.some(({ cmd, args }) =>
     cmd === "worker_policy_update" && args.policy?.worktreePrompt === true));
   check("saving Settings persists worktreePrompt=true on workerPolicy", true);
+}, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
+
+await runScenario("Home page: Needs you triage, Running pulse, Recently delivered, and Side Peek", async (page) => {
+  await openWorkspace(page);
+  await page.evaluate(async () => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const bot = await invoke("bot_create", { name: "Lead", command: ["pi"] });
+    const alpha = await invoke("project_create", { title: "Alpha", bots: [bot.id] });
+    const beta = await invoke("project_create", { title: "Beta", bots: [bot.id] });
+    const askTask = await invoke("task_create", { project: alpha.id, title: "Approve release" });
+    const runTask = await invoke("task_create", { project: beta.id, title: "Run integration suite" });
+    const doneTask = await invoke("task_create", { project: alpha.id, title: "Shipped patch" });
+    await invoke("task_status", { task: doneTask.id, set: "delivered", text: "Verified green" });
+    window.__MOCK__.taskAsk(askTask.id, "Ship v0.4.0 now?", ["Ship it", "Hold"], bot.id);
+    window.__MOCK__.ask(bot.directProjectId, "Confirm rollout window?", ["Tonight", "Tomorrow"]);
+    const worker = await invoke("worker_spawn", { task: runTask.id, agent: "pi", prompt: "Run integration suite" });
+    const wake = window.__MOCK__.seedWake(alpha.id, { text: "Nightly check", worker: { command: ["pi"], prompt: "check", notify: "on_failure" } });
+    window.__MOCK__.setWakeRunning(alpha.id, wake.seq, { occurrence: 0, name: "tr-w-1", startedMs: Date.now() - 30_000 });
+    window.__STATE__.homeFixture = { botId: bot.id, directId: bot.directProjectId, alphaId: alpha.id, askTaskId: askTask.id, runTaskId: runTask.id, workerId: worker.id, wakeSeq: wake.seq };
+  });
+
+  await page.locator("#workspace-home-button").click();
+  await page.waitForSelector("#workspace-view .home-workspace");
+  check("Home rail item marks active page with Needs-you badge count 2",
+    (await page.locator("#workspace-home-button").getAttribute("aria-current")) === "page"
+    && (await page.locator("#workspace-home-button .rail-count-warn").textContent()) === "2");
+  check("Home renders open Needs you (2), open Running (2), and collapsed Recently delivered (1)",
+    (await page.locator(".home-group-needs > summary").textContent()).includes("Needs you 2")
+    && (await page.locator(".home-group-needs").getAttribute("open")) !== null
+    && (await page.locator(".home-group-running > summary").textContent()).includes("Running 2")
+    && (await page.locator(".home-group-running").getAttribute("open")) !== null
+    && (await page.locator(".home-group-delivered > summary").textContent()).includes("Recently delivered 1")
+    && (await page.locator(".home-group-delivered").getAttribute("open")) === null);
+
+  const fixture = await page.evaluate(() => window.__STATE__.homeFixture);
+  await page.locator(`.home-group-needs .task-row[data-task-id="${fixture.askTaskId}"]`).click();
+  await page.waitForSelector("#side-peek:not([hidden])");
+  check("clicking Needs-you Task from Home opens Side Peek while staying on Home",
+    (await page.locator("#workspace-home-button").getAttribute("aria-current")) === "page"
+    && (await page.locator("#side-peek .peek-title").textContent()).includes("Approve release"));
+
+  await page.locator("#side-peek .decision-card input[type='radio']").first().check();
+  await page.locator("#side-peek .decision-card button[type='submit']").click();
+  await page.waitForFunction(() => document.querySelector("#workspace-home-button .rail-count-warn")?.textContent === "1");
+  check("answering Task Decision clears it from Needs you and updates Home rail badge to 1",
+    (await page.locator(".home-group-needs > summary").textContent()).includes("Needs you 1"));
+  await page.locator('#side-peek [aria-label="Close Task"]').click();
+  await page.waitForSelector("#side-peek", { state: "hidden" });
+
+  await page.locator(`.home-group-needs .home-action-row[data-home-bot-id="${fixture.botId}"] .home-row-trigger`).click();
+  await page.waitForSelector("#workspace-view .bot-direct-page");
+  await page.locator("#workspace-view .ask-option").first().click();
+  await page.waitForFunction(() => document.querySelectorAll("#workspace-view .ask-card").length === 0);
+
+  await page.evaluate((f) => {
+    window.__MOCK__.settleWorker(f.workerId, "done", "", "All tests passed");
+    window.__MOCK__.setWakeRunning(f.alphaId, f.wakeSeq, null);
+  }, fixture);
+  await page.locator("#workspace-home-button").click();
+  await page.waitForSelector("#workspace-view .home-workspace .empty-panel");
+  check("clearing all Needs you and Running shows All clear and expands Recently delivered",
+    (await page.locator("#workspace-view .home-workspace").textContent()).includes("All clear")
+    && (await page.locator(".home-group-delivered").getAttribute("open")) !== null);
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
 server.close();

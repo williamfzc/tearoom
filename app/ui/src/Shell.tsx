@@ -88,7 +88,11 @@ export function Shell() {
 
   function openTask(id: string) {
     const origin = document.activeElement;
-    if (origin instanceof HTMLElement && !origin.closest("#side-peek")) taskOrigin.current = origin;
+    const fromPeek = origin instanceof HTMLElement && Boolean(origin.closest("#side-peek"));
+    if (!fromPeek) {
+      if (origin instanceof HTMLElement) taskOrigin.current = origin;
+      drawer.current?.close();
+    }
     setModal(null);
     setPreviewFile(null);
     setPreviewFull(false);
