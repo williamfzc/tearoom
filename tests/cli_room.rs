@@ -2570,3 +2570,69 @@ fn worker_policy_denies_unapproved_bot_agents_and_persists_owner_changes() {
     assert!(!wrong_model.status.success());
     assert!(String::from_utf8_lossy(&wrong_model.stderr).contains("only allows model"));
 }
+
+#[test]
+fn task_help_prints_usage_and_exits_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for flag in ["--help", "-h", "help"] {
+        let out = run(root, &["task", flag]);
+        assert!(
+            out.status.success(),
+            "task {flag} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("Usage: tearoom task <"),
+            "unexpected stdout for task {flag}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(out.stderr.is_empty());
+    }
+}
+
+#[test]
+fn wake_list_includes_bot_schedules_on_direct_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bot = ok(
+        root,
+        &["bot", "create", "--name", "lead", "--command", "/bin/false"],
+    );
+    let direct = bot["directProjectId"].as_str().unwrap().to_owned();
+    let wake = ok(
+        root,
+        &[
+            "wake",
+            "create",
+            "--project",
+            &direct,
+            "--every",
+            "60",
+            "--text",
+            "Direct routine",
+            "--to",
+            "@lead",
+        ],
+    );
+    let seq = wake["seq"].as_u64().unwrap().to_string();
+
+    let listed = ok_lines(root, &["wake", "list"]);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["projectId"], direct);
+    assert_eq!(listed[0]["seq"], wake["seq"]);
+    assert_eq!(listed[0]["text"], "Direct routine");
+
+    // User-visible project list still omits Bot direct Projects.
+    assert!(ok_lines(root, &["project", "list"]).is_empty());
+
+    ok(
+        root,
+        &["wake", "pause", "--project", &direct, "--seq", &seq],
+    );
+    assert!(ok_lines(root, &["wake", "list"]).is_empty());
+    let all = ok_lines(root, &["wake", "list", "--all"]);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0]["projectId"], direct);
+    assert_eq!(all[0]["paused"], true);
+}

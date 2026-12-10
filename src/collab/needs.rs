@@ -5,16 +5,27 @@
 
 use crate::core::{Task, Worker, WorkerState};
 use crate::store::knocks::BotMailbox;
+use crate::store::task_knocks::TaskBotMailbox;
 use serde_json::{json, Value};
 
+/// Task side-thread panels `(task_id, bot_id, panel)` and durable mailbox rows
+/// for the `Needs you` projection.
+#[derive(Clone, Copy, Default)]
+pub struct TaskThreads<'a> {
+    pub panels: &'a [(String, String, String)],
+    pub mailboxes: &'a [TaskBotMailbox],
+}
+
 /// Why a Task needs its owner: the Task's open asks, a live `blocked` or
-/// `error` terminal on each active Worker, and each `unconfirmed`/`lost`
-/// run without a recorded stop request. `panel_state` maps a panel name to its
-/// observed `hc` state; an unobserved panel raises nothing — no Needs you
-/// derived from silence (docs/domain/open-questions.md).
+/// `error` terminal on each active Worker or `(Task, Bot)` side-thread, each
+/// `unconfirmed`/`lost` run without a recorded stop request, and each open
+/// Task side-thread mailbox with non-empty `attention` text. `panel_state`
+/// maps a panel name to its observed `hc` state; an unobserved panel raises
+/// nothing — no Needs you derived from silence (docs/domain/open-questions.md).
 pub fn task_reasons<'a>(
     asks: &[Value],
     workers: &[Worker],
+    threads: TaskThreads<'_>,
     panel_state: impl Fn(&str) -> Option<&'a str>,
 ) -> Vec<Value> {
     let mut reasons: Vec<Value> = asks.iter().map(ask_reason).collect();
@@ -34,20 +45,42 @@ pub fn task_reasons<'a>(
             }
         }
     }
+    for mailbox in threads.mailboxes {
+        if mailbox.task_open && mailbox.bot_exists && !mailbox.attention.is_empty() {
+            reasons.push(json!({
+                "reason": "attention",
+                "bot": mailbox.bot_id,
+                "task": mailbox.task_id,
+                "text": mailbox.attention,
+            }));
+        }
+    }
+    for (task_id, bot_id, panel) in threads.panels {
+        if let Some(state) = panel_state(panel).filter(|s| is_live_block(s)) {
+            reasons.push(json!({
+                "reason": "blocked",
+                "bot": bot_id,
+                "task": task_id,
+                "state": state,
+            }));
+        }
+    }
     reasons
 }
 
 /// Why a Project needs its owner: the Project's open asks; per member Bot the
 /// non-empty mailbox `attention` text (exhausted knock budget) and a live
 /// `blocked`/`error` terminal; then every Task reason of its Tasks, over the
-/// Workers bound to them. `bot_panels` carries each member Bot's id beside its
-/// `hc` panel name; a Bot whose panel cannot be named is unobservable.
+/// Workers and `(Task, Bot)` side-threads bound to them. `bot_panels` carries
+/// each member Bot's id beside its `hc` panel name; a Bot whose panel cannot
+/// be named is unobservable.
 pub fn project_reasons<'a>(
     asks: &[Value],
     bot_panels: &[(String, String)],
     mailboxes: &[BotMailbox],
     tasks: &[Task],
     workers: &[Worker],
+    threads: TaskThreads<'_>,
     panel_state: impl Fn(&str) -> Option<&'a str>,
 ) -> Vec<Value> {
     let mut reasons: Vec<Value> = asks.iter().map(ask_reason).collect();
@@ -61,12 +94,33 @@ pub fn project_reasons<'a>(
             reasons.push(json!({"reason":"blocked","bot":bot,"state":state}));
         }
     }
-    let owned = workers
+    let has_task = |id: &str| tasks.iter().any(|task| task.id == id);
+    let owned_workers = workers
         .iter()
-        .filter(|worker| tasks.iter().any(|task| task.id == worker.task_id))
+        .filter(|worker| has_task(&worker.task_id))
         .cloned()
         .collect::<Vec<_>>();
-    reasons.extend(task_reasons(&[], &owned, &panel_state));
+    let owned_panels = threads
+        .panels
+        .iter()
+        .filter(|(task_id, _, _)| has_task(task_id))
+        .cloned()
+        .collect::<Vec<_>>();
+    let owned_mailboxes = threads
+        .mailboxes
+        .iter()
+        .filter(|mailbox| has_task(&mailbox.task_id))
+        .cloned()
+        .collect::<Vec<_>>();
+    reasons.extend(task_reasons(
+        &[],
+        &owned_workers,
+        TaskThreads {
+            panels: &owned_panels,
+            mailboxes: &owned_mailboxes,
+        },
+        &panel_state,
+    ));
     reasons
 }
 
@@ -133,6 +187,27 @@ mod tests {
         }
     }
 
+    fn task_mailbox(task: &str, bot: &str, attention: &str, task_open: bool) -> TaskBotMailbox {
+        TaskBotMailbox {
+            task_id: task.into(),
+            task_number: 1,
+            project_id: "p".into(),
+            bot_id: bot.into(),
+            panel: format!("tr-t-{task}-{bot}"),
+            in_flight: false,
+            last_knock_seq: 0,
+            launch_fails: 0,
+            knock_retries: 0,
+            next_retry_ms: 0,
+            attention: attention.into(),
+            unread: 1,
+            latest: 1,
+            active: true,
+            task_open,
+            bot_exists: true,
+        }
+    }
+
     fn task(id: &str) -> Task {
         Task {
             id: id.into(),
@@ -167,7 +242,7 @@ mod tests {
         let asks =
             [json!({"seq": 3, "author": "b1", "text": "Choose scope", "options": ["Small"]})];
         assert_eq!(
-            task_reasons(&asks, &[], nothing),
+            task_reasons(&asks, &[], TaskThreads::default(), nothing),
             vec![json!({"reason":"ask","seq":3,"text":"Choose scope"})]
         );
     }
@@ -177,16 +252,16 @@ mod tests {
         let workers = [worker("w1", "t1", WorkerState::Running)];
         let blocked = states(&[("panel-w1", "blocked")]);
         assert_eq!(
-            task_reasons(&[], &workers, |panel: &str| blocked
-                .get(panel)
-                .map(String::as_str)),
+            task_reasons(&[], &workers, TaskThreads::default(), |panel: &str| {
+                blocked.get(panel).map(String::as_str)
+            }),
             vec![json!({"reason":"blocked","worker":"w1","state":"blocked"})]
         );
         let error = states(&[("panel-w1", "error")]);
         assert_eq!(
-            task_reasons(&[], &workers, |panel: &str| error
-                .get(panel)
-                .map(String::as_str)),
+            task_reasons(&[], &workers, TaskThreads::default(), |panel: &str| {
+                error.get(panel).map(String::as_str)
+            }),
             vec![json!({"reason":"blocked","worker":"w1","state":"error"})]
         );
     }
@@ -201,7 +276,7 @@ mod tests {
             stopped,
         ];
         assert_eq!(
-            task_reasons(&[], &workers, nothing),
+            task_reasons(&[], &workers, TaskThreads::default(), nothing),
             vec![
                 json!({"reason":"attention","worker":"w1","task":"t1","state":"lost"}),
                 json!({"reason":"attention","worker":"w2","task":"t1","state":"unconfirmed"}),
@@ -216,28 +291,40 @@ mod tests {
             worker("w2", "t1", WorkerState::Failed),
         ];
         let live = states(&[("panel-w1", "blocked"), ("panel-w2", "error")]);
-        assert!(task_reasons(&[], &workers, |panel: &str| live
-            .get(panel)
-            .map(String::as_str))
-        .is_empty());
+        assert!(
+            task_reasons(&[], &workers, TaskThreads::default(), |panel: &str| {
+                live.get(panel).map(String::as_str)
+            })
+            .is_empty()
+        );
     }
 
     #[test]
     fn an_unknown_or_unobserved_panel_derives_nothing() {
         let workers = [worker("w1", "t1", WorkerState::Running)];
         let unknown = states(&[("panel-w1", "unknown")]);
-        assert!(task_reasons(&[], &workers, |panel: &str| unknown
-            .get(panel)
-            .map(String::as_str))
-        .is_empty());
-        assert!(task_reasons(&[], &workers, nothing).is_empty());
+        assert!(
+            task_reasons(&[], &workers, TaskThreads::default(), |panel: &str| {
+                unknown.get(panel).map(String::as_str)
+            })
+            .is_empty()
+        );
+        assert!(task_reasons(&[], &workers, TaskThreads::default(), nothing).is_empty());
     }
 
     #[test]
     fn a_bot_with_mailbox_attention_needs_attention() {
         let bots = [("b1".to_string(), "panel-b1".to_string())];
         let mailboxes = [mailbox("b1", "inbox past retry budget"), mailbox("b2", "")];
-        let project = project_reasons(&[], &bots, &mailboxes, &[], &[], nothing);
+        let project = project_reasons(
+            &[],
+            &bots,
+            &mailboxes,
+            &[],
+            &[],
+            TaskThreads::default(),
+            nothing,
+        );
         assert_eq!(
             project,
             vec![json!({"reason":"attention","bot":"b1","text":"inbox past retry budget"})]
@@ -256,9 +343,15 @@ mod tests {
         ];
         let live = states(&[("panel-b1", "blocked"), ("panel-w1", "working")]);
         assert_eq!(
-            project_reasons(&asks, &bots, &mailboxes, &tasks, &workers, |panel: &str| {
-                live.get(panel).map(String::as_str)
-            }),
+            project_reasons(
+                &asks,
+                &bots,
+                &mailboxes,
+                &tasks,
+                &workers,
+                TaskThreads::default(),
+                |panel: &str| live.get(panel).map(String::as_str),
+            ),
             vec![
                 json!({"reason":"ask","seq":3,"text":"Choose scope"}),
                 json!({"reason":"attention","bot":"b1","text":"3 unacknowledged items"}),
@@ -267,10 +360,78 @@ mod tests {
         );
         let worker_blocked = states(&[("panel-w1", "blocked")]);
         assert_eq!(
-            project_reasons(&[], &bots, &[], &tasks, &workers, |panel: &str| {
-                worker_blocked.get(panel).map(String::as_str)
-            }),
+            project_reasons(
+                &[],
+                &bots,
+                &[],
+                &tasks,
+                &workers,
+                TaskThreads::default(),
+                |panel: &str| worker_blocked.get(panel).map(String::as_str),
+            ),
             vec![json!({"reason":"blocked","worker":"w1","state":"blocked"})]
+        );
+    }
+
+    #[test]
+    fn a_task_side_thread_with_attention_or_blocked_panel_needs_you() {
+        let mailboxes = [
+            task_mailbox("t1", "b1", "could not be woken", true),
+            task_mailbox("t1", "b2", "closed task ignored", false),
+            task_mailbox("t1", "b3", "", true),
+        ];
+        let panels = [
+            ("t1".into(), "b1".into(), "tr-t-t1-b1".into()),
+            ("t1".into(), "b3".into(), "tr-t-t1-b3".into()),
+        ];
+        let threads = TaskThreads {
+            panels: &panels,
+            mailboxes: &mailboxes,
+        };
+        let live = states(&[("tr-t-t1-b1", "blocked"), ("tr-t-t1-b3", "error")]);
+        assert_eq!(
+            task_reasons(&[], &[], threads, |panel: &str| live
+                .get(panel)
+                .map(String::as_str)),
+            vec![
+                json!({"reason":"attention","bot":"b1","task":"t1","text":"could not be woken"}),
+                json!({"reason":"blocked","bot":"b1","task":"t1","state":"blocked"}),
+                json!({"reason":"blocked","bot":"b3","task":"t1","state":"error"}),
+            ]
+        );
+        let idle = states(&[("tr-t-t1-b1", "idle"), ("tr-t-t1-b3", "unknown")]);
+        assert_eq!(
+            task_reasons(&[], &[], threads, |panel: &str| idle
+                .get(panel)
+                .map(String::as_str)),
+            vec![json!({"reason":"attention","bot":"b1","task":"t1","text":"could not be woken"})]
+        );
+    }
+
+    #[test]
+    fn project_reasons_surfaces_task_side_thread_needs_only_for_its_tasks() {
+        let tasks = [task("t1")];
+        let mailboxes = [
+            task_mailbox("t1", "b1", "knock budget exhausted", true),
+            task_mailbox("other", "b2", "belongs elsewhere", true),
+        ];
+        let panels = [
+            ("t1".into(), "b1".into(), "tr-t-t1-b1".into()),
+            ("other".into(), "b2".into(), "tr-t-other-b2".into()),
+        ];
+        let threads = TaskThreads {
+            panels: &panels,
+            mailboxes: &mailboxes,
+        };
+        let live = states(&[("tr-t-t1-b1", "blocked"), ("tr-t-other-b2", "error")]);
+        assert_eq!(
+            project_reasons(&[], &[], &[], &tasks, &[], threads, |panel: &str| live
+                .get(panel)
+                .map(String::as_str)),
+            vec![
+                json!({"reason":"attention","bot":"b1","task":"t1","text":"knock budget exhausted"}),
+                json!({"reason":"blocked","bot":"b1","task":"t1","state":"blocked"}),
+            ]
         );
     }
 }

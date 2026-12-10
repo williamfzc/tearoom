@@ -187,23 +187,21 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
     let parsed = match action.as_str() {
         "start" | "status" | "stop" | "restart" => parse(rest, &[], &[])?,
         "restart-hc" => parse(rest, &[], &["confirm"])?,
-        "inbox" => parse(rest, &["project", "bot"], &[])?,
-        "reset-knock" => parse(rest, &["project", "bot"], &[])?,
+        "inbox" | "reset-knock" => parse(rest, &["project", "task", "bot"], &[])?,
         _ => bail!("unknown service command {action:?}"),
     };
     if parsed.help(
         "Usage: tearoom service <start|status|stop|restart|restart-hc|inbox|reset-knock>\n       \
          tearoom service restart-hc --confirm\n       \
-         tearoom service inbox [--project <project>] [--bot <bot>]\n       \
-         tearoom service reset-knock --project <project> --bot <bot>",
+         tearoom service inbox [--project <project> | --task <task>] [--bot <bot>]\n       \
+         tearoom service reset-knock (--project <project> | --task <task>) --bot <bot>",
     ) {
         return Ok(());
     }
     parsed.no_positional()?;
     match action.as_str() {
         "start" => {
-            let store = open_store()?;
-            activate(store.root())?;
+            activate(open_store()?.root())?;
             println!("local collaboration service is running");
             Ok(())
         }
@@ -230,48 +228,62 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
-        "restart" => {
-            let store = open_store()?;
-            let result = super::recovery::restart(store.root())?;
-            print_json(&result)
-        }
+        "restart" => print_json(&super::recovery::restart(open_store()?.root())?),
         "restart-hc" => {
-            let store = open_store()?;
-            let result =
-                super::recovery::restart_hc(store.root(), parsed.switches.contains("confirm"))?;
-            print_json(&result)
+            let confirm = parsed.switches.contains("confirm");
+            print_json(&super::recovery::restart_hc(open_store()?.root(), confirm)?)
         }
         "inbox" => {
+            let (project, task) = (parsed.get("project"), parsed.get("task"));
+            if !project.is_empty() && !task.is_empty() {
+                bail!("pass at most one of --project or --task");
+            }
             let store = open_store()?;
-            let actor = parsed
-                .values
-                .get("bot")
-                .cloned()
-                .or_else(|| std::env::var("TEAROOM_ACTOR").ok());
-            for mailbox in store.bot_mailboxes(parsed.values.get("project").map(String::as_str))? {
-                if actor.as_deref().is_none_or(|want| want == mailbox.bot_id) {
-                    print_json(&mailbox)?;
+            let actor = parsed.values.get("bot").cloned();
+            let actor = actor.or_else(|| std::env::var("TEAROOM_ACTOR").ok());
+            let show = |bot: &str| actor.as_deref().is_none_or(|want| want == bot);
+            if !task.is_empty() {
+                let id = store.resolve_task(task)?.id;
+                for m in store.task_bot_mailboxes(Some(&id))? {
+                    if show(&m.bot_id) {
+                        print_json(&m)?;
+                    }
+                }
+            } else {
+                let scope = (!project.is_empty()).then_some(project);
+                for m in store.bot_mailboxes(scope)? {
+                    if show(&m.bot_id) {
+                        print_json(&m)?;
+                    }
                 }
             }
             Ok(())
         }
         "reset-knock" => {
-            if parsed.get("project").is_empty() || parsed.get("bot").is_empty() {
-                bail!("--project and --bot are required");
+            let (p, t, b) = (parsed.get("project"), parsed.get("task"), parsed.get("bot"));
+            if b.is_empty() || p.is_empty() == t.is_empty() {
+                bail!("pass --bot with exactly one of --project or --task");
             }
             let store = open_store()?;
-            let project = store.resolve_project(parsed.get("project"))?;
-            let bot = store.resolve_bot(parsed.get("bot"))?;
-            store.reset_knock(&project.id, &bot.id)?;
-            if store
-                .bot_mailboxes(Some(&project.id))?
-                .iter()
-                .any(|mail| mail.bot_id == bot.id && mail.unread > 0)
-            {
-                activate(store.root())
-                    .context("knock reset saved but the local service did not start")?;
+            let bot = store.resolve_bot(b)?;
+            let (unread, out) = if !t.is_empty() {
+                let id = store.resolve_task(t)?.id;
+                store.reset_task_knock(&id, &bot.id)?;
+                let m = store.task_bot_mailboxes(Some(&id))?;
+                let has = m.iter().any(|x| x.bot_id == bot.id && x.unread > 0);
+                (has, json!({"task": id, "bot": bot.id, "reset": true}))
+            } else {
+                let id = store.resolve_project(p)?.id;
+                store.reset_knock(&id, &bot.id)?;
+                let m = store.bot_mailboxes(Some(&id))?;
+                let has = m.iter().any(|x| x.bot_id == bot.id && x.unread > 0);
+                (has, json!({"project": id, "bot": bot.id, "reset": true}))
+            };
+            if unread {
+                let msg = "knock reset saved but the local service did not start";
+                activate(store.root()).context(msg)?;
             }
-            print_json(&json!({"project": project.id, "bot": bot.id, "reset": true}))
+            print_json(&out)
         }
         _ => bail!("unknown service command {action:?}"),
     }

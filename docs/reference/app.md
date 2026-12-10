@@ -50,8 +50,10 @@ Task workspaces) from **Bots** (direct conversational command centers):
   any order.
 - **Layer 0 (Project Task Board or Bot Direct Chat):**
   - Selecting a **Project** renders a pure single-row header (inline-editable
-    title, `+ New task`, `⋯` menu with `Copy CLI link` and `Delete Project` —
-    zero `Chat` tabs and zero Bot badges) above a quiet Task filter bar
+    title, `<done>/<total> done` progress counter when Tasks exist, active
+    `running` pill when Workers are in flight, `+ New task`, `⋯` menu with
+    `Copy CLI link` and `Delete Project` — zero `Chat` tabs and zero Bot
+    badges) above a quiet Task filter bar
     (search, single-chevron status/tag selects, and `Needs your attention` when
     Tasks exist) and hairline-grouped Tasks (`Needs you`, `In progress`,
     `Waiting`, `To do`, `Done` collapsed by default when active tasks exist
@@ -112,12 +114,16 @@ Task workspaces) from **Bots** (direct conversational command centers):
   Bots; Workers are temporary execution records and do not change that list.
   The scrollable **Activity** tab shows human and Bot comments, status
   transitions, handoffs, `session_reset` **New task session** dividers, and
-  policy denials (with expandable long updates and routine `task_created` /
-  non-handoff `task_updated` events grouped and collapsed by default).
-  The **Workers** tab lists active Workers at the top (clicking a row or `>_`
-  opens its live terminal, plus **Stop**) and settled runs below as expandable
-  items with prompt, report, duration, and collapsed **Diagnostics** (exit code,
-  signal, and raw tail).
+  policy denials with `e<seq> · HH:MM` stamps, `author → @targets` routing,
+  renderer-local **New** unread dividers on revisit, and 3-line faded excerpts
+  for expandable long updates (with routine `task_created` / non-handoff
+  `task_updated` events grouped and collapsed by default).
+  The **Workers** tab lists active Workers at the top with two-line rows
+  (static prompt goal plus live `panelActivity`, `model`, and `e<seq>`
+  anchor; clicking a row or `>_` opens its live terminal, plus **Stop**) and
+  settled runs below as expandable items with prompt, report, duration,
+  `model · e<seq>` anchor, and collapsed **Diagnostics** (exit code, signal,
+  and raw tail).
   Open **Decision**
   cards sit above the Task's progress and tabs and accept a choice or a written
   reply. Replies to Task comments carry the original note into the composer

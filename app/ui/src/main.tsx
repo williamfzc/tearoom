@@ -5,6 +5,7 @@ import "./styles/tokens.css";
 import "../app.css";
 import "../format6.css";
 import "../overlays.css";
+import "./styles/task-peek.css";
 import { Shell } from "./Shell";
 
 const root = document.getElementById("root");

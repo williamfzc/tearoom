@@ -1276,3 +1276,138 @@ fn desktop_task_side_thread_sessions_terminal_target_and_reset_commands() {
     let detail_after = ok("task_detail", json!({"task": task}));
     assert_eq!(detail_after["botSessions"][0]["unread"], 0);
 }
+
+#[test]
+fn desktop_task_side_thread_blocked_and_attention_surface_in_needs_you() {
+    struct MissingRuntime;
+    impl tearoom::collab::runtime::Runtime for MissingRuntime {
+        fn status(&self, _: &str) -> anyhow::Result<tearoom::collab::runtime::PanelStatus> {
+            Ok(tearoom::collab::runtime::PanelStatus::Missing)
+        }
+        fn launch(&self, _: &str, _: &str, _: &tearoom::core::Bot, _: &Path) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn stop(&self, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn stop_project(&self, _: &str) -> anyhow::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn submit(
+            &self,
+            _: &str,
+            _: &str,
+            _: tearoom::collab::runtime::PanelStatus,
+        ) -> anyhow::Result<tearoom::collab::runtime::SubmitResult> {
+            Ok(tearoom::collab::runtime::SubmitResult::default())
+        }
+    }
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let sandbox = Sandbox::new();
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let ok = |cmd, args| {
+        invoke_json(&webview, cmd, args).unwrap_or_else(|error| panic!("{cmd}: {error}"))
+    };
+
+    let bot = ok(
+        "bot_create",
+        json!({"name": "Builder", "command": ["/bin/false"]}),
+    );
+    let bot = identifier(&bot);
+    let project = ok("project_create", json!({"title": "Board"}));
+    let project = identifier(&project);
+    let task = ok(
+        "task_create",
+        json!({"project": project, "title": "Blocked side-thread", "assignBots": [bot], "handoff": true}),
+    );
+    let task = identifier(&task);
+
+    let store = Store::open(&sandbox.root).unwrap();
+    let mut pump = tearoom::collab::inbox::InboxPump::default();
+    for tick in 1..=4_u64 {
+        pump.tick_with_task_idle(&store, &MissingRuntime, tick * 1_000, 1_800_000, 600_000)
+            .unwrap();
+    }
+
+    let listed: Value = serde_json::from_slice(
+        &sandbox
+            .cli(&["task", "list", "--status", "needs_you"])
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(listed["id"], task);
+    assert_eq!(listed["needsYou"], json!(["attention"]));
+
+    let expected_panel = tearoom::collab::task_panel_name(store.root(), task, bot).unwrap();
+    sandbox.hc(&["ls", "--json"]);
+    let workspace = tearoom::collab::workspace_label(store.root()).unwrap();
+    let client = tearoom::hc::HcClient::new(&sandbox.socket);
+    client
+        .call_existing(
+            "terminal.run",
+            json!({
+                "name": expected_panel,
+                "labels": {
+                    "tearoom.workspace": workspace,
+                    "tearoom.task": tearoom::collab::stable_label(task),
+                    "tearoom.bot": tearoom::collab::stable_label(bot)
+                },
+                "argv": ["/bin/sh", "-c", r#"printf '\033]7501;state=blocked:kind=permission\007'; exec sleep 60"#],
+                "no_parent": true
+            }),
+            std::time::Duration::from_secs(8),
+        )
+        .unwrap();
+
+    let has_reason = |list: &Value, kind: &str| {
+        list.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|r| r["reason"] == kind && r["bot"] == bot && r["task"] == task)
+        })
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
+    loop {
+        let snap = ok("workspace_snapshot", json!({}));
+        let card = &snap["projects"][0];
+        let task_card = &card["tasks"][0];
+        if has_reason(&task_card["needsYou"], "blocked")
+            && has_reason(&task_card["needsYou"], "attention")
+        {
+            assert_eq!(card["counts"]["needsYou"], 2);
+            assert!(has_reason(&card["needsYou"], "blocked"));
+            assert!(has_reason(&card["needsYou"], "attention"));
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{snap}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let detail = ok("task_detail", json!({"task": task}));
+    assert!(has_reason(&detail["needsYou"], "attention"));
+    assert!(has_reason(&detail["needsYou"], "blocked"));
+    let project_view = ok("project_detail", json!({"project": project}));
+    assert!(has_reason(&project_view["needsYou"], "attention"));
+    assert!(has_reason(&project_view["needsYou"], "blocked"));
+
+    let cli_task: Value = serde_json::from_slice(
+        &sandbox
+            .cli(&["task", "show", "--task", task, "--observe"])
+            .stdout,
+    )
+    .unwrap();
+    assert!(has_reason(&cli_task["needs_you"], "attention"));
+    assert!(has_reason(&cli_task["needs_you"], "blocked"));
+    let cli_project: Value = serde_json::from_slice(
+        &sandbox
+            .cli(&["project", "show", "--project", project, "--observe"])
+            .stdout,
+    )
+    .unwrap();
+    assert!(has_reason(&cli_project["needs_you"], "attention"));
+    assert!(has_reason(&cli_project["needs_you"], "blocked"));
+}

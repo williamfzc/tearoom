@@ -3,10 +3,36 @@ type: log
 title: Change log
 description: Dated record of product decisions and structural changes, newest first.
 tags: [log, history]
-timestamp: 2026-12-09
+timestamp: 2026-12-10
 ---
 
 # Change log
+
+## 2026-12-10 — Isolate persistent per-`(Task, Bot)` side-thread sessions from Direct Chat
+
+Routing Task comments (`task note`), Task assignment handoffs, and Task-bound
+Wake firings into each Bot's single direct Project session mixed unrelated Task
+conversations into Direct Chat and forced sibling Tasks to share one context
+window.
+
+**Choice:** reverse the 2026-12-05 Format-6 refusal of `(Task, Bot)` sessions
+and introduce isolated per-`(Task, Bot)` side-thread sessions inside the
+existing four-entity model (`a3c3d34`; canonical runtime contract in
+[collaboration.md](architecture/collaboration.md#one-hc-session-per-project-bot-or-task-bot)).
+Additive Format-6 runtime tables (`active_task_bot_panels`, `task_bot_inbox`,
+`task_bot_knocks`, plus `workers.caller_task_id`) back scoped mailboxes,
+10-minute independent idle release (`TEAROOM_TASK_IDLE_SECS`), immediate
+teardown on Task delivery/cancellation, and `task inbox` / `task restart` /
+`task new-session` commands without adding a fifth entity or reviving Task
+rosters.
+
+**Refused:** adding a fifth `Thread` entity, reviving Task Bot rosters or nested
+Task Rooms, or keeping Task discussions multiplexed inside Direct Chat.
+
+**Reopen:** if multi-Task workspaces show per-`(Task, Bot)` terminals creating
+excessive process/memory overhead that idle release cannot contain, or if real
+workflows require cross-Task conversational continuity inside one shared Bot
+session.
 
 ## 2026-12-09 — Specify headless tearoom serve and multi-host client architecture
 

@@ -75,6 +75,11 @@ fn generated_guide(bot: &Bot) -> String {
 - Send a message or wake: `tearoom project send --project <project> --text "..." [--to @<bot|owner>]`.
 - A body `@name` is text; use `--to` for explicit addressing. Use `--json` for asks and wakes.
 
+## Coordination discipline
+- Treat `--to @bot` as a wakeup doorbell, never a CC; pass `--quiet` for FYI notes that require no turn.
+- Cite prior Task or Project Records by `e<seq>` and files in `$TEAROOM_TASK_FILES` rather than copy-pasting long Worker reports into follow-up prompts.
+- Prevent file collisions across parallel code-editing Workers by assigning disjoint files or separate `git worktree` `--cwd` paths, and keep review Workers read-only.
+
 Run `tearoom skill` when you need the Task, Worker, or Wake workflow.
 "#,
         name = bot.name,
@@ -116,6 +121,9 @@ mod tests {
         assert!(agents.contains("SOUL.md"));
         assert!(agents.contains("project inbox ack"));
         assert!(agents.contains("Resume from open Tasks and their activity"));
+        assert!(agents.contains("Coordination discipline"));
+        assert!(agents.contains("wakeup doorbell"));
+        assert!(agents.contains("git worktree"));
         assert!(!agents.contains("## Plan"));
         assert_eq!(fs::read_to_string(home.join("CLAUDE.md")).unwrap(), agents);
     }

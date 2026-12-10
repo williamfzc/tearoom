@@ -34,7 +34,9 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
   const [amount, setAmount] = useState("30");
   const [unit, setUnit] = useState<"minutes" | "hours">("minutes");
   const [targetKind, setTargetKind] = useState<"worker" | "bot">(workerAgents.length ? "worker" : "bot");
-  const [workerAgent, setWorkerAgent] = useState(workerPolicy?.defaultAgent || workerAgents[0]?.id || "");
+  const [workerAgent, setWorkerAgent] = useState(
+    workerAgents.find((agent) => agent.id === workerPolicy?.defaultAgent)?.id || workerAgents[0]?.id || "",
+  );
   const [workerModel, setWorkerModel] = useState("");
   const [workerPrompt, setWorkerPrompt] = useState("");
   const [notify, setNotify] = useState<"on_failure" | "always" | "never">("on_failure");

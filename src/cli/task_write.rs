@@ -1,6 +1,6 @@
 //! The Task comment write path. `task note` builds a structured comment
 //! Record, resolves `@`-mentions and owner ask options, and wakes assigned or
-//! mentioned Bots through their implicit direct Project mailboxes.
+//! mentioned Bots through their isolated `(Task, Bot)` side-thread mailboxes.
 use super::{
     author, open_store, parse, parse_seq, print_json, require, split_refs, worker_identity,
 };

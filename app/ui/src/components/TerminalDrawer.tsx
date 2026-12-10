@@ -108,8 +108,8 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   }, [clearViewer]);
 
   const close = useCallback(() => hide(true), [hide]);
-  const show = useCallback((target: PanelTarget, label: string) => {
-    if (sessionRef.current && sameTarget(targetRef.current, target)) {
+  const show = useCallback((target: PanelTarget, label: string, reopen = false) => {
+    if (!reopen && sessionRef.current && sameTarget(targetRef.current, target)) {
       close();
       return;
     }
@@ -265,10 +265,10 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
         if (run === generation.current) setFeedback("Stop requested.");
       } else if (target.task && target.bot) {
         await transport.taskBotRestart({ task: target.task, bot: target.bot, confirm: true });
-        if (run === generation.current) show(target, current.label);
+        if (run === generation.current) show(target, current.label, true);
       } else if (target.project && target.bot) {
         await transport.projectRestart({ project: target.project, bot: target.bot, confirm: true });
-        if (run === generation.current) show(target, current.label);
+        if (run === generation.current) show(target, current.label, true);
       }
     } catch (error) {
       if (run === generation.current) setFeedback(errorText(error));

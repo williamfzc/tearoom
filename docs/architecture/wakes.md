@@ -3,7 +3,7 @@ type: architecture
 title: Wakes
 description: Standing Wake Records for command waits, clocks, cron schedules, Bot knocks, and isolated one-shot Worker routines without adding a fifth entity.
 tags: [architecture, wakes, waiting, scheduling, automation]
-timestamp: 2026-12-07
+timestamp: 2026-12-10
 ---
 
 # Wakes
@@ -38,10 +38,11 @@ A **wake** is a Record in a Project's stream carrying a `wake` clause (and no
 `tearoom project send --json`. Each time it fires, the service appends one
 `tearoom`-authored `wake_event` Record and executes its configured target:
 
-1. **Bot session knock (`to`):** enqueues the firing into each target
-   `(Project, Bot)` session's
-   [inbox](collaboration.md#mailbox-bot_inbox-and-doorbell-hooks) (best for
-   resuming an ongoing Plan or Task wait).
+1. **Bot session knock (`to`):** enqueues the firing into each target Bot's
+   scoped [mailbox](collaboration.md#mailboxes-bot_inbox--task_bot_inbox-and-doorbell-hooks)
+   (`task_bot_inbox` for decoupled Task-bound wakes, `bot_inbox` for Project
+   roster and Bot direct-chat wakes; best for resuming a waiting Task or
+   standing Bot schedule).
 2. **Isolated one-shot Worker (`worker`):** spawns a fresh one-shot
    [Worker](workers.md) on the target Task (or an auto-created Project Task for
    that routine/run) without waking or polluting any Bot's main conversation
@@ -110,11 +111,14 @@ wake's `seq` (`reply_to`), never a side JSON file:
   - If `worker` is set, Tearoom inserts the one-shot Worker row (idempotency key
     `wake-worker:<project>:<wake_seq>:<occurrence>`) so settlement follows the
     standard [Worker](workers.md) lifecycle and honors `notify` (`always`,
-    `on_failure`, or `never`) before enqueueing into `bot_inbox` or raising
-    `Needs you`.
-  - Otherwise, Tearoom inserts one unread item into `bot_inbox`
-    (`source_key = wake:<project>:<wake_seq>:<occurrence>`) for each eligible
-    target Bot still on the Project.
+    `on_failure`, or `never`) before enqueueing into the target Bot's scoped
+    inbox (`bot_inbox` when on the Project roster, `task_bot_inbox` for
+    decoupled Task-bound wakes) or raising `Needs you`.
+  - Otherwise, Tearoom inserts one unread item
+    (`source_key = wake:<project>:<wake_seq>:<occurrence>`) into `bot_inbox`
+    for each eligible target Bot on the Project roster, or into
+    `task_bot_inbox` for each still-existing target Bot on decoupled
+    Task-bound wakes.
   - If `tasks.waiting_wake_seq == wake_seq`, Tearoom clears `waiting_wake_seq`
     and transitions `tasks.status` back to `in_progress`.
 - **Worker precheck context:** the launch prompt (stored on the `worker_spawn`
@@ -159,7 +163,8 @@ wake's `seq` (`reply_to`), never a side JSON file:
 - A **Worker** runs a one-shot **Agent** session bound to a **Task** with
   instance-bound settlement ([workers.md](workers.md)).
 - A **Wake** runs a **shell command** or waits on **the clock** without an
-  Agent process, inserting a firing into `bot_inbox` only when the trigger hits.
+  Agent process, inserting a firing into `bot_inbox` or `task_bot_inbox` only
+  when the trigger hits.
 
 ## Proof plan (E10)
 

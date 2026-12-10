@@ -7,9 +7,10 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use tearoom::collab::needs::{project_reasons, task_reasons};
-use tearoom::collab::{panel_name, project_open_asks, task_open_asks};
+use tearoom::collab::needs::{project_reasons, task_reasons, TaskThreads};
+use tearoom::collab::{panel_name, project_open_asks, task_open_asks, task_panel_name};
 use tearoom::core::{Project, Task, Worker};
+use tearoom::store::task_knocks::TaskBotMailbox;
 use tearoom::store::Store;
 
 #[tauri::command]
@@ -60,6 +61,7 @@ pub(crate) fn snapshot_json() -> Result<Value> {
     let projects = store.list_projects(None)?;
     let tasks = store.list_tasks(None, None)?;
     let workers = store.list_workers(None)?;
+    let task_mailboxes = store.task_bot_mailboxes(None)?;
     let states = panel_states();
     let activities = panel_activities();
     let tags = tasks
@@ -107,7 +109,14 @@ pub(crate) fn snapshot_json() -> Result<Value> {
         .collect::<Result<Vec<_>>>()?;
     let project_json = projects
         .iter()
-        .map(|p| project_card(&store, p, &tasks, &workers, &states, &activities))
+        .map(|p| {
+            project_card(
+                &store,
+                p,
+                (&tasks, &workers, &task_mailboxes),
+                (&states, &activities),
+            )
+        })
         .collect::<Result<Vec<_>>>()?;
     let service_err = service_error(store.root());
     Ok(
@@ -137,18 +146,40 @@ fn service_state_error(root: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
+pub(crate) fn task_bot_panels(
+    root: &Path,
+    tasks: &[Task],
+    mailboxes: &[TaskBotMailbox],
+) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for task in tasks {
+        let mut bots = task.assignees.clone();
+        for mailbox in mailboxes.iter().filter(|m| m.task_id == task.id) {
+            if !bots.contains(&mailbox.bot_id) {
+                bots.push(mailbox.bot_id.clone());
+            }
+        }
+        for bot in bots {
+            if let Ok(panel) = task_panel_name(root, &task.id, &bot) {
+                out.push((task.id.clone(), bot, panel));
+            }
+        }
+    }
+    out
+}
+
 fn project_card(
     store: &Store,
     project: &Project,
-    tasks: &[Task],
-    workers: &[Worker],
-    states: &BTreeMap<String, String>,
-    activities: &BTreeMap<String, String>,
+    rows: (&[Task], &[Worker], &[TaskBotMailbox]),
+    panels: (&BTreeMap<String, String>, &BTreeMap<String, String>),
 ) -> Result<Value> {
-    let own = tasks
+    let (tasks, workers, task_mailboxes) = rows;
+    let states = panels.0;
+    let own: Vec<_> = tasks
         .iter()
         .filter(|t| t.project_id == project.id)
-        .collect::<Vec<_>>();
+        .collect();
     let asks = project_open_asks(&store.read_project(&project.id, 0, None)?);
     let mailboxes = store.bot_mailboxes(Some(&project.id))?;
     let bot_panels = project
@@ -158,6 +189,7 @@ fn project_card(
         .collect::<Result<Vec<_>>>()?;
     let mut all_asks = asks;
     let mut cards = Vec::with_capacity(own.len());
+    let mut task_panels = Vec::new();
     for task in &own {
         let records = store.read_task(&task.id, 0, None)?;
         let task_asks = task_open_asks(&records);
@@ -165,21 +197,37 @@ fn project_card(
             ask["task"] = json!(task.id);
             all_asks.push(ask);
         }
+        let own_mailboxes: Vec<_> = task_mailboxes
+            .iter()
+            .filter(|m| m.task_id == task.id)
+            .cloned()
+            .collect();
+        let own_panels = task_bot_panels(store.root(), std::slice::from_ref(*task), &own_mailboxes);
+        let threads = TaskThreads {
+            panels: &own_panels,
+            mailboxes: &own_mailboxes,
+        };
         cards.push(task_card(
-            store, task, workers, &records, &task_asks, states, activities,
+            store, task, workers, &records, &task_asks, threads, panels,
         ));
+        task_panels.extend(own_panels);
     }
     let own_values = own.iter().copied().cloned().collect::<Vec<_>>();
     let active_workers = workers
         .iter()
         .filter(|w| w.state.active() && own.iter().any(|t| t.id == w.task_id))
         .count();
+    let threads = TaskThreads {
+        panels: &task_panels,
+        mailboxes: task_mailboxes,
+    };
     let needs = project_reasons(
         &all_asks,
         &bot_panels,
         &mailboxes,
         &own_values,
         workers,
+        threads,
         |panel| states.get(panel).map(String::as_str),
     );
     Ok(
@@ -193,15 +241,18 @@ fn task_card(
     workers: &[Worker],
     records: &[tearoom::core::Record],
     asks: &[Value],
-    states: &BTreeMap<String, String>,
-    activities: &BTreeMap<String, String>,
+    threads: TaskThreads<'_>,
+    panels: (&BTreeMap<String, String>, &BTreeMap<String, String>),
 ) -> Value {
+    let (states, activities) = panels;
     let own = workers
         .iter()
         .filter(|w| w.task_id == task.id)
         .cloned()
         .collect::<Vec<_>>();
-    let needs = task_reasons(asks, &own, |panel| states.get(panel).map(String::as_str));
+    let needs = task_reasons(asks, &own, threads, |panel| {
+        states.get(panel).map(String::as_str)
+    });
     let latest = latest_task_activity(&own, records, activities);
     json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "joinRecipe": tearoom::collab::task_join_recipe(store.root(), task.number, &task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "latestActivity": latest, "needsYou": needs})
 }

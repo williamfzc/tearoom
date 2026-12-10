@@ -3,7 +3,7 @@ use crate::cli_runner::{cli_json, push_opt};
 use crate::dashboard::cached_store;
 use anyhow::Result;
 use serde_json::{json, Value};
-use tearoom::collab::needs::task_reasons;
+use tearoom::collab::needs::{task_reasons, TaskThreads};
 use tearoom::store::Store;
 
 #[tauri::command]
@@ -218,10 +218,14 @@ fn detail(reference: &str) -> Result<Value> {
             bots.push(mailbox.bot_id.clone());
         }
     }
+    let mut task_panels = Vec::with_capacity(bots.len());
     let bot_sessions = bots
         .iter()
         .map(|bot| {
             let panel = tearoom::collab::task_panel_name(store.root(), &task.id, bot).ok();
+            if let Some(name) = &panel {
+                task_panels.push((task.id.clone(), bot.clone(), name.clone()));
+            }
             let m = mailboxes.iter().find(|x| x.bot_id == *bot);
             let status = panel.as_ref().and_then(|name| states.get(name));
             let activity = panel.as_ref().and_then(|name| activities.get(name));
@@ -257,9 +261,15 @@ fn detail(reference: &str) -> Result<Value> {
         None
     };
     out["waitingWake"] = json!(waiting_wake);
-    out["needsYou"] = json!(task_reasons(&asks, &workers, |panel| states
-        .get(panel)
-        .map(String::as_str)));
+    out["needsYou"] = json!(task_reasons(
+        &asks,
+        &workers,
+        TaskThreads {
+            panels: &task_panels,
+            mailboxes: &mailboxes,
+        },
+        |panel| states.get(panel).map(String::as_str),
+    ));
     Ok(out)
 }
 

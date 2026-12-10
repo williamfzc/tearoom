@@ -201,11 +201,17 @@ pub(super) fn spawn_wake_worker(
     let bot = (spec.notify != WakeNotify::Never)
         .then(|| recipients.first().cloned())
         .flatten();
+    let on_project = match bot.as_deref() {
+        Some(bot_id) => store
+            .get_project(project_id)?
+            .is_some_and(|project| project.bots.iter().any(|member| member == bot_id)),
+        None => false,
+    };
     let on_task = wake.clause.task.is_some();
-    let (caller_project_id, caller_task_id) = match (bot.is_some(), on_task) {
-        (true, true) => (None, Some(task_id.clone())),
-        (true, false) => (Some(project_id.to_owned()), None),
-        (false, _) => (None, None),
+    let (caller_project_id, caller_task_id, caller_bot_id) = match (bot, on_project, on_task) {
+        (Some(bot), true, _) => (Some(project_id.to_owned()), None, Some(bot)),
+        (Some(bot), false, true) => (None, Some(task_id.clone()), Some(bot)),
+        _ => (None, None, None),
     };
     let req = WorkerSpawn {
         task: task_id,
@@ -214,7 +220,7 @@ pub(super) fn spawn_wake_worker(
         prompt,
         caller_project_id,
         caller_task_id,
-        caller_bot_id: bot,
+        caller_bot_id,
         idempotency_key: format!("wake-worker:{project_id}:{}:{occurrence}", wake.seq),
     };
     store.spawn_worker_with_meta(

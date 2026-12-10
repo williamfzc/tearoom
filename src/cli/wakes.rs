@@ -166,7 +166,7 @@ fn list(raw: &[String]) -> Result<()> {
     a.no_positional()?;
     let store = open_store()?;
     let projects = if a.get("project").is_empty() {
-        store.list_projects(None)?
+        store.list_all_projects()?
     } else {
         vec![store.resolve_project(a.get("project"))?]
     };

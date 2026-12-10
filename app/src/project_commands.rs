@@ -1,9 +1,9 @@
 //! Desktop Project IPC: Store reads and CLI-backed invariant mutations.
 use crate::cli_runner::{cli_json, parse_send_values, push_opt};
-use crate::dashboard::cached_store;
+use crate::dashboard::{cached_store, task_bot_panels};
 use anyhow::Result;
 use serde_json::{json, Value};
-use tearoom::collab::needs::project_reasons;
+use tearoom::collab::needs::{project_reasons, TaskThreads};
 use tearoom::store::Store;
 
 #[tauri::command]
@@ -195,6 +195,8 @@ fn detail(reference: &str) -> Result<Value> {
     let workers = store.list_workers(None)?;
     let tasks = store.list_tasks(Some(&project.id), None)?;
     let mailboxes = store.bot_mailboxes(Some(&project.id))?;
+    let task_mailboxes = store.task_bot_mailboxes(None)?;
+    let task_panels = task_bot_panels(store.root(), &tasks, &task_mailboxes);
     let states = crate::blocked_panels::panel_states();
     let activities = crate::blocked_panels::panel_activities();
     let open_asks = tearoom::collab::project_open_asks(&records);
@@ -218,9 +220,18 @@ fn detail(reference: &str) -> Result<Value> {
         .iter()
         .filter_map(|(bot, panel)| panel.as_ref().map(|name| (bot.clone(), name.clone())))
         .collect::<Vec<_>>();
-    let needs_you = project_reasons(&open_asks, &named, &mailboxes, &tasks, &workers, |panel| {
-        states.get(panel).map(String::as_str)
-    });
+    let needs_you = project_reasons(
+        &open_asks,
+        &named,
+        &mailboxes,
+        &tasks,
+        &workers,
+        TaskThreads {
+            panels: &task_panels,
+            mailboxes: &task_mailboxes,
+        },
+        |panel| states.get(panel).map(String::as_str),
+    );
     Ok(
         json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "directBotId": project.direct_bot_id, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id)}),
     )

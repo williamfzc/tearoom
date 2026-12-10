@@ -114,11 +114,9 @@ impl Store {
 
     pub fn reset_task_knock(&self, task_id: &str, bot_id: &str) -> Result<()> {
         let conn = self.conn()?;
-        let _ = (
-            resolve_task_tx(&conn, task_id)?,
-            resolve_bot_tx(&conn, bot_id)?,
-        );
-        reset_task_knock_tx(&conn, task_id, bot_id)
+        let task = resolve_task_tx(&conn, task_id)?;
+        let bot = resolve_bot_tx(&conn, bot_id)?;
+        reset_task_knock_tx(&conn, &task.id, &bot.id)
     }
 
     pub fn clear_task_bot_panel(&self, task_id: &str, bot_id: &str) -> Result<()> {
@@ -164,4 +162,62 @@ fn read_mailbox(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskBotMailbox> {
         task_open: row.get(14)?,
         bot_exists: row.get(15)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{AppendRequest, OWNER_AUTHOR};
+
+    #[test]
+    fn reset_task_knock_resolves_number_and_name_refs() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("lead", &["echo".into()]).unwrap();
+        let project = store.create_project("Board", &[]).unwrap();
+        let task = store.create_task(&project.id, "First", "", &[]).unwrap();
+        assert_eq!(task.number, 1);
+
+        store
+            .append_task_comment(
+                &task.id,
+                AppendRequest {
+                    author: OWNER_AUTHOR,
+                    content: &serde_json::json!({"text": "ping"}).to_string(),
+                    idempotency_key: "",
+                    allow_runtime_author: false,
+                },
+                std::slice::from_ref(&bot.id),
+            )
+            .unwrap();
+
+        let old = store
+            .task_bot_mailboxes(Some(&task.id))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        let mut next = old.clone();
+        next.panel = "tr-t-test".into();
+        next.in_flight = true;
+        next.launch_fails = 3;
+        next.knock_retries = 3;
+        next.next_retry_ms = 9_999;
+        next.attention = "could not be woken".into();
+        assert!(store.update_task_knock(&old, &next).unwrap());
+
+        store.reset_task_knock("#1", "@lead").unwrap();
+
+        let after = store
+            .task_bot_mailboxes(Some(&task.id))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        assert!(after.attention.is_empty());
+        assert!(!after.in_flight);
+        assert_eq!(after.launch_fails, 0);
+        assert_eq!(after.knock_retries, 0);
+        assert_eq!(after.next_retry_ms, 0);
+    }
 }

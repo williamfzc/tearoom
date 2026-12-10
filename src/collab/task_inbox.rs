@@ -24,9 +24,17 @@ impl InboxPump {
         task_idle_ms: u64,
     ) -> Result<bool> {
         let mut ready_keys: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut live_expected: BTreeSet<String> = BTreeSet::new();
         let mut releasable = Vec::new();
         let mut first_error = None;
         for mut mailbox in store.task_bot_mailboxes(None)? {
+            if mailbox.task_open && mailbox.bot_exists {
+                live_expected.insert(task_panel_name(
+                    store.root(),
+                    &mailbox.task_id,
+                    &mailbox.bot_id,
+                )?);
+            }
             let result = self.inspect_task(
                 store,
                 runtime,
@@ -60,6 +68,25 @@ impl InboxPump {
                 self.knocked_sessions.remove(&address);
                 self.task_idle_since.remove(&key);
                 store.clear_task_bot_panel(&task_id, &bot_id)?;
+            }
+        }
+        match runtime.live_task_bot_terminals() {
+            Ok(live) => {
+                for (name, address) in live {
+                    if !live_expected.contains(&name) {
+                        match runtime.stop(&address) {
+                            Ok(()) => {
+                                self.knocked_sessions.remove(&address);
+                            }
+                            Err(error) => {
+                                first_error.get_or_insert(error);
+                            }
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                first_error.get_or_insert(error);
             }
         }
         if let Some(error) = first_error {
@@ -293,6 +320,15 @@ mod tests {
         fn stop_project(&self, _: &str) -> Result<Vec<String>> {
             Ok(Vec::new())
         }
+        fn live_task_bot_terminals(&self) -> Result<Vec<(String, String)>> {
+            Ok(self
+                .panels
+                .borrow()
+                .keys()
+                .filter(|name| name.starts_with("tr-t-"))
+                .map(|name| (name.clone(), name.clone()))
+                .collect())
+        }
         fn submit(&self, panel: &str, msg: &str, _: PanelStatus) -> Result<SubmitResult> {
             self.submitted
                 .borrow_mut()
@@ -424,5 +460,57 @@ mod tests {
             .unwrap();
         assert_eq!(rt.status(&t2_panel).unwrap(), PanelStatus::Missing);
         assert_eq!(rt.status(&direct_panel).unwrap(), PanelStatus::Idle);
+    }
+
+    #[test]
+    fn deleting_task_or_bot_stops_orphan_task_side_thread_terminals() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let b1 = store.create_bot("lead", &["echo".into()]).unwrap();
+        let b2 = store.create_bot("helper", &["echo".into()]).unwrap();
+        let project = store.create_project("Board", &[]).unwrap();
+        let t1 = store.create_task(&project.id, "First", "", &[]).unwrap();
+        let t2 = store.create_task(&project.id, "Second", "", &[]).unwrap();
+
+        for (task_id, bot_id) in [(&t1.id, &b1.id), (&t2.id, &b1.id), (&t2.id, &b2.id)] {
+            store
+                .append_task_comment(
+                    task_id,
+                    AppendRequest {
+                        author: OWNER_AUTHOR,
+                        content: &serde_json::json!({"text": "start"}).to_string(),
+                        idempotency_key: "",
+                        allow_runtime_author: false,
+                    },
+                    std::slice::from_ref(bot_id),
+                )
+                .unwrap();
+        }
+
+        let rt = FakeRuntime::default();
+        let mut pump = InboxPump::default();
+        pump.tick_with_task_idle(&store, &rt, 1_000, 1_800_000, 600_000)
+            .unwrap();
+        let t1_b1 = task_panel_name(store.root(), &t1.id, &b1.id).unwrap();
+        let t2_b1 = task_panel_name(store.root(), &t2.id, &b1.id).unwrap();
+        let t2_b2 = task_panel_name(store.root(), &t2.id, &b2.id).unwrap();
+        assert_eq!(rt.status(&t1_b1).unwrap(), PanelStatus::Idle);
+        assert_eq!(rt.status(&t2_b1).unwrap(), PanelStatus::Idle);
+        assert_eq!(rt.status(&t2_b2).unwrap(), PanelStatus::Idle);
+
+        // Deleting an open Task cascades its DB rows; next tick stops its orphan terminal.
+        store.delete_task(&t1.id).unwrap();
+        pump.tick_with_task_idle(&store, &rt, 2_000, 1_800_000, 600_000)
+            .unwrap();
+        assert_eq!(rt.status(&t1_b1).unwrap(), PanelStatus::Missing);
+        assert_eq!(rt.status(&t2_b1).unwrap(), PanelStatus::Idle);
+        assert_eq!(rt.status(&t2_b2).unwrap(), PanelStatus::Idle);
+
+        // Deleting a Bot cascades its DB rows; next tick stops its orphan terminal.
+        store.delete_bot(&b2.id, true).unwrap();
+        pump.tick_with_task_idle(&store, &rt, 3_000, 1_800_000, 600_000)
+            .unwrap();
+        assert_eq!(rt.status(&t2_b2).unwrap(), PanelStatus::Missing);
+        assert_eq!(rt.status(&t2_b1).unwrap(), PanelStatus::Idle);
     }
 }

@@ -119,3 +119,51 @@ fn closing_a_waiting_task_cancels_its_linked_wake_before_delivery() {
                 .any(|r| r["content"]["type"] == "wake_event")
     });
 }
+
+#[test]
+#[ignore = "starts an isolated service and hc"]
+fn a_bot_schedule_on_direct_project_fires_and_wakes_the_bot() {
+    let sb = ServiceSandbox::new();
+    let bot_row = json(&sb.success(&[
+        "bot",
+        "create",
+        "--name",
+        "lead",
+        "--command",
+        "/usr/bin/python3",
+        "--arg",
+        AGENT,
+        "--arg",
+        "ack",
+        "--arg",
+        BIN,
+    ]));
+    let bot = id(&bot_row);
+    let direct = bot_row["directProjectId"].as_str().unwrap().to_owned();
+    let wake = json(&sb.success(&[
+        "wake",
+        "create",
+        "--project",
+        &direct,
+        "--in",
+        "2",
+        "--text",
+        "Direct schedule reminder",
+        "--to",
+        "@lead",
+    ]));
+
+    sb.wait_for("direct Bot Schedule fired and acknowledged", || {
+        let inbox = sb.inbox(&direct, &bot, true);
+        inbox.len() == 1 && inbox[0]["kind"] == "wake" && !inbox[0]["acked_at"].is_null()
+    });
+    let firing = &sb.inbox(&direct, &bot, true)[0];
+    assert_eq!(
+        firing["source_key"],
+        format!("wake:{direct}:{}:1", wake["seq"])
+    );
+    let records = jsonl(&sb.success(&["project", "read", "--project", &direct]));
+    assert!(records.iter().any(|r| {
+        r["content"]["type"] == "wake_event" && r["content"]["source_seq"] == wake["seq"]
+    }));
+}

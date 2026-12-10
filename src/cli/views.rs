@@ -4,11 +4,12 @@
 //! and nothing is stored.
 use super::hc_runtime;
 use crate::collab::dispatch::open_wake_entries;
-use crate::collab::needs::{project_reasons, task_reasons};
+use crate::collab::needs::{project_reasons, task_reasons, TaskThreads};
 use crate::collab::runtime::{HcRuntime, PanelStatus, Runtime};
 use crate::collab::{join_recipe, project_open_asks, task_join_recipe, task_open_asks};
 use crate::collab::{panel_name, task_panel_name};
 use crate::core::{Project, Task, Worker};
+use crate::store::task_knocks::TaskBotMailbox;
 use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -69,6 +70,13 @@ pub(super) fn project_summary(
     let asks = project_open_asks(&records);
     let mailboxes = store.bot_mailboxes(Some(&project.id))?;
     let tasks = store.list_tasks(Some(&project.id), None)?;
+    let task_mailboxes = store.task_bot_mailboxes(None)?;
+    let task_panels = task_bot_panels(store, &tasks, &task_mailboxes)?;
+    if live.is_on() {
+        for (_, _, panel) in &task_panels {
+            live.state(panel)?;
+        }
+    }
     let mut sessions = Vec::new();
     let mut bot_panels = Vec::new();
     for bot in &project.bots {
@@ -101,6 +109,10 @@ pub(super) fn project_summary(
         &mailboxes,
         &tasks,
         workers,
+        TaskThreads {
+            panels: &task_panels,
+            mailboxes: &task_mailboxes,
+        },
         live.panel_state(),
     );
     Ok(json!({
@@ -129,6 +141,7 @@ pub(super) fn project_row(store: &Store, project: &Project, workers: &[Worker]) 
     let asks = project_open_asks(&store.read_project(&project.id, 0, None)?);
     let tasks = store.list_tasks(Some(&project.id), None)?;
     let mailboxes = store.bot_mailboxes(Some(&project.id))?;
+    let task_mailboxes = store.task_bot_mailboxes(None)?;
     let bot_panels = project
         .bots
         .iter()
@@ -147,6 +160,10 @@ pub(super) fn project_row(store: &Store, project: &Project, workers: &[Worker]) 
         &mailboxes,
         &tasks,
         workers,
+        TaskThreads {
+            panels: &[],
+            mailboxes: &task_mailboxes,
+        },
         unobserved,
     );
     let mut row = serde_json::to_value(project)?;
@@ -177,6 +194,7 @@ pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Va
         }
     }
     let mut sessions = Vec::with_capacity(bots.len());
+    let mut task_panels = Vec::with_capacity(bots.len());
     for bot in bots {
         let mailbox = mailboxes.iter().find(|row| row.bot_id == bot);
         let panel = task_panel_name(store.root(), &task.id, &bot)?;
@@ -190,8 +208,17 @@ pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Va
             "knockRetries": mailbox.map_or(0, |row| row.knock_retries),
             "attention": mailbox.map_or("", |row| row.attention.as_str()),
         }));
+        task_panels.push((task.id.clone(), bot, panel));
     }
-    let needs = task_reasons(&task_asks, &workers, live.panel_state());
+    let needs = task_reasons(
+        &task_asks,
+        &workers,
+        TaskThreads {
+            panels: &task_panels,
+            mailboxes: &mailboxes,
+        },
+        live.panel_state(),
+    );
     let mut value = serde_json::to_value(task)?;
     value["filesDir"] = json!(store.task_files_dir(&task.id));
     value["workers"] = serde_json::to_value(&workers)?;
@@ -204,17 +231,56 @@ pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Va
 
 /// A Task as `task list` prints it: the indexed row, a Worker summary, and
 /// flags naming why it needs you — from Store rows, so listing never needs `hc`.
-pub(super) fn task_row(task: &Task, asks: &[Value], workers: &[Worker]) -> Result<Value> {
+pub(super) fn task_row(
+    task: &Task,
+    asks: &[Value],
+    workers: &[Worker],
+    mailboxes: &[TaskBotMailbox],
+) -> Result<Value> {
+    let own_mailboxes: Vec<_> = mailboxes
+        .iter()
+        .filter(|m| m.task_id == task.id)
+        .cloned()
+        .collect();
     let mut value = serde_json::to_value(task)?;
     value["workers"] = json!({
         "active": workers.iter().filter(|w| w.state.active()).count(),
         "settled": workers.iter().filter(|w| !w.state.active()).count(),
     });
-    value["needsYou"] = json!(task_reasons(asks, workers, unobserved)
-        .iter()
-        .map(|reason| reason["reason"].clone())
-        .collect::<Vec<_>>());
+    value["needsYou"] = json!(task_reasons(
+        asks,
+        workers,
+        TaskThreads {
+            panels: &[],
+            mailboxes: &own_mailboxes,
+        },
+        unobserved,
+    )
+    .iter()
+    .map(|reason| reason["reason"].clone())
+    .collect::<Vec<_>>());
     Ok(value)
+}
+
+fn task_bot_panels(
+    store: &Store,
+    tasks: &[Task],
+    mailboxes: &[TaskBotMailbox],
+) -> Result<Vec<(String, String, String)>> {
+    let mut out = Vec::new();
+    for task in tasks {
+        let mut bots = task.assignees.clone();
+        for mailbox in mailboxes.iter().filter(|m| m.task_id == task.id) {
+            if !bots.contains(&mailbox.bot_id) {
+                bots.push(mailbox.bot_id.clone());
+            }
+        }
+        for bot in bots {
+            let panel = task_panel_name(store.root(), &task.id, &bot)?;
+            out.push((task.id.clone(), bot, panel));
+        }
+    }
+    Ok(out)
 }
 
 pub(super) fn worker_summary(worker: &Worker, live: &Live) -> Result<Value> {

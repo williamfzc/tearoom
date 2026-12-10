@@ -3,7 +3,9 @@
 //! (b) Task #1 and Task #2 for the same Bot spawn two distinct hc terminals
 //!     in `bots/<id>/` with isolated contexts and never pollute Direct Chat;
 //! (c) Closing Task #1 immediately tears down Task #1's terminal while Task #2
-//!     and Direct Chat stay live.
+//!     and Direct Chat stay live;
+//! (d) Deleting open Task #2 while its terminal is live reclaims the orphan
+//!     terminal on the next tick while Direct Chat stays live.
 
 use super::*;
 
@@ -140,5 +142,14 @@ fn task_side_threads_isolate_two_tasks_and_direct_chat_and_teardown_on_close() {
     });
     sb.hold_absent("Task #2 or Direct Chat stopped when Task #1 closed", || {
         !sb.task_bot_live(&task2, &bot) || !sb.bot_live(&direct, &bot)
+    });
+
+    // (d) Deleting open Task #2 reclaims its orphan terminal while Direct Chat stays live.
+    sb.success(&["task", "delete", "--task", &task2, "--confirm"]);
+    sb.wait_for("Task #2 orphan terminal torn down on delete", || {
+        !sb.task_bot_live(&task2, &bot)
+    });
+    sb.hold_absent("Direct Chat stopped when Task #2 was deleted", || {
+        !sb.bot_live(&direct, &bot)
     });
 }

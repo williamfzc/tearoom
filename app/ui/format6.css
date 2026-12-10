@@ -16,6 +16,7 @@
 .room-title { font-size: var(--text-xl); font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .bot-direct-page .room-title { flex-shrink: 0; max-width: clamp(80px, 45%, 240px); }
 .f6-number { color: var(--faint); font: var(--text-xs) var(--font-mono); }
+.project-progress { font: var(--text-xs) var(--font-mono); color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 .head-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; }
 .icon-button { border: 0; background: transparent; border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); min-height: var(--control-h); cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
 .icon-button:hover { background: var(--hover); color: var(--ink); }

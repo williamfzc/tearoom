@@ -3,7 +3,7 @@ type: architecture
 title: Persistence direction
 description: Single-workspace Format-6 hybrid SQLite and filesystem persistence, explicit Task status with atomic audit Records, and clean-break cutover discipline.
 tags: [architecture, persistence, sqlite, migration]
-timestamp: 2026-12-08
+timestamp: 2026-12-10
 ---
 
 # Persistence direction
@@ -94,7 +94,8 @@ transaction**, including:
 
 `Needs you` is **never** persisted as a mutable column; it is derived live from
 open asks, live `blocked`/`error` `hc` terminals, budget-exhausted `bot_knocks`
-with unacknowledged `bot_inbox` items, and `unconfirmed`/`lost` Workers.
+or `task_bot_knocks` with unacknowledged inbox items, and `unconfirmed`/`lost`
+Workers.
 
 ### Connection & read performance
 

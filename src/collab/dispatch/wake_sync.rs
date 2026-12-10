@@ -168,7 +168,7 @@ impl WakeScheduler {
         now: DateTime<Utc>,
     ) -> Result<Vec<(String, u64)>> {
         let mut gone = Vec::new();
-        for project in store.list_projects(None)? {
+        for project in store.list_all_projects()? {
             let after = self.cursors.get(&project.id).copied().unwrap_or_default();
             let records = store.read_project(&project.id, after, None)?;
             let Some(last) = records.last() else { continue };

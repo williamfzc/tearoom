@@ -39,7 +39,7 @@ async function runScenario(name, body, options = {}) {
   await context.addInitScript(() => {
     window.addEventListener("unhandledrejection", (e) => console.error("UNHANDLED", String(e.reason?.stack || e.reason)));
   });
-  await context.addInitScript(() => {
+  await context.addInitScript((uninstalledAgents) => {
     const state = {
       initialized: false, nextProject: 1, nextTask: 1, nextWorker: 1,
       bots: [], projects: [], tasks: [], workers: [], projectRecords: new Map(),
@@ -92,7 +92,7 @@ async function runScenario(name, body, options = {}) {
       const panel = ["pending", "launching", "running"].includes(worker.state)
         ? state.panels.get(worker.panel)
         : undefined;
-      return { ...worker, panelStatus: panel?.state ?? null, panelActivity: null };
+      return { ...worker, panelStatus: panel?.state ?? null, panelActivity: panel?.activity ?? null };
     };
     const addReason = (item, reason) => {
       const key = typeof reason === "string" ? reason : reason.reason;
@@ -280,7 +280,7 @@ async function runScenario(name, body, options = {}) {
       // A phone session is live, but remote_status keeps reporting disconnected
       // until cancel reconciles it (the renderer's pre-cancel poll is stale).
       armConnectedRemote() { state.remote.connected = true; state.remote.suppressConnected = true; },
-      setPanel(key, stateName, reason = "", live = true) { state.panels.set(key, { state: stateName, reason, live }); },
+      setPanel(key, stateName, reason = "", live = true, activity = null) { state.panels.set(key, { state: stateName, reason, live, activity }); },
       addNeedsYou(taskId, reason) { addReason(task(taskId), reason); },
       noteTask(taskId, text, author = "owner", quiet = false) { addRecord("task", taskId, author, { text, quiet }); },
       stallNext(command, ms = 3500, message = "mutation refused") { state.stall = { command, ms, message }; },
@@ -296,11 +296,15 @@ async function runScenario(name, body, options = {}) {
           throw new Error(stall.message);
         }
         if (command === "available_agents") {
-          const fixture = (id, name, installed, configured, model, baseCommand = [id]) => ({
-            id, name, kind: "cli", installed, configured, detectedModel: model,
-            models: [model, `${id}-fast`], baseCommand,
-            command: [...baseCommand, "--model", model],
-          });
+          const unavailable = new Set(uninstalledAgents);
+          const fixture = (id, name, installed, configured, model, baseCommand = [id]) => {
+            const isInstalled = installed && !unavailable.has(id);
+            return {
+              id, name, kind: "cli", installed: isInstalled, configured: configured && isInstalled, detectedModel: model,
+              models: [model, `${id}-fast`], baseCommand,
+              command: [...baseCommand, "--model", model],
+            };
+          };
           const installed = [
             { ...fixture("pi", "Pi", true, true, "GLM-5.3-Flash", ["pi"]), models: ["GLM-5.3-Flash", "GLM-5.3"] },
             { ...fixture("codex", "Codex", true, true, "gpt-6.2-sol", ["codex", "--no-daemon"]), models: ["gpt-6.2-sol", "gpt-6-luna"] },
@@ -628,7 +632,7 @@ async function runScenario(name, body, options = {}) {
         return {};
       },
     };
-  });
+  }, options.uninstalledAgents || []);
 
   const page = await context.newPage();
   page.on("pageerror", (err) => errors.push(String(err)));
@@ -801,6 +805,12 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
   check("cold pending Worker renders its prompt from the spawn Record without a start time",
     (await pendingRow.textContent()).includes("Cold queued prompt first line")
     && (await pendingRow.locator(".worker-duration").count()) === 0);
+  await page.evaluate((panelKey) => window.__MOCK__.setPanel(panelKey, "working", "", true, "Read wakes.rs"), wireRow.panel);
+  await activeBar.first().locator(".active-worker-activity").waitFor();
+  check("active Worker keeps static goal on line 1 and live panelActivity on line 2 with seq anchor",
+    (await activeBar.first().locator(".active-worker-goal").textContent()).includes("Verify the current change")
+    && (await activeBar.first().locator(".active-worker-activity").textContent()) === "Read wakes.rs"
+    && /^e\d+$/.test((await activeBar.first().locator(".worker-meta-seq").textContent()) || ""));
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-bot-chat-dark.png" });
   const questionSeq = await page.evaluate(async ([id, bot]) => {
     const seq = window.__MOCK__.ask(id, "Which task should we ship first?");
@@ -1084,6 +1094,8 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   }, [taskId, piId]);
   await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
   await page.waitForSelector(`#workspace-view .task-row[data-task-id="${taskId}"]`);
+  check("Project header shows compact done/total completion counter",
+    (await page.locator("#workspace-view .project-progress").textContent()) === "0/1 done");
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-project-dark.png" });
 
   await page.waitForSelector("#side-peek .decision-card");
@@ -1194,6 +1206,12 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.waitForFunction(([tid, seq, author]) => window.__STATE__.calls.some(({ cmd, args }) =>
     cmd === "task_note" && args.task === tid && args.replyTo === seq && args.to?.includes(author)), [taskId, replySeq, piId]);
   check("Task follow-up stays attached to the exact note", true);
+  const routedComment = page.locator("#side-peek .timeline-message").filter({ hasText: "Following up on the saved progress" });
+  check("Task Activity renders e<seq> stamp and directional route without duplicate mentions",
+    /^e\d+$/.test((await routedComment.locator(".timeline-seq").textContent()) || "")
+    && (await routedComment.locator(".timeline-route").textContent())?.includes("→ @pi")
+    && await routedComment.locator(".timeline-woke").count() === 0
+    && await page.locator("#side-peek .timeline-new-divider").count() === 0);
   await commentBoxAgain.evaluate((input) => {
     const transfer = new DataTransfer();
     transfer.items.add(new File([new Uint8Array([0, 42, 255])], "sample.bin", { type: "application/octet-stream" }));
@@ -1228,6 +1246,8 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   await page.getByRole("button", { name: "Mark delivered", exact: true }).click();
   await page.waitForFunction((tid) => window.__STATE__.calls.some((c) => c.cmd === "task_status" && c.args.task === tid && c.args.set === "delivered"), taskId);
   check("Delivered confirmation writes only after the reason is submitted", true);
+  await page.waitForFunction(() => document.querySelector("#workspace-view .project-progress")?.textContent === "1/1 done");
+  check("Project header completion counter updates when Task is delivered", true);
 
   // Completed Worker output remains in Workers tab without an inline drawer.
   await page.getByRole("tab", { name: /^Workers/ }).click();
@@ -1237,7 +1257,15 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
   check("past Worker report stays readable in Workers tab",
     await completedRun.isVisible()
     && (await completedRun.textContent()).includes("Verified 500 appends cleanly.")
+    && /^e\d+$/.test((await completedRun.locator(".worker-meta-anchor").textContent()) || "")
     && await page.locator("#side-peek .workers-drawer, #side-peek .worker-history").count() === 0);
+  await page.getByRole("button", { name: "Close Task" }).click();
+  await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "Post-delivery verification note", bot, true), [taskId, piId]);
+  await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"]`).click();
+  await page.getByRole("tab", { name: /^Activity$/ }).click();
+  await page.locator("#side-peek .timeline-new-divider").waitFor();
+  check("revisiting a Task after a new Bot note surfaces the New activity divider",
+    await page.locator("#side-peek .timeline-item.is-new").filter({ hasText: "Post-delivery verification note" }).isVisible());
 });
 
 await runScenario("Split View Bot terminal + HTML deliverable preview + Light canvas", async (page) => {
@@ -1335,6 +1363,19 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
   await openBotTerminal();
   await page.waitForSelector("#drawer:not([hidden])");
   await page.waitForFunction(() => window.__STATE__.calls.some(({ cmd }) => cmd === "attach_panel"));
+  await page.waitForTimeout(50);
+  const restartCounts = await page.evaluate(() => ({
+    detach: window.__STATE__.calls.filter(({ cmd }) => cmd === "detach_panel").length,
+    attach: window.__STATE__.calls.filter(({ cmd }) => cmd === "attach_panel").length,
+  }));
+  await page.locator("#drawer-restart").click();
+  await page.waitForFunction((before) =>
+    window.__STATE__.calls.some(({ cmd, args }) => cmd === "project_restart" && args.confirm === true)
+    && window.__STATE__.calls.filter(({ cmd }) => cmd === "detach_panel").length > before.detach
+    && window.__STATE__.calls.filter(({ cmd }) => cmd === "attach_panel").length > before.attach,
+  restartCounts);
+  check("Fresh restart in TerminalDrawer keeps the drawer open and reconnects",
+    await page.locator("#drawer:not([hidden])").isVisible());
   await page.waitForTimeout(350);
   await page.locator(`#workspace-view .task-link[data-task-id="${taskId}"]`).click();
   await page.waitForSelector("#side-peek:not([hidden])");
@@ -1957,6 +1998,35 @@ await runScenario("Bot Schedules modal lifecycle and Wake terminal", async (page
   check("Wake terminal trigger closes the modal and attaches the live Wake terminal", true);
 });
 
+await runScenario("Bot Schedules modal falls back to installed Worker agent when defaultAgent is uninstalled", async (page) => {
+  await openWorkspace(page);
+  await page.locator("#add-bot-btn").click();
+  await page.waitForSelector("#modal-host:not([hidden]) .onboarding-card");
+  await page.waitForFunction(() => document.querySelector("#modal-host select[name='bot_agent']")?.value === "codex");
+  await page.getByRole("button", { name: "Create Bot", exact: true }).click();
+  await page.waitForSelector("#modal-host", { state: "hidden" });
+  await page.waitForSelector("#workspace-view .bot-direct-page");
+
+  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: /^Schedules(?:\s+\d+)?$/ }).click();
+  const dialog = page.locator("#modal-host .modal-form");
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: "+ New schedule", exact: true }).click();
+  const workerSelect = dialog.getByLabel("Worker Agent");
+  check("BotSchedulesModal selects an installed Worker Agent when workerPolicy.defaultAgent is uninstalled",
+    await page.evaluate(() => window.__STATE__.workerPolicy.defaultAgent === "pi")
+    && (await workerSelect.inputValue()) === "codex");
+
+  await dialog.getByLabel("Schedule name").fill("Codex fallback check");
+  await dialog.getByLabel("Worker prompt").fill("Run fallback verification.");
+  await dialog.getByRole("button", { name: "Save schedule", exact: true }).click();
+  await dialog.locator(".schedule-card").filter({ hasText: "Codex fallback check" }).waitFor();
+  check("submitting BotSchedulesModal sends the installed fallback workerAgent rather than uninstalled defaultAgent",
+    await page.evaluate(() => {
+      const call = [...window.__STATE__.calls].reverse().find((c) => c.cmd === "wake_create");
+      return call?.args?.workerAgent === "codex";
+    }));
+}, { uninstalledAgents: ["pi"] });
+
 await runScenario("Task Wait strip lifecycle, command wait, and ProjectWakes isolation", async (page) => {
   await openWorkspace(page);
   await createBotViaRail(page, "GLM-5.3-Flash");
@@ -2218,6 +2288,19 @@ await runScenario("Task Side-Thread UI: botSessions strip, task terminal, and Ne
   await page.waitForFunction(([tid, bid]) => window.__STATE__.calls.some(({ cmd, args }) =>
     cmd === "attach_panel" && args.task === tid && args.bot === bid && !args.project && !args.worker), [taskId, botId]);
   check("Task Bot terminal trigger opens the { task, bot } side-thread terminal", true);
+  await page.waitForTimeout(50);
+  const taskRestartCounts = await page.evaluate(([tid, bid]) => ({
+    detach: window.__STATE__.calls.filter(({ cmd }) => cmd === "detach_panel").length,
+    attach: window.__STATE__.calls.filter(({ cmd, args }) => cmd === "attach_panel" && args.task === tid && args.bot === bid).length,
+  }), [taskId, botId]);
+  await page.locator("#drawer-restart").click();
+  await page.waitForFunction(([tid, bid, before]) =>
+    window.__STATE__.calls.some(({ cmd, args }) => cmd === "task_bot_restart" && args.task === tid && args.bot === bid && args.confirm === true)
+    && window.__STATE__.calls.filter(({ cmd }) => cmd === "detach_panel").length > before.detach
+    && window.__STATE__.calls.filter(({ cmd, args }) => cmd === "attach_panel" && args.task === tid && args.bot === bid).length > before.attach,
+  [taskId, botId, taskRestartCounts]);
+  check("Fresh restart on a Task Bot terminal keeps the drawer open and reconnects",
+    await page.locator("#drawer:not([hidden])").isVisible());
   await page.locator("#drawer-close").click();
   await page.waitForSelector("#drawer", { state: "hidden" });
 
@@ -2231,9 +2314,12 @@ await runScenario("Task Side-Thread UI: botSessions strip, task terminal, and Ne
     await botRow.getByRole("button", { name: "Open @pi task terminal", exact: true }).isVisible()
     && await botRow.getByRole("button", { name: "Restart", exact: true }).isVisible());
 
+  const taskBotRestartsBefore = await page.evaluate(([tid, bid]) =>
+    window.__STATE__.calls.filter(({ cmd, args }) => cmd === "task_bot_restart" && args.task === tid && args.bot === bid && args.confirm === true).length,
+  [taskId, botId]);
   await botRow.getByRole("button", { name: "Restart", exact: true }).click();
-  await page.waitForFunction(([tid, bid]) => window.__STATE__.calls.some(({ cmd, args }) =>
-    cmd === "task_bot_restart" && args.task === tid && args.bot === bid && args.confirm === true), [taskId, botId]);
+  await page.waitForFunction(([tid, bid, before]) => window.__STATE__.calls.filter(({ cmd, args }) =>
+    cmd === "task_bot_restart" && args.task === tid && args.bot === bid && args.confirm === true).length > before, [taskId, botId, taskBotRestartsBefore]);
   check("Restart button on TaskBotThreads invokes confirmed task_bot_restart", true);
 
   // Task ⋯ menu exposes Open Bot terminal, New task session, and Restart task session.

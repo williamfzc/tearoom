@@ -5,6 +5,7 @@ import { agentDisplayName, formatDuration } from "../../presentation";
 import { transport } from "../../ipc/transport";
 import { LiveTime } from "../../components/LiveTime";
 import { RichText } from "../../components/RichText";
+import { parseBotCommand } from "../bots/botCommands";
 
 const ACTIVE_STATES = new Set(["pending", "launching", "running"]);
 const OUTCOMES: Record<string, string> = {
@@ -65,23 +66,33 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
   return <section className="worker-list">
     {active.map((worker) => {
       const agent = agentDisplayName(worker.command) || "worker";
+      const model = parseBotCommand(worker.command).model;
       const prompt = promptOf(worker);
-      const firstPromptLine = prompt.split("\n").map((line) => line.trim()).find(Boolean);
-      const summary = worker.panelActivity || firstPromptLine || worker.state;
+      const firstPromptLine = prompt.split("\n").map((line) => line.trim()).find(Boolean) || "";
+      const liveActivity = (worker.panelActivity || "").trim()
+        || (worker.state === "launching" ? "Launching…" : worker.state === "pending" ? "Queued" : "");
       return <div className="active-worker-row is-clickable" key={worker.id} data-worker-id={worker.id}
         onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}>
-        <span className={`status-dot ${worker.state === "running" ? "is-running" : "is-pending"}`} aria-label={worker.state} />
-        <span className="active-worker-name" title={worker.id}>{agent}</span>
-        <span className="active-worker-summary" title={prompt || undefined}>{summary}</span>
-        {worker.started_ms != null && <LiveTime since={worker.started_ms} className="worker-duration" />}
-        <button className="terminal-trigger" type="button" aria-label="Open Worker terminal"
-          onClick={(event) => { event.stopPropagation(); onTerminal(worker.id, `${agent} · ${worker.id}`); }}>&gt;_</button>
-        <button className="danger-btn" type="button" disabled={worker.stop_requested}
-          onClick={(event) => { event.stopPropagation(); void mutate(() => transport.workerStop({ worker: worker.id })); }}>Stop</button>
+        <div className="worker-row-head">
+          <span className={`status-dot ${worker.state === "running" ? "is-running" : "is-pending"}`} aria-label={worker.state} />
+          <span className="active-worker-name" title={worker.id}>{agent}</span>
+          {model && <span className="worker-model" title={model}>{model}</span>}
+          <span className="worker-meta-seq">{worker.prompt_seq ? `e${worker.prompt_seq}` : ""}</span>
+          {worker.started_ms != null && <LiveTime since={worker.started_ms} className="worker-duration" />}
+          <button className="terminal-trigger" type="button" aria-label="Open Worker terminal"
+            onClick={(event) => { event.stopPropagation(); onTerminal(worker.id, `${agent} · ${worker.id}`); }}>&gt;_</button>
+          <button className="danger-btn" type="button" disabled={worker.stop_requested}
+            onClick={(event) => { event.stopPropagation(); void mutate(() => transport.workerStop({ worker: worker.id })); }}>Stop</button>
+        </div>
+        <div className="worker-row-lines">
+          <span className="active-worker-goal active-worker-summary" title={prompt || undefined}>{firstPromptLine || worker.id}</span>
+          {liveActivity && <span className="active-worker-activity" title={liveActivity}>{liveActivity}</span>}
+        </div>
       </div>;
     })}
     {settled.map((worker) => {
       const agent = agentDisplayName(worker.command) || "worker";
+      const model = parseBotCommand(worker.command).model;
       const done = doneByWorker.get(worker.id);
       const report = worker.result_seq != null ? bySeq.get(worker.result_seq) : undefined;
       const prompt = promptOf(worker);
@@ -95,6 +106,8 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
       const reason = String(done?.error || lastLine).replace(/\s+/g, " ").slice(0, 180);
       const text = typeof done?.text === "string" ? done.text : typeof report?.text === "string" ? report.text : "";
       const verdict = text.trim().match(/^(pass|fail|approved|rejected)(?=\s*[:—-]|\s*$)/i)?.[1]?.toUpperCase();
+      const anchorSeq = worker.result_seq ?? worker.prompt_seq;
+      const metaAnchor = [model, anchorSeq ? `e${anchorSeq}` : ""].filter(Boolean).join(" · ");
       const exit = done?.exit_code ?? worker.exit_code;
       const signal = done?.signal ?? worker.signal;
       const diagnostics = [exit != null && `exit_code: ${String(exit)}`, signal != null && `signal: ${String(signal)}`, tail].filter(Boolean);
@@ -103,6 +116,7 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
           <span className={`status-dot ${settledDotTone(ending)}`.trim()} />
           <span className={`timeline-run-summary is-${ending}`}>{`${agent} run ${outcome}${duration ? ` · ${duration}` : ""}${ending !== "done" && reason ? ` — ${reason}` : ""}`}</span>
           {verdict && <span className={`timeline-verdict is-${verdict.toLowerCase()}`}>{verdict}</span>}
+          {metaAnchor && <span className="worker-meta-anchor">{metaAnchor}</span>}
         </summary>
         <div className="worker-run-body">
           {prompt && <div className="worker-run-prompt">{prompt}</div>}

@@ -112,6 +112,21 @@ impl Store {
             .collect()
     }
 
+    /// Every Project in the workspace, including each Bot's implicit direct Project.
+    pub fn list_all_projects(&self) -> Result<Vec<Project>> {
+        let conn = self.conn()?;
+        let mut statement =
+            conn.prepare(&format!("SELECT {COLUMNS} FROM projects ORDER BY number"))?;
+        let projects = statement
+            .query_map([], read_project)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(statement);
+        projects
+            .into_iter()
+            .map(|project| with_members(&conn, project))
+            .collect()
+    }
+
     /// Edit the title and optional Bot membership. Direct Projects keep their
     /// sole Bot; user Projects may stay empty.
     pub fn update_project(

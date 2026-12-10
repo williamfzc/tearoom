@@ -4,7 +4,7 @@ title: CLI reference
 description: Authoritative command contract for the tearoom CLI under the Format-6 Bot, Project, Task, and Worker model.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-12-08
+timestamp: 2026-12-10
 ---
 
 # CLI reference
@@ -70,15 +70,15 @@ tearoom wake resume --project <project> --seq <seq>
 tearoom wake trigger --project <project> --seq <seq>
 tearoom wake cancel --project <project> --seq <seq>
 
-tearoom agent probe --command <program> [--arg <arg>...]
+tearoom agent probe --command <program> [--arg <arg>...] [--timeout-secs <n>] [--cwd <dir>]
 
 tearoom service start
 tearoom service status
 tearoom service stop
 tearoom service restart
 tearoom service restart-hc --confirm
-tearoom service inbox [--project <project>]
-tearoom service reset-knock --project <project> --bot <bot>
+tearoom service inbox [--project <project> | --task <task>] [--bot <bot>]
+tearoom service reset-knock (--project <project> | --task <task>) --bot <bot>
 
 tearoom hc [args...]
 tearoom skill [--pi-extension | --opencode-plugin | --osc-adapter]
@@ -289,9 +289,12 @@ adds no entity and no side ledger:
   `run` precheck (`--when`, `--timeout-secs`), optional `--task` wait binding,
   and either `--to @bot` session knocks or `--worker-*` isolated one-shot Worker
   execution (`--notify always|on_failure|never`).
-- `wake list [--project <p>] [--all]` prints active (or `--all` including
-  paused/closed) Wakes as JSONL with `seq`, trigger, `nextRun`, `paused`,
-  target kind, and last `wake_event` outcome/tail.
+- `wake list [--project <p>] [--all]` prints open unexpired Wakes across both
+  user Projects and Bot direct Projects (when `--project` is omitted) as JSONL,
+  omitting paused Wakes by default and including paused open Wakes with `--all`
+  (closed/canceled Wakes are excluded), with `seq`, `schedule`, `nextRun`,
+  `paused`, `to`/`worker`, `projectId`/`projectNumber`/`projectTitle`, and
+  `lastOutcome`.
 - `wake show` prints one Wake's full spec, next occurrence, and recent firing
   history.
 - `wake pause`, `wake resume`, `wake trigger`, and `wake cancel` append the
@@ -300,9 +303,14 @@ adds no entity and no side ledger:
 
 ## Service, `agent`, `hc`, and `skill`
 
-- `agent probe --command <prog> [--arg ...]` launches an isolated `hc` check
-  against a CLI command and reports OSC 7501 capability, resting state
-  (`idle` vs `done` vs silent), and whether a second guarded knock is accepted
+- `agent probe --command <prog> [--arg ...] [--timeout-secs <n>] [--cwd <dir>]`
+  checks CLI readiness for Tearoom: commands containing `{prompt}` report
+  Tier-2 `launch_with_prompt` Worker readiness without starting a terminal;
+  otherwise it launches an isolated `hc` probe terminal (default timeout `10s`),
+  kills it once it exits or reports an OSC 7501 state (`idle`, `done`,
+  `blocked`, `error`), and outputs JSON with `osc7501`, `observedState`,
+  `exited`/`exitCode`, detected `hcTemplate` (`readyQuiet`), `botReady`, and
+  `recommendation`
   ([agent-integration.md](agent-integration.md#onboarding-custom-models-and-unsupported-clis)).
 - `service start | status | stop | restart` manages the single per-user
   workspace service. `status` also reports a nested `service` view and
@@ -321,11 +329,13 @@ adds no entity and no side ledger:
   returns nested `service` and `hc` status. It never kills processes by name
   or scans for unrelated user terminals. Confirmation is required because
   terminal sessions can close during recovery.
-- `service inbox [--project <p>]` prints unacknowledged `bot_inbox` summaries
-  and per-session knock/backoff status as JSON.
-- `service reset-knock --project <p> --bot <bot>` clears an exhausted knock
-  budget (after fixing a broken Bot command or unblocking a terminal) and
-  re-arms the service to knock immediately.
+- `service inbox [--project <p> | --task <t>] [--bot <b>]` prints
+  unacknowledged `bot_inbox` and/or `task_bot_inbox` summaries and per-session
+  knock/backoff status as JSON.
+- `service reset-knock (--project <p> | --task <t>) --bot <bot>` clears an
+  exhausted knock budget for a `(Project, Bot)` or `(Task, Bot)` session (after
+  fixing a broken Bot command or unblocking a terminal) and re-arms the service
+  to knock immediately.
 - `hc [args...]` passes through to embedded `herdr-core` (honoring
   `TEAROOM_HC_AUTOSTART=0` before exec; `tearoom hc update` is disabled).
 - `skill [--pi-extension | --opencode-plugin | --osc-adapter]` prints the

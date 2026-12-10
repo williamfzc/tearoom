@@ -6,11 +6,18 @@ use crate::core::TaskStatus;
 use anyhow::{bail, Result};
 use serde_json::json;
 
+const USAGE: &str =
+    "Usage: tearoom task <create|update|status|list|show|delete|note|read|inbox|restart|new-session>";
+
 pub(super) fn task_command(args: &[String]) -> Result<()> {
     let Some((action, rest)) = args.split_first() else {
-        bail!("Usage: tearoom task <create|update|status|list|show|delete|note|read|inbox|restart|new-session>")
+        bail!("{USAGE}")
     };
     match action.as_str() {
+        "-h" | "--help" | "help" => {
+            println!("{USAGE}");
+            Ok(())
+        }
         "create" => create(rest),
         "update" => update(rest),
         "status" => status(rest),
@@ -172,6 +179,7 @@ fn list(raw: &[String]) -> Result<()> {
     };
     let store = open_store()?;
     let all_workers = store.list_workers(None)?;
+    let all_mailboxes = store.task_bot_mailboxes(None)?;
     let rows = store.list_tasks(
         (!a.get("project").is_empty()).then_some(a.get("project")),
         status,
@@ -185,7 +193,7 @@ fn list(raw: &[String]) -> Result<()> {
             .cloned()
             .collect();
         let asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
-        let row = task_row(&task, &asks, &task_workers)?;
+        let row = task_row(&task, &asks, &task_workers, &all_mailboxes)?;
         let needs = row["needsYou"]
             .as_array()
             .is_some_and(|items| !items.is_empty());
