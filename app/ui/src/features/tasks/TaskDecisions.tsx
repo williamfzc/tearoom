@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { BotSummary, OpenAsk, TaskDetail, TaskSummary } from "../../ipc/types";
 import { idempotency, transport } from "../../ipc/transport";
+import { Icon } from "../../components/Icon";
 
 type DecisionTask = Pick<TaskSummary, "id" | "openAsks"> | Pick<TaskDetail, "id" | "openAsks">;
 export function TaskDecisions({ task, bots, mutate }: { task: DecisionTask; bots: BotSummary[]; mutate(operation: () => Promise<unknown>): Promise<boolean> }) {
@@ -23,10 +24,10 @@ function Decision({ ask, task, bots, mutate }: { ask: OpenAsk; task: DecisionTas
     setBusy(!ok);
   };
   return <section className="decision-card" data-seq={ask.seq} data-ask-seq={ask.seq}>
-    <div className="decision-head"><span className="status-dot needs-you" /><span className="decision-author">{ask.author === "owner" ? "You" : `@${asker?.name || ask.author}`}</span><span className="decision-tag">Needs you</span></div>
+    <div className="decision-head"><span className="live-dot is-needs" aria-hidden="true" /><span className="decision-author">{ask.author === "owner" ? "You" : `@${asker?.name || ask.author}`}</span><span className="decision-tag">Needs you</span></div>
     {ask.text && <p className="decision-question">{ask.text}</p>}
     <form className="decision-form" onSubmit={send}><div className="decision-options">{ask.options.map((option) => <label className="decision-option" key={option}><input type="radio" name={`ask-${ask.seq}`} value={option} checked={selected === option} onChange={() => setSelected(option)} /><span>{option}</span></label>)}{ask.options.length > 0 && <label className="decision-option"><input type="radio" name={`ask-${ask.seq}`} value="__other__" checked={selected === "__other__"} onChange={() => setSelected("__other__")} /><span>Other…</span></label>}</div>
       {(selected === "__other__" || !ask.options.length) && <input className="text-input decision-other" aria-label="Custom decision reply" placeholder="Other reply…" value={custom} onChange={(event) => setCustom(event.target.value)} />}
-      <div className="decision-actions"><button className="primary" type="submit" disabled={busy || !(selected === "__other__" || !ask.options.length ? custom.trim() : selected)}>Send reply</button></div></form>
+      <div className="decision-actions"><button className="primary" type="submit" disabled={busy || !(selected === "__other__" || !ask.options.length ? custom.trim() : selected)}>{busy ? <span className="inline-loading is-button"><Icon name="spinner" size={13} className="spin-icon" />Sending…</span> : "Send reply"}</button></div></form>
   </section>;
 }

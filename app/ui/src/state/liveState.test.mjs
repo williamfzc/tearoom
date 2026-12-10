@@ -1,0 +1,40 @@
+/**
+ * Unit checks for the composer's send-expectation hints.
+ * Run with: node --test app/ui/src/state/liveState.test.mjs
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { deliveryHint } from "./liveState.ts";
+
+const target = (name, working = false) => ({ name, working });
+
+test("chat names the recipient while the Bot is idle", () => {
+  assert.equal(deliveryHint([target("agy")], "chat"), "To @agy");
+});
+
+test("chat states that a send queues while the Bot works", () => {
+  assert.equal(deliveryHint([target("agy", true)], "chat"), "Enter to queue · ⌘↵ follow-up");
+});
+
+test("a comment wakes idle recipients", () => {
+  assert.equal(deliveryHint([target("agy"), target("bob")], "comment"), "Wakes @agy, @bob");
+});
+
+test("a comment queues for working recipients", () => {
+  assert.equal(deliveryHint([target("agy", true)], "comment"), "Queues for @agy · ⌘↵ follow-up");
+});
+
+test("a comment splits woken and queued recipients", () => {
+  assert.equal(deliveryHint([target("agy"), target("bob", true)], "comment"), "Wakes @agy · queues for @bob");
+});
+
+test("no recipients yields no hint", () => {
+  assert.equal(deliveryHint([], "chat"), "");
+  assert.equal(deliveryHint([], "comment"), "");
+});
+
+test("enter_followup mode flips the working hint wording", () => {
+  assert.equal(deliveryHint([target("agy", true)], "chat", "enter_followup"), "Enter to follow up · ⌘↵ queue");
+  assert.equal(deliveryHint([target("agy", true)], "comment", "enter_followup"), "Follows up @agy · ⌘↵ queue");
+  assert.equal(deliveryHint([target("agy"), target("bob", true)], "comment", "enter_followup"), "Wakes @agy · follows up @bob");
+});

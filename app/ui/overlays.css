@@ -13,9 +13,10 @@
 .status-select {
   justify-self: start; min-width: 112px; appearance: none; border: 0; border-radius: var(--radius-sm); padding: var(--space-1) var(--space-5) var(--space-1) var(--space-2);
   background-color: var(--surface-subtle); color: var(--ink); font-size: var(--text-xs); font-weight: 500; cursor: pointer;
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: calc(100% - 10px) 50%, calc(100% - 6px) 50%;
-  background-size: 4px 4px, 4px 4px; background-repeat: no-repeat;
+  background-image: var(--select-chevron);
+  background-position: right 6px center;
+  background-size: 14px 14px; background-repeat: no-repeat;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 .peek-hero { padding: var(--space-4) 0 var(--space-1); }
 .peek-title { margin: 0; font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.02em; line-height: 1.3; overflow-wrap: anywhere; }
@@ -31,10 +32,9 @@
 .task-overview-details[open] summary { color: var(--muted); }
 .task-overview-full { margin-top: var(--space-2); }
 .task-tabs { display: flex; gap: var(--space-1); margin-top: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
-.task-tab { padding: var(--space-1) var(--space-3); border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
+.task-tab { padding: var(--space-1) var(--space-3); border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: var(--text-sm); font-weight: 600; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .task-tab:hover { background: var(--hover); color: var(--ink); }
 .task-tab[aria-selected="true"] { background: var(--active-tint); color: var(--ink); }
-.tab-live-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); margin-left: 6px; vertical-align: middle; }
 .task-tab-panel.files-section > .secondary { margin-bottom: var(--space-3); }
 
 .task-meta-strip {
@@ -51,12 +51,13 @@
   display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2); border-radius: 999px;
   border: 1px solid var(--border-strong); background: var(--surface-subtle); font-size: var(--text-xs); color: var(--ink);
 }
-.assignee-remove { border: 0; background: transparent; color: var(--faint); cursor: pointer; padding: 0 2px; font-size: var(--text-xs); line-height: 1; }
+.assignee-remove { border: 0; background: transparent; color: var(--faint); cursor: pointer; padding: 0 2px; display: inline-grid; place-items: center; transition: color var(--dur-fast) var(--ease-out); }
 .assignee-remove:hover { color: var(--danger); }
 .assignee-picker { position: relative; }
 .assignee-picker > summary {
   list-style: none; min-height: 24px; padding: 2px var(--space-2); border-radius: 999px; border: 1px dashed var(--border-strong);
   display: inline-grid; place-items: center; cursor: pointer; color: var(--muted); font-size: var(--text-xs);
+  transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .assignee-picker > summary::-webkit-details-marker { display: none; }
 .assignee-picker > summary:hover { border-color: var(--accent); color: var(--ink); }
@@ -74,6 +75,7 @@
 .decision-option {
   display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2); border-radius: var(--radius-sm);
   border: 1px solid transparent; background: var(--surface); font-size: var(--text-sm); color: var(--ink); cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 .decision-option:hover { background: var(--hover); }
 .decision-option:has(input:checked) { background: var(--active-tint); border-color: var(--border); }
@@ -108,7 +110,7 @@
 .diagnostic summary { cursor: pointer; color: var(--muted); }
 .diagnostic pre { max-width: 100%; overflow: auto; font: var(--text-2xs)/1.5 var(--font-mono); background: var(--surface-subtle); padding: var(--space-2); border-radius: var(--radius-sm); }
 
-.file-chip { display: inline-flex; align-items: center; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); background: transparent; color: var(--muted); cursor: pointer; }
+.file-chip { display: inline-flex; align-items: center; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); background: transparent; color: var(--muted); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
 .file-chip:hover { border-color: var(--border-strong); color: var(--ink); }
 .preview-item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); width: 100%; }
 .preview-chip { width: 100%; justify-content: space-between; }
@@ -166,7 +168,8 @@
 .drawer-name { flex: 1; min-width: 0; font-weight: 600; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-status:empty { display: none; }
 .drawer-status { min-width: 0; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drawer-action, .drawer-close { border: 0; background: transparent; color: var(--muted); padding: var(--space-1) var(--space-2); cursor: pointer; border-radius: var(--radius-sm); }
+.drawer-action, .drawer-close { border: 0; background: transparent; color: var(--muted); padding: var(--space-1) var(--space-2); cursor: pointer; border-radius: var(--radius-sm); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.drawer-close { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
 .drawer-action:hover, .drawer-close:hover { background: var(--hover); color: var(--ink); }
 .drawer-context { flex: none; min-width: 0; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); color: var(--faint); font-size: var(--text-2xs); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-feedback { flex: none; min-width: 0; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
@@ -194,6 +197,7 @@ html, body, .app { overflow: hidden; }
 }
 .bot-quiet-opt { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--muted); cursor: pointer; }
 .bot-probe-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); flex-wrap: wrap; }
+.bot-probe-output { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-subtle); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.45; color: var(--muted); white-space: pre-wrap; word-break: break-word; max-height: 140px; overflow: auto; }
 @media (max-width: 980px) {
   .drawer {
     position: fixed; inset: 0 0 0 auto; max-width: none;
@@ -207,11 +211,3 @@ html, body, .app { overflow: hidden; }
   .drawer { width: 100%; border-left: 0; }
   .drawer-head { padding-left: 84px; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .side-peek:not([hidden]) { animation: peek-in var(--dur-slow) var(--ease-out); }
-  .drawer:not([hidden]) { animation: drawer-in var(--dur-slow) var(--ease-out); }
-  .modal-host:not([hidden]) .modal-form, .modal-host:not([hidden]) .panel-box { animation: modal-in var(--dur-base) var(--ease-out); }
-}
-@keyframes peek-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
-@keyframes drawer-in { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: none; } }
-@keyframes modal-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }

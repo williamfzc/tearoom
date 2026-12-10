@@ -35,8 +35,8 @@ tearoom project show --project <project> [--observe]
 tearoom project delete --project <project> [--confirm]
 tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session]
 tearoom project new-session --project <project> --bot <bot> --confirm
-tearoom project send --project <project> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--reply-to <seq> [--cancel]] [--idempotency-key <key>]
-tearoom project send --project <project> --json <json> [--as <author>] [--idempotency-key <key>]
+tearoom project send --project <project> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--idempotency-key <key>]
+tearoom project send --project <project> --json <json> [--as <author>] [--follow-up] [--idempotency-key <key>]
 tearoom project read --project <project> [--after e<seq>] [--tail <n>]
 tearoom project inbox --project <project> [--bot <bot>] [--all]
 tearoom project inbox ack --project <project> [--bot <bot>] --up-to <inbox-seq>
@@ -47,7 +47,7 @@ tearoom task status --task <task> --set <todo|in_progress|waiting|delivered|canc
 tearoom task list [--project <project>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
 tearoom task show --task <task> [--observe]
 tearoom task delete --task <task> [--confirm]
-tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>...] [--quiet] [--reply-to <seq>] [--idempotency-key <key>]
+tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>...] [--quiet] [--follow-up] [--reply-to <seq>] [--idempotency-key <key>]
 tearoom task read --task <task> [--after e<seq>] [--tail <n>]
 tearoom task inbox --task <task> [--bot <bot>] [--all]
 tearoom task inbox ack --task <task> [--bot <bot>] --up-to <inbox-seq>
@@ -70,7 +70,7 @@ tearoom wake resume --project <project> --seq <seq>
 tearoom wake trigger --project <project> --seq <seq>
 tearoom wake cancel --project <project> --seq <seq>
 
-tearoom agent probe --command <program> [--arg <arg>...] [--timeout-secs <n>] [--cwd <dir>]
+tearoom agent probe (--command <program> [--arg <arg>...] | --bot <bot>) [--timeout-secs <n>] [--cwd <dir>]
 
 tearoom service start
 tearoom service status
@@ -82,6 +82,7 @@ tearoom service reset-knock (--project <project> | --task <task>) --bot <bot>
 
 tearoom hc [args...]
 tearoom skill [--pi-extension | --opencode-plugin | --osc-adapter]
+tearoom --skill [--pi-extension | --opencode-plugin | --osc-adapter]
 tearoom --version
 ```
 
@@ -158,6 +159,12 @@ Otherwise it uses `owner`.
     optional `ask.options`) or standing wakes (`wake`, validated before write).
     Structured asks raise `Needs you`. Explicit `mentions` must name `owner` or IDs of
     current Project Bots. `--reply-to <seq> --cancel` cancels an open wake.
+  - `--follow-up` marks delivery intent, not stored state: the Record and
+    `bot_inbox` rows are written first, then each addressed Bot whose session
+    is already `working` is nudged immediately with an explicit
+    `[TEAROOM FOLLOW-UP]` prompt instead of waiting for the next doorbell.
+    An idle Bot behaves like a plain send, and a refused nudge only leaves the
+    message queued for the normal pump.
 - `project read --project <p> [--after e<seq>] [--tail <n>]` prints JSONL
   Records purely without saving any cursor.
 - `project inbox --project <p> [--bot <bot>] [--all]` is **strictly read-only**:
@@ -214,6 +221,9 @@ Otherwise it uses `owner`.
   `--quiet` is passed, non-Worker notes notify every Bot in `task.assignees`
   plus explicit `--to @bot` targets (excluding `author`) on their isolated Task
   side-thread inbox (`task_bot_inbox`) and activate the local service on demand.
+  `--follow-up` behaves the same as on `project send`: rows commit first, then
+  notified Bots whose side-thread is already `working` are nudged immediately;
+  everything else waits for the doorbell.
 - `task read --task <t> [--after e<seq>] [--tail <n>]` prints JSONL Task
   Records purely without saving any cursor.
 - `task inbox --task <t> [--bot <bot>] [--all]` is **strictly read-only**:
@@ -235,10 +245,12 @@ Otherwise it uses `owner`.
 
 ## Workers
 
-- `worker policy` prints the workspace Worker admission policy. The default
-  allows only `pi`, supplies no model override, and rejects arbitrary custom
-  commands. `worker policy set --json ... --as owner` replaces it; Settings
-  writes the same Store value. Each Agent has `allowed` and `model`; a
+- `worker policy [show]` prints the workspace Worker admission policy as JSON
+  (`defaultAgent`, per-Agent `allowed`/`model`, `allowCustomCommand`); Bots
+  query it before spawning to discover allowed Agents. The default allows only
+  `pi`, supplies no model override, and rejects arbitrary custom commands.
+  `worker policy set --json ... --as owner` replaces it;
+  Settings writes the same Store value. Each Agent has `allowed` and `model`; a
   non-empty `model` is forced for Bot/Wake launches, while `null` forbids
   caller-supplied model overrides. `allowCustomCommand` controls unrecognized
   argv[0] programs. This is an anti-misselection guard, not a sandbox: a Bot
@@ -303,13 +315,16 @@ adds no entity and no side ledger:
 
 ## Service, `agent`, `hc`, and `skill`
 
-- `agent probe --command <prog> [--arg ...] [--timeout-secs <n>] [--cwd <dir>]`
+- `agent probe (--command <prog> [--arg ...] | --bot <bot>) [--timeout-secs <n>] [--cwd <dir>]`
   checks CLI readiness for Tearoom: commands containing `{prompt}` report
   Tier-2 `launch_with_prompt` Worker readiness without starting a terminal;
-  otherwise it launches an isolated `hc` probe terminal (default timeout `10s`),
-  kills it once it exits or reports an OSC 7501 state (`idle`, `done`,
-  `blocked`, `error`), and outputs JSON with `osc7501`, `observedState`,
-  `exited`/`exitCode`, detected `hcTemplate` (`readyQuiet`), `botReady`, and
+  otherwise it launches an isolated `hc` probe terminal (in `--cwd`, the
+  resolved Bot home, the current non-root working directory, or the workspace
+  root / `$HOME` when started from `/`; default timeout `10s`), reads the last
+  lines of terminal output via `terminal.read` before killing it once it exits
+  or reports an OSC 7501 state (`idle`, `done`, `blocked`, `error`), and outputs
+  JSON with `cwd`, `osc7501`, `observedState`, `exited`/`exitCode`, trimmed
+  `output`, detected `hcTemplate` (`readyQuiet`), `botReady`, and
   `recommendation`
   ([agent-integration.md](agent-integration.md#onboarding-custom-models-and-unsupported-clis)).
 - `service start | status | stop | restart` manages the single per-user
@@ -338,6 +353,7 @@ adds no entity and no side ledger:
   to knock immediately.
 - `hc [args...]` passes through to embedded `herdr-core` (honoring
   `TEAROOM_HC_AUTOSTART=0` before exec; `tearoom hc update` is disabled).
-- `skill [--pi-extension | --opencode-plugin | --osc-adapter]` prints the
-  concise Bot/Worker CLI guide, the bundled Pi or OpenCode OSC 7501 status
-  plugin, or the minimal OSC 7501 adapter spec for custom CLIs.
+- `skill [--pi-extension | --opencode-plugin | --osc-adapter]` (and top-level
+  alias `--skill`) prints the concise Bot/Worker CLI guide, the bundled Pi or
+  OpenCode OSC 7501 status plugin, or the minimal OSC 7501 adapter spec for
+  custom CLIs.

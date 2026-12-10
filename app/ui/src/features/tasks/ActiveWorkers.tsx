@@ -1,10 +1,13 @@
 // Active and settled Worker views for the Task Side Peek.
 // Normal runs live in the Workers tab; only blocked/errored Workers surface above tabs.
-import type { RecordDto, TaskDetail, TaskSummary, WorkerDto } from "../../ipc/types";
+import type { BotSession, RecordDto, TaskDetail, TaskSummary, WorkerDto } from "../../ipc/types";
 import { agentDisplayName, formatDuration } from "../../presentation";
 import { transport } from "../../ipc/transport";
 import { LiveTime } from "../../components/LiveTime";
+import { Icon } from "../../components/Icon";
 import { RichText } from "../../components/RichText";
+import { botLiveState } from "../../state/liveState";
+import { taskProgress } from "../../state/taskProgress";
 import { parseBotCommand } from "../bots/botCommands";
 
 const ACTIVE_STATES = new Set(["pending", "launching", "running"]);
@@ -13,6 +16,30 @@ const OUTCOMES: Record<string, string> = {
 };
 type Content = Record<string, unknown>;
 const contentOf = (record?: RecordDto): Content => !record || typeof record.content === "string" ? {} : record.content;
+
+// One-line Task progress: explicit Worker count and phase, or an idle state when
+// nothing advances. Closed Tasks without activity have no strip to show.
+export function TaskProgressStrip({ task, workers, botSessions }: {
+  task: TaskSummary | TaskDetail; workers: WorkerDto[]; botSessions: BotSession[];
+}) {
+  const active = workers.filter((worker) => ACTIVE_STATES.has(worker.state));
+  const phase = (state: string) => active.filter((worker) => worker.state === state).length;
+  const botWorking = botSessions.filter(
+    (session) => botLiveState(undefined, session).tone === "working",
+  ).length;
+  const progress = taskProgress({
+    status: task.status,
+    workers: {
+      active: active.length, settled: workers.length - active.length,
+      pending: phase("pending"), launching: phase("launching"), running: phase("running"),
+    },
+  }, botWorking);
+  if (!progress.advancing && task.status !== "in_progress" && task.status !== "waiting") return null;
+  return <div className={`task-progress-strip ${progress.advancing ? "is-advancing" : "is-idle"}`} role="status">
+    <span className={`live-dot is-${progress.tone}`} aria-hidden="true" />
+    <span className="task-progress-label">{progress.label}</span>
+  </div>;
+}
 
 export function ActiveWorkers({ task, workers, onTerminal }: {
   task: TaskSummary | TaskDetail; workers: WorkerDto[];
@@ -41,7 +68,7 @@ function settledDotTone(ending: string): string {
   if (ending === "done") return "is-ok";
   if (ending === "failed" || ending === "lost" || ending === "unconfirmed") return "is-danger";
   if (ending === "canceled" || ending === "empty") return "is-warn";
-  return "";
+  return "is-off";
 }
 
 export function TaskWorkers({ workers, records, onTerminal, mutate }: {
@@ -74,13 +101,13 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
       return <div className="active-worker-row is-clickable" key={worker.id} data-worker-id={worker.id}
         onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}>
         <div className="worker-row-head">
-          <span className={`status-dot ${worker.state === "running" ? "is-running" : "is-pending"}`} aria-label={worker.state} />
+          <span className={`live-dot ${worker.state === "running" ? "is-working" : "is-waking"}`} role="img" aria-label={worker.state} />
           <span className="active-worker-name" title={worker.id}>{agent}</span>
           {model && <span className="worker-model" title={model}>{model}</span>}
           <span className="worker-meta-seq">{worker.prompt_seq ? `e${worker.prompt_seq}` : ""}</span>
           {worker.started_ms != null && <LiveTime since={worker.started_ms} className="worker-duration" />}
           <button className="terminal-trigger" type="button" aria-label="Open Worker terminal"
-            onClick={(event) => { event.stopPropagation(); onTerminal(worker.id, `${agent} · ${worker.id}`); }}>&gt;_</button>
+            onClick={(event) => { event.stopPropagation(); onTerminal(worker.id, `${agent} · ${worker.id}`); }}><Icon name="terminal" size={14} /></button>
           <button className="danger-btn" type="button" disabled={worker.stop_requested}
             onClick={(event) => { event.stopPropagation(); void mutate(() => transport.workerStop({ worker: worker.id })); }}>Stop</button>
         </div>
@@ -113,7 +140,7 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
       const diagnostics = [exit != null && `exit_code: ${String(exit)}`, signal != null && `signal: ${String(signal)}`, tail].filter(Boolean);
       return <details className={`worker-run-item is-ending-${ending}`} key={worker.id} data-worker-id={worker.id}>
         <summary>
-          <span className={`status-dot ${settledDotTone(ending)}`.trim()} />
+          <span className={`live-dot ${settledDotTone(ending)}`} />
           <span className={`timeline-run-summary is-${ending}`}>{`${agent} run ${outcome}${duration ? ` · ${duration}` : ""}${ending !== "done" && reason ? ` — ${reason}` : ""}`}</span>
           {verdict && <span className={`timeline-verdict is-${verdict.toLowerCase()}`}>{verdict}</span>}
           {metaAnchor && <span className="worker-meta-anchor">{metaAnchor}</span>}

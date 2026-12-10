@@ -108,7 +108,11 @@ pub async fn available_agents() -> Result<Value, String> {
     .map_err(|e| format!("agent discovery failed: {e}"))?
 }
 
-pub async fn agent_probe(command: Vec<String>, timeout_secs: Option<u64>) -> Result<Value, String> {
+pub async fn agent_probe(
+    command: Vec<String>,
+    timeout_secs: Option<u64>,
+    cwd: Option<String>,
+) -> Result<Value, String> {
     if command.first().is_none_or(|s| s.trim().is_empty()) {
         return Err("command is required".into());
     }
@@ -121,9 +125,23 @@ pub async fn agent_probe(command: Vec<String>, timeout_secs: Option<u64>) -> Res
     for arg in command.into_iter().skip(1) {
         args.extend(["--arg".into(), arg]);
     }
+    let probe_cwd = cwd.filter(|dir| !dir.trim().is_empty()).or_else(|| {
+        tearoom::store::Store::workspace_root()
+            .ok()
+            .filter(|p| p.is_dir())
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .filter(|p| p.is_dir())
+            })
+            .map(|p| p.display().to_string())
+    });
+    if let Some(dir) = probe_cwd {
+        args.extend(["--cwd".into(), dir]);
+    }
     args.extend([
         "--timeout-secs".into(),
-        timeout_secs.unwrap_or(4).clamp(1, 20).to_string(),
+        timeout_secs.unwrap_or(6).clamp(1, 20).to_string(),
     ]);
     cli_json(args).await
 }

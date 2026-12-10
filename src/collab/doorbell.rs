@@ -4,6 +4,10 @@ use crate::store::{
 };
 use std::collections::BTreeMap;
 
+/// Reminder appended to doorbell hooks: Worker admission is policy-owned.
+const WORKER_POLICY_HINT: &str =
+    "Check \"$TEAROOM_CLI\" worker policy show for allowed Agents and models before spawning a Worker; never bypass that policy.";
+
 pub(super) fn format_kind_counts<'a>(kinds: impl IntoIterator<Item = &'a str>) -> String {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for kind in kinds {
@@ -50,10 +54,12 @@ pub(super) fn project_doorbell(m: &BotMailbox, items: &[InboxItem], first: bool)
         "[TEAROOM HOOK] {} unread {word} in this Project{tail}\n{startup}{handoff}\
 Read inbox: \"$TEAROOM_CLI\" project inbox --project {p} --bot {b}\n\
 Read referenced records as needed. Reply via CLI; terminal output is not delivered.\n\
-If a request asks you to do the work, start it or delegate to a Worker. Leave a Task in To do when the request only asks you to record it for later.\n\
+If a request carries research, fix, implementation, or other progress intent, create or take the Task, then start it yourself or delegate to a Worker. Leave a Task in To do only when the request explicitly asks to record it for later or defer it.\n\
+{policy}\n\
 After handling the work and recording any Task progress or result, acknowledge the highest contiguous handled inbox_seq, then end your turn:\n\
 \"$TEAROOM_CLI\" project inbox ack --project {p} --bot {b} --up-to INBOX_SEQ",
-        m.unread
+        m.unread,
+        policy = WORKER_POLICY_HINT,
     )
 }
 
@@ -84,8 +90,11 @@ pub(crate) fn task_doorbell(m: &TaskBotMailbox, items: &[TaskInboxItem], first: 
 Read inbox: \"$TEAROOM_CLI\" task inbox --task {t} --bot {b}\n\
 Read task history: \"$TEAROOM_CLI\" task read --task {t}\n\
 Reply on this Task via \"$TEAROOM_CLI\" task note --task {t} --text \"...\"; terminal output is not delivered. Never mix in unrelated Tasks.\n\
+If this request carries research, fix, implementation, or other progress intent, start it yourself or delegate to a Worker. Leave this Task in To do only when the owner explicitly asks to record it for later or defer it.\n\
+{policy}\n\
 After handling the work and recording any Task progress or result, acknowledge the highest contiguous handled inbox_seq, then end your turn:\n\
 \"$TEAROOM_CLI\" task inbox ack --task {t} --bot {b} --up-to INBOX_SEQ",
-        m.unread
+        m.unread,
+        policy = WORKER_POLICY_HINT,
     )
 }

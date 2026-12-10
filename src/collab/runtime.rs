@@ -8,6 +8,7 @@ use crate::core::Bot;
 use crate::hc::HcClient;
 use anyhow::{bail, Context, Result};
 pub use cleanup::WorkspaceStop;
+pub use launch::stable_label;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
@@ -92,6 +93,10 @@ pub trait Runtime {
     }
     fn stop_project(&self, project_id: &str) -> Result<Vec<String>>;
     fn submit(&self, panel: &str, task: &str, status: PanelStatus) -> Result<SubmitResult>;
+    /// Nudge a working terminal now; a refusal leaves the message to the pump.
+    fn submit_follow_up(&self, _panel: &str, _text: &str) -> Result<SubmitResult> {
+        Ok(SubmitResult::default())
+    }
 
     /// Exit evidence for a finished panel, if hc still retains it.
     fn exited(&self, _panel: &str) -> Result<Option<String>> {
@@ -109,6 +114,25 @@ pub struct HcRuntime {
 impl HcRuntime {
     fn call(&self, method: &str, params: Value) -> Result<Value> {
         Ok(self.client.call(method, params, self.timeout)?)
+    }
+
+    fn send_terminal(&self, params: Value) -> Result<SubmitResult> {
+        let result = match self.client.call("terminal.send", params, self.timeout) {
+            Ok(result) => result,
+            Err(err) if err.is_retryable_submit_rejection() => {
+                return Ok(SubmitResult {
+                    pending: true,
+                    ..Default::default()
+                });
+            }
+            Err(err) => return Err(err.into()),
+        };
+        let started = result["started"].as_bool();
+        Ok(SubmitResult {
+            accepted: started != Some(false),
+            started,
+            pending: false,
+        })
     }
 
     fn live_terminals(&self) -> Result<Vec<Value>> {
@@ -134,8 +158,8 @@ impl HcRuntime {
 
 impl Runtime for HcRuntime {
     fn status(&self, panel: &str) -> Result<PanelStatus> {
-        Ok(self
-            .live_terminals()?
+        let live = self.live_terminals()?;
+        Ok(live
             .iter()
             .find(|t| t["name"] == panel && t["state"] == "live")
             .map_or(PanelStatus::Missing, PanelStatus::reported))
@@ -248,22 +272,12 @@ impl Runtime for HcRuntime {
         if status == PanelStatus::Idle {
             params["if"] = json!("idle");
         }
-        let result = match self.client.call("terminal.send", params, self.timeout) {
-            Ok(result) => result,
-            Err(err) if err.is_retryable_submit_rejection() => {
-                return Ok(SubmitResult {
-                    pending: true,
-                    ..Default::default()
-                });
-            }
-            Err(err) => return Err(err.into()),
-        };
-        let started = result["started"].as_bool();
-        Ok(SubmitResult {
-            accepted: started != Some(false),
-            started,
-            pending: false,
-        })
+        self.send_terminal(params)
+    }
+
+    fn submit_follow_up(&self, panel: &str, text: &str) -> Result<SubmitResult> {
+        // `if: working` is a guard, not a wait: a refusal just leaves it to the pump.
+        self.send_terminal(json!({"terminal": panel, "text": text, "if": "working"}))
     }
 
     fn exited(&self, panel: &str) -> Result<Option<String>> {
@@ -282,16 +296,4 @@ impl Runtime for HcRuntime {
         };
         Ok(Some(code))
     }
-}
-
-/// Render the deterministic label used to bind a terminal to one entity.
-pub fn stable_label(value: &str) -> String {
-    use sha2::{Digest, Sha256};
-    if value.len() <= 32 && !value.contains(['=', ',', '\n', '\r']) {
-        return value.into();
-    }
-    format!(
-        "lbl-{}",
-        hex::encode(&Sha256::digest(value.as_bytes())[..12])
-    )
 }

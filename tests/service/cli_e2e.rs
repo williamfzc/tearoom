@@ -371,6 +371,16 @@ fn agent_probe_and_skill_cli_verify_all_three_tiers() {
         "osc-cli",
         "#!/bin/sh\nprintf '\\033]7501;state=done:app=custom\\033\\\\'\nsleep 5\n",
     );
+    write_exec(
+        &scripts,
+        "bad-cli",
+        "#!/bin/sh\necho 'error: unknown option --bad-flag' >&2\nexit 2\n",
+    );
+    write_exec(
+        &scripts,
+        "blocked-cli",
+        "#!/bin/sh\necho 'Do you trust this folder?'\nprintf '\\033]7501;state=blocked:kind=permission\\033\\\\'\nsleep 5\n",
+    );
     write_exec(&scripts, "quiet-cli", "#!/bin/sh\nsleep 5\n");
     sb.extra_path = Some(scripts);
     let tpl_dir = sb._temp.path().join("config/herdr-core/templates");
@@ -393,6 +403,62 @@ fn agent_probe_and_skill_cli_verify_all_three_tiers() {
     assert_eq!(t1["osc7501"], true, "{t1}");
     assert_eq!(t1["observedState"], "done", "{t1}");
     assert_eq!(t1["botReady"], true, "{t1}");
+
+    // Bad-flag exiting command exposes exitCode and terminal output
+    let bad = json(&sb.success(&[
+        "agent",
+        "probe",
+        "--command",
+        "bad-cli",
+        "--timeout-secs",
+        "4",
+    ]));
+    assert_eq!(bad["exited"], true, "{bad}");
+    assert_eq!(bad["exitCode"], 2, "{bad}");
+    assert_eq!(bad["botReady"], false, "{bad}");
+    assert!(
+        bad["output"]
+            .as_str()
+            .is_some_and(|s| s.contains("unknown option --bad-flag")),
+        "{bad}"
+    );
+
+    // Blocked OSC 7501 prompt exposes cwd and screen prompt output
+    let blocked = json(&sb.success(&[
+        "agent",
+        "probe",
+        "--command",
+        "blocked-cli",
+        "--timeout-secs",
+        "5",
+    ]));
+    assert_eq!(blocked["osc7501"], true, "{blocked}");
+    assert_eq!(blocked["observedState"], "blocked", "{blocked}");
+    assert_eq!(blocked["botReady"], false, "{blocked}");
+    assert!(
+        blocked["cwd"].as_str().is_some_and(|s| !s.is_empty()),
+        "{blocked}"
+    );
+    assert!(
+        blocked["output"]
+            .as_str()
+            .is_some_and(|s| s.contains("Do you trust this folder?")),
+        "{blocked}"
+    );
+
+    // Probing a saved Bot defaults to its command and home directory
+    let created_bot =
+        json(&sb.success(&["bot", "create", "--name", "osc-bot", "--command", "osc-cli"]));
+    let bot_home = created_bot["home"].as_str().unwrap();
+    let by_bot = json(&sb.success(&["agent", "probe", "--bot", "osc-bot", "--timeout-secs", "5"]));
+    assert_eq!(by_bot["botReady"], true, "{by_bot}");
+    assert_eq!(by_bot["observedState"], "done", "{by_bot}");
+    assert!(
+        by_bot["cwd"]
+            .as_str()
+            .is_some_and(|s| s.ends_with(bot_home) || s == bot_home),
+        "{by_bot}"
+    );
 
     // Tier 2: {prompt} exit-settled Worker
     let t2 = json(&sb.success(&[
@@ -422,6 +488,15 @@ fn agent_probe_and_skill_cli_verify_all_three_tiers() {
     assert_eq!(t3["botReady"], true, "{t3}");
     assert_eq!(t3["hcTemplate"]["readyQuiet"], true, "{t3}");
 
+    assert_eq!(
+        sb.success(&["--skill"]).stdout,
+        sb.success(&["skill"]).stdout
+    );
+    assert!(
+        !String::from_utf8_lossy(&sb.success(&["--skill", "--osc-adapter"]).stdout)
+            .trim()
+            .is_empty()
+    );
     for flag in ["--opencode-plugin", "--osc-adapter", "--pi-extension"] {
         let out = sb.success(&["skill", flag]);
         assert!(

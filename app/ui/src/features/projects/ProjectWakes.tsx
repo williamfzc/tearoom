@@ -1,6 +1,7 @@
 // Scheduled Wakes displayed under the desktop Project board.
 // Uses the existing Project IPC operations and keeps per-Wake actions serialized.
 import { useState } from "react";
+import { Icon } from "../../components/Icon";
 import { transport } from "../../ipc/transport";
 import type { BotSummary, ProjectWake } from "../../ipc/types";
 import { wakeNextRunLabel, wakeScheduleLabel } from "../../presentation";
@@ -37,7 +38,7 @@ function WakeRow({ project, wake, bots, onWakeTerminal, onRefresh, onError }: Om
     </span>
     <span className="head-actions">
       {wake.running?.name && onWakeTerminal && <button type="button" className="terminal-trigger" aria-label="Open Wake terminal"
-        onClick={() => onWakeTerminal(project, wake.seq, wake.running!.occurrence)}>&gt;_</button>}
+        onClick={() => onWakeTerminal(project, wake.seq, wake.running!.occurrence)}><Icon name="terminal" size={14} /></button>}
       <button type="button" className="secondary" disabled={busy} onClick={() => void run(wake.paused ? transport.wakeResume : transport.wakePause)}>
         {wake.paused ? "Resume" : "Pause"}
       </button>
@@ -53,7 +54,7 @@ export function ProjectWakes({ wakes, ...props }: Props) {
   if (!projectWakes.length) return null;
   return <details className="task-group wake-group" open={open}
     onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary className="group-title">Wakes {projectWakes.length}</summary>
+    <summary className="group-title"><span>Wakes {projectWakes.length}</span><Icon name="chevron" size={14} className="disclosure-chevron" /></summary>
     <div className="task-group-body">{projectWakes.map((wake) => <WakeRow key={wake.seq} {...props} wake={wake} />)}</div>
   </details>;
 }

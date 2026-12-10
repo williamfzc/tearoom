@@ -141,8 +141,9 @@ directly in the live `hc` terminal.
   cleanly to the owner as a structured `ask`.
 - Clicking `>_` on any Bot (in Project) or Worker (in Task) opens the Layer-2
   Terminal Side Peek (`hc attach`), supports interactive unblock, full screen,
-  **Fresh restart** (for Bots) or **Stop** (for Workers), and closes cleanly
-  via `Esc` without stopping running processes.
+  **Stop** (for a running Worker), and closes cleanly via `Esc` without
+  stopping running processes. Session recovery stays on the attention banner
+  (**Fresh restart**, **Retry delivery**).
 
 ## S6: Resume across sessions, Agents, and interruptions
 
@@ -173,8 +174,8 @@ Tasks, spawns Workers, and inspects results while the desktop stays in sync.
 
 **Accept when:**
 
-- The desktop offers **Copy CLI link** on Projects and Tasks carrying the exact
-  target ID/number and workspace environment (`TEAROOM_HOME`,
+- `tearoom project show` and `tearoom task show` print a `joinRecipe` carrying
+  the exact target ID/number and workspace environment (`TEAROOM_HOME`,
   `TEAROOM_SERVICE_DIR`, `HC_SOCKET`, `HC_SESSION` when non-default).
 - Using only that recipe, the external assistant reads Project/Task records,
   creates or updates Tasks, spawns Workers, and sends addressed Project

@@ -3,7 +3,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { transport } from "../../ipc/transport";
-import { copyText } from "../../presentation";
 import { Icon } from "../../components/Icon";
 import { ProjectWakes } from "./ProjectWakes";
 import { ProjectBoard } from "./ProjectBoard";
@@ -60,10 +59,6 @@ function ProjectMenu({ project, onDelete, onError }: Pick<Props, "project" | "on
     </Dropdown.Trigger>
     <Dropdown.Portal>
       <Dropdown.Content className="menu-panel floating-menu" align="end" sideOffset={6}>
-        <Dropdown.Item className="menu-item" onSelect={async () => {
-          try { await copyText(project.joinRecipe || (await transport.projectDetail({ project: project.id })).joinRecipe); }
-          catch (error) { onError?.(error); }
-        }}>Copy CLI link</Dropdown.Item>
         <Dropdown.Item className="menu-item danger" onSelect={async () => {
           if (!window.confirm(`Delete Project “${project.title}” and its Tasks?`)) return;
           try { await transport.projectDelete({ project: project.id, confirm: true }); await onDelete?.(); }

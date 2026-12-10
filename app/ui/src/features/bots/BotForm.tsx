@@ -42,6 +42,7 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
   const [soul, setSoul] = useState(mode === "edit" ? initialSoul : "");
   const [quietTemplate, setQuietTemplate] = useState(Boolean(preferred && preferred.readiness === "quiet_opt_in"));
   const [probe, setProbe] = useState("");
+  const [probeOutput, setProbeOutput] = useState("");
   const [probing, setProbing] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,16 +61,19 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
       setQuietTemplate(false);
     }
     setProbe("");
+    setProbeOutput("");
   };
   async function testReadiness() {
     const argv = argvText(command);
-    if (!argv.length) { setProbe("Enter a launch command first."); return; }
+    if (!argv.length) { setProbe("Enter a launch command first."); setProbeOutput(""); return; }
     setProbing(true);
     setProbe("Probing via herdr-core…");
+    setProbeOutput("");
     try {
-      const result = await transport.agentProbe({ command: argv, timeoutSecs: 4 });
+      const result = await transport.agentProbe({ command: argv, timeoutSecs: 6, ...(bot?.home ? { cwd: bot.home } : {}) });
       setProbe(result?.recommendation || (result?.botReady ? "Ready for Bot knocks." : "Not Bot-ready."));
-    } catch (reason) { setProbe(String(reason instanceof Error ? reason.message : reason)); }
+      setProbeOutput(!result?.botReady && result?.output ? result.output : "");
+    } catch (reason) { setProbe(String(reason instanceof Error ? reason.message : reason)); setProbeOutput(""); }
     finally { setProbing(false); }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -104,6 +108,7 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
       <span id="bot-command-hint" className="helper-text">Edit directly to pass <code>--model</code>, <code>--effort</code>, or any CLI flags.{tier && readinessHints[tier] ? ` ${readinessHints[tier]}` : ""}</span>
     </label>
     <div className="bot-probe-row"><button type="button" className="secondary" disabled={busy || probing} onClick={() => void testReadiness()}>Test readiness</button><span className="helper-text" role="status">{probe}</span></div>
+    {probeOutput && <pre className="bot-probe-output">{probeOutput}</pre>}
     <label className="bot-field"><span className="field-label">Role &amp; instructions (optional)</span><textarea className="text-area" name="bot_soul" rows={2} placeholder="What should this Bot handle?" value={soul} onChange={(event) => setSoul(event.target.value)} /></label>
     {canOptIn && <label className="bot-quiet-opt"><input type="checkbox" name="bot_hc_quiet_template" checked={quietTemplate} onChange={(event) => setQuietTemplate(event.target.checked)} /><span title={`Saves ~/.config/herdr-core/templates/${templateNameFor(agent, argvText(command))}.md`}>Let Tearoom deliver messages when this Agent is quiet</span></label>}
     {error && <p className={error === "Saved." ? "muted" : "error"} role="alert">{error}</p>}

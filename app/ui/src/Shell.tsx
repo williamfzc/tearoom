@@ -2,8 +2,8 @@
 // Owns navigation, modal selection, and focus transfers between views.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BotSummary, TaskSummary } from "./ipc/types";
-import { transport } from "./ipc/transport";
 import { WorkspacePanes } from "./components/WorkspacePanes";
+import { Icon } from "./components/Icon";
 import { WorkspaceDialog } from "./components/WorkspaceDialog";
 import { FilePreviewDrawer, type PreviewTarget } from "./components/MediaPreview";
 import type { TerminalDrawerHandle } from "./components/TerminalDrawer";
@@ -16,7 +16,6 @@ import { ProjectWorkspace } from "./features/projects/ProjectWorkspace";
 import { TaskInspector } from "./features/tasks/TaskInspector";
 import { WorkspaceSettings } from "./features/settings/WorkspaceSettings";
 import { useWorkspace, type Route } from "./state/useWorkspace";
-import { copyText } from "./presentation";
 
 type Modal = { kind: CreateKind; projectId?: string } | { kind: "bot-settings"; bot: BotSummary } | { kind: "bot-schedules"; bot: BotSummary };
 
@@ -139,11 +138,13 @@ export function Shell() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  if (!snapshot) return <div id="boot-error" className="gate" hidden={!readError}>
+  if (!snapshot) return readError ? <div id="boot-error" className="gate">
     <div className="gate-card">
       <h1>Tearoom could not start</h1>
       <p id="boot-error-text" className="error" role="alert">{readError}</p>
     </div>
+  </div> : <div className="gate boot-loading">
+    <span className="inline-loading"><Icon name="spinner" size={16} className="spin-icon" />Opening Tearoom…</span>
   </div>;
 
   const notice = actionError || readError || snapshot.serviceError;
@@ -161,6 +162,7 @@ export function Shell() {
           data-action="open-runtime-recovery" onClick={() => navigate("settings", null)}>Runtime &amp; recovery</button>}
       </p>}
       peek={activeTask && <TaskInspector key={activeTask.id} task={activeTask}
+        loading={Boolean(taskId && !currentTaskRead)}
         projectId={taskProjectId}
         projectTitle={projects.find((project) => project.id === taskProjectId)?.title}
         bots={bots} records={currentTaskRead?.records ?? []} workers={currentTaskRead?.workers ?? []}
@@ -171,12 +173,12 @@ export function Shell() {
         onBotTerminal={(task, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ task, bot }, name); }}
         onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
         onDelete={async () => { closeTask(); await refresh(); }}
-        onCopyCli={async (target) => copyText(target.joinRecipe || (await transport.taskDetail({ task: target.id })).joinRecipe)}
         onRefresh={refresh} onError={reportError} />}>
       {route.kind === "settings" ? <section className="f6-canvas workspace-settings">
         <WorkspaceSettings path={snapshot.home} agents={agents} policy={snapshot.workerPolicy} onRecovered={refresh} />
       </section> : route.kind === "bot" ? <BotDirectPage key={activeBot?.id} bot={activeBot ?? null}
         directProject={currentProjectRead?.detail} records={currentProjectRead?.records ?? []}
+        loading={Boolean(readProjectId && !currentProjectRead)}
         tasks={tasks} agents={agents} onTask={openTask} onOpenFile={openFile}
         onTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
         onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}

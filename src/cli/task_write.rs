@@ -4,6 +4,7 @@
 use super::{
     author, open_store, parse, parse_seq, print_json, require, split_refs, worker_identity,
 };
+use crate::collab::follow_up;
 use crate::core::{AppendRequest, WorkerState, OWNER_AUTHOR};
 use crate::store::attachments;
 use crate::store::Store;
@@ -23,10 +24,10 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
             "idempotency-key",
             "attachment",
         ],
-        &["quiet"],
+        &["quiet", "follow-up"],
     )?;
     if a.help(
-        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--reply-to <seq>] [--ask-option <label>...] [--attachment <json>] [--idempotency-key <key>]",
+        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq>] [--ask-option <label>...] [--attachment <json>] [--idempotency-key <key>]",
     ) {
         return Ok(());
     }
@@ -42,7 +43,7 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
         if a.values.contains_key("as") {
             bail!("a Worker may not pass --as");
         }
-        for flag in ["to", "quiet", "ask-option"] {
+        for flag in ["to", "quiet", "ask-option", "follow-up"] {
             if a.values.contains_key(flag)
                 || a.switches.contains(flag)
                 || a.repeated.contains_key(flag)
@@ -142,6 +143,15 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
                 record.seq
             )
         })?;
+    }
+    // A follow-up is delivery intent, not stored state: the Record above is
+    // already durable, so a terminal that cannot be reached changes nothing.
+    if a.switches.contains("follow-up") && !notify.is_empty() {
+        let delivered = super::hc_runtime(&store)
+            .and_then(|runtime| follow_up::deliver_task(&store, &runtime, &task, &notify));
+        if let Err(error) = delivered {
+            eprintln!("follow-up not delivered: {error:#}");
+        }
     }
     print_json(&record)
 }

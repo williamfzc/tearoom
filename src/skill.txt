@@ -43,6 +43,8 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
 - Handle a one-turn request in the conversation. Create a Task when work has
   a deliverable to track, needs a handoff, or must resume across sessions:
   `tearoom task create --project <project> --title "..." --description "Goal and completion criteria" [--assign <bot>...]`.
+  A request with research, fix, implementation, or other progress intent starts
+  now: create or take the Task, then do it yourself or spawn a Worker.
 - Keep the goal and completion criteria in the Task description. Use
   `task update --description` when the owner changes them.
 - To hand off work to another Bot, use `--assign <bot> --handoff` on
@@ -51,7 +53,8 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   responsibility without waking that Bot.
 - Check that the Task is open and still assigned to you before acting on a handoff. If the owner
   asks you to start work, begin it or spawn a Worker before acknowledging it.
-  If the owner only wants a Task recorded for later, leave it in To do.
+  Leave a Task in To do only when the owner explicitly asks to record it for
+  later or defer it.
 - When doing the work yourself, assign the Task to yourself and record that
   it has started. Self-assignment does not enqueue a handoff.
 - Record durable progress milestones on long-running Tasks with
@@ -62,10 +65,12 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
 - Delegate one-shot stateless execution:
   `tearoom worker spawn --task <task> [--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]] --prompt "..."`.
   Omit the runtime to use the workspace default (normally `pi`).
-- Worker access is owner-controlled in Settings → Workers / Agents. If a
-  launch is denied by policy, do not bypass it through a direct shell call or
-  another CLI; report the allowed Agents and ask the owner to change Settings.
-  A configured Worker model is mandatory; otherwise do not pass `--model`.
+- Before spawning, query `tearoom worker policy show` for `defaultAgent`, each
+  Agent's `allowed` and `model`, and `allowCustomCommand`. Worker access is
+  owner-controlled in Settings → Workers / Agents. If a launch is denied by
+  policy, do not bypass it through a direct shell call or another CLI; report
+  the allowed Agents and ask the owner to change Settings. A configured Worker
+  model is mandatory; otherwise do not pass `--model`.
 - A Worker is bound to exactly one Task. It may report only while running:
   `tearoom worker report --text "..."` (or `--worker <worker>` as owner).
   It must not write Projects, mutate status, or spawn nested Workers.
@@ -86,9 +91,9 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   Project messages. Check the referenced work before starting it again.
 
 5. Service, agent probing, and recovery
-- `tearoom agent probe --command <prog> [--arg ...]` checks OSC 7501 readiness;
-  `tearoom skill --pi-extension | --opencode-plugin | --osc-adapter` prints
-  status adapters for interactive CLIs.
+- `tearoom agent probe (--command <prog> [--arg ...] | --bot <bot>) [--cwd <dir>] [--timeout-secs <n>]`
+  checks OSC 7501 readiness and returns captured terminal `output`, `cwd`, `exitCode`, `observedState`, and `botReady`;
+  `tearoom --skill` (alias for `tearoom skill`) and `--pi-extension | --opencode-plugin | --osc-adapter` print status adapters for interactive CLIs.
 - `tearoom service start|status|stop|restart` controls the per-user service;
   `service restart-hc --confirm` restarts the embedded hc core and re-registers
   the workspace after stopping the service and its Tearoom-owned terminals.

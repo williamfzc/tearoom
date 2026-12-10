@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { transport } from "../ipc/transport";
 import type { AgentDto, BotSummary, TaskSummary, WorkspaceSnapshot } from "../ipc/types";
 import { BotForm } from "./bots/BotForm";
+import { Icon } from "../components/Icon";
 
 export type CreateKind = "project" | "bot" | "task";
 
@@ -29,7 +30,7 @@ function BotCreate({ onCancel, onBot }: CreateModalProps) {
   const [agents, setAgents] = useState<AgentDto[]>([]);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => { let active = true; void transport.agents().then((result) => { if (active) setAgents(result?.agents || []); }).catch(() => { if (active) setAgents([]); }).finally(() => { if (active) setLoaded(true); }); return () => { active = false; }; }, []);
-  if (!loaded) return <div className="panel-box onboarding-card"><h1 className="room-title">Create a Bot</h1><p className="muted" role="status">Finding local Agents…</p></div>;
+  if (!loaded) return <div className="panel-box onboarding-card"><h1 className="room-title">Create a Bot</h1><p className="inline-loading" role="status"><Icon name="spinner" size={14} className="spin-icon" />Finding local Agents…</p></div>;
   return <div className="panel-box onboarding-card"><h1 className="room-title">Create a Bot</h1>
     <BotForm mode="create" agents={agents} submitLabel="Create Bot" onCancel={onCancel} onSubmit={async ({ name, command, soul }) => { const created = await transport.botCreate({ name, command, soul: soul || null }); await onBot(created); }} />
   </div>;

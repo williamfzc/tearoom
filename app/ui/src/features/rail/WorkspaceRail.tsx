@@ -74,7 +74,7 @@ export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate
           <div className="rail-group-head">
             <span className="rail-section">Projects</span>
             <button id="add-project-btn" className="rail-add" type="button" aria-label="New Project"
-              title="New Project" onClick={() => onCreate("project")}>+</button>
+              title="New Project" onClick={() => onCreate("project")}><Icon name="plus" size={14} /></button>
           </div>
           <div id="rail-projects" className="rail-list">
             {snapshot.projects.map((project) => <ProjectRow key={project.id} project={project}
@@ -86,7 +86,7 @@ export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate
           <div className="rail-group-head">
             <span className="rail-section">Bots</span>
             <button id="add-bot-btn" className="rail-add" type="button" aria-label="New Bot"
-              title="New Bot" onClick={() => onCreate("bot")}>+</button>
+              title="New Bot" onClick={() => onCreate("bot")}><Icon name="plus" size={14} /></button>
           </div>
           <div id="rail-bots" className="rail-list">
             {snapshot.bots.map((bot) => <BotRow key={bot.id} bot={bot} agents={agents}

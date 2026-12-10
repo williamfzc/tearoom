@@ -11,8 +11,9 @@ function errorText(error: unknown) {
 function StatusCard({ name, label, state, detail, tone }: {
   name: string; label: string; state: string; detail: string; tone: string;
 }) {
+  const dotTone = tone === "live" ? "is-ready" : tone === "stopped" ? "is-failed" : tone === "waking" ? "is-waking" : "is-off";
   return <div className="runtime-status-card" data-runtime={name} data-state={tone}>
-    <span className="runtime-status-line"><span className={`status-dot ${tone}`} /><strong>{state}</strong></span>
+    <span className="runtime-status-line"><span className={`live-dot ${dotTone}`} /><strong>{state}</strong></span>
     <span className="settings-label">{label}</span>
     <span className="runtime-status-detail" title={detail}>{detail}</span>
   </div>;
@@ -69,11 +70,11 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
           <StatusCard name="service" label="Tearoom service"
             state={failure ? "Unavailable" : !status ? "Checking…" : running == null ? "Unknown" : running ? "Running" : "Idle"}
             detail={failure || status?.workspace?.root || status?.service?.workspace?.root || (status ? "Local user service" : "")}
-            tone={failure ? "stopped" : running ? "live" : "unknown"} />
+            tone={failure ? "stopped" : !status ? "waking" : running ? "live" : "unknown"} />
           <StatusCard name="hc" label="herdr-core (hc)"
             state={failure ? "Unknown" : !status ? "Checking…" : reachable == null ? "Unknown" : reachable ? "Reachable" : "Unreachable"}
             detail={failure ? "status request failed" : status?.hc?.socket || (status ? "hc socket unavailable" : "")}
-            tone={failure ? "unknown" : reachable === false ? "stopped" : reachable ? "live" : "unknown"} />
+            tone={failure ? "unknown" : !status ? "waking" : reachable === false ? "stopped" : reachable ? "live" : "unknown"} />
         </div>
         <p className="runtime-status-error" role="alert" hidden={!runtimeError}>{runtimeError}</p>
         <div className="runtime-actions">

@@ -150,8 +150,8 @@ fn fetch_panel_states() -> PanelSnapshot {
             name.to_owned(),
             report.state.unwrap_or("unknown").to_owned(),
         );
-        if let Some(act) = report.msg.filter(|s| !s.trim().is_empty()) {
-            activities.insert(name.to_owned(), act.to_owned());
+        if let Some(activity) = report.activity {
+            activities.insert(name.to_owned(), activity);
         }
     }
     (panels, activities, None)

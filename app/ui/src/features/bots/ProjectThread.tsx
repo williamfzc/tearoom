@@ -2,8 +2,8 @@
  * Direct Chat Record timeline and composer for a Bot Project.
  * This feature owns message presentation and Project-scoped mutations.
  */
-import { useRef, useState } from "react";
-import { botLiveState } from "../../state/liveState";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { botLiveState, deliveryHint } from "../../state/liveState";
 import { formatClockTime, formatFullTime, initials, wakeScheduleLabel } from "../../presentation";
 import { idempotency, transport } from "../../ipc/transport";
 import type { AttachmentRef, BotSession, BotSummary, ProjectDetail, RecordContent, RecordDto, TaskSummary } from "../../ipc/types";
@@ -14,22 +14,55 @@ import type { PreviewTarget } from "../../components/MediaPreview";
 import { jumpToRecord, ReplyReference } from "../../components/Reply";
 import { RichText } from "../../components/RichText";
 import { ThreadMinimap } from "../../components/ThreadMinimap";
+import { nextStickState } from "./stickToBottom";
+import { useSendMode } from "../../state/sendMode";
 
 export interface ProjectThreadProps {
-  project: ProjectDetail; records: RecordDto[]; bots: BotSummary[]; tasks?: TaskSummary[];
+  project: ProjectDetail; loading?: boolean; records: RecordDto[]; bots: BotSummary[]; tasks?: TaskSummary[];
   onTask?: (id: string) => void; onOpenFile?: (target: PreviewTarget) => void; onTerminal?: (project: string, bot: string, name: string) => void;
   onWakeTerminal?: (project: string, seq: number, occurrence: number) => void;
   onRefresh?: () => Promise<unknown> | unknown; onError?: (error: unknown | null) => void;
 }
 
-export function ProjectThread({ project, records, bots, tasks = [], onTask, onOpenFile, onTerminal, onWakeTerminal, onRefresh, onError }: ProjectThreadProps) {
+export function ProjectThread({ project, loading, records, bots, tasks = [], onTask, onOpenFile, onTerminal, onWakeTerminal, onRefresh, onError }: ProjectThreadProps) {
   const composer = useRef<ComposerHandle>(null); const threadScrollRef = useRef<HTMLDivElement>(null);
-  const initialMaxSeq = useRef(records.at(-1)?.seq ?? 0);
+  const stick = useRef(true); const lastScrollTop = useRef(0); const anchored = useRef(false);
+  // Baseline for the entry animation: the newest Record already present when the
+  // thread first renders with data. Later Records animate; loaded history does not.
+  const initialMaxSeq = useRef<{ project: string; seq: number } | null>(null);
+  if (!initialMaxSeq.current || initialMaxSeq.current.project !== project.id) {
+    if (!loading) initialMaxSeq.current = { project: project.id, seq: records.at(-1)?.seq ?? 0 };
+  }
   const [pending, setPending] = useState<Array<{ key: string; text: string; at: string }>>([]);
   const members = project.bots.map((id) => bots.find((bot) => bot.id === id) || { id, name: id } as BotSummary);
   const names = new Map(members.map((bot) => [bot.id, bot.name])); const projectTasks = tasks.length ? tasks : project.tasks; const multiBot = members.length > 1;
   const act = async (operation: () => Promise<unknown>) => { onError?.(null); try { await operation(); await onRefresh?.(); } catch (error) { onError?.(error); } };
-  const scrollToBottom = () => requestAnimationFrame(() => { const el = threadScrollRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); });
+  const pin = () => { const el = threadScrollRef.current; if (el) { el.scrollTop = el.scrollHeight; lastScrollTop.current = el.scrollTop; } };
+  useEffect(() => {
+    const el = threadScrollRef.current; if (!el) return;
+    const onScroll = () => { stick.current = nextStickState(stick.current, lastScrollTop.current, el); lastScrollTop.current = el.scrollTop; };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+  // Records and the working card grow after paint (text wrapping, activity
+  // detail); re-pin when their height changes, but never while the user reads up.
+  useEffect(() => {
+    const el = threadScrollRef.current; if (!el) return;
+    const resize = new ResizeObserver(() => { if (stick.current) pin(); });
+    const sync = () => { resize.disconnect(); resize.observe(el); for (const child of Array.from(el.children)) resize.observe(child); };
+    sync();
+    const mutations = new MutationObserver((entries) => { sync(); if (stick.current && entries.some((entry) => entry.addedNodes.length)) pin(); });
+    mutations.observe(el, { childList: true });
+    return () => { resize.disconnect(); mutations.disconnect(); };
+  }, []);
+  useLayoutEffect(() => { stick.current = true; anchored.current = false; lastScrollTop.current = 0; }, [project.id]);
+  useLayoutEffect(() => {
+    if (!anchored.current) {
+      if (!records.length && !pending.length) return;
+      anchored.current = true;
+    } else if (!stick.current) return;
+    pin();
+  }, [project.id, records, pending.length]);
   const asks = new Map((project.openAsks || []).map((ask) => [ask.seq, ask])); const wakes = new Map((project.openWakes || []).map((wake) => [wake.seq, wake]));
   const recordMap = new Map(records.map((record) => [record.seq, record]));
   const messages = records.filter((record) => !asks.has(record.seq));
@@ -41,20 +74,25 @@ export function ProjectThread({ project, records, bots, tasks = [], onTask, onOp
       preview, time: formatClockTime(record.at) }];
   });
   const links = { tasks: projectTasks, onTask };
-  const workingBot = members.length === 1 && (project.botSessions || []).some((session) => session.bot === members[0]!.id && botLiveState({ status: session.status, activity: undefined, unread: session.unread }, session).tone === "working");
+  const soleSession = members.length === 1 ? (project.botSessions || []).find((session) => session.bot === members[0]!.id) : undefined;
+  const workingBot = Boolean(soleSession && botLiveState(soleSession).tone === "working");
+  const sendMode = useSendMode();
+  const hint = members.length === 1 ? deliveryHint([{ name: members[0]!.name, working: workingBot }], "chat", sendMode) : "Type @ to address a Bot";
   return <section className="thread-view">
     {(project.botSessions || []).filter((session) => session.attention).map((session) => <Attention key={session.bot} session={session} project={project.id} name={names.get(session.bot) || session.bot} onTerminal={onTerminal} act={act} />)}
     <div className="thread-timeline">
       <div ref={threadScrollRef} className="thread-records" data-thread-scroll="1">
-        {!records.length && !pending.length && <div className="thread-empty"><span className="thread-empty-avatar">{members.length === 1 ? initials(members[0]!.name) : "T"}</span><h2 className="thread-empty-title">{members.length === 1 ? `@${members[0]!.name}` : "Your team"}</h2><p className="muted">Send a message to start.</p></div>}
+        {!records.length && !pending.length && (loading
+          ? <div className="loading-skeleton" aria-label="Loading conversation" role="status"><div className="skeleton-line is-short" /><div className="skeleton-line is-long" /><div className="skeleton-line is-med" /></div>
+          : <div className="thread-empty"><span className="thread-empty-avatar">{members.length === 1 ? initials(members[0]!.name) : "T"}</span><h2 className="thread-empty-title">{members.length === 1 ? `@${members[0]!.name}` : "Your team"}</h2><p className="muted">Send a message to start.</p></div>)}
         {!!asks.size && <section className="thread-questions" aria-label="Needs your answer">{records.filter((record) => asks.has(record.seq)).map((record) => <AskCard key={record.seq} record={record} ask={asks.get(record.seq)!} project={project.id} author={names.get(record.author) || record.author} composer={composer} act={act} links={links} />)}</section>}
-        {messages.map((record) => <Record key={record.seq} record={record} entering={record.seq > initialMaxSeq.current} project={project} names={names} links={links} wakes={wakes} recordMap={recordMap} multiBot={multiBot} composer={composer} onOpenFile={onOpenFile} act={act} onWakeTerminal={onWakeTerminal} />)}
-        {pending.map((item) => <article key={item.key} className="record-card is-owner is-pending"><div className="record-head"><span className="record-author is-owner">You</span><span className="record-sending">Sending…</span></div><RichText className="record-text" text={item.text} {...links} /></article>)}
+        {messages.map((record) => <Record key={record.seq} record={record} entering={initialMaxSeq.current != null && record.seq > initialMaxSeq.current.seq} project={project} names={names} links={links} wakes={wakes} recordMap={recordMap} multiBot={multiBot} composer={composer} onOpenFile={onOpenFile} act={act} onWakeTerminal={onWakeTerminal} />)}
+        {pending.map((item) => <article key={item.key} className="record-card is-owner is-pending"><div className="record-head"><span className="record-author is-owner">You</span><span className="record-sending inline-loading is-compact"><Icon name="spinner" size={11} className="spin-icon" />Sending…</span></div><RichText className="record-text" text={item.text} {...links} /></article>)}
         {(project.botSessions || []).filter((session) => !session.attention).map((session) => <Activity key={session.bot} session={session} name={names.get(session.bot) || session.bot} project={project.id} onTerminal={onTerminal} />)}
       </div>
       <ThreadMinimap items={turns} scrollRef={threadScrollRef} />
     </div>
-    <div className="composer-dock"><Composer ref={composer} scope="project" id={project.id} storageKey={`project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={<span className="composer-hint">{members.length === 1 ? (workingBot ? <>Queued until <span className="composer-recipient">@{members[0]!.name}</span> finishes</> : <>To <span className="composer-recipient">@{members[0]!.name}</span></>) : "Type @ to address a Bot"}</span>} send={async ({ text, to, replyTo, attachments, key }, clear) => { setPending((current) => [...current, { key, text: text || "Attachment", at: new Date().toISOString() }]); scrollToBottom(); onError?.(null); try { await transport.projectSend({ project: project.id, text, to, quiet: !to, replyTo, attachments, idempotencyKey: key }); clear(); await onRefresh?.(); } catch (error) { onError?.(error); } finally { setPending((current) => current.filter((item) => item.key !== key)); } }} /></div>
+    <div className="composer-dock"><Composer ref={composer} scope="project" id={project.id} storageKey={`project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={<span className="composer-hint">{hint}</span>} send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => { stick.current = true; setPending((current) => [...current, { key, text: text || "Attachment", at: new Date().toISOString() }]); onError?.(null); try { await transport.projectSend({ project: project.id, text, to, quiet: !to, replyTo, attachments, followUp, idempotencyKey: key }); clear(); await onRefresh?.(); } catch (error) { onError?.(error); } finally { setPending((current) => current.filter((item) => item.key !== key)); } }} /></div>
   </section>;
 }
 
@@ -76,7 +114,7 @@ function Record({ record, entering, project, names, links, wakes, recordMap, mul
 
 function AskCard({ record, ask, project, author, composer, act, links }: any) {
   const reply = () => composer.current?.replyTo(record, author);
-  return <div className="ask-card" data-seq={record.seq}><strong className="ask-head"><span aria-hidden="true">!</span>Needs your answer</strong><RichText className="record-text ask-question" text={ask.text || (typeof record.content === "string" ? record.content : record.content.text) || ""} {...links} />{(ask.options as string[]).length > 0 && <div className="ask-options">{(ask.options as string[]).map((option) => <button key={option} type="button" className="ask-option" onClick={() => void act(() => transport.projectSend({ project, text: option, to: [ask.author], replyTo: record.seq, idempotencyKey: idempotency("ask-reply") }))}>{option}</button>)}</div>}<button type="button" className="primary" onClick={reply}>{ask.options.length ? "Write a reply" : "Reply"}</button></div>;
+  return <div className="ask-card" data-seq={record.seq}><strong className="ask-head"><Icon name="alert" size={14} />Needs your answer</strong><RichText className="record-text ask-question" text={ask.text || (typeof record.content === "string" ? record.content : record.content.text) || ""} {...links} />{(ask.options as string[]).length > 0 && <div className="ask-options">{(ask.options as string[]).map((option) => <button key={option} type="button" className="ask-option" onClick={() => void act(() => transport.projectSend({ project, text: option, to: [ask.author], replyTo: record.seq, idempotencyKey: idempotency("ask-reply") }))}>{option}</button>)}</div>}<button type="button" className="primary" onClick={reply}>{ask.options.length ? "Write a reply" : "Reply"}</button></div>;
 }
 
 function Attention({ session, project, name, onTerminal, act }: { session: BotSession; project: string; name: string; onTerminal?: ProjectThreadProps["onTerminal"]; act(fn: () => Promise<unknown>): Promise<void> }) {
@@ -86,5 +124,5 @@ function Attention({ session, project, name, onTerminal, act }: { session: BotSe
   return <div className="attention-banner"><strong>Runtime attention · @{name}</strong><p>{session.attention}</p>
     {session.live ? <>{terminal}{restart}{retry}</> : <>{retry}{terminal}{restart}</>}</div>;
 }
-function Activity({ session, name, project, onTerminal }: { session: BotSession; name: string; project: string; onTerminal?: ProjectThreadProps["onTerminal"] }) { const live = botLiveState({ status: session.status, activity: undefined, unread: session.unread }, session); return live.live ? <div className={`live-activity-card thread-working is-${live.tone}`}>{live.tone === "needs" ? <span className="live-dot is-needs" aria-hidden="true" /> : <span className="working-dots" aria-hidden="true"><i /><i /><i /></span>}<div className="live-activity-main"><span className="live-activity-label">{live.tone === "needs" ? `@${name} is waiting for input` : live.tone === "working" ? `@${name} is working` : `Waking @${name}…`}</span>{live.detail && <span className="live-activity-detail">{live.detail}</span>}</div>{live.tone === "needs" && <button type="button" className="thread-working-term" onClick={() => onTerminal?.(project, session.bot, name)}>Open terminal</button>}</div> : null; }
-function WakeCard({ project, wake, act, onWakeTerminal }: any) { const when = wake.schedule ? wakeScheduleLabel(wake.schedule) : "Scheduled"; return <div className="wake-card"><span className="wake-label">Wake · {when}{wake.dormant ? " · Dormant" : ""}</span>{wake.running?.name && <button type="button" className="terminal-trigger" aria-label="Open Wake terminal" onClick={() => onWakeTerminal?.(project, wake.seq, wake.running.occurrence)}>&gt;_</button>}<button type="button" className="secondary" aria-label={`Cancel Wake e${wake.seq}`} onClick={() => void act(() => transport.wakeCancel({ project, wakeSeq: wake.seq, idempotencyKey: idempotency("wake-cancel") }))}>Cancel</button></div>; }
+function Activity({ session, name, project, onTerminal }: { session: BotSession; name: string; project: string; onTerminal?: ProjectThreadProps["onTerminal"] }) { const live = botLiveState({ status: session.status, activity: undefined, unread: session.unread }, session); return live.live ? <div className={`live-activity-card thread-working is-${live.tone}`}>{live.tone === "needs" ? <span className="live-dot is-needs" aria-hidden="true" /> : <span className="working-dots" aria-hidden="true"><i /><i /><i /></span>}<div className="live-activity-main"><span className="live-activity-label">{live.tone === "needs" ? `@${name} is waiting for input` : live.tone === "working" ? `@${name} is working` : `Waking @${name}…`}</span>{live.detail && <span className="live-activity-detail">{live.detail}</span>}{live.tone === "working" && session.queued && <span className="live-activity-detail">Queued · delivered when @{name} finishes</span>}</div>{live.tone === "needs" && <button type="button" className="thread-working-term" onClick={() => onTerminal?.(project, session.bot, name)}>Open terminal</button>}</div> : null; }
+function WakeCard({ project, wake, act, onWakeTerminal }: any) { const when = wake.schedule ? wakeScheduleLabel(wake.schedule) : "Scheduled"; return <div className="wake-card"><span className="wake-label">Wake · {when}{wake.dormant ? " · Dormant" : ""}</span>{wake.running?.name && <button type="button" className="terminal-trigger" aria-label="Open Wake terminal" onClick={() => onWakeTerminal?.(project, wake.seq, wake.running.occurrence)}><Icon name="terminal" size={14} /></button>}<button type="button" className="secondary" aria-label={`Cancel Wake e${wake.seq}`} onClick={() => void act(() => transport.wakeCancel({ project, wakeSeq: wake.seq, idempotencyKey: idempotency("wake-cancel") }))}>Cancel</button></div>; }

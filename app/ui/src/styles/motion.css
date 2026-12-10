@@ -1,0 +1,87 @@
+/* Shared status indicators, loading primitives, disclosure chevrons, and restrained motion rules.
+ * Extracted from app.css, format6.css, and overlays.css to keep all stylesheets uniform and within budget. */
+
+.live-dot {
+  position: relative; width: 7px; height: 7px; border-radius: 50%; flex: none;
+  display: inline-block; background: var(--faint);
+  transition: background-color var(--dur-base) var(--ease-in-out);
+}
+.live-dot.is-working { background: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent); }
+.live-dot.is-waking { background: transparent; box-shadow: inset 0 0 0 1.8px var(--accent); }
+.live-dot.is-idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.live-dot.is-ready, .live-dot.is-ok { background: var(--ok); }
+.live-dot.is-needs, .live-dot.is-warn { background: var(--warn); }
+.live-dot.is-failed, .live-dot.is-danger { background: var(--danger); }
+.live-dot.is-done, .live-dot.is-off { background: var(--faint); }
+.tab-live-dot { width: 6px; height: 6px; margin-left: 6px; vertical-align: middle; }
+
+.send-spinner { display: inline-grid; place-items: center; width: 15px; height: 15px; }
+.inline-loading { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
+.inline-loading.is-compact { gap: 5px; font-size: var(--text-2xs); }
+.inline-loading.is-button { gap: 6px; color: inherit; font-size: inherit; }
+
+.working-dots { display: inline-flex; align-items: center; gap: 3px; flex: none; padding: 0 2px; }
+.working-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); opacity: 0.28; }
+
+.boot-loading { opacity: 0; }
+.loading-skeleton { display: grid; gap: var(--space-3); padding: var(--space-4) 0; }
+.skeleton-line { height: 12px; border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.skeleton-line.is-short { width: 38%; }
+.skeleton-line.is-med { width: 68%; }
+.skeleton-line.is-long { width: 88%; }
+
+.disclosure-chevron {
+  color: var(--faint); flex: none;
+  transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+details[open] > summary .disclosure-chevron { transform: rotate(90deg); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .live-dot.is-working { animation: live-halo 1.7s var(--ease-in-out) infinite; }
+  .live-dot.is-waking { animation: waking-breath 1.6s var(--ease-in-out) infinite; }
+  .live-dot.is-needs { animation: warn-breath 2.8s var(--ease-in-out) infinite; }
+  .working-dots i { animation: dot-wave 1.2s var(--ease-in-out) infinite; }
+  .working-dots i:nth-child(2) { animation-delay: 160ms; }
+  .working-dots i:nth-child(3) { animation-delay: 320ms; }
+  .send-spinner svg, .spin-icon { animation: spin 720ms linear infinite; }
+  .skeleton-line { animation: skeleton-breath 1.8s var(--ease-in-out) infinite; }
+  .boot-loading { animation: boot-in var(--dur-base) var(--ease-out) 120ms both; }
+  .record-card.is-entering, .record-card.is-pending { animation: msg-enter var(--dur-base) var(--ease-out); }
+  .side-peek:not([hidden]) { animation: peek-in var(--dur-slow) var(--ease-out); }
+  .drawer:not([hidden]) { animation: drawer-in var(--dur-slow) var(--ease-out); }
+  .modal-overlay, .preview-lightbox { animation: overlay-in var(--dur-fast) var(--ease-out); }
+  .modal-host:not([hidden]) .modal-form, .modal-host:not([hidden]) .panel-box, .preview-lightbox-inner {
+    animation: modal-in var(--dur-base) var(--ease-out);
+  }
+  .floating-menu {
+    transform-origin: var(--radix-dropdown-menu-content-transform-origin, top right);
+    animation: menu-in var(--dur-fast) var(--ease-out);
+  }
+  .mention-list, .assignee-menu, .worker-add-panel { animation: menu-in var(--dur-fast) var(--ease-out); }
+  .minimap-popover { animation: popover-in var(--dur-fast) var(--ease-out); }
+  .is-reply-target { border-radius: var(--radius-md); animation: reply-flash 1.4s var(--ease-out); }
+
+  @keyframes live-halo {
+    0%, 100% { opacity: 1; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 30%, transparent); }
+    50% { opacity: 0.8; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 6%, transparent); }
+  }
+  @keyframes waking-breath { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+  @keyframes warn-breath { 0%, 100% { box-shadow: 0 0 0 2px var(--warn-bg); } 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 22%, transparent); } }
+  @keyframes dot-wave { 0%, 80%, 100% { opacity: 0.28; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-1.5px); } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes skeleton-breath { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
+  @keyframes boot-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes msg-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes peek-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+  @keyframes drawer-in { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: none; } }
+  @keyframes overlay-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes modal-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
+  @keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+  @keyframes popover-in { from { opacity: 0; transform: translateY(-50%) translateX(4px); } to { opacity: 1; transform: translateY(-50%); } }
+  @keyframes reply-flash { 0%, 30% { background: var(--active-tint); } 100% { background: transparent; } }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-reply-target { border-radius: var(--radius-md); background: var(--hover); }
+  .boot-loading { opacity: 1; }
+}

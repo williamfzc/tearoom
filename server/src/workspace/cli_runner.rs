@@ -38,6 +38,18 @@ pub fn run(cli: &Path, args: &[impl AsRef<str>]) -> Result<Output> {
     let mut cmd = Command::new(cli);
     cmd.env("PATH", child_path())
         .args(args.iter().map(|arg| arg.as_ref()));
+    // Desktop and headless gateway writes act as the owner; never inherit a
+    // Bot or Worker session identity if launched from inside a managed terminal.
+    for key in [
+        "TEAROOM_ACTOR",
+        "TEAROOM_PROJECT",
+        "TEAROOM_PROJECT_FILES",
+        "TEAROOM_TASK",
+        "TEAROOM_TASK_FILES",
+        "TEAROOM_WORKER",
+    ] {
+        cmd.env_remove(key);
+    }
     for key in [
         "TEAROOM_HOME",
         "TEAROOM_IDLE_SECS",

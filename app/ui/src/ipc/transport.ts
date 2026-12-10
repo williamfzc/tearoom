@@ -184,7 +184,6 @@ export const transport = {
   taskDetail: (args: Args<"task_detail">) => call("task_detail", args),
   taskRecords: (args: Args<"task_records">) => call("task_records", args),
   taskBotRestart: (args: Args<"task_bot_restart">) => call("task_bot_restart", args),
-  taskBotNewSession: (args: Args<"task_bot_new_session">) => call("task_bot_new_session", args),
   workerList: (args: Args<"worker_list">) => call("worker_list", args),
   workerSpawn: (args: Args<"worker_spawn">) => call("worker_spawn", args),
   workerPolicyUpdate: (args: Args<"worker_policy_update">) => call("worker_policy_update", args),

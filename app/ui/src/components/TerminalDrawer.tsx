@@ -8,6 +8,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { PanelTarget, PanelStatus } from "../ipc/types";
 import { transport, type TerminalHandle } from "../ipc/transport";
+import { Icon } from "./Icon";
 
 export interface TerminalDrawerHandle {
   readonly open: boolean;
@@ -45,7 +46,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   const [feedback, setFeedback] = useState("");
   const [location, setLocation] = useState("");
   const [emptyMessage, setEmptyMessage] = useState("");
-  const [actionHidden, setActionHidden] = useState(false);
+  const [stopVisible, setStopVisible] = useState(false);
   const [actionDisabled, setActionDisabled] = useState(false);
   const [full, setFull] = useState(false);
   const drawerRef = useRef<HTMLElement>(null);
@@ -59,7 +60,6 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   const fitAddon = useRef<FitAddon | null>(null);
   const viewer = useRef<TerminalHandle | null>(null);
   const pending = useRef<Promise<unknown>>(Promise.resolve());
-  const actionRef = useRef<HTMLButtonElement>(null);
 
   const clearViewer = useCallback(() => {
     const attached = viewer.current;
@@ -96,6 +96,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     setLocation("");
     setFeedback("");
     setEmptyMessage("");
+    setStopVisible(false);
     setFull(false);
     if (restoreFocus && restore && previousFocus.current?.isConnected) previousFocus.current.focus({ preventScroll: true });
     previousFocus.current = null;
@@ -121,7 +122,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     setStatus({ text: "Connecting…", state: "connecting" });
     setFeedback("");
     setActionDisabled(false);
-    setActionHidden(Boolean(target.wake));
+    setStopVisible(Boolean(target.worker));
     requestAnimationFrame(() => document.getElementById("drawer-close")?.focus({ preventScroll: true }));
   }, [close, hide]);
 
@@ -176,7 +177,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
         const info: PanelStatus = await transport.panelInfo({ ...target, includeContext: true });
         if (run !== generation.current) return;
         setStatus({ text: info.live ? info.activity || info.status : "Not running", state: info.status });
-        setActionHidden(Boolean(target.wake || (!info.live && (!info.attention || target.worker))));
+        setStopVisible(Boolean(target.worker && info.live));
         setLocation(info.directory || "");
         setFeedback(info.attention || (info.live && ["blocked", "error"].includes(info.status)
           ? "Agent is waiting for input in this terminal." : ""));
@@ -243,23 +244,14 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     return () => drawer.removeEventListener("keydown", onKeyDown);
   }, [close]);
 
-  const act = async () => {
+  const stop = async () => {
     const target = targetRef.current;
-    const current = sessionRef.current;
-    if (!target || !current) return;
+    if (!target?.worker) return;
     const run = generation.current;
     setActionDisabled(true);
     try {
-      if (target.worker) {
-        await transport.workerStop({ worker: target.worker });
-        if (run === generation.current) setFeedback("Stop requested.");
-      } else if (target.task && target.bot) {
-        await transport.taskBotRestart({ task: target.task, bot: target.bot, confirm: true });
-        if (run === generation.current) show(target, current.label, true);
-      } else if (target.project && target.bot) {
-        await transport.projectRestart({ project: target.project, bot: target.bot, confirm: true });
-        if (run === generation.current) show(target, current.label, true);
-      }
+      await transport.workerStop({ worker: target.worker });
+      if (run === generation.current) setFeedback("Stop requested.");
     } catch (error) {
       if (run === generation.current) setFeedback(errorText(error));
     } finally {
@@ -275,15 +267,16 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
         <span id="drawer-status" className={`drawer-status state-pill is-compact is-${tone}`} data-state={status.state} role="status">
           <span className={`live-dot is-${tone}`} aria-hidden="true" />{status.text}
         </span>
-        <button id="drawer-fullscreen" className="drawer-action" type="button" onClick={() => setFullScreen(!full)}>{full ? "Split view" : "Full screen"}</button>
-        <button ref={actionRef} id="drawer-restart" className="drawer-action" type="button" hidden={actionHidden} disabled={actionDisabled} title={session?.target.worker ? "" : "Replaces this session when there is unread work."} onClick={() => void act()}>{session?.target.worker ? "Stop" : "Fresh restart"}</button>
-        <button id="drawer-close" className="drawer-close" type="button" aria-label="Close terminal" onClick={close}>×</button>
+        <button id="drawer-fullscreen" className="icon-button" type="button" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} onClick={() => setFullScreen(!full)}><Icon name={full ? "collapse" : "expand"} size={15} /></button>
+        {stopVisible && <button id="drawer-stop" className="drawer-action" type="button" disabled={actionDisabled} title="Stop this Worker" onClick={() => void stop()}>Stop</button>}
+        <button id="drawer-close" className="drawer-close" type="button" aria-label="Close terminal" onClick={close}><Icon name="close" size={15} /></button>
       </header>
       <div id="drawer-location" className="drawer-context" hidden={!location}>{location}</div>
       <div id="drawer-feedback" className="drawer-feedback" role="status" hidden={!feedback}>{feedback}</div>
       <div id="drawer-term" className="drawer-term">
         <div className="drawer-terminal" ref={hostRef} />
-        {emptyMessage && <div className="drawer-empty">{emptyMessage}</div>}
+        {emptyMessage ? <div className="drawer-empty">{emptyMessage}</div>
+          : status.state === "connecting" && <div className="drawer-empty"><span className="inline-loading"><Icon name="spinner" size={14} className="spin-icon" />Connecting to terminal…</span></div>}
       </div>
     </aside>
   );

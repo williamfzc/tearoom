@@ -130,8 +130,7 @@ fn service_state_error(root: &Path) -> Option<String> {
     let state_path = tearoom::collab::service_dir()
         .ok()?
         .join("service-state.json");
-    let raw = std::fs::read(state_path).ok()?;
-    let state: Value = serde_json::from_slice(&raw).ok()?;
+    let state: Value = serde_json::from_slice(&std::fs::read(state_path).ok()?).ok()?;
     let ws_root = state["workspace"]["root"].as_str()?;
     let same = std::fs::canonicalize(ws_root).ok()? == std::fs::canonicalize(root).ok()?;
     if !same {
@@ -248,11 +247,16 @@ fn task_card(
         .filter(|w| w.task_id == task.id)
         .cloned()
         .collect::<Vec<_>>();
-    let needs = task_reasons(asks, &own, threads, |panel| {
-        states.get(panel).map(String::as_str)
-    });
-    let latest = latest_task_activity(&own, records, activities);
-    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "joinRecipe": tearoom::collab::task_join_recipe(store.root(), task.number, &task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.iter().filter(|w| !w.state.active()).count()}, "latestActivity": latest, "needsYou": needs})
+    json!({"id": task.id, "number": task.number, "projectId": task.project_id, "title": task.title, "description": task.description, "status": task.status, "statusNote": task.status_note, "tags": task.tags, "assignees": task.assignees, "openAsks": asks, "created": task.created, "updated": task.updated, "filesDir": store.task_files_dir(&task.id), "joinRecipe": tearoom::collab::task_join_recipe(store.root(), task.number, &task.id), "workers": {"active": own.iter().filter(|w| w.state.active()).count(), "settled": own.len() - own.iter().filter(|w| w.state.active()).count(), "pending": own.iter().filter(|w| w.state.as_str() == "pending").count(), "launching": own.iter().filter(|w| w.state.as_str() == "launching").count(), "running": own.iter().filter(|w| w.state.as_str() == "running").count()}, "botThreads": {"working": working_panel_count(threads, states)}, "latestActivity": latest_task_activity(&own, records, activities), "needsYou": task_reasons(asks, &own, threads, |panel| states.get(panel).map(String::as_str))})
+}
+
+/// Panels observed as `working`; unknown panels count as silent (same rule as `Needs you`).
+fn working_panel_count(threads: TaskThreads<'_>, states: &BTreeMap<String, String>) -> usize {
+    threads
+        .panels
+        .iter()
+        .filter(|(_, _, p)| states.get(p).is_some_and(|s| s == "working"))
+        .count()
 }
 
 fn latest_task_activity(
@@ -296,6 +300,24 @@ fn latest_task_activity(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn working_panel_count_reads_observed_working_states_only() {
+        let panels = vec![
+            ("t1".to_owned(), "b1".to_owned(), "p1".to_owned()),
+            ("t1".to_owned(), "b2".to_owned(), "p2".to_owned()),
+            ("t1".to_owned(), "b3".to_owned(), "p3".to_owned()),
+        ];
+        let states = BTreeMap::from([
+            ("p1".to_owned(), "working".to_owned()),
+            ("p2".to_owned(), "blocked".to_owned()),
+        ]);
+        let threads = TaskThreads {
+            panels: &panels,
+            mailboxes: &[],
+        };
+        assert_eq!(working_panel_count(threads, &states), 1);
+    }
 
     #[test]
     fn service_state_error_matches_current_workspace_only() {

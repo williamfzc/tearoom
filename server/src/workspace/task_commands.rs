@@ -91,6 +91,7 @@ pub async fn task_note(
     quiet: Option<bool>,
     idempotency_key: Option<String>,
     attachments: Option<Vec<Value>>,
+    follow_up: Option<bool>,
 ) -> Result<Value, String> {
     let mut args = vec![
         "task".into(),
@@ -115,6 +116,9 @@ pub async fn task_note(
     }
     if quiet == Some(true) {
         args.push("--quiet".into());
+    }
+    if follow_up == Some(true) {
+        args.push("--follow-up".into());
     }
     for attachment in attachments.unwrap_or_default() {
         args.extend([
@@ -230,6 +234,7 @@ fn detail(reference: &str) -> Result<Value> {
                 "activity": activity,
                 "unread": m.map_or(0, |x| x.unread),
                 "attention": m.map_or("", |x| x.attention.as_str()),
+                "queued": m.is_some_and(|x| x.latest > x.last_knock_seq),
             })
         })
         .collect::<Vec<_>>();

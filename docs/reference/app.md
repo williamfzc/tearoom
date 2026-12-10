@@ -3,7 +3,7 @@ type: reference
 title: App contract
 description: Authoritative contract for the optional Tauri desktop window under the Format-6 Bot, Project, Task, and Worker model.
 tags: [reference, app, desktop, contract]
-timestamp: 2026-12-08
+timestamp: 2026-12-10
 ---
 
 # App contract
@@ -52,7 +52,7 @@ Task workspaces) from **Bots** (direct conversational command centers):
   - Selecting a **Project** renders a pure single-row header (inline-editable
     title, `<done>/<total> done` progress counter when Tasks exist, active
     `running` pill when Workers are in flight, `+ New task`, `⋯` menu with
-    `Copy CLI link` and `Delete Project` — zero `Chat` tabs and zero Bot
+    `Delete Project` — zero `Chat` tabs and zero Bot
     badges) above a quiet Task filter bar
     (search, single-chevron status/tag selects, and `Needs your attention` when
     Tasks exist) and hairline-grouped Tasks (`Needs you`, `In progress`,
@@ -67,13 +67,15 @@ Task workspaces) from **Bots** (direct conversational command centers):
   - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
     implicit direct Project (`direct_bot_id`): a clean single-row header (Bot
     name, `Agent · Model`, live status dot, `Schedules`, `Settings`, and a
-    compact `⋯` menu with **Open terminal**, **New session**, **Restart Bot
-    session**, and **Retry / reset delivery**), a left-aligned Markdown stream
+    compact `⋯` menu with **Open terminal** and **New session**), a left-aligned Markdown stream
     with inline cross-project `#number` Task links, up to nine right-edge
     navigation dots (opening their turn preview leftward for clicking or
     dragging through turns), an inline `is working…` status, and a docked
-    `Enter`-to-send composer. The status surfaces **Open terminal** when the
-    session needs attention or input.
+    `Enter`-to-send composer whose hint states the current send expectation
+    (`To @bot`, or `Enter to queue · ⌘↵ follow-up` while the Bot works). The
+    working status card adds `Queued · delivered when @bot finishes` once a
+    message is sent but not yet delivered. The status surfaces **Open terminal**
+    when the session needs attention or input.
     Open questions remain in the transcript above the composer with their
     reply controls. Reply to a message to see its context while writing, and
     use **View original** to jump back from a reply. Older messages headed
@@ -81,8 +83,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
     links.
     **New session** appends a subtle **New session** divider, preserves older
     Records, acknowledges the old inbox backlog, resets delivery retries, and
-    replaces the PTY after confirmation; **Restart Bot session** replaces only
-    the PTY process and **Retry / reset delivery** clears knock backoff.
+    replaces the PTY after confirmation. When the session needs recovery, the
+    attention banner offers **Fresh restart** and **Retry delivery**.
     **Schedules** opens the Bot's standing automation modal (backed by Wakes on
     its `direct_project`) to list, inspect prompts/commands/last output tails,
     open live wake terminals (`>_`), pause/resume, run now, cancel, or create
@@ -91,19 +93,18 @@ Task workspaces) from **Bots** (direct conversational command centers):
   board, a `#number` link in Bot Direct Chat, or a link in another Task comment
   opens the focused **Task Side Peek** (`Esc`/`×` dismisses and restores focus).
   Opening a Task closes the current file preview. The peek holds `#number` + `⋯`
-  (**Copy CLI link**, **Edit title & criteria**, **Add wait…** when
-  `in_progress` without an active wait, per-Bot **Open Bot terminal** /
-  **New task session** / **Restart task session** when Bots are assigned or
-  active on the Task, **Delete Task**) + `×`, the owning Project and title, a
-  compact **Status + Assignees** strip (inline `Status` select and clickable
+  (**Edit title & criteria**, **Delete Task**) + `×`, the owning Project and
+  title, a compact **Status + Assignees** strip (inline `Status` select and clickable
   `@assignee` pills + `+ Assign` toggle), a conditional **Task Bot sessions**
   strip (surfacing only live, unread, or attention-needing `(Task, Bot)`
   side-threads with `>_` terminal trigger or amber **Open terminal** +
-  **Restart** when blocked/needing attention, leaving cold Tasks uncluttered),
+  **Restart** when blocked/needing attention, and a restrained `Queued` chip
+  while a sent comment still waits for the Bot, leaving cold Tasks uncluttered),
   an active **Wait** strip (when `waiting_wake_seq` is bound, showing the wait
   note, countdown or command, live `>_` terminal trigger when running, `Run
-  now`, and `Cancel wait`) or inline **Add wait…** form (timer or command exit
-  waking a chosen Bot), and aligned **Goal** and **Progress** rows when those
+  now`, and `Cancel wait`; Task-bound waits are created from the CLI with
+  `tearoom wake create --project <p> --task <t>`), and aligned **Goal** and
+  **Progress** rows when those
   values are available. Progress comes from recorded status reasons, Bot notes,
   and Worker results. Normal running Workers live in the **Workers** tab
   (marked with a live green dot while active); above the tabs, only a `blocked`
@@ -130,8 +131,11 @@ Task workspaces) from **Bots** (direct conversational command centers):
   and include its Bot author in the wake recipients. The **Files** tab lists regular files in `TEAROOM_TASK_FILES`
   opening images, video, sandboxed HTML, and bounded text/Markdown in the shared
   right-hand third pane (or `Open folder`). A docked
-  **Comment** composer with `@Bot` autocomplete and a live recipient summary. A
-  comment wakes the assignees plus Bots mentioned in the submitted comment.
+  **Comment** composer with `@Bot` autocomplete and a live recipient summary
+  that states what sending will do (`Wakes @a, @b` while the recipients are
+  idle, `Queues for @a · ⌘↵ follow-up` while they work). A
+  comment wakes the assignees plus Bots mentioned in the submitted comment; a
+  working Bot receives it after its current turn.
   Status transitions that require a reason prompt for one in the pane.
   Delivering or canceling explains the effect on active Workers and any linked
   waiting Wake before applying the change.
@@ -148,7 +152,9 @@ Task workspaces) from **Bots** (direct conversational command centers):
   TipTap editor with atomic `@Bot` tokens and an accessible mention list.
   `Enter` sends when the mention list is closed and no IME composition is
   active; `Shift+Enter` adds a line break, and the usual undo/redo shortcuts
-  use ProseMirror history. The editor grows to its bounded height and then
+  use ProseMirror history. While the addressed Bot is working, `Enter` queues
+  the message for its next turn and `⌘↵` sends a follow-up instead. The editor
+  grows to its bounded height and then
   scrolls. Text and mention nodes serialize to the plain-text newline form
   stored in Records; both selected tokens and literally typed `@Bot` names
   contribute recipients. Per-conversation drafts retain the document, reply
@@ -156,9 +162,9 @@ Task workspaces) from **Bots** (direct conversational command centers):
   reopening the Task while the app remains loaded.
 - **Layer 2 (Terminal & File Preview Split View):** the right-hand third pane
   is shared between live `hc` terminals (`tearoom::hc::attach`) and file
-  previews. Choosing **Open terminal** from a Bot's `⋯` menu, **Open Bot
-  terminal** / `>_` on a Task Bot side-thread (`{ task, bot }`), `>_` on a
-  running Wake, clicking **Open terminal** on a blocked session, or selecting
+  previews. Choosing **Open terminal** from a Bot's `⋯` menu, `>_` on a Task
+  Bot side-thread (`{ task, bot }`), `>_` on a running Wake, clicking **Open
+  terminal** on a blocked session, or selecting
   an active Worker in the **Workers** tab attaches its live terminal
   (`Esc`/`×` detaches without stopping running processes); clicking a
   previewable Task file or attachment opens it at full pane height with

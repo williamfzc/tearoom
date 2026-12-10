@@ -96,6 +96,7 @@ pub async fn project_send(
     idempotency_key: Option<String>,
     json: Option<String>,
     attachments: Option<Vec<Value>>,
+    follow_up: Option<bool>,
 ) -> Result<Value, String> {
     let mut args = vec!["project".into(), "send".into(), "--project".into(), project];
     let attachments = attachments.unwrap_or_default();
@@ -140,6 +141,9 @@ pub async fn project_send(
     }
     if quiet.unwrap_or(false) {
         args.push("--quiet".into());
+    }
+    if follow_up.unwrap_or(false) {
+        args.push("--follow-up".into());
     }
     if let Some(seq) = reply_to {
         args.extend(["--reply-to".into(), seq.to_string()]);
@@ -206,7 +210,7 @@ fn detail(reference: &str) -> Result<Value> {
         let m = mailboxes.iter().find(|x| x.bot_id == *bot);
         let status = panel.as_ref().and_then(|name| states.get(name));
         let activity = panel.as_ref().and_then(|name| activities.get(name));
-        json!({"bot": bot, "panel": panel, "live": status.is_some(), "status":status, "activity":activity, "unread": m.map_or(0, |x| x.unread), "attention": m.map_or("", |x| x.attention.as_str())})
+        json!({"bot": bot, "panel": panel, "live": status.is_some(), "status":status, "activity":activity, "unread": m.map_or(0, |x| x.unread), "attention": m.map_or("", |x| x.attention.as_str()), "queued": m.is_some_and(|x| x.latest > x.last_knock_seq)})
     }).collect::<Vec<_>>();
     let named = bot_panels
         .iter()

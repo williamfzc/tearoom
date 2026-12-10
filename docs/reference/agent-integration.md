@@ -112,10 +112,13 @@ unlisted CLIs:
 | **2. Launch-with-prompt one-shot Worker (`{prompt}`)** | Custom model wrappers, internal CLIs (`trae`, `freebuff`), `opencode run`, `claude -p`, `codex exec`, or scripts | `tearoom worker spawn --task <t> --command <prog> --arg ... --arg "{prompt}" --prompt "..."` | Zero OSC adapter needed; settles strictly on process exit + `worker report` |
 | **3. `herdr-core` Template (`ready: quiet`)** | Interactive third-party CLIs that have no hook/plugin API | Save `~/.config/herdr-core/templates/<name>.md` with `command:`, `ready: quiet`, and optional `submit:` / `stop:` / `paste_gap_ms:`, then set Bot `command` to `["<name>"]` | Reuses `hc`'s native template delivery; explicitly degraded (no `blocked` dialog detection) |
 
-Verify any custom or newly updated CLI before assigning production work with
-`tearoom agent probe --command <prog> [--arg ...]`, which launches an isolated
-`hc` terminal and reports whether OSC 7501 arrived, whether turn end rests in
-`idle` or `done`, and whether a second knock is accepted.
+Verify any custom, updated, or saved Bot CLI before assigning production work
+with `tearoom agent probe (--command <prog> [--arg ...] | --bot <bot>) [--cwd <dir>]`,
+which launches an isolated `hc` terminal (avoiding `/` by falling back to the
+Bot home, workspace root, or `$HOME`) and reports `cwd`, trimmed terminal
+`output` (to diagnose bad flags or startup trust/login prompts), whether OSC
+7501 arrived, whether turn end rests in `idle` or `done`, and whether a second
+knock is accepted.
 
 ## Startup and observed readiness
 

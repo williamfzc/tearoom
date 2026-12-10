@@ -53,6 +53,7 @@ pub async fn project_send(
     idempotency_key: Option<String>,
     json: Option<String>,
     attachments: Option<Vec<Value>>,
+    follow_up: Option<bool>,
 ) -> Result<Value, String> {
     ws::project_send(
         project,
@@ -64,6 +65,7 @@ pub async fn project_send(
         idempotency_key,
         json,
         attachments,
+        follow_up,
     )
     .await
 }

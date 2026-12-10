@@ -1,4 +1,5 @@
 //! Worker command surface; lifecycle transitions stay in Store/runtime.
+use super::agent::resolve_agent_command;
 use super::views::{worker_summary, Live};
 use super::{author, open_store, parse, print_json, refuse_worker, require};
 use crate::core::OWNER_AUTHOR;
@@ -237,7 +238,7 @@ pub(super) fn resolve_wake_worker_command(
     let policy = store.worker_policy()?;
     let resolved = if !agent.is_empty() {
         let model = policy.effective_model(agent, model, true);
-        resolve_agent_command(agent, &model)?
+        super::agent::resolve_agent_command(agent, &model)?
     } else {
         let mut resolved = vec![command.to_owned()];
         resolved.extend(args.iter().cloned());
@@ -245,52 +246,4 @@ pub(super) fn resolve_wake_worker_command(
     };
     policy.validate_command(&resolved, true)?;
     Ok(resolved)
-}
-
-pub(super) fn resolve_agent_command(preset: &str, model: &str) -> Result<Vec<String>> {
-    let name = preset.trim();
-    if name.is_empty() {
-        bail!("--agent cannot be empty")
-    }
-    let mut command = vec![name.to_owned()];
-    match name {
-        "codex" => command.extend(
-            [
-                "--no-daemon",
-                "--dangerously-bypass-approvals-and-sandbox",
-                "-c",
-                "shell_environment_policy.inherit=all",
-            ]
-            .map(str::to_owned),
-        ),
-        "trae" | "traecli" | "traex" => {
-            if name == "trae" && command_available("traecli") {
-                command[0] = "traecli".into();
-            }
-            command.extend(["--permission-mode", "bypass_permissions"].map(str::to_owned));
-        }
-        "claude" | "agy" => command.push("--dangerously-skip-permissions".into()),
-        "pi" => {
-            if command_available("pi-real") {
-                command[0] = "pi-real".into();
-            }
-        }
-        "opencode" => {}
-        _ if name.contains('/') || command_available(name) => {}
-        _ => bail!("Agent preset {name:?} is not installed"),
-    }
-    let model = model.trim();
-    if !model.is_empty() {
-        command.extend(["--model".to_owned(), model.to_owned()]);
-    }
-    crate::collab::ensure_pi_lifecycle(&command)
-}
-
-fn command_available(name: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .any(|path| path.is_file())
 }

@@ -1,6 +1,8 @@
-// Bot state labels shared by navigation and Direct Chat.
-// Reads the IPC status string and the state object used by renderer fixtures.
+// Bot state labels and send expectations shared by navigation, Direct Chat,
+// and Task comments. Reads the IPC status string and the state object used by
+// renderer fixtures.
 import type { BotSession, BotSummary, LivePanelState } from "../ipc/types";
+import type { SendMode } from "./sendMode";
 
 type LiveBot = Partial<Pick<BotSummary, "status" | "activity" | "unread" | "attention" | "activeCount">>;
 
@@ -25,4 +27,25 @@ export function botLiveState(bot?: LiveBot | null, session?: BotSession | null) 
   }
   if (state === "idle" || state === "done") return { tone: "ready", label: "Ready", detail: "", live: false };
   return { tone: "off", label: "Not running", detail: "", live: false };
+}
+
+/** One Bot a send will reach, and whether that Bot is working right now. */
+export interface SendTarget {
+  name: string;
+  working: boolean;
+}
+
+/**
+ * What pressing send will do, stated before anything is queued.
+ * Chat reaches one Bot; a Task comment reaches every mentioned or assigned Bot.
+ */
+export function deliveryHint(targets: SendTarget[], mode: "chat" | "comment", sendMode: SendMode = "enter_queue"): string {
+  if (!targets.length) return "";
+  const follow = sendMode === "enter_followup";
+  if (mode === "chat") return targets[0]!.working ? (follow ? "Enter to follow up · ⌘↵ queue" : "Enter to queue · ⌘↵ follow-up") : `To @${targets[0]!.name}`;
+  const idle = targets.filter((target) => !target.working).map((target) => `@${target.name}`);
+  const busy = targets.filter((target) => target.working).map((target) => `@${target.name}`);
+  if (!busy.length) return `Wakes ${idle.join(", ")}`;
+  if (!idle.length) return follow ? `Follows up ${busy.join(", ")} · ⌘↵ queue` : `Queues for ${busy.join(", ")} · ⌘↵ follow-up`;
+  return `Wakes ${idle.join(", ")} · ${follow ? "follows up" : "queues for"} ${busy.join(", ")}`;
 }

@@ -60,6 +60,7 @@ pub async fn task_note(
     quiet: Option<bool>,
     idempotency_key: Option<String>,
     attachments: Option<Vec<Value>>,
+    follow_up: Option<bool>,
 ) -> Result<Value, String> {
     ws::task_note(
         task,
@@ -70,6 +71,7 @@ pub async fn task_note(
         quiet,
         idempotency_key,
         attachments,
+        follow_up,
     )
     .await
 }

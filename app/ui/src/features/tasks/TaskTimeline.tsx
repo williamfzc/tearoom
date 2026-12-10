@@ -148,8 +148,8 @@ type TimelineEntry =
   | { type: "record"; record: RecordDto; dayLabel: string }
   | { type: "system"; records: RecordDto[]; dayLabel: string };
 
-export function TaskTimeline({ task, links, records, bots, onReply, onOpenFile }: {
-  task: TaskSummary | TaskDetail; links: TaskLinkProps; records: RecordDto[]; bots: BotSummary[];
+export function TaskTimeline({ task, loading, links, records, bots, onReply, onOpenFile }: {
+  task: TaskSummary | TaskDetail; loading?: boolean; links: TaskLinkProps; records: RecordDto[]; bots: BotSummary[];
   onReply: (record: RecordDto) => void;
   onOpenFile?: (target: PreviewTarget) => void;
 }) {
@@ -165,7 +165,9 @@ export function TaskTimeline({ task, links, records, bots, onReply, onOpenFile }
       seenSeqByTask.set(task.id, Math.max(seenSeqByTask.get(task.id) ?? 0, latestMaxSeqRef.current));
     };
   }, [task.id]);
-  if (!activity.length) return <section className="timeline-section"><p className="muted timeline-empty">No activity yet.</p></section>;
+  if (!activity.length) return <section className="timeline-section">{loading
+    ? <div className="loading-skeleton" aria-label="Loading activity" role="status"><div className="skeleton-line is-short" /><div className="skeleton-line is-long" /><div className="skeleton-line is-med" /></div>
+    : <p className="muted timeline-empty">No activity yet.</p>}</section>;
   const firstNewSeq = baselineSeq == null ? null : activity.find((record) => record.seq > baselineSeq && record.author !== "owner")?.seq ?? null;
   const recordsById = new Map(records.map((record) => [record.seq, record]));
   const entries: TimelineEntry[] = [];
@@ -202,7 +204,7 @@ export function TaskTimeline({ task, links, records, bots, onReply, onOpenFile }
           <details className="timeline-system-details" open={expanded.has(groupKey)} onToggle={(event) => {
             if (event.currentTarget.open) expanded.add(groupKey); else expanded.delete(groupKey);
           }}>
-            <summary><span>{entry.records.length === 1 ? systemEventLabel(first) : `${entry.records.length} system events`}</span><Stamp at={last.at} /></summary>
+            <summary><Icon name="chevron" size={12} className="disclosure-chevron" /><span>{entry.records.length === 1 ? systemEventLabel(first) : `${entry.records.length} system events`}</span><Stamp at={last.at} /></summary>
             <div className="timeline-system-items">
               {entry.records.map((item) => <EventRecord key={`${item.scope_id}:${item.seq}`} record={item} bots={bots} taskId={task.id} recordsById={recordsById} links={links} onReply={onReply} onOpenFile={onOpenFile} isNew={firstNewSeq != null && item.seq >= firstNewSeq} />)}
             </div>

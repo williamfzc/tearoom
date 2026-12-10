@@ -1,8 +1,8 @@
 //! The Project write path. `project send` resolves the author, recipients,
-//! reply links, and wake clauses into their stored shape, checks a standing
-//! Record against the Project's open wakes, and hands the Store one payload.
-use super::workers::resolve_agent_command;
+//! reply links, and wake clauses into their stored shape before one append.
+use super::agent::resolve_agent_command;
 use super::{author, open_store, parse, parse_seq, print_json, refuse_worker, require, split_refs};
+use crate::collab::follow_up;
 use crate::collab::wake_payload::check_payload;
 use crate::collab::wake_records::project_open_wakes;
 use crate::collab::wake_validation::validate_wake_clause;
@@ -25,9 +25,9 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
             "idempotency-key",
             "attachment",
         ],
-        &["quiet", "cancel"],
+        &["quiet", "cancel", "follow-up"],
     )?;
-    if a.help("Usage: tearoom project send --project <project> (--text <text> | --json <json>) [--as <author>] [--to @<bot|owner>,...] [--quiet] [--reply-to <seq> [--cancel]] [--attachment <json>] [--idempotency-key <key>]") {
+    if a.help("Usage: tearoom project send --project <project> (--text <text> | --json <json>) [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--attachment <json>] [--idempotency-key <key>]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -95,6 +95,17 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
             )
         })?;
     }
+    // Delivery intent, not stored state: the Record above is already durable.
+    if a.switches.contains("follow-up") {
+        let bots = follow_up::project_recipients(&content);
+        if !bots.is_empty() {
+            if let Err(error) = super::hc_runtime(&store).and_then(|runtime| {
+                follow_up::deliver_project(&store, &runtime, &project.id, &bots)
+            }) {
+                eprintln!("follow-up not delivered: {error:#}");
+            }
+        }
+    }
     print_json(&record)
 }
 
@@ -111,12 +122,8 @@ fn text_form_content(
     let text = a.get("text");
     let mut object = Map::new();
     object.insert("text".into(), json!(text));
-    let refs = attachments::parse_references(
-        a.repeated
-            .get("attachment")
-            .map(Vec::as_slice)
-            .unwrap_or(&[]),
-    )?;
+    let attached = a.repeated.get("attachment");
+    let refs = attachments::parse_references(attached.map(Vec::as_slice).unwrap_or(&[]))?;
     if !refs.is_empty() {
         object.insert("attachments".into(), serde_json::to_value(refs)?);
     }
@@ -126,16 +133,14 @@ fn text_form_content(
     let mentions = if cancel {
         object.insert("cancel".into(), Value::Bool(true));
         if let Err(refusal) = check_standing(store, project, author, &object) {
-            // A lost response may be retried after this very Record closed the
-            // Wake. The Store still compares the normalized payload fingerprint.
+            // A retry may follow the Record that closed the Wake; the Store compares fingerprints.
             if !store.has_project_record_key(&project.id, author, a.get("idempotency-key"))? {
                 return Err(refusal);
             }
         }
         Vec::new()
     } else if a.get("to").trim().is_empty() {
-        // A 1-Bot Project is direct chat: the owner is understood to be
-        // talking to the sole Bot unless the note is made quiet.
+        // A 1-Bot Project is direct chat unless the note is made quiet.
         if project.bots.len() == 1 && !a.switches.contains("quiet") && author == OWNER_AUTHOR {
             project.bots.clone()
         } else {
@@ -147,9 +152,8 @@ fn text_form_content(
     if !mentions.is_empty() {
         object.insert("mentions".into(), json!(mentions));
     }
-    let plain = object.len() == 1;
     let wakes_bots = mentions.iter().any(|recipient| recipient != OWNER_AUTHOR);
-    let content = if plain {
+    let content = if object.len() == 1 {
         serde_json::to_string(text)?
     } else {
         Value::Object(object).to_string()
@@ -202,14 +206,16 @@ pub(super) fn json_form_content(
     } else {
         check_payload(&map, &project.id, &[], &[]).map_err(|e| anyhow!(e.0))?;
     }
-    if map.contains_key("ask") && !addresses_owner(&map) {
+    let addresses_owner = map
+        .get("mentions")
+        .and_then(Value::as_array)
+        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(OWNER_AUTHOR)));
+    if map.contains_key("ask") && !addresses_owner {
         bail!("an ask must address @owner in mentions");
     }
     if map.contains_key("wake") {
-        map.insert(
-            "wake".into(),
-            normalized_wake(store, project, author, &map)?,
-        );
+        let wake = normalized_wake(store, project, author, &map)?;
+        map.insert("wake".into(), wake);
     }
     let wakes_bots = map.contains_key("wake")
         || map.contains_key("wake_control")
@@ -218,12 +224,6 @@ pub(super) fn json_form_content(
             .and_then(Value::as_array)
             .is_some_and(|items| items.iter().any(|item| item.as_str() != Some(OWNER_AUTHOR)));
     Ok((Value::Object(map).to_string(), wakes_bots))
-}
-
-fn addresses_owner(map: &Map<String, Value>) -> bool {
-    map.get("mentions")
-        .and_then(Value::as_array)
-        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(OWNER_AUTHOR)))
 }
 
 /// Resolve a wake's recipients and Task to immutable ids and validate the
@@ -256,10 +256,8 @@ fn normalized_wake(
         if w.get("command").is_none() {
             if let Some(agent) = w.get("agent").and_then(Value::as_str).map(str::to_owned) {
                 let model = w.get("model").and_then(Value::as_str).unwrap_or("");
-                w.insert(
-                    "command".into(),
-                    json!(resolve_agent_command(&agent, model)?),
-                );
+                let command = resolve_agent_command(&agent, model)?;
+                w.insert("command".into(), json!(command));
             }
         }
     }
@@ -290,10 +288,8 @@ fn check_standing(
         .collect();
     let open: Vec<u64> = open.iter().map(|w| w.seq).collect();
     check_payload(map, &project.id, &unexpired, &open).map_err(|e| anyhow!(e.0))?;
-    if map.contains_key("cancel")
-        && author != OWNER_AUTHOR
-        && !project.bots.iter().any(|b| b == author)
-    {
+    let may_cancel = author == OWNER_AUTHOR || project.bots.iter().any(|b| b == author);
+    if map.contains_key("cancel") && !may_cancel {
         bail!("only the owner or a Bot on this Project may cancel a wake");
     }
     Ok(())

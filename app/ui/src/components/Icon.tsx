@@ -3,28 +3,51 @@
 const paths: Record<string, string> = {
   settings: "M4 7h8m4 0h4M4 17h4m4 0h8",
   chevron: "m9 6 6 6-6 6",
-  alert: "M12 8v5M12 16h.01",
-  progress: "M12 3a9 9 0 1 1-6.36 2.64",
-  waiting: "M8 12h8",
+  close: "M6 6l12 12M18 6 6 18",
+  plus: "M12 5v14M5 12h14",
+  terminal: "m5 8 4 4-4 4m6 0h8",
+  check: "M5 12.5l4.2 4.2L19 7.5",
+  alert: "M12 8v4.5",
+  waiting: "M12 7.5V12l3 1.8",
   done: "M8.5 12.5l2.2 2.2L15.5 9.8",
+  canceled: "M9.2 9.2l5.6 5.6m0-5.6-5.6 5.6",
   attach: "m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48",
   send: "M12 19V5m-6 6 6-6 6 6",
   reply: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H13",
-  spinner: "M12 3a9 9 0 0 1 9 9",
+  spinner: "M12 3a9 9 0 0 1 8.46 5.92",
+  expand: "M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3",
+  collapse: "M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3",
+};
+const fills: Record<string, string> = {
+  progress: "M12 6.5a5.5 5.5 0 0 1 0 11Z",
 };
 const circles: Record<string, [number, number, number][]> = {
   settings: [[14, 7, 2], [10, 17, 2]],
   alert: [[12, 12, 9]],
-  more: [[5, 12, 1.5], [12, 12, 1.5], [19, 12, 1.5]],
+  todo: [[12, 12, 9]],
+  progress: [[12, 12, 9]],
   waiting: [[12, 12, 9]],
   done: [[12, 12, 9]],
+  canceled: [[12, 12, 9]],
+};
+const dots: Record<string, [number, number, number][]> = {
+  alert: [[12, 16, 1]],
+  more: [[5, 12, 1.4], [12, 12, 1.4], [19, 12, 1.4]],
 };
 
-export function Icon({ name, size = 16 }: { name: string; size?: number }) {
-  return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+export type IconName =
+  | "settings" | "chevron" | "close" | "plus" | "terminal"
+  | "check" | "alert" | "more" | "todo" | "progress" | "waiting"
+  | "done" | "canceled" | "attach" | "send" | "reply" | "spinner"
+  | "expand" | "collapse";
+
+export function Icon({ name, size = 16, className }: { name: IconName | string; size?: number; className?: string }) {
+  return <svg className={className} viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
     strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {name === "spinner" && <circle cx={12} cy={12} r={9} opacity={0.24} />}
+    {name === "spinner" && <circle cx={12} cy={12} r={9} opacity={0.22} />}
     {paths[name] && <path d={paths[name]} />}
+    {fills[name] && <path d={fills[name]} fill="currentColor" stroke="none" />}
     {circles[name]?.map(([cx, cy, r]) => <circle key={`${cx},${cy}`} cx={cx} cy={cy} r={r} />)}
+    {dots[name]?.map(([cx, cy, r]) => <circle key={`d-${cx},${cy}`} cx={cx} cy={cy} r={r} fill="currentColor" stroke="none" />)}
   </svg>;
 }

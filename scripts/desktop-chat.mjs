@@ -835,11 +835,14 @@ await runScenario("decoupled Projects + lower-rail Bots Direct Chat + Settings m
     await pending.getByText("Which task should we ship first?").isVisible()
     && await chat.getByText("Earlier coordination note", { exact: true }).isVisible()
     && await archived.getByRole("button", { name: "#1", exact: true }).isVisible());
-  const botMenu = page.getByRole("button", { name: "Bot recovery menu" });
+  const botMenu = page.getByRole("button", { name: "Bot menu" });
   await botMenu.click();
   const menu = page.getByRole("menu");
-  check("the Bot menu has recovery controls and no dedicated plan action",
-    await menu.getByRole("menuitem", { name: "Restart Bot session" }).isVisible()
+  check("the Bot menu offers terminal and new-session actions only",
+    await menu.getByRole("menuitem", { name: "Open terminal" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "New session" }).isVisible()
+    && await menu.getByRole("menuitem", { name: "Restart Bot session" }).count() === 0
+    && await menu.getByRole("menuitem", { name: "Retry / reset delivery" }).count() === 0
     && await menu.getByRole("menuitem", { name: "View latest plan" }).count() === 0);
   await page.keyboard.press("Escape");
   await archived.getByRole("button", { name: "plan.png", exact: true }).click();
@@ -1259,6 +1262,8 @@ await runScenario("Task assignees + Decision card + Unified Timeline + Comment c
     && await page.locator("#side-peek .workers-drawer, #side-peek .worker-history").count() === 0);
   await page.getByRole("button", { name: "Close Task" }).click();
   await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "Post-delivery verification note", bot, true), [taskId, piId]);
+  // Finished groups stay collapsed by default; expand Done to revisit the Task.
+  await page.locator("#workspace-view .task-group", { hasText: "Done" }).locator("summary").click();
   await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"]`).click();
   await page.getByRole("tab", { name: /^Activity$/ }).click();
   await page.locator("#side-peek .timeline-new-divider").waitFor();
@@ -1313,7 +1318,7 @@ await runScenario("Split View Bot terminal + HTML deliverable preview + Light ca
 
   await page.locator("#rail-bots .rail-bot-item").first().click();
   await page.waitForSelector("#workspace-view .bot-direct-page");
-  await page.getByRole("button", { name: "Bot recovery menu", exact: true }).click();
+  await page.getByRole("button", { name: "Bot menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Open terminal", exact: true }).click();
   await page.waitForSelector("#drawer:not([hidden])");
   const rects = await page.evaluate(() => ({
@@ -1349,7 +1354,7 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
   await page.locator("#rail-bots .rail-bot-item").first().click();
   await page.waitForSelector("#workspace-view .bot-direct-page");
   const openBotTerminal = async () => {
-    await page.getByRole("button", { name: "Bot recovery menu", exact: true }).click();
+    await page.getByRole("button", { name: "Bot menu", exact: true }).click();
     await page.getByRole("menuitem", { name: "Open terminal", exact: true }).click();
   };
   await openBotTerminal();
@@ -1361,19 +1366,8 @@ await runScenario("Terminal target toggle, switching, and bounded scroll", async
   await openBotTerminal();
   await page.waitForSelector("#drawer:not([hidden])");
   await page.waitForFunction(() => window.__STATE__.calls.some(({ cmd }) => cmd === "attach_panel"));
-  await page.waitForTimeout(50);
-  const restartCounts = await page.evaluate(() => ({
-    detach: window.__STATE__.calls.filter(({ cmd }) => cmd === "detach_panel").length,
-    attach: window.__STATE__.calls.filter(({ cmd }) => cmd === "attach_panel").length,
-  }));
-  await page.locator("#drawer-restart").click();
-  await page.waitForFunction((before) =>
-    window.__STATE__.calls.some(({ cmd, args }) => cmd === "project_restart" && args.confirm === true)
-    && window.__STATE__.calls.filter(({ cmd }) => cmd === "detach_panel").length > before.detach
-    && window.__STATE__.calls.filter(({ cmd }) => cmd === "attach_panel").length > before.attach,
-  restartCounts);
-  check("Fresh restart in TerminalDrawer keeps the drawer open and reconnects",
-    await page.locator("#drawer:not([hidden])").isVisible());
+  check("Bot terminal drawer keeps no restart action in its top bar",
+    await page.locator("#drawer-stop").count() === 0 && await page.locator("#drawer-restart").count() === 0);
   await page.waitForTimeout(350);
   await page.locator(`#workspace-view .task-link[data-task-id="${taskId}"]`).click();
   await page.waitForSelector("#side-peek:not([hidden])");
@@ -1591,7 +1585,7 @@ await runScenario("Resizable navigation, board, and Task panes", async (page) =>
   await page.screenshot({ animations: "disabled", path: "/tmp/tearoom-check-resizable-light.png" });
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "light" });
 
-await runScenario("Bot session escape hatches and workspace runtime recovery", async (page) => {
+await runScenario("Bot session reset and workspace runtime recovery", async (page) => {
   await openWorkspace(page);
   await createBotViaRail(page);
   const directId = await page.evaluate(() => window.__STATE__.bots[0].directProjectId);
@@ -1601,7 +1595,7 @@ await runScenario("Bot session escape hatches and workspace runtime recovery", a
   }), [directId, botId]);
   await page.getByText("A stuck prompt", { exact: true }).waitFor();
 
-  const menuSummary = page.locator(".bot-direct-page [aria-label='Bot recovery menu']");
+  const menuSummary = page.locator(".bot-direct-page [aria-label='Bot menu']");
   await menuSummary.click();
   await page.getByRole("menuitem", { name: "New session", exact: true }).click();
   await page.waitForSelector(".session-reset-divider");
@@ -1613,15 +1607,10 @@ await runScenario("Bot session escape hatches and workspace runtime recovery", a
     newSessionCall?.args?.confirm === true && newSessionCall?.args?.project === directId);
 
   await menuSummary.click();
-  await page.getByRole("menuitem", { name: "Restart Bot session", exact: true }).click();
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "project_restart"));
-  check("Restart Bot session uses the confirmed project restart command",
-    await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "project_restart" && call.args.confirm === true)));
-  await menuSummary.click();
-  await page.getByRole("menuitem", { name: "Retry / reset delivery", exact: true }).click();
-  await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "reset_knock"));
-  check("Reset delivery is available beside the other Bot recovery actions",
-    await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "reset_knock")));
+  check("the Bot menu no longer duplicates runtime recovery actions",
+    await page.getByRole("menuitem", { name: "Restart Bot session", exact: true }).count() === 0
+    && await page.getByRole("menuitem", { name: "Retry / reset delivery", exact: true }).count() === 0);
+  await page.keyboard.press("Escape");
 
   await page.evaluate(() => { window.__STATE__.serviceError = "cleanup failed: hc unavailable"; });
   await page.waitForSelector("#workspace-notice [data-action='open-runtime-recovery']");
@@ -2041,48 +2030,33 @@ await runScenario("Task Wait strip lifecycle, command wait, and ProjectWakes iso
   await createTask(page, "Await external vendor", "Wait for reply or verification script.");
   const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
 
-  // Add wait… must NOT be offered on a `todo` Task.
+  // The Task menu keeps only Edit and Delete; waits are created through the CLI.
   const taskMenuBtn = page.locator("#side-peek").getByRole("button", { name: "Task menu", exact: true });
   await taskMenuBtn.click();
-  check("Add wait… is hidden on todo Tasks",
-    await page.getByRole("menuitem", { name: "Add wait…", exact: true }).count() === 0);
+  check("Task menu keeps only Edit and Delete after wait creation moves to the CLI",
+    await page.getByRole("menuitem", { name: "Edit title & criteria", exact: true }).isVisible()
+    && await page.getByRole("menuitem", { name: "Delete Task", exact: true }).isVisible()
+    && await page.getByRole("menuitem", { name: "Add wait…", exact: true }).count() === 0);
   await page.keyboard.press("Escape");
+  check("Task Side Peek renders no inline wait form", await page.locator("#side-peek .task-wait-form").count() === 0);
 
-  // Transition to in_progress -> Add wait… becomes available.
-  await page.locator("#side-peek select[name='status']").selectOption("in_progress");
-  await page.waitForFunction((tid) => window.__STATE__.tasks.find((t) => t.id === tid)?.status === "in_progress", taskId);
-  await taskMenuBtn.click();
-  const addWaitItem = page.getByRole("menuitem", { name: "Add wait…", exact: true });
-  await addWaitItem.waitFor();
-  await addWaitItem.click();
-
-  // Create a timer wait (30 minutes).
-  const waitForm = page.locator("#side-peek .task-wait-form");
-  await waitForm.waitFor();
-  await waitForm.getByLabel("After").fill("30");
-  await waitForm.getByLabel("Unit").selectOption("minutes");
-  await waitForm.getByLabel("Wait note").fill("Check vendor email reply");
-  await waitForm.getByRole("button", { name: "Start wait", exact: true }).click();
-
+  // Seed a Task-bound timer wait, as `wake create --task` would.
+  const waitSeq = await page.evaluate(([pid, tid, bid]) => window.__MOCK__.seedWake(pid, {
+    task: tid, text: "Check vendor email reply", to: [bid],
+    schedule: { kind: "in", seconds: 1800 },
+    nextRun: new Date(Date.now() + 1800_000).toISOString(),
+  }).seq, [projectId, taskId, botId]);
   const waitStrip = page.locator("#side-peek .wait-strip");
   await waitStrip.waitFor();
-  const waitSeq = Number(await waitStrip.getAttribute("data-wake-seq"));
-  check("timer wait invokes wake_create with task binding and renders monochrome wait-strip",
-    await page.evaluate(([pid, tid, bid]) => {
-      const call = [...window.__STATE__.calls].reverse().find((c) => c.cmd === "wake_create");
-      return call?.args?.project === pid
-        && call.args.task === tid
-        && call.args.inSecs === 1800
-        && call.args.to?.[0] === bid
-        && call.args.text === "Check vendor email reply";
-    }, [projectId, taskId, botId])
+  check("seeded timer wait renders the monochrome wait-strip with its Task binding",
+    Number(await waitStrip.getAttribute("data-wake-seq")) === waitSeq
     && (await waitStrip.locator(".wait-strip-badge").textContent()) === "Waiting"
     && (await waitStrip.locator(".wait-strip-title").textContent()) === "Check vendor email reply"
     && (await waitStrip.textContent()).includes("Wakes @pi"));
 
-  // Add wait… is hidden while a wait is already active.
+  // The Task menu stays free of wait controls while the wait is active.
   await taskMenuBtn.click();
-  check("Add wait… is hidden while the Task already has an active wait",
+  check("Task menu still hides wait controls while a wait is active",
     await page.getByRole("menuitem", { name: "Add wait…", exact: true }).count() === 0);
   await page.keyboard.press("Escape");
 
@@ -2117,31 +2091,22 @@ await runScenario("Task Wait strip lifecycle, command wait, and ProjectWakes iso
   await page.locator("#drawer-close").click();
   await page.waitForSelector("#drawer", { state: "hidden" });
 
-  // Cancel wait returns Task to in_progress and allows creating a command wait.
+  // Cancel wait returns Task to in_progress; a seeded command wait still renders.
   await waitStrip.getByRole("button", { name: "Cancel wait", exact: true }).click();
   await waitStrip.waitFor({ state: "detached" });
   check("Cancel wait clears the wait strip and resumes the Task to in_progress",
     await page.evaluate(([seq, tid]) => window.__STATE__.calls.some((c) => c.cmd === "wake_cancel" && c.args.wakeSeq === seq)
       && window.__STATE__.tasks.find((t) => t.id === tid)?.status === "in_progress", [waitSeq, taskId]));
 
-  // Create a command wait.
-  await taskMenuBtn.click();
-  await page.getByRole("menuitem", { name: "Add wait…", exact: true }).click();
-  await waitForm.waitFor();
-  await waitForm.getByLabel("Wait for").selectOption("command");
-  await waitForm.getByLabel("Command", { exact: true }).fill("./scripts/verify.sh --fast");
-  await waitForm.getByLabel("Wait note").fill("Wait for verify script");
-  await waitForm.getByRole("button", { name: "Start wait", exact: true }).click();
+  // Seed a command wait and verify the strip renders its argv.
+  await page.evaluate(([pid, tid, bid]) => window.__MOCK__.seedWake(pid, {
+    task: tid, text: "Wait for verify script", to: [bid],
+    schedule: { kind: "in", seconds: 1800 },
+    run: { command: ["./scripts/verify.sh", "--fast"] },
+  }), [projectId, taskId, botId]);
   await waitStrip.waitFor();
-  check("command wait invokes wake_create with run argv and renders the command in wait-strip",
-    await page.evaluate(([pid, tid]) => {
-      const call = [...window.__STATE__.calls].reverse().find((c) => c.cmd === "wake_create");
-      return call?.args?.project === pid
-        && call.args.task === tid
-        && call.args.inSecs === undefined
-        && JSON.stringify(call.args.run) === JSON.stringify(["./scripts/verify.sh", "--fast"]);
-    }, [projectId, taskId])
-    && (await waitStrip.textContent()).includes("./scripts/verify.sh --fast")
+  check("command wait renders its argv in the wait-strip",
+    (await waitStrip.textContent()).includes("./scripts/verify.sh --fast")
     && (await waitStrip.locator(".wait-strip-title").textContent()) === "Wait for verify script");
 });
 
@@ -2259,7 +2224,7 @@ await runScenario("DESIGN.md layout invariants: 56px topbars, rail axis, respons
   }
 }, { viewport: { width: 1440, height: 820 }, colorScheme: "dark" });
 
-await runScenario("Task Side-Thread UI: botSessions strip, task terminal, and New task session", async (page) => {
+await runScenario("Task Side-Thread UI: botSessions strip and task terminal", async (page) => {
   await openWorkspace(page);
   await createBotViaRail(page, "GLM-5.3-Flash");
   await createZeroBotProject(page, "Side Threads");
@@ -2293,19 +2258,8 @@ await runScenario("Task Side-Thread UI: botSessions strip, task terminal, and Ne
   await page.waitForFunction(([tid, bid]) => window.__STATE__.calls.some(({ cmd, args }) =>
     cmd === "attach_panel" && args.task === tid && args.bot === bid && !args.project && !args.worker), [taskId, botId]);
   check("Task Bot terminal trigger opens the { task, bot } side-thread terminal", true);
-  await page.waitForTimeout(50);
-  const taskRestartCounts = await page.evaluate(([tid, bid]) => ({
-    detach: window.__STATE__.calls.filter(({ cmd }) => cmd === "detach_panel").length,
-    attach: window.__STATE__.calls.filter(({ cmd, args }) => cmd === "attach_panel" && args.task === tid && args.bot === bid).length,
-  }), [taskId, botId]);
-  await page.locator("#drawer-restart").click();
-  await page.waitForFunction(([tid, bid, before]) =>
-    window.__STATE__.calls.some(({ cmd, args }) => cmd === "task_bot_restart" && args.task === tid && args.bot === bid && args.confirm === true)
-    && window.__STATE__.calls.filter(({ cmd }) => cmd === "detach_panel").length > before.detach
-    && window.__STATE__.calls.filter(({ cmd, args }) => cmd === "attach_panel" && args.task === tid && args.bot === bid).length > before.attach,
-  [taskId, botId, taskRestartCounts]);
-  check("Fresh restart on a Task Bot terminal keeps the drawer open and reconnects",
-    await page.locator("#drawer:not([hidden])").isVisible());
+  check("Task Bot terminal drawer keeps no restart action in its top bar",
+    await page.locator("#drawer-stop").count() === 0 && await page.locator("#drawer-restart").count() === 0);
   await page.locator("#drawer-close").click();
   await page.waitForSelector("#drawer", { state: "hidden" });
 
@@ -2327,20 +2281,16 @@ await runScenario("Task Side-Thread UI: botSessions strip, task terminal, and Ne
     cmd === "task_bot_restart" && args.task === tid && args.bot === bid && args.confirm === true).length > before, [taskId, botId, taskBotRestartsBefore]);
   check("Restart button on TaskBotThreads invokes confirmed task_bot_restart", true);
 
-  // Task ⋯ menu exposes Open Bot terminal, New task session, and Restart task session.
+  // Task ⋯ menu keeps Edit and Delete only; session recovery stays on TaskBotThreads.
   const taskMenuBtn = page.locator("#side-peek").getByRole("button", { name: "Task menu", exact: true });
   await taskMenuBtn.click();
-  check("Task menu exposes Task side-thread session controls",
-    await page.getByRole("menuitem", { name: "Open Bot terminal", exact: true }).isVisible()
-    && await page.getByRole("menuitem", { name: "New task session", exact: true }).isVisible()
-    && await page.getByRole("menuitem", { name: "Restart task session", exact: true }).isVisible());
-  await page.getByRole("menuitem", { name: "New task session", exact: true }).click();
-  await page.waitForSelector("#side-peek .session-reset-divider");
-  check("New task session invokes task_bot_new_session and renders session_reset divider in Activity",
-    await page.evaluate(([tid, bid]) => window.__STATE__.calls.some(({ cmd, args }) =>
-      cmd === "task_bot_new_session" && args.task === tid && args.bot === bid && args.confirm === true), [taskId, botId])
-    && (await page.locator("#side-peek .session-reset-divider").textContent()).includes("New task session")
-    && (await page.locator("#side-peek .session-reset-divider").textContent()).includes("@pi"));
+  check("Task menu keeps only Edit and Delete",
+    await page.getByRole("menuitem", { name: "Edit title & criteria", exact: true }).isVisible()
+    && await page.getByRole("menuitem", { name: "Delete Task", exact: true }).isVisible()
+    && await page.getByRole("menuitem", { name: "Open Bot terminal", exact: true }).count() === 0
+    && await page.getByRole("menuitem", { name: "New task session", exact: true }).count() === 0
+    && await page.getByRole("menuitem", { name: "Restart task session", exact: true }).count() === 0);
+  await page.keyboard.press("Escape");
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
 server.close();

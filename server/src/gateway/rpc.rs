@@ -35,7 +35,7 @@ pub async fn dispatch(Path(command): Path<String>, body: Bytes) -> ApiResult {
         "available_agents" => map_res(agent_discovery::available_agents().await),
         "agent_probe" => {
             let a: AgentProbeArgs = parse_args(payload)?;
-            map_res(agent_discovery::agent_probe(a.command, a.timeout_secs).await)
+            map_res(agent_discovery::agent_probe(a.command, a.timeout_secs, a.cwd).await)
         }
         "hc_template_save" => {
             let a: HcTemplateSaveArgs = parse_args(payload)?;
@@ -114,6 +114,7 @@ pub async fn dispatch(Path(command): Path<String>, body: Bytes) -> ApiResult {
                     a.idempotency_key,
                     a.json,
                     a.attachments,
+                    a.follow_up,
                 )
                 .await,
             )

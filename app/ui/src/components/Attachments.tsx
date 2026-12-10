@@ -6,6 +6,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import type { AttachmentRef } from "../ipc/types";
 import type { Editor } from "@tiptap/core";
 import { transport } from "../ipc/transport";
+import { Icon } from "./Icon";
 import { openLightbox, type PreviewTarget } from "./MediaPreview";
 
 interface Item { id: number; file: File; status: "uploading" | "ready" | "error"; error?: string; ref?: AttachmentRef; previewUrl?: string }
@@ -126,15 +127,15 @@ export const Attachments = forwardRef<AttachmentHandle, Props>(function Attachme
           <button type="button" className="attachment-thumb-btn" aria-label={`Preview ${label}`} onClick={() => openLightbox(label, item.previewUrl!)}>
             <img className="attachment-thumb-img" src={item.previewUrl} alt={label} />
           </button>
-          {item.status === "uploading" && <span className="attachment-thumb-badge">…</span>}
+          {item.status === "uploading" && <span className="attachment-thumb-badge" aria-label="Uploading"><Icon name="spinner" size={11} className="spin-icon" /></span>}
           {item.status === "error" && <button type="button" className="secondary attachment-thumb-retry" onClick={() => void upload(item.file, item)}>Retry</button>}
-          <button type="button" className="icon-button attachment-thumb-remove" aria-label={`Remove ${item.file.name}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}>×</button>
+          <button type="button" className="icon-button attachment-thumb-remove" aria-label={`Remove ${item.file.name}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}><Icon name="close" size={11} /></button>
         </div>
       ) : (
         <div className={`attachment-chip is-${item.status}`} key={item.id}>
-          <span className="attachment-name">{label}</span>{item.status === "uploading" && <span className="muted">Uploading…</span>}{item.error && <span className="error">{item.error}</span>}
+          <span className="attachment-name">{label}</span>{item.status === "uploading" && <span className="inline-loading is-compact"><Icon name="spinner" size={11} className="spin-icon" />Uploading…</span>}{item.error && <span className="error">{item.error}</span>}
           {item.status === "error" && <button type="button" className="secondary" onClick={() => void upload(item.file, item)}>Retry</button>}
-          <button type="button" className="icon-button" aria-label={`Remove ${item.file.name}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}>×</button>
+          <button type="button" className="icon-button" aria-label={`Remove ${item.file.name}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}><Icon name="close" size={13} /></button>
         </div>
       );
     })}</div>}

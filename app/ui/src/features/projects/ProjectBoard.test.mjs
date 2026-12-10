@@ -1,0 +1,149 @@
+/**
+ * Unit tests for the Project Board grouping and disclosure rules.
+ *
+ * app/ui has no test runner, so this uses Node's built-in test runner plus
+ * Vite's SSR module loader (both already installed) and needs no config:
+ *   node --test src/features/projects/ProjectBoard.test.mjs
+ */
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+
+let server;
+let ProjectBoard;
+let boardGroupPlan;
+
+before(async () => {
+  server = await createServer({
+    root: fileURLToPath(new URL("../../..", import.meta.url)),
+    server: { middlewareMode: true },
+    appType: "custom",
+    logLevel: "error",
+  });
+  ({ ProjectBoard, boardGroupPlan } = await server.ssrLoadModule("/src/features/projects/ProjectBoard.tsx"));
+});
+
+after(() => server.close());
+
+// An active worker keeps each row on the SSR-safe path: the idle LiveTime
+// clock is client-only, and TaskSignal skips it while a worker is running.
+const task = (over = {}) => ({
+  id: "t", number: 1, title: "Task", status: "todo", tags: [], needsYou: [],
+  workers: { active: 1 }, ...over,
+});
+const filters = (over = {}) => ({ query: "", status: "all", tag: "all", needs: false, ...over });
+const plan = (tasks, over) => boardGroupPlan(tasks, filters(over));
+const group = (result, key) => result.groups.find((item) => item.key === key);
+const render = (tasks) => renderToStaticMarkup(React.createElement(ProjectBoard, {
+  project: { id: "project-1", title: "Project" }, tasks, bots: [], activeTaskId: null,
+}));
+const openGroups = (html) => (html.match(/<details class="task-group" open="">/g) || []).length;
+
+test("a board with only finished Tasks collapses Done and Canceled", () => {
+  const html = render([
+    task({ id: "done-1", title: "Shipped", status: "delivered" }),
+    task({ id: "canceled-1", title: "Dropped", status: "canceled" }),
+  ]);
+  assert.equal(openGroups(html), 0);
+  assert.match(html, /<span>Done 1<\/span>/);
+  assert.match(html, /<span>Canceled 1<\/span>/);
+});
+
+test("an idle board shows the All clear panel with a Create task action", () => {
+  const html = render([task({ id: "done-1", status: "delivered" })]);
+  assert.match(html, /All clear — no active tasks\./);
+  assert.match(html, />Create task<\/button>/);
+});
+
+test("an open Task keeps the idle panel away and Done collapsed", () => {
+  const html = render([
+    task({ id: "todo-1", title: "Open", status: "todo" }),
+    task({ id: "done-1", title: "Shipped", status: "delivered" }),
+  ]);
+  assert.doesNotMatch(html, /All clear/);
+  assert.equal(openGroups(html), 1);
+  assert.match(html, /<span>To do 1<\/span>/);
+});
+
+test("a project with no Tasks keeps the existing empty state", () => {
+  const html = render([]);
+  assert.match(html, /No tasks yet/);
+  assert.doesNotMatch(html, /All clear/);
+});
+
+test("the default plan marks finished groups collapsed and the board idle", () => {
+  const result = plan([
+    task({ id: "done-1", status: "delivered" }),
+    task({ id: "canceled-1", status: "canceled" }),
+  ]);
+  assert.equal(group(result, "delivered").defaultOpen, false);
+  assert.equal(group(result, "delivered").forceOpen, false);
+  assert.equal(group(result, "canceled").defaultOpen, false);
+  assert.equal(group(result, "canceled").forceOpen, false);
+  assert.equal(result.idle, true);
+});
+
+test("an open Task keeps the board out of the idle state", () => {
+  const result = plan([task({ id: "todo-1", status: "todo" }), task({ id: "done-1", status: "delivered" })]);
+  assert.equal(result.idle, false);
+  assert.equal(group(result, "todo").defaultOpen, true);
+});
+
+test("a Needs-you Task counts as active work for the idle panel", () => {
+  const result = plan([
+    task({ id: "ask-1", needsYou: [{ reason: "ask" }] }),
+    task({ id: "done-1", status: "delivered" }),
+  ]);
+  assert.equal(result.idle, false);
+  assert.equal(group(result, "needs").rows.length, 1);
+});
+
+test("the Delivered status filter forces Done open", () => {
+  const result = plan([
+    task({ id: "done-1", status: "delivered" }),
+    task({ id: "canceled-1", status: "canceled" }),
+  ], { status: "delivered" });
+  assert.equal(group(result, "delivered").forceOpen, true);
+  assert.equal(group(result, "delivered").defaultOpen, false);
+  assert.equal(result.idle, false);
+});
+
+test("the Canceled status filter forces Canceled open", () => {
+  const result = plan([task({ id: "canceled-1", status: "canceled" })], { status: "canceled" });
+  assert.equal(group(result, "canceled").forceOpen, true);
+  assert.equal(result.idle, false);
+});
+
+test("a query that only matches Done forces Done open", () => {
+  const result = plan([
+    task({ id: "done-1", title: "Release notes", status: "delivered" }),
+    task({ id: "canceled-1", title: "Old idea", status: "canceled" }),
+  ], { query: "release" });
+  assert.equal(group(result, "delivered").forceOpen, true);
+  assert.equal(group(result, "canceled").forceOpen, false);
+  assert.equal(result.idle, true);
+});
+
+test("a query matching open and finished work forces Done open but not idle", () => {
+  const result = plan([
+    task({ id: "todo-1", title: "Release plan", status: "todo" }),
+    task({ id: "done-1", title: "Release notes", status: "delivered" }),
+  ], { query: "release" });
+  assert.equal(group(result, "delivered").forceOpen, true);
+  assert.equal(result.idle, false);
+});
+
+test("a tag filter that matches Canceled forces Canceled open", () => {
+  const result = plan([task({ id: "canceled-1", status: "canceled", tags: ["legacy"] })], { tag: "legacy" });
+  assert.equal(group(result, "canceled").forceOpen, true);
+});
+
+test("a query with no matches leaves finished groups closed", () => {
+  const result = plan([task({ id: "done-1", title: "Shipped", status: "delivered" })], { query: "zzz" });
+  assert.equal(result.visible.length, 0);
+  assert.equal(group(result, "delivered").forceOpen, false);
+  assert.equal(result.idle, false);
+});

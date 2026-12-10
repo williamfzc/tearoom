@@ -74,8 +74,12 @@ export function createView(root, state, actions) {
     restoreEditing(snapshot);
   }
 
+  function spinnerMarkup() {
+    return `<svg class="spinner-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" opacity="0.22"/><path d="M12 3a9 9 0 0 1 8.46 5.92"/></svg>`;
+  }
+
   function loadingMarkup() {
-    return `<section class="state-screen"><div class="spinner" aria-hidden="true"></div><p>Opening Tearoom…</p></section>`;
+    return `<section class="state-screen">${spinnerMarkup()}<p>Opening Tearoom…</p></section>`;
   }
 
   function brandMarkMarkup() {
@@ -94,7 +98,8 @@ export function createView(root, state, actions) {
     if (state.screen === "home") body = homeMarkup();
     else if (state.screen === "project") body = projectMarkup();
     else body = taskMarkup();
-    return `<div class="app-shell"><header class="topbar"><div class="brand">${brandMarkMarkup()}<div class="brand-copy"><span class="brand-name">Tearoom</span><span class="brand-context">${escapeHtml(title)}</span></div></div><div class="top-actions"><button class="icon-button" type="button" data-action="refresh" aria-label="Refresh">↻</button><button class="text-button" type="button" data-action="logout">Log out</button></div></header><div class="content">${noticeMarkup()}${body}</div></div>`;
+    const refreshIcon = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`;
+    return `<div class="app-shell"><header class="topbar"><div class="brand">${brandMarkMarkup()}<div class="brand-copy"><span class="brand-name">Tearoom</span><span class="brand-context">${escapeHtml(title)}</span></div></div><div class="top-actions"><button class="icon-button" type="button" data-action="refresh" aria-label="Refresh">${refreshIcon}</button><button class="text-button" type="button" data-action="logout">Log out</button></div></header><div class="content">${noticeMarkup()}${body}</div></div>`;
   }
 
   function homeMarkup() {
@@ -121,7 +126,7 @@ export function createView(root, state, actions) {
   }
 
   function detailBack() {
-    return `<button class="back-button" type="button" data-action="back">‹ Workspace</button>`;
+    return `<button class="back-button" type="button" data-action="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Workspace</button>`;
   }
 
   function projectMarkup() {

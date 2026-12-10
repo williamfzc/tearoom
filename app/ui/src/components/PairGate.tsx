@@ -2,6 +2,7 @@
 // Handles `#invite=<token>` redemption and manual invite paste/submission.
 import { useEffect, useState, type FormEvent } from "react";
 import { onUnauthorized, transport } from "../ipc/transport";
+import { Icon } from "./Icon";
 import { Shell } from "../Shell";
 
 function extractToken(raw: string): string {
@@ -51,8 +52,8 @@ export function RemoteRoot() {
   if (status === "paired") return <Shell />;
   if (status === "checking") {
     return (
-      <main style={{ display: "grid", placeItems: "center", minHeight: "100vh", padding: 24 }}>
-        <p className="muted">Connecting to {host}…</p>
+      <main className="gate">
+        <span className="inline-loading"><Icon name="spinner" size={16} className="spin-icon" />Connecting to {host}…</span>
       </main>
     );
   }

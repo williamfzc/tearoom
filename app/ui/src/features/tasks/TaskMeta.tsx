@@ -3,6 +3,7 @@
 import { Fragment, useRef, useState } from "react";
 import type { TaskDetail, TaskSummary, BotSummary } from "../../ipc/types";
 import { taskStatusLabels } from "../../presentation";
+import { Icon } from "../../components/Icon";
 
 const isClosed = (status: string) => status === "delivered" || status === "canceled";
 const prompts: Record<string, [string, string]> = {
@@ -81,7 +82,7 @@ function TaskAssignees({ task, bots, assign, unassign }: {
     <span className="meta-label">Assigned</span>
     <div className="assignee-strip">
       {task.assignees.map((id) => { const name = bots.find((bot) => bot.id === id)?.name || id; return <span className="assignee-pill" key={id}>
-        <span>@{name}</span><button className="assignee-remove" aria-label={`Unassign @${name}`} type="button" onClick={() => void unassign(id)}>×</button>
+        <span>@{name}</span><button className="assignee-remove" aria-label={`Unassign @${name}`} type="button" onClick={() => void unassign(id)}><Icon name="close" size={11} /></button>
       </span>; })}
       <details className="assignee-picker" ref={picker}>
         <summary className="assignee-add" title="Assign Bot" aria-label="Assign Bot">+ Assign</summary>

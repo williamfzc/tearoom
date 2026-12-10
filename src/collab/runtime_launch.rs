@@ -1,6 +1,6 @@
 //! Shared Bot terminal launch and label-verified lookup for Project sessions
 //! and isolated Task side-threads.
-use super::{stable_label, HcRuntime, PanelStatus};
+use super::{HcRuntime, PanelStatus};
 use crate::core::Bot;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -151,4 +151,16 @@ impl HcRuntime {
             .context("terminal without address")?;
         Ok(Some((address.to_owned(), PanelStatus::reported(&term))))
     }
+}
+
+/// Render the deterministic label used to bind a terminal to one entity.
+pub fn stable_label(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    if value.len() <= 32 && !value.contains(['=', ',', '\n', '\r']) {
+        return value.into();
+    }
+    format!(
+        "lbl-{}",
+        hex::encode(&Sha256::digest(value.as_bytes())[..12])
+    )
 }

@@ -78,6 +78,8 @@ fn generated_guide(bot: &Bot) -> String {
 ## Coordination discipline
 - Treat `--to @bot` as a wakeup doorbell, never a CC; pass `--quiet` for FYI notes that require no turn.
 - Cite prior Task or Project Records by `e<seq>` and files in `$TEAROOM_TASK_FILES` rather than copy-pasting long Worker reports into follow-up prompts.
+- When a request carries research, fix, implementation, or other progress intent, create or take the Task and advance it yourself or via a Worker; leave it in To do only when the owner explicitly asks to defer it.
+- Before spawning, query `tearoom worker policy show` for allowed Agents, the default Agent, and any forced model; never bypass policy with a direct shell call.
 - Prevent file collisions across parallel code-editing Workers by assigning disjoint files or separate `git worktree` `--cwd` paths, and keep review Workers read-only.
 
 Run `tearoom skill` when you need the Task, Worker, or Wake workflow.
@@ -124,6 +126,8 @@ mod tests {
         assert!(agents.contains("Coordination discipline"));
         assert!(agents.contains("wakeup doorbell"));
         assert!(agents.contains("git worktree"));
+        assert!(agents.contains("worker policy show"));
+        assert!(agents.contains("leave it in To do only when the owner explicitly asks"));
         assert!(!agents.contains("## Plan"));
         assert_eq!(fs::read_to_string(home.join("CLAUDE.md")).unwrap(), agents);
     }

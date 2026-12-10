@@ -41,8 +41,8 @@ type TaskTab = "activity" | "workers" | "files";
 const TABS: TaskTab[] = ["activity", "workers", "files"];
 const tabByTask = new Map<string, TaskTab>();
 
-export function TaskDetailSections({ task, links, records, workers, bots, onReply, onOpenFile, onTerminal, mutate, renderFiles }: {
-  task: TaskDetail | TaskSummary; links: TaskLinkProps; records: RecordDto[]; workers: WorkerDto[];
+export function TaskDetailSections({ task, loading, links, records, workers, bots, onReply, onOpenFile, onTerminal, mutate, renderFiles }: {
+  task: TaskDetail | TaskSummary; loading?: boolean; links: TaskLinkProps; records: RecordDto[]; workers: WorkerDto[];
   bots: BotSummary[]; onReply: (record: RecordDto) => void;
   onOpenFile?: (target: PreviewTarget) => void;
   onTerminal(workerId: string, label: string): void;
@@ -53,10 +53,14 @@ export function TaskDetailSections({ task, links, records, workers, bots, onRepl
   useEffect(() => { setSelected(tabByTask.get(task.id) || "activity"); }, [task.id]);
   const select = (value: TaskTab) => { tabByTask.set(task.id, value); setSelected(value); };
   const fileCount = "files" in task ? task.files.filter(Boolean).length : 0;
-  const activeWorkers = workers.some((worker) => ["pending", "launching", "running"].includes(worker.state));
-  const tabs: Array<{ id: TaskTab; name: string; label: string; live?: boolean }> = [
+  const activeWorkers = workers.filter((worker) => ["pending", "launching", "running"].includes(worker.state));
+  const liveTone = activeWorkers.some((worker) => worker.state === "running") ? "working"
+    : activeWorkers.length ? "waking" : "";
+  const workersLabel = activeWorkers.length ? `Workers ${activeWorkers.length}/${workers.length}`
+    : workers.length ? `Workers ${workers.length}` : "Workers";
+  const tabs: Array<{ id: TaskTab; name: string; label: string; tone?: string }> = [
     { id: "activity", name: "task_activity", label: "Activity" },
-    { id: "workers", name: "task_workers", label: workers.length ? `Workers ${workers.length}` : "Workers", live: activeWorkers },
+    { id: "workers", name: "task_workers", label: workersLabel, tone: liveTone },
     { id: "files", name: "task_files", label: fileCount ? `Files ${fileCount}` : "Files" },
   ];
   return <section className="task-content">
@@ -72,10 +76,10 @@ export function TaskDetailSections({ task, links, records, workers, bots, onRepl
           if (nextIndex === undefined) return;
           event.preventDefault(); select(TABS[nextIndex]!);
           document.getElementById(`task-tab-${nextIndex}`)?.focus();
-        }}>{tab.label}{tab.live && <span className="tab-live-dot" aria-hidden="true" />}</button>)}</div>
+        }}>{tab.label}{tab.tone && <span className={`live-dot is-${tab.tone} tab-live-dot`} aria-hidden="true" />}</button>)}</div>
     <div id="task-panel-0" className="task-tab-panel" role="tabpanel"
       aria-labelledby="task-tab-0" hidden={selected !== "activity"}>
-      <TaskTimeline task={task} links={links} records={records} bots={bots} onReply={onReply} onOpenFile={onOpenFile} />
+      <TaskTimeline task={task} loading={loading} links={links} records={records} bots={bots} onReply={onReply} onOpenFile={onOpenFile} />
     </div>
     <div id="task-panel-1" className="task-tab-panel" role="tabpanel"
       aria-labelledby="task-tab-1" hidden={selected !== "workers"}>

@@ -3,7 +3,7 @@ type: architecture
 title: Project Bot sessions and mailbox push-hook delivery
 description: Project Bot sessions, isolated Task side-threads, read-only mailboxes with explicit ack, aggregated doorbell push hooks, Task-based recovery, idle release, and local service.
 tags: [architecture, collaboration, hc, inbox, hooks]
-timestamp: 2026-12-09
+timestamp: 2026-12-10
 ---
 
 # Bot sessions, Task side-threads, and mailbox push-hook delivery
@@ -124,6 +124,17 @@ knocks**:
      without OSC 7501; Tearoom labels this degraded (no `blocked` dialog
      detection) and never guesses readiness from silence on unconfigured CLIs.
      See [agent-integration.md](../reference/agent-integration.md#onboarding-custom-models-and-unsupported-clis).
+6. **Immediate follow-up (`--follow-up`) is delivery intent, not stored
+   state.** `project send --follow-up` and `task note --follow-up` commit the
+   Record and mailbox rows exactly like a queued message; only then does the
+   CLI best-effort nudge each addressed Bot whose session is already `working`,
+   with an explicit `[TEAROOM FOLLOW-UP]` prompt guarded by `if: "working"`
+   ([follow_up.rs](../../src/collab/follow_up.rs)). The prompt points at the
+   same inbox, so the Bot still reads and acknowledges the durable item; a
+   refusal (the terminal settled first) is a no-op and the normal doorbell
+   delivers the message on the next tick. An idle Bot behaves like a plain
+   send. The desktop Composer maps Enter and Cmd/Ctrl+Enter to queue versus
+   follow-up while a Bot works.
 
 ## Trust framing
 
@@ -144,11 +155,11 @@ knocks**:
 
 A live `(Project, Bot)` or `(Task, Bot)` session keeps one conversation across
 knocks until its idle limit or Task closure releases it. Plain replacement is
-available via `tearoom project restart --project <p> --bot <bot>` (Direct Chat
-**Restart Bot session**) and `tearoom task restart --task <t> --bot <bot>`
-(Task Side Peek **Restart task session**), refusing a working process unless
-`--confirm` authorizes the replacement. The attention banner retains its
-**Fresh restart** / **Restart** action.
+available via `tearoom project restart --project <p> --bot <bot>` and
+`tearoom task restart --task <t> --bot <bot>`, refusing a working process
+unless `--confirm` authorizes the replacement. The desktop surfaces recovery
+only where it is needed: **Fresh restart** / **Retry delivery** on the
+attention banner and **Restart** on a blocked Task Bot side-thread.
 
 For a confused context or wedged delivery, **new session**
 (`tearoom project new-session --project <p> --bot <b> --confirm` or

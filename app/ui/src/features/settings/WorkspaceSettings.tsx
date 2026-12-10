@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentDto, WorkerPolicy } from "../../ipc/types";
 import { transport } from "../../ipc/transport";
 import { appearancePreference, setAppearance, type Appearance } from "../../state/appearance";
+import { sendModePreference, setSendMode, type SendMode } from "../../state/sendMode";
+import { Icon } from "../../components/Icon";
 import { RuntimeRecovery } from "./RuntimeRecovery";
 import { RemoteAccess } from "./RemoteAccess";
 
@@ -31,6 +33,8 @@ const SETTINGS_SECTIONS = [
 export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, onSave, onRecovered }: WorkspaceSettingsProps) {
   const [appearance, setPreferredAppearance] = useState(appearancePreference());
   const [appearanceFeedback, setAppearanceFeedback] = useState("");
+  const [sendMode, setPreferredSendMode] = useState(sendModePreference());
+  const [sendModeFeedback, setSendModeFeedback] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
   const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0].id);
 
@@ -77,6 +81,23 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
               </select>
             </label>
             <p className="helper-text settings-feedback" role="status">{appearanceFeedback}</p>
+            <label className="settings-row">
+              <span className="settings-label">When a Bot is working</span>
+              <select
+                className="text-input"
+                name="send_mode"
+                value={sendMode}
+                onChange={(event) => {
+                  const value = event.currentTarget.value as SendMode;
+                  setPreferredSendMode(value);
+                  setSendModeFeedback(setSendMode(value) ? "" : "Send shortcut changed for this session.");
+                }}
+              >
+                <option value="enter_queue">Enter queues · ⌘/Ctrl+Enter follows up</option>
+                <option value="enter_followup">Enter follows up · ⌘/Ctrl+Enter queues</option>
+              </select>
+            </label>
+            <p className="helper-text settings-feedback" role="status">{sendModeFeedback || "Shift+Enter adds a newline. When the Bot is idle, either key sends normally."}</p>
             <div className="settings-row settings-workspace" style={{ borderBottom: 0 }}>
               <label className="settings-label" htmlFor="workspace-path">Workspace location</label>
               <div className="settings-path">
@@ -181,7 +202,8 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
         <details className="menu worker-add" ref={picker}>
           <summary aria-label="Add Agents allowed for Workers">+ Add Agent</summary>
           <div className="menu-panel worker-add-panel">
-            <p className="helper-text worker-scan-status" role="status">
+            <p className={`helper-text worker-scan-status${scanning ? " inline-loading is-compact" : ""}`} role="status">
+              {scanning && <Icon name="spinner" size={12} className="spin-icon" />}
               {scanning ? "Scanning local Agents…" : "Select detected Agents to allow for Workers."}
             </p>
             {detected.filter((agent) => !draft.agents[agent.id]?.allowed).map((agent) => (

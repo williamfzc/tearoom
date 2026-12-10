@@ -7,6 +7,7 @@ use serde_json::Value;
 pub struct AgentProbeArgs {
     pub command: Vec<String>,
     pub timeout_secs: Option<u64>,
+    pub cwd: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +122,7 @@ pub struct ProjectSendArgs {
     pub idempotency_key: Option<String>,
     pub json: Option<String>,
     pub attachments: Option<Vec<Value>>,
+    pub follow_up: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +176,7 @@ pub struct TaskNoteArgs {
     pub quiet: Option<bool>,
     pub idempotency_key: Option<String>,
     pub attachments: Option<Vec<Value>>,
+    pub follow_up: Option<bool>,
 }
 
 #[derive(Deserialize)]

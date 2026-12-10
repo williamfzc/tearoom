@@ -8,8 +8,12 @@ pub async fn available_agents() -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub async fn agent_probe(command: Vec<String>, timeout_secs: Option<u64>) -> Result<Value, String> {
-    ws::agent_probe(command, timeout_secs).await
+pub async fn agent_probe(
+    command: Vec<String>,
+    timeout_secs: Option<u64>,
+    cwd: Option<String>,
+) -> Result<Value, String> {
+    ws::agent_probe(command, timeout_secs, cwd).await
 }
 
 #[tauri::command]

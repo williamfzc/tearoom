@@ -37,6 +37,7 @@ Runtime and recovery:\n\
   hc        inspect or manage embedded terminals\n\
   skill     print the Agent guide or OSC status adapters\n\n\
 Options:\n\
+  --skill   print the Agent guide (alias for skill)\n\
   --version show build and store format information\n\n\
 Environment:\n\
   TEAROOM_HOME       workspace directory (default ~/.tearoom)\n\
@@ -88,7 +89,7 @@ fn execute(args: &[String]) -> Result<()> {
         );
         return Ok(());
     }
-    if command == "skill" {
+    if matches!(command.as_str(), "skill" | "--skill") {
         let parsed = parse(
             rest,
             &[],

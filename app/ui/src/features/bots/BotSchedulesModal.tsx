@@ -3,6 +3,7 @@
  * Lists, controls, inspects, and creates Wake routines on a Bot's direct project.
  */
 import { useState, type FormEvent } from "react";
+import { Icon } from "../../components/Icon";
 import { idempotency, transport } from "../../ipc/transport";
 import type { AgentDto, BotSummary, ProjectWake, WorkerPolicy } from "../../ipc/types";
 import { formatCommandArgv, parseCommandArgv, wakeNextRunLabel, wakeScheduleLabel } from "../../presentation";
@@ -93,7 +94,7 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
         <button type="button" className={creating ? "secondary" : "primary"} onClick={() => { setError(""); setCreating((v) => !v); }}>
           {creating ? "Back to list" : "+ New schedule"}
         </button>
-        <button type="button" className="icon-button" aria-label="Close" onClick={onCancel}>×</button>
+        <button type="button" className="icon-button" aria-label="Close" onClick={onCancel}><Icon name="close" size={15} /></button>
       </div>
     </div>
     {error && <p className="error" role="alert">{error}</p>}
@@ -163,7 +164,7 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
           <div className="schedule-head">
             <span className="task-row-num">e{wake.seq}</span>
             <strong className="schedule-title">{wake.text || "Scheduled wake"}</strong>
-            <span className="schedule-status">{status}</span>
+            <span className="schedule-status">{wake.running && <span className="live-dot is-working" aria-hidden="true" />}{status}</span>
           </div>
           <div className="schedule-meta">{summary}</div>
           {hasDetail && <details className="schedule-details">
@@ -174,7 +175,7 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
           </details>}
           <div className="schedule-actions">
             {wake.running?.name && onWakeTerminal && <button type="button" className="terminal-trigger" aria-label="Open Wake terminal"
-              onClick={() => { onCancel(); onWakeTerminal(bot.directProjectId, wake.seq, wake.running!.occurrence); }}>&gt;_</button>}
+              onClick={() => { onCancel(); onWakeTerminal(bot.directProjectId, wake.seq, wake.running!.occurrence); }}><Icon name="terminal" size={14} /></button>}
             <button type="button" className="secondary" disabled={Boolean(busyKey)}
               onClick={() => void runAction(`${wake.seq}:toggle`, () => (wake.paused ? transport.wakeResume : transport.wakePause)({ project: bot.directProjectId, wakeSeq: wake.seq }))}>
               {wake.paused ? "Resume" : "Pause"}

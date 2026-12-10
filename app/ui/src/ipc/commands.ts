@@ -9,7 +9,7 @@ import type {
 export interface CommandArgs {
   workspace_snapshot: undefined;
   available_agents: undefined;
-  agent_probe: { command: string[]; timeoutSecs?: number };
+  agent_probe: { command: string[]; timeoutSecs?: number; cwd?: string };
   hc_template_save: { name: string; command: string; description?: string; readyQuiet: boolean };
   bot_create: { name: string; command: string[]; soul?: string | null };
   bot_update: { bot: Id; name?: string; command?: string[]; soul?: string };
@@ -24,11 +24,11 @@ export interface CommandArgs {
   project_new_session: { project: Id; bot: Id; confirm?: boolean };
   project_detail: { project: Id };
   project_records: { project: Id; after?: number; tail?: number };
-  project_send: { project: Id; text?: string; to?: Id[]; quiet?: boolean; replyTo?: number; cancel?: boolean; idempotencyKey?: string; json?: string; attachments?: AttachmentRef[] };
+  project_send: { project: Id; text?: string; to?: Id[]; quiet?: boolean; replyTo?: number; cancel?: boolean; idempotencyKey?: string; json?: string; attachments?: AttachmentRef[]; followUp?: boolean };
   task_create: { project: Id; title: string; description?: string; tags?: string[]; assignBots?: Id[]; handoff?: boolean };
   task_update: { task: Id; title?: string; description?: string; addTags?: string[]; removeTags?: string[]; assignBots?: Id[]; unassignBots?: Id[]; handoff?: boolean };
   task_status: { task: Id; set: ProjectStatus | "reopened"; text: string; idempotencyKey?: string };
-  task_note: { task: Id; text: string; to?: Id[]; askOptions?: string[]; replyTo?: number; quiet?: boolean; idempotencyKey?: string; attachments?: AttachmentRef[] };
+  task_note: { task: Id; text: string; to?: Id[]; askOptions?: string[]; replyTo?: number; quiet?: boolean; idempotencyKey?: string; attachments?: AttachmentRef[]; followUp?: boolean };
   task_delete: { task: Id; confirm: boolean };
   task_detail: { task: Id };
   task_records: { task: Id; after?: number; tail?: number };
@@ -74,7 +74,7 @@ export interface CommandArgs {
 export interface CommandResult {
   workspace_snapshot: WorkspaceSnapshot;
   available_agents: AgentList;
-  agent_probe: { botReady?: boolean; recommendation?: string };
+  agent_probe: { botReady?: boolean; cwd?: string; observedState?: string | null; exited?: boolean; exitCode?: number | null; output?: string | null; recommendation?: string };
   bot_create: { id: Id };
   project_create: { id: Id };
   task_create: { id: Id };

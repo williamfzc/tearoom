@@ -52,7 +52,7 @@ pub async fn panel_info(
         let report = terminal_report(&terminal);
         let mut panel = json!({
             "panel": target.name, "address": terminal["address"], "live": true,
-            "status": report.state.unwrap_or("unknown"), "activity": report.msg,
+            "status": report.state.unwrap_or("unknown"), "activity": report.activity,
             "reason": report.kind, "progress": report.progress, "command": target.command,
             "attention": target.attention
         });

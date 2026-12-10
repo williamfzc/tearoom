@@ -324,6 +324,9 @@ mod tests {
         for prompt in [&first, &second] {
             assert!(prompt.contains("\"$TEAROOM_CLI\" project inbox --project proj-1 --bot bot-1"));
             assert!(prompt.contains("highest contiguous handled inbox_seq"));
+            assert!(prompt.contains("\"$TEAROOM_CLI\" worker policy show"));
+            assert!(prompt.contains("create or take the Task, then start it"));
+            assert!(prompt.contains("explicitly asks to record it for later or defer it"));
             assert!(prompt.contains(
                 "\"$TEAROOM_CLI\" project inbox ack --project proj-1 --bot bot-1 --up-to INBOX_SEQ"
             ));
@@ -340,12 +343,13 @@ mod tests {
         use std::cell::RefCell;
         use std::path::Path;
 
-        struct DoneRuntime {
+        struct StatusRuntime {
+            status: PanelStatus,
             submitted: RefCell<Vec<(String, PanelStatus)>>,
         }
-        impl Runtime for DoneRuntime {
+        impl Runtime for StatusRuntime {
             fn status(&self, _panel: &str) -> Result<PanelStatus> {
-                Ok(PanelStatus::Done)
+                Ok(self.status)
             }
             fn launch(&self, _: &str, _: &str, _: &Bot, _: &Path) -> Result<()> {
                 Ok(())
@@ -358,6 +362,77 @@ mod tests {
             }
             fn submit(&self, panel: &str, _: &str, status: PanelStatus) -> Result<SubmitResult> {
                 self.submitted.borrow_mut().push((panel.to_owned(), status));
+                Ok(SubmitResult {
+                    accepted: true,
+                    started: Some(true),
+                    pending: false,
+                })
+            }
+        }
+
+        fn seeded() -> (
+            tempfile::TempDir,
+            Store,
+            crate::core::Project,
+            crate::core::Bot,
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open_or_init(dir.path()).unwrap();
+            let bot = store.create_bot("Agy", &["agy".into()]).unwrap();
+            let project = store
+                .create_project("Ops", std::slice::from_ref(&bot.id))
+                .unwrap();
+            store
+                .append_project(
+                    &project.id,
+                    AppendRequest {
+                        author: OWNER_AUTHOR,
+                        content: &serde_json::json!({"text": "ping", "mentions": [&bot.id]})
+                            .to_string(),
+                        idempotency_key: "k1",
+                        allow_runtime_author: false,
+                    },
+                )
+                .unwrap();
+            (dir, store, project, bot)
+        }
+
+        let (_dir, store, _project, _bot) = seeded();
+        let runtime = StatusRuntime {
+            status: PanelStatus::Done,
+            submitted: RefCell::new(Vec::new()),
+        };
+        let mut pump = InboxPump::default();
+        pump.tick(&store, &runtime, 1_000, 1_800_000).unwrap();
+        assert_eq!(runtime.submitted.borrow().len(), 1);
+        assert_eq!(runtime.submitted.borrow()[0].1, PanelStatus::Done);
+    }
+
+    #[test]
+    fn working_bot_keeps_unread_items_queued() {
+        use super::super::runtime::SubmitResult;
+        use crate::core::{AppendRequest, Bot, OWNER_AUTHOR};
+        use std::cell::RefCell;
+        use std::path::Path;
+
+        struct WorkingRuntime {
+            submitted: RefCell<Vec<String>>,
+        }
+        impl Runtime for WorkingRuntime {
+            fn status(&self, _panel: &str) -> Result<PanelStatus> {
+                Ok(PanelStatus::Working)
+            }
+            fn launch(&self, _: &str, _: &str, _: &Bot, _: &Path) -> Result<()> {
+                Ok(())
+            }
+            fn stop(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn stop_project(&self, _: &str) -> Result<Vec<String>> {
+                Ok(Vec::new())
+            }
+            fn submit(&self, panel: &str, _: &str, _: PanelStatus) -> Result<SubmitResult> {
+                self.submitted.borrow_mut().push(panel.to_owned());
                 Ok(SubmitResult {
                     accepted: true,
                     started: Some(true),
@@ -384,12 +459,15 @@ mod tests {
                 },
             )
             .unwrap();
-        let runtime = DoneRuntime {
+        let runtime = WorkingRuntime {
             submitted: RefCell::new(Vec::new()),
         };
         let mut pump = InboxPump::default();
         pump.tick(&store, &runtime, 1_000, 1_800_000).unwrap();
-        assert_eq!(runtime.submitted.borrow().len(), 1);
-        assert_eq!(runtime.submitted.borrow()[0].1, PanelStatus::Done);
+        assert!(runtime.submitted.borrow().is_empty());
+        let mailboxes = store.bot_mailboxes(Some(&project.id)).unwrap();
+        assert_eq!(mailboxes.len(), 1);
+        assert_eq!(mailboxes[0].unread, 1);
+        assert!(!mailboxes[0].in_flight);
     }
 }

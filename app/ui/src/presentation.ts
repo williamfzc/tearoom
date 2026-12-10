@@ -1,25 +1,5 @@
-// Pure desktop formatters and the clipboard boundary shared by renderer views.
+// Pure desktop formatters shared by renderer views.
 // Formatters never read IPC state; callers pass timestamps and command argv.
-export async function copyText(text: unknown) {
-  const value = String(text || "");
-  if (!value) throw new Error("There is no CLI recipe to copy");
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
-    return;
-  }
-  const input = document.createElement("textarea");
-  input.className = "clipboard-fallback";
-  input.value = value;
-  input.setAttribute("readonly", "");
-  input.style.position = "fixed";
-  input.style.opacity = "0";
-  document.body.append(input);
-  input.select();
-  try {
-    if (!document.execCommand("copy")) throw new Error("Clipboard access is unavailable");
-  } finally { input.remove(); }
-}
-
 export function initials(name: string | null | undefined) {
   return String(name || "?").trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
 }

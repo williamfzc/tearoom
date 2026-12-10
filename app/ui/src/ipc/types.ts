@@ -15,7 +15,15 @@ export interface Need {
   task?: Id;
 }
 
-export interface WorkerCounts { active: number; settled: number }
+export interface WorkerCounts {
+  active: number;
+  settled: number;
+  /** Per-phase active counts; absent on snapshots older than the projection. */
+  pending?: number;
+  launching?: number;
+  running?: number;
+}
+export interface TaskBotThreadCounts { working: number }
 export interface ProjectCounts {
   needsYou: number;
   activeWorkers: number;
@@ -42,6 +50,8 @@ export interface TaskSummary {
   filesDir: string;
   joinRecipe: string;
   workers: WorkerCounts;
+  /** Task side-thread Bots observed working, independent of Workers. */
+  botThreads?: TaskBotThreadCounts;
   latestActivity: LatestActivity | null;
   needsYou: Need[];
 }
@@ -148,6 +158,8 @@ export interface BotSession {
   activity?: string | null;
   attention: string;
   unread: number;
+  /** Mail that arrived after the last doorbell: sent, not yet delivered to the Bot. */
+  queued?: boolean;
 }
 export interface TaskDetail extends Omit<TaskSummary, "workers" | "projectId"> {
   projectId?: Id;

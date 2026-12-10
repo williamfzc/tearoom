@@ -379,6 +379,8 @@ mod tests {
         assert!(prompt.contains("task note --task task-1"));
         assert!(prompt.contains("task inbox ack --task task-1 --bot bot-1 --up-to INBOX_SEQ"));
         assert!(prompt.contains("Never mix in unrelated Tasks"));
+        assert!(prompt.contains("\"$TEAROOM_CLI\" worker policy show"));
+        assert!(prompt.contains("Leave this Task in To do only when the owner explicitly asks"));
     }
 
     #[test]

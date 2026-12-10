@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { transport } from "../ipc/transport";
 import type { FilePreview } from "../ipc/types";
 import { useResolvedAppearance } from "../state/appearance";
+import { Icon } from "./Icon";
 import { RichText } from "./RichText";
 
 export type PreviewTarget =
@@ -68,7 +69,7 @@ export function MediaPreview({ taskId, file, activeFile, onOpenFile }: {
       <span className="preview-chip-hint">{previewable ? (isOpen ? "Hide" : "Preview") : canOpen ? "Open folder" : "File"}</span>
     </button>
     {!onOpenFile && open && <div className="preview-slot">
-      {error ? <p className="error">{error}</p> : !result ? <span className="muted">Loading preview…</span>
+      {error ? <p className="error">{error}</p> : !result ? <span className="inline-loading"><Icon name="spinner" size={14} className="spin-icon" />Loading preview…</span>
         : <PreviewBody data={result} taskId={taskId} appearance={appearance} />}
     </div>}
   </div>;
@@ -96,10 +97,10 @@ export function FilePreviewDrawer({ target, full, onToggleFull, onClose }: {
       {target?.scope === "task" && transport.capabilities.openFiles && <button type="button" className="drawer-action"
         onClick={() => transport.taskFilesOpen({ task: target.id }).catch(() => {})}>Open folder</button>}
       <button type="button" className="drawer-action" onClick={onToggleFull}>{full ? "Restore" : "Expand"}</button>
-      <button type="button" className="drawer-close" aria-label="Close preview" onClick={onClose}>×</button>
+      <button type="button" className="drawer-close" aria-label="Close preview" onClick={onClose}><Icon name="close" size={15} /></button>
     </div>
     <div className="drawer-preview-body">
-      {target && (error ? <p className="error">{error}</p> : !result ? <span className="muted">Loading preview…</span>
+      {target && (error ? <p className="error">{error}</p> : !result ? <span className="inline-loading"><Icon name="spinner" size={14} className="spin-icon" />Loading preview…</span>
         : <PreviewBody data={result} taskId={target.id} appearance={appearance} />)}
     </div>
   </aside>;

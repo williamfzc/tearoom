@@ -67,6 +67,7 @@ pub(super) async fn message(input: Message) -> Result<Value, String> {
         Some(key),
         None,
         None,
+        None,
     )
     .await;
     record_result(result)
@@ -82,6 +83,7 @@ pub(super) async fn note(input: Note) -> Result<Value, String> {
         input.reply_to,
         None,
         Some(key),
+        None,
         None,
     )
     .await;

@@ -69,6 +69,7 @@ pub async fn dispatch_secondary(command: &str, payload: Value) -> Option<ApiResu
                     a.quiet,
                     a.idempotency_key,
                     a.attachments,
+                    a.follow_up,
                 )
                 .await,
             )
