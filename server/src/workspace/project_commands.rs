@@ -1,5 +1,5 @@
 //! Workspace Project reads and CLI-backed invariant mutations.
-use super::blocked_panels::{panel_activities, panel_states};
+use super::blocked_panels::{panel_activities, panel_activity_trails, panel_states};
 use super::cli_runner::{cli_json, parse_send_values, push_opt};
 use super::dashboard::cached_store;
 use anyhow::Result;
@@ -193,6 +193,7 @@ fn detail(reference: &str) -> Result<Value> {
     let mailboxes = store.bot_mailboxes(Some(&project.id))?;
     let states = panel_states();
     let activities = panel_activities();
+    let trails = panel_activity_trails();
     let open_asks = tearoom::collab::project_open_asks(&records);
     let runs = store.list_wake_runs(Some(&project.id))?;
     let open_wakes = tearoom::collab::dispatch::open_wake_entries(&records, &runs, &project.bots);
@@ -208,7 +209,8 @@ fn detail(reference: &str) -> Result<Value> {
         let m = mailboxes.iter().find(|x| x.bot_id == *bot);
         let status = panel.as_ref().and_then(|name| states.get(name));
         let activity = panel.as_ref().and_then(|name| activities.get(name));
-        json!({"bot": bot, "panel": panel, "live": status.is_some(), "status":status, "activity":activity, "unread": m.map_or(0, |x| x.unread), "attention": m.map_or("", |x| x.attention.as_str()), "queued": m.is_some_and(|x| x.latest > x.last_knock_seq)})
+        let trail = panel.as_ref().and_then(|name| trails.get(name));
+        json!({"bot": bot, "panel": panel, "live": status.is_some(), "status":status, "activity":activity, "activityTrail":trail, "unread": m.map_or(0, |x| x.unread), "attention": m.map_or("", |x| x.attention.as_str()), "queued": m.is_some_and(|x| x.latest > x.last_knock_seq)})
     }).collect::<Vec<_>>();
     let named = bot_panels
         .iter()

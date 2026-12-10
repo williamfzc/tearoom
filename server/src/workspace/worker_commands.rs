@@ -1,5 +1,5 @@
 //! Workspace Worker lifecycle through the CLI and Store reads.
-use super::blocked_panels::{panel_activities, panel_states};
+use super::blocked_panels::{panel_activities, panel_activity_trails, panel_states};
 use super::cli_runner::{cli_json, push_opt};
 use super::dashboard::cached_store;
 use serde_json::{json, Value};
@@ -79,6 +79,7 @@ pub fn worker_list(task: Option<String>, state: Option<String>) -> Result<Value,
         .collect::<Vec<_>>();
     let states = panel_states();
     let activities = panel_activities();
+    let trails = panel_activity_trails();
     let rows = rows
         .into_iter()
         .map(|worker| {
@@ -92,9 +93,15 @@ pub fn worker_list(task: Option<String>, state: Option<String>) -> Result<Value,
                 .active()
                 .then(|| activities.get(&worker.panel))
                 .flatten();
+            let trail = worker
+                .state
+                .active()
+                .then(|| trails.get(&worker.panel))
+                .flatten();
             let mut value = json!(worker);
             value["panelStatus"] = json!(status);
             value["panelActivity"] = json!(activity);
+            value["panelActivityTrail"] = json!(trail);
             value
         })
         .collect::<Vec<_>>();

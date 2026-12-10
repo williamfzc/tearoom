@@ -4,6 +4,7 @@ import type { RecordDto, TaskDetail, TaskSummary, WorkerDto } from "../../ipc/ty
 import { agentDisplayName, formatDuration } from "../../presentation";
 import { transport } from "../../ipc/transport";
 import { LiveTime } from "../../components/LiveTime";
+import { LiveActivityStream } from "../../components/LiveActivityStream";
 import { Icon } from "../../components/Icon";
 import { RichText } from "../../components/RichText";
 import { parseBotCommand } from "../bots/botCommands";
@@ -41,7 +42,6 @@ export function ActiveWorkers({ task, workers, onTerminal }: {
 function settledDotTone(ending: string): string {
   if (ending === "done") return "is-ok";
   if (ending === "failed" || ending === "lost" || ending === "unconfirmed") return "is-danger";
-  if (ending === "canceled" || ending === "empty") return "is-warn";
   return "is-off";
 }
 
@@ -87,7 +87,7 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
         </div>
         <div className="worker-row-lines">
           <span className="active-worker-goal active-worker-summary" title={prompt || undefined}>{firstPromptLine || worker.id}</span>
-          {liveActivity && <span className="active-worker-activity" title={liveActivity}>{liveActivity}</span>}
+          {(liveActivity || worker.panelActivityTrail?.length) && <LiveActivityStream trail={worker.panelActivityTrail} detail={liveActivity} compact />}
         </div>
       </div>;
     })}

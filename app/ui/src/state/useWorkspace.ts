@@ -41,6 +41,7 @@ export function useWorkspace() {
   const cachedAgents = useRef(agents);
   const sequence = useRef(0);
   const pending = useRef(false);
+  const liveWork = useRef(false);
 
   const select = useCallback((route: Route, taskId: string | null) => {
     const next = { route, taskId };
@@ -76,6 +77,9 @@ export function useWorkspace() {
       if (token !== sequence.current) return;
       setProjectRead(project);
       setTaskRead(task);
+      liveWork.current = data.bots.some((bot) => bot.status === "working" || bot.unread > 0 || (bot.activeCount ?? 0) > 0)
+        || Boolean(project?.detail.botSessions?.some((s) => s.status === "working" || s.unread > 0))
+        || Boolean(task?.workers.some((w) => w.state === "running" || w.state === "launching" || w.state === "pending"));
       setReadError("");
     } catch (error) {
       if (token === sequence.current) setReadError(error instanceof Error ? error.message : String(error));
@@ -102,13 +106,27 @@ export function useWorkspace() {
       if (!document.hidden && !pending.current) void refresh();
     };
     document.addEventListener("visibilitychange", onVisibility);
-    const intervalMs = transport.capabilities.isRemote ? 30000 : 3000;
-    const timer = setInterval(() => { if (!document.hidden && !pending.current) void refresh(); }, intervalMs);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let alive = true;
+    const scheduleNext = () => {
+      if (!alive) return;
+      const intervalMs = transport.capabilities.isRemote ? 30000 : (liveWork.current ? 750 : 3000);
+      timer = setTimeout(() => {
+        if (!alive) return;
+        if (!document.hidden && !pending.current) {
+          void refresh().finally(scheduleNext);
+        } else {
+          scheduleNext();
+        }
+      }, intervalMs);
+    };
+    scheduleNext();
     return () => {
+      alive = false;
       unsubscribe();
       document.removeEventListener("visibilitychange", onVisibility);
       if (debounce) clearTimeout(debounce);
-      clearInterval(timer);
+      if (timer) clearTimeout(timer);
       sequence.current += 1;
     };
   }, [refresh]);

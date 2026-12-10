@@ -10,6 +10,8 @@ pub mod inbox;
 pub mod needs;
 pub mod runtime;
 pub mod task_inbox;
+mod terminal_report;
+pub use terminal_report::{terminal_report, TerminalReport};
 pub mod wake_cron;
 pub(crate) mod wake_parse;
 pub mod wake_payload;
@@ -27,52 +29,6 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-pub struct TerminalReport<'a> {
-    pub state: Option<&'a str>,
-    /// The program's activity summary with Tearoom's own wake-up protocol text
-    /// removed; `None` when the report carries nothing user-facing.
-    pub activity: Option<String>,
-    pub kind: Option<&'a str>,
-    pub progress: &'a serde_json::Value,
-    pub reported: bool,
-}
-
-/// Distinctive lines of Tearoom's own doorbell prompt and protocol headers.
-/// Agents may report the prompt verbatim or summarize it into a title such as
-/// `Tearoom Hook Pro...`; neither is work progress the owner should see.
-const INTERNAL_ACTIVITY_MARKERS: [&str; 10] = [
-    "tearoom hook",
-    "tearoom follow-up",
-    "read inbox:",
-    "read task history:",
-    "session start: read soul.md",
-    "session_reset",
-    "terminal output is not delivered",
-    "handled inbox_seq",
-    "worker policy show",
-    "worktree preference is enabled",
-];
-
-fn activity_detail(msg: &str) -> Option<String> {
-    let text = msg.trim();
-    let lower = text.to_ascii_lowercase();
-    let internal = INTERNAL_ACTIVITY_MARKERS
-        .iter()
-        .any(|marker| lower.contains(marker));
-    (!text.is_empty() && !internal).then(|| text.to_owned())
-}
-
-pub fn terminal_report(terminal: &serde_json::Value) -> TerminalReport<'_> {
-    let report = &terminal["status"];
-    TerminalReport {
-        state: report["state"].as_str().or_else(|| report.as_str()),
-        activity: report["msg"].as_str().and_then(activity_detail),
-        kind: report["kind"].as_str(),
-        progress: &report["progress"],
-        reported: terminal["reported"] == true,
-    }
-}
 
 /// The stable label naming this workspace's terminals, so terminal cleanup
 /// never crosses workspaces that share one hc session.
@@ -360,56 +316,6 @@ mod tests {
         assert_eq!(
             ensure_pi_lifecycle_at(&migrated, dir.path()).unwrap(),
             migrated
-        );
-    }
-
-    #[test]
-    fn internal_wake_up_protocol_text_is_not_activity() {
-        let doorbell = "[TEAROOM HOOK] 2 unread items in this Project (1 message)\n\
-                        Read inbox: \"$TEAROOM_CLI\" project inbox --project p --bot b";
-        assert_eq!(activity_detail(doorbell), None);
-        // Agents that title their turn from the prompt leak a cleaned variant.
-        assert_eq!(activity_detail("Tearoom Hook Pro..."), None);
-        assert_eq!(
-            activity_detail("Session start: read SOUL.md before acting."),
-            None
-        );
-        assert_eq!(
-            activity_detail("Read task history: \"$TEAROOM_CLI\" task read --task t"),
-            None
-        );
-        assert_eq!(activity_detail("   \n\t "), None);
-    }
-
-    #[test]
-    fn real_work_summaries_survive_activity_cleaning() {
-        assert_eq!(
-            activity_detail("  Running cargo test  "),
-            Some("Running cargo test".into())
-        );
-        assert_eq!(
-            activity_detail("Verified and delivered Task #13"),
-            Some("Verified and delivered Task #13".into())
-        );
-    }
-
-    #[test]
-    fn terminal_report_cleans_activity_and_keeps_state() {
-        let terminal = json!({
-            "reported": true,
-            "status": {"state": "working", "msg": "Tearoom Hook Pro..."}
-        });
-        let report = terminal_report(&terminal);
-        assert_eq!(report.state, Some("working"));
-        assert_eq!(report.activity, None);
-
-        let terminal = json!({
-            "reported": true,
-            "status": {"state": "working", "msg": "Editing liveState.ts"}
-        });
-        assert_eq!(
-            terminal_report(&terminal).activity.as_deref(),
-            Some("Editing liveState.ts")
         );
     }
 }

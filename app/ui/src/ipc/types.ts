@@ -188,6 +188,7 @@ export interface BotSession {
   live: boolean;
   status: LivePanelState;
   activity?: string | null;
+  activityTrail?: string[] | null;
   attention: string;
   unread: number;
   /** Mail that arrived after the last doorbell: sent, not yet delivered to the Bot. */
@@ -231,6 +232,7 @@ export interface WorkerDto {
   cleaned_up: boolean;
   panelStatus?: string | null;
   panelActivity?: string | null;
+  panelActivityTrail?: string[] | null;
 }
 
 export interface AgentDto {

@@ -1,5 +1,5 @@
 //! Workspace Task reads and CLI-backed lifecycle operations.
-use super::blocked_panels::{panel_activities, panel_states};
+use super::blocked_panels::{panel_activities, panel_activity_trails, panel_states};
 use super::cli_runner::{cli_json, push_opt};
 use super::dashboard::cached_store;
 use super::scoped_files::task_preview_files;
@@ -214,6 +214,7 @@ fn detail(reference: &str) -> Result<Value> {
     let workers = store.list_workers(Some(&task.id))?;
     let states = panel_states();
     let activities = panel_activities();
+    let trails = panel_activity_trails();
     let asks = tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?);
     let bot_sessions = task
         .assignees
@@ -229,12 +230,14 @@ fn detail(reference: &str) -> Result<Value> {
                 .and_then(|rows| rows.into_iter().find(|x| x.bot_id == *bot));
             let status = panel.as_ref().and_then(|name| states.get(name));
             let activity = panel.as_ref().and_then(|name| activities.get(name));
+            let trail = panel.as_ref().and_then(|name| trails.get(name));
             json!({
                 "bot": bot,
                 "panel": panel,
                 "live": status.is_some(),
                 "status": status,
                 "activity": activity,
+                "activityTrail": trail,
                 "unread": mailbox.as_ref().map_or(0, |x| x.unread),
                 "attention": mailbox.as_ref().map_or("", |x| x.attention.as_str()),
                 "queued": mailbox.as_ref().is_some_and(|x| x.latest > x.last_knock_seq),
