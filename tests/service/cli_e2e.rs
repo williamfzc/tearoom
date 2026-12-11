@@ -559,16 +559,16 @@ fn causal_task_event_chain_end_to_end_via_real_cli_and_service() {
     sb.wait_for(
         "both assigned bots received and acked the task note",
         || {
-            let l = sb.task_inbox(&task, &lead, true);
-            let q = sb.task_inbox(&task, &qa, true);
+            let l = sb.inbox(&lead_direct, &lead, true);
+            let q = sb.inbox(&qa_direct, &qa, true);
             l.len() == 1
                 && !l[0]["acked_at"].is_null()
                 && q.len() == 1
                 && !q[0]["acked_at"].is_null()
         },
     );
-    assert!(sb.inbox(&lead_direct, &lead, true).is_empty());
-    assert!(sb.inbox(&qa_direct, &qa, true).is_empty());
+    assert!(sb.task_inbox(&task, &lead, true).is_empty());
+    assert!(sb.task_inbox(&task, &qa, true).is_empty());
 
     // Quiet heartbeat records `quiet: true` and wakes nobody.
     sb.success(&[
@@ -583,10 +583,10 @@ fn causal_task_event_chain_end_to_end_via_real_cli_and_service() {
         "Heartbeat: 50% complete",
     ]);
     sb.hold_absent("quiet task note must not wake bots", || {
-        sb.task_inbox(&task, &lead, true).len() > 1
-            || sb.task_inbox(&task, &qa, true).len() > 1
-            || !sb.inbox(&lead_direct, &lead, true).is_empty()
-            || !sb.inbox(&qa_direct, &qa, true).is_empty()
+        sb.inbox(&lead_direct, &lead, true).len() > 1
+            || sb.inbox(&qa_direct, &qa, true).len() > 1
+            || !sb.task_inbox(&task, &lead, true).is_empty()
+            || !sb.task_inbox(&task, &qa, true).is_empty()
     });
 
     // Spawn a sleeping Worker, stop it via CLI with reason, wait for canceled settlement.

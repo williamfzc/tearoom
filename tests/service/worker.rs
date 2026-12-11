@@ -301,11 +301,14 @@ fn parallel_tasks_keep_failures_replies_and_results_separate() {
         "Yes",
     ]);
     sb.wait_for("the Task answer reached the asking Bot", || {
-        sb.task_inbox(task, &lead, true)
-            .iter()
-            .any(|item| item["kind"] == "message" && !item["acked_at"].is_null())
+        sb.inbox(&direct, &lead, true).iter().any(|item| {
+            item["ref_id"]
+                .as_str()
+                .is_some_and(|r| r.starts_with(&format!("task:{task}:")))
+                && !item["acked_at"].is_null()
+        })
     });
-    assert!(sb.inbox(&direct, &lead, true).is_empty());
+    assert!(sb.task_inbox(task, &lead, true).is_empty());
     assert_eq!(show_task(task)["openAsks"], serde_json::json!([]));
     assert!(sb.inbox(&project, &peer, true).is_empty());
 
