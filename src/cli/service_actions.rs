@@ -32,15 +32,34 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
             if identity(store.root())? != requested {
                 bail!("workspace identity changed; activation refused");
             }
-            if let Some(existing) = &state.workspace {
-                if existing.root != root {
-                    bail!(
-                        "running service is pinned to {}; run 'tearoom service stop' before switching TEAROOM_HOME",
-                        existing.root.display()
+            if let Some(existing) = state.workspace.clone() {
+                if crate::cli::service::workspace_stale(&existing) {
+                    super::super::append_log(
+                        "INFO",
+                        &format!(
+                            "clearing stale workspace {} before registering {}",
+                            existing.root.display(),
+                            root.display()
+                        ),
                     );
-                }
-                if existing.identity != requested {
-                    bail!("workspace identity changed; stop the service and verify before reactivating");
+                    let errors = stop(state)?;
+                    if !errors.is_empty() {
+                        bail!(
+                            "previous workspace {} is gone or replaced and cleanup failed: {}",
+                            existing.root.display(),
+                            errors.join("; ")
+                        );
+                    }
+                } else {
+                    if existing.root != root {
+                        bail!(
+                            "running service is pinned to {}; run 'tearoom service stop' before switching TEAROOM_HOME",
+                            existing.root.display()
+                        );
+                    }
+                    if existing.identity != requested {
+                        bail!("workspace identity changed; stop the service and verify before reactivating");
+                    }
                 }
             }
             let root_display = root.display().to_string();

@@ -83,14 +83,14 @@ pub(super) fn serve() -> Result<()> {
 
         if !state.stopping {
             match pulse(&mut state, &mut pump, idle_seconds) {
-                Ok(true) => match super::try_operation_lock() {
+                Ok(Pulse::Stop(reason)) => match super::try_operation_lock() {
                     Ok(Some(_operation)) => {
-                        super::append_log("INFO", "idle timeout reached; stopping service");
+                        super::append_log("INFO", &format!("{reason}; stopping service"));
                         let errors = stop(&mut state)?;
                         if !errors.is_empty() {
                             super::append_log(
                                 "ERROR",
-                                &format!("idle cleanup errors: {}", errors.join("; ")),
+                                &format!("stop cleanup errors: {}", errors.join("; ")),
                             );
                         }
                         let _ = fs::remove_file(&socket);
@@ -99,10 +99,10 @@ pub(super) fn serve() -> Result<()> {
                     Ok(None) => {}
                     Err(error) => super::append_log(
                         "WARN",
-                        &format!("could not acquire operation lock for idle stop: {error:#}"),
+                        &format!("could not acquire operation lock for stop: {error:#}"),
                     ),
                 },
-                Ok(false) => {
+                Ok(Pulse::Continue) => {
                     if last_pump_error.take().is_some() {
                         super::append_log("INFO", "workspace pump recovered");
                         let _ = super::write_state(&state);
@@ -142,15 +142,27 @@ fn parse_idle_seconds(raw: Option<&str>) -> Option<u64> {
     }
 }
 
+enum Pulse {
+    Continue,
+    Stop(String),
+}
+
 fn pulse(
     state: &mut ServiceState,
     current: &mut Option<WorkspacePump>,
     idle_seconds: Option<u64>,
-) -> Result<bool> {
+) -> Result<Pulse> {
     let Some(ws) = &mut state.workspace else {
         *current = None;
-        return Ok(false);
+        return Ok(Pulse::Continue);
     };
+    if super::workspace_stale(ws) {
+        let root = ws.root.display().to_string();
+        *current = None;
+        return Ok(Pulse::Stop(format!(
+            "registered workspace {root} was removed or replaced"
+        )));
+    }
     if identity(&ws.root)? != ws.identity {
         bail!("workspace identity changed at {}", ws.root.display());
     }
@@ -215,13 +227,17 @@ fn pulse(
     ws.error.clear();
     if has_inbox || has_workers || pump.wakes.has_open() {
         pump.quiet_since = None;
-        return Ok(false);
+        return Ok(Pulse::Continue);
     }
     let Some(limit) = idle_seconds else {
         pump.quiet_since = None;
-        return Ok(false);
+        return Ok(Pulse::Continue);
     };
-    Ok(pump.quiet_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(limit))
+    if pump.quiet_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(limit) {
+        Ok(Pulse::Stop("idle timeout reached".into()))
+    } else {
+        Ok(Pulse::Continue)
+    }
 }
 
 #[cfg(test)]

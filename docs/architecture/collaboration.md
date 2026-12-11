@@ -273,10 +273,13 @@ flowchart TD
   stopped/settled terminals), ticks `wakes`, pumps doorbell knocks for
   `(Project, Bot)` sessions with unacknowledged mail, and sweeps idle Bot
   sessions.
-- **Idle self-exit:** when zero live Bot sessions, zero unacknowledged
+- **Idle & stale-workspace self-exit:** when zero live Bot sessions, zero unacknowledged
   `bot_inbox` items (excluding budget-exhausted sessions waiting on human
   intervention), zero active/uncleaned Workers, and zero active Wakes remain for
-  `TEAROOM_IDLE_SECS`, the service runs stop cleanup and exits cleanly.
+  `TEAROOM_IDLE_SECS` — or when the registered workspace is removed or replaced
+  on disk (directory/database inode mismatch) — the service runs stop cleanup
+  and exits cleanly. A `register` request that encounters an already stale
+  workspace likewise clears it before registering the new workspace.
 - **Stop & cleanup (`service stop`):** stops all Tearoom-owned Bot, Worker, and
   Wake terminals carrying this workspace's owner label, marks interrupted
   `running` Workers `lost`, clears `active_bot_panels`,

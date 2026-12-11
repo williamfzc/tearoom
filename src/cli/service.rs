@@ -121,6 +121,25 @@ pub(super) fn identity(root: &Path) -> Result<Identity> {
     })
 }
 
+/// Returns true when a registered workspace has been deleted or replaced on
+/// disk (different directory/database inode) so the service can never pump it
+/// again. Transient I/O or permission errors return false.
+#[cfg(unix)]
+pub(super) fn workspace_stale(ws: &WorkspaceEntry) -> bool {
+    match identity(&ws.root) {
+        Ok(found) => found != ws.identity,
+        Err(_) => {
+            let missing = |path: &Path| {
+                matches!(
+                    fs::metadata(path).err().map(|e| e.kind()),
+                    Some(std::io::ErrorKind::NotFound)
+                )
+            };
+            missing(&ws.root) || missing(&ws.root.join("tearoom.sqlite"))
+        }
+    }
+}
+
 pub(super) fn canonical_hc_socket(path: &Path) -> Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
