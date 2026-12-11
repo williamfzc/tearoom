@@ -59,7 +59,7 @@ tearoom task new-session --task <task> --bot <bot> --confirm
 
 tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
 tearoom worker policy [show]
-tearoom worker policy set --json <policy-json> [--as owner]
+tearoom worker policy set (--json <policy-json> | [--default-agent <agent>] [--allow <agent>...] [--deny <agent>...] [--model <agent>=<model>...] [--allow-custom-command <true|false>] [--worktree-prompt <true|false>]) [--as owner]
 tearoom worker report [--worker <worker>] --text <text> [--idempotency-key <key>]
 tearoom worker list [--task <task>] [--state <pending|launching|running|done|empty|failed|canceled|lost|unconfirmed|active>]
 tearoom worker show --worker <worker> [--observe]
@@ -264,8 +264,12 @@ Otherwise it uses `owner`.
   leaves `worktreePrompt` off. When `worktreePrompt` is enabled, Bot doorbells
   inject guidance to create a Git worktree and bind it via
   `task update --workspace <worktree-path>`.
-  `worker policy set --json ... --as owner` replaces it;
-  Settings writes the same Store value. Each Agent has `allowed` and `model`; a
+  `worker policy set --json ... --as owner` replaces the entire policy; partial
+  flags (`--default-agent`, repeatable `--allow`/`--deny`/`--model <agent>=<model>`
+  with `<agent>=` to clear a model override, `--allow-custom-command`, and
+  `--worktree-prompt`) patch the stored policy in place without replacing
+  unspecified fields (`--json` cannot be combined with partial flags, and
+  Workers are always refused). Settings writes the same Store value. Each Agent has `allowed` and `model`; a
   non-empty `model` is forced for Bot/Wake launches, while `null` forbids
   caller-supplied model overrides. `allowCustomCommand` controls unrecognized
   argv[0] programs. This is an anti-misselection guard, not a sandbox: a Bot

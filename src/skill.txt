@@ -77,11 +77,15 @@ Inside a managed session, use `"$TEAROOM_CLI"` for `tearoom` in these commands.
   `tearoom worker spawn --task <task> [--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]] --prompt "..."`.
   Omit the runtime to use the workspace default (normally `pi`).
 - Before spawning, query `tearoom worker policy show` for `defaultAgent`, each
-  Agent's `allowed` and `model`, and `allowCustomCommand`. Worker access is
-  owner-controlled in Settings → Workers / Agents. If a launch is denied by
-  policy, do not bypass it through a direct shell call or another CLI; report
-  the allowed Agents and ask the owner to change Settings. A configured Worker
-  model is mandatory; otherwise do not pass `--model`.
+  Agent's `allowed` and `model`, `allowCustomCommand`, and `worktreePrompt`.
+  Worker access is owner-controlled (Settings → Workers / Agents). Never change
+  policy on your own or bypass a denial through a direct shell call; if denied,
+  report the allowed Agents and ask the owner. Only when the owner explicitly
+  asks you to change Worker permissions or settings, update them with
+  `tearoom worker policy set [--default-agent <agent>] [--allow <agent>...] [--deny <agent>...] [--model <agent>=<model>...] [--allow-custom-command <true|false>] [--worktree-prompt <true|false>] --as owner`
+  (use `--model <agent>=` to clear a model override, or `--json '<json>'` to
+  replace the whole policy). A configured Worker model is mandatory; otherwise
+  do not pass `--model`.
 - A Worker is bound to exactly one Task. It may report only while running:
   `tearoom worker report --text "..."` (or `--worker <worker>` as owner).
   It must not write Projects, mutate status, or spawn nested Workers.

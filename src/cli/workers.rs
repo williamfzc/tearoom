@@ -16,7 +16,7 @@ pub(super) fn worker_command(args: &[String]) -> Result<()> {
     };
     match action.as_str() {
         "spawn" => spawn(rest),
-        "policy" => policy(rest),
+        "policy" => super::worker_policy::policy(rest),
         "report" => report(rest),
         "list" => list(rest),
         "show" => show(rest),
@@ -117,38 +117,6 @@ fn spawn(raw: &[String]) -> Result<()> {
         eprintln!("saved Worker but service activation failed: {error:#}");
     }
     print_json(&worker)
-}
-
-fn policy(raw: &[String]) -> Result<()> {
-    let Some((action, rest)) = raw.split_first() else {
-        let store = open_store()?;
-        return print_json(&store.worker_policy()?);
-    };
-    match action.as_str() {
-        "show" if rest.is_empty() => {
-            let store = open_store()?;
-            print_json(&store.worker_policy()?)
-        }
-        "set" => {
-            let a = parse(rest, &["json", "as"], &[])?;
-            if a.help("Usage: tearoom worker policy set --json '<worker-policy-json>' [--as owner]")
-            {
-                return Ok(());
-            }
-            a.no_positional()?;
-            require(a.get("json"), "--json")?;
-            let store = open_store()?;
-            let actor = author(&store, a.values.get("as").map(String::as_str))?;
-            if actor != OWNER_AUTHOR {
-                bail!("only owner can change the Worker policy");
-            }
-            let mut policy: crate::store::worker_policy::WorkerPolicy =
-                serde_json::from_str(a.get("json"))?;
-            store.save_worker_policy(&mut policy, &actor)?;
-            print_json(&policy)
-        }
-        _ => bail!("Usage: tearoom worker policy [show|set --json <json>]"),
-    }
 }
 
 fn report(raw: &[String]) -> Result<()> {

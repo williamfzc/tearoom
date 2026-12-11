@@ -2578,6 +2578,124 @@ fn worker_policy_denies_unapproved_bot_agents_and_persists_owner_changes() {
 }
 
 #[test]
+fn worker_policy_partial_flags_update_in_place_and_enforce_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (_project, _task, bot) = seed(root);
+
+    // Bot without --as owner is refused.
+    let denied = cli(root)
+        .env("TEAROOM_ACTOR", &bot)
+        .args(["worker", "policy", "set", "--allow", "codex"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("only owner"));
+
+    // Worker is refused even with --as owner.
+    let worker_denied = cli(root)
+        .env("TEAROOM_WORKER", "worker-1")
+        .args([
+            "worker", "policy", "set", "--allow", "codex", "--as", "owner",
+        ])
+        .output()
+        .unwrap();
+    assert!(!worker_denied.status.success());
+    assert!(String::from_utf8_lossy(&worker_denied.stderr).contains("a Worker may not"));
+
+    // Partial update preserves existing defaults (pi stays allowed) and applies requested changes.
+    let updated = cli(root)
+        .env("TEAROOM_ACTOR", &bot)
+        .args([
+            "worker",
+            "policy",
+            "set",
+            "--allow",
+            "codex",
+            "--allow",
+            "claude",
+            "--model",
+            "codex=gpt-5",
+            "--default-agent",
+            "codex",
+            "--allow-custom-command",
+            "true",
+            "--worktree-prompt",
+            "true",
+            "--as",
+            "owner",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        updated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&updated.stderr)
+    );
+    let shown: Value = serde_json::from_slice(&updated.stdout).unwrap();
+    assert_eq!(shown["defaultAgent"], "codex");
+    assert_eq!(shown["allowCustomCommand"], true);
+    assert_eq!(shown["worktreePrompt"], true);
+    assert_eq!(shown["agents"]["pi"]["allowed"], true);
+    assert_eq!(shown["agents"]["codex"]["allowed"], true);
+    assert_eq!(shown["agents"]["codex"]["model"], "gpt-5");
+    assert_eq!(shown["agents"]["claude"]["allowed"], true);
+
+    // Follow-up partial update clears codex model, denies claude, disables worktreePrompt,
+    // and leaves unspecified fields intact.
+    let patched = ok(
+        root,
+        &[
+            "worker",
+            "policy",
+            "set",
+            "--deny",
+            "claude",
+            "--model",
+            "codex=",
+            "--worktree-prompt",
+            "false",
+            "--as",
+            "owner",
+        ],
+    );
+    assert_eq!(patched["defaultAgent"], "codex");
+    assert_eq!(patched["allowCustomCommand"], true);
+    assert_eq!(patched["worktreePrompt"], false);
+    assert_eq!(patched["agents"]["pi"]["allowed"], true);
+    assert_eq!(patched["agents"]["codex"]["allowed"], true);
+    assert_eq!(patched["agents"]["codex"]["model"], Value::Null);
+    assert_eq!(patched["agents"]["claude"]["allowed"], false);
+
+    // Validation errors: mixing --json and partial flags, no flags, bad bool, bad --model.
+    for (args, expected) in [
+        (
+            vec![
+                "worker", "policy", "set", "--json", "{}", "--allow", "codex",
+            ],
+            "cannot be combined",
+        ),
+        (
+            vec!["worker", "policy", "set", "--as", "owner"],
+            "provide --json or at least one policy flag",
+        ),
+        (
+            vec!["worker", "policy", "set", "--worktree-prompt", "yes"],
+            "must be true or false",
+        ),
+        (
+            vec!["worker", "policy", "set", "--model", "codex"],
+            "expects <agent>=<model>",
+        ),
+    ] {
+        let out = run(root, &args);
+        assert!(!out.status.success(), "expected failure for {args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(expected), "stderr for {args:?}: {err}");
+    }
+}
+
+#[test]
 fn task_help_prints_usage_and_exits_zero() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -2693,14 +2811,7 @@ fn worker_read_and_input_enforce_worker_isolation_and_mode_guards() {
     let bad_both = run(
         root,
         &[
-            "worker",
-            "input",
-            "--worker",
-            &worker,
-            "--text",
-            "y",
-            "--key",
-            "enter",
+            "worker", "input", "--worker", &worker, "--text", "y", "--key", "enter",
         ],
     );
     assert!(!bad_both.status.success());

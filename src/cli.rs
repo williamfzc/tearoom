@@ -11,6 +11,7 @@ mod task_write;
 mod tasks;
 mod views;
 mod wakes;
+mod worker_policy;
 mod workers;
 
 use crate::collab::runtime::HcRuntime;
@@ -292,9 +293,8 @@ impl Args {
     }
     pub fn no_positional(&self) -> Result<()> {
         if let Some(first) = self.positional.first() {
-            bail!("unexpected argument {first:?}")
-        } else {
-            Ok(())
+            bail!("unexpected argument {first:?}");
         }
+        Ok(())
     }
 }
