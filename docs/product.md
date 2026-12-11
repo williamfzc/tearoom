@@ -86,7 +86,7 @@ by the task.
 
 **Create Bots and Projects on demand.** The desktop opens directly into an
 empty workspace rather than forcing a first-run gate; the owner creates Bots
-and Projects from the home view or left rail whenever ready, with locally
+and Projects from the empty workspace or left rail whenever ready, with locally
 detected Agent CLIs and models prefilled in the Bot modal. Projects and Bots stay
 decoupled in the interface — a Project needs no explicit Bot list up front.
 

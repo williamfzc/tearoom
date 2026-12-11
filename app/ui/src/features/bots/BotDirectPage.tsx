@@ -42,25 +42,28 @@ function Status({ bot, thread, project }: { bot: BotSummary; thread?: BotThreadS
   </span>;
 }
 
-function BotMenu({ bot, project, showSchedules, feedback, onOpenSchedules, onTerminal }: {
+function BotMenu({ bot, project, showSchedules, feedback, onOpenSchedules, onOpenSettings, onTerminal }: {
   bot: BotSummary;
   project: string;
   showSchedules?: boolean;
   feedback: string;
   onOpenSchedules?: (bot: BotSummary) => void;
+  onOpenSettings?: (bot: BotSummary) => void;
   onTerminal?: (project: string, bot: string, name: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const item = (label: string, action: () => void, name: string) =>
-    <DropdownMenu.Item className="menu-item" data-action={name} onSelect={action}>{label}</DropdownMenu.Item>;
+  const item = (label: string, icon: string, action: () => void, name: string) =>
+    <DropdownMenu.Item className="menu-item" data-action={name} onSelect={action}><Icon name={icon} size={14} className="menu-item-icon" /><span>{label}</span></DropdownMenu.Item>;
   return <>
-    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+    <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
       <DropdownMenu.Trigger asChild><button type="button" className="icon-button" title="Bot menu" aria-label="Bot menu">
         <Icon name="more" />
       </button></DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={5}>
-        {showSchedules && item("Schedules", () => { setOpen(false); onOpenSchedules?.(bot); }, "schedules")}
-        {item("Open terminal", () => { setOpen(false); onTerminal?.(project, bot.id, bot.name); }, "open-terminal")}
+        {item("Open terminal", "terminal", () => { setOpen(false); onTerminal?.(project, bot.id, bot.name); }, "open-terminal")}
+        {showSchedules && item("Schedules", "clock", () => { setOpen(false); onOpenSchedules?.(bot); }, "schedules")}
+        {onOpenSettings && <DropdownMenu.Separator className="menu-separator" />}
+        {onOpenSettings && item("Settings", "settings", () => { setOpen(false); onOpenSettings(bot); }, "settings")}
       </DropdownMenu.Content></DropdownMenu.Portal>
     </DropdownMenu.Root>
     {feedback && <span className="bot-recovery-feedback" data-bot-feedback={bot.id} role="status">{feedback}</span>}
@@ -109,12 +112,14 @@ export function BotDirectPage(props: Props) {
     }
   };
 
+  const summary = summarizeBot(bot, agents);
+
   return <section className="f6-canvas project-workspace is-thread bot-direct-page">
     <header className="f6-head" data-tauri-drag-region="deep">
       <div className="f6-head-left">
         <h1 className="room-title">{bot.name}</h1>
         <Status bot={bot} thread={activeThread} project={directProject} />
-        <span className="bot-model-badge">{summarizeBot(bot, agents)}</span>
+        {summary && <span className="bot-model-badge" title={summary}>{summary}</span>}
       </div>
       <div className="head-actions">
         {scheduleCount > 0 && (
@@ -122,8 +127,7 @@ export function BotDirectPage(props: Props) {
             {`Schedules ${scheduleCount}`}
           </button>
         )}
-        <button type="button" className="secondary" onClick={() => onOpenSettings?.(bot)}>Settings</button>
-        {threadId && <BotMenu bot={bot} project={threadId} showSchedules={scheduleCount === 0} feedback={feedback} onOpenSchedules={onOpenSchedules} onTerminal={onTerminal} />}
+        {threadId && <BotMenu bot={bot} project={threadId} showSchedules={scheduleCount === 0} feedback={feedback} onOpenSchedules={onOpenSchedules} onOpenSettings={onOpenSettings} onTerminal={onTerminal} />}
       </div>
     </header>
     {threadId && (

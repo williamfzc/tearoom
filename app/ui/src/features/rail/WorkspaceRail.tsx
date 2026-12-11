@@ -5,16 +5,15 @@ import { useContextMenu } from "../../components/ContextMenu";
 import { useConfirm } from "../../components/WorkspaceDialog";
 import { transport } from "../../ipc/transport";
 import { summarizeBot } from "../bots/botCommands";
-import { homeCounts } from "../../state/homeSummary";
 import { botLiveState } from "../../state/liveState";
-import { needsYouLabel } from "../../presentation";
+import { initials, needsYouLabel } from "../../presentation";
 import type { AgentDto, BotSummary, ProjectSummary, WorkspaceSnapshot } from "../../ipc/types";
 
 interface RailProps {
   snapshot: WorkspaceSnapshot;
   selected: { kind: string; id: string | null };
   agents: AgentDto[];
-  onNavigate: (kind: "home" | "project" | "bot" | "settings", id: string | null) => void;
+  onNavigate: (kind: "project" | "bot" | "settings", id: string | null) => void;
   onCreate: (kind: "project" | "bot" | "task", projectId?: string) => void;
   onBotTerminal?: (project: string, bot: string, name: string) => void;
   onOpenBotSchedules?: (bot: BotSummary) => void;
@@ -51,6 +50,7 @@ function ProjectRow({ project, current, onSelect, onNewTask, onDelete }: {
         { label: "Delete Project", danger: true, action: onDelete },
       ])}
       aria-label={badge.count > 0 ? `${project.title}, ${badge.label}` : undefined}>
+      <span className="rail-item-icon" aria-hidden="true"><Icon name="project" size={14} /></span>
       <span className="rail-item-title">{project.title}</span>
       {badge.dot && <span className={`live-dot is-${badge.dot}`} aria-hidden="true" />}
       {badge.count > 0 && <span className={`rail-count-${badge.tone}`}>{badge.count}</span>}
@@ -82,6 +82,7 @@ function BotRow({ bot, agents, current, onSelect, onTerminal, onSchedules, onSet
         ...(onSettings ? [{ label: "Settings", action: onSettings }] : []),
         ...(onNewSession ? [{ kind: "separator" as const }, { label: "New session", action: onNewSession }] : []),
       ])}>
+      <span className="rail-bot-avatar" aria-hidden="true">{initials(bot.name)}</span>
       <span className="rail-bot-meta">
         <span className="rail-bot-name">{bot.name}</span>
         {bot.openAskCount > 0
@@ -97,12 +98,6 @@ function BotRow({ bot, agents, current, onSelect, onTerminal, onSchedules, onSet
 
 export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate, onBotTerminal, onOpenBotSchedules, onOpenBotSettings, onRefresh, onError }: RailProps) {
   const confirm = useConfirm();
-  const { needs, running } = homeCounts(snapshot);
-  const homeBadge = needs > 0
-    ? { count: needs, tone: "warn", dot: "needs", label: `Home, ${needs} need your attention` }
-    : running > 0
-      ? { count: running, tone: "live", dot: "working", label: `Home, ${running} running` }
-      : { count: 0, tone: "muted", dot: "", label: undefined };
   const deleteProject = async (project: ProjectSummary) => {
     if (!await confirm({ title: `Delete Project “${project.title}”?`, message: "All Tasks and records in this Project will be permanently removed.", confirmLabel: "Delete Project", danger: true })) return;
     onError?.(null);
@@ -131,14 +126,6 @@ export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate
         </span>
       </header>
       <div id="rail-scroll" className="rail-scroll">
-        <button id="workspace-home-button" className="rail-item rail-home-item" type="button"
-          aria-current={selected.kind === "home" ? "page" : undefined}
-          aria-label={homeBadge.label}
-          onClick={() => onNavigate("home", null)}>
-          <span className="rail-item-title">Home</span>
-          {homeBadge.dot && <span className={`live-dot is-${homeBadge.dot}`} aria-hidden="true" />}
-          {homeBadge.count > 0 && <span className={`rail-count-${homeBadge.tone}`}>{homeBadge.count}</span>}
-        </button>
         <section className="rail-group" aria-label="Projects">
           <div className="rail-group-head">
             <span className="rail-section">Projects</span>
@@ -173,6 +160,7 @@ export function WorkspaceRail({ snapshot, selected, agents, onNavigate, onCreate
       <footer className="rail-footer">
         <button id="workspace-settings-button" className="rail-item" type="button"
           aria-current={selected.kind === "settings" ? "page" : undefined} onClick={() => onNavigate("settings", null)}>
+          <span className="rail-item-icon" aria-hidden="true"><Icon name="settings" size={14} /></span>
           <span className="rail-item-title">Settings</span>
         </button>
       </footer>

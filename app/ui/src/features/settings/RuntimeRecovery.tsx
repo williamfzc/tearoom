@@ -1,6 +1,7 @@
 // Workspace Settings status and recovery actions in the Outside UI layer.
 // Reads and operates the existing local service and hc commands.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Icon } from "../../components/Icon";
 import { transport } from "../../ipc/transport";
 import type { RuntimeStatus } from "../../ipc/types";
 
@@ -61,9 +62,9 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
   const runtimeError = status?.last_error || status?.workspace?.error || status?.hc?.error;
   const hasIssue = Boolean(failure || runtimeError || reachable === false);
   const summaryNote = !hasIssue && reachable ? (running ? " (Running)" : " (Idle)") : hasIssue ? " (Needs attention)" : "";
-  return <section className="runtime-recovery" data-runtime-recovery="">
-    <details className="runtime-recovery-details" open={hasIssue || expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary className="settings-label" style={{ cursor: "pointer" }}>Advanced · Runtime &amp; recovery{summaryNote}</summary>
+  return <section className="settings-section runtime-recovery" data-runtime-recovery="">
+    <details className="settings-disclosure runtime-recovery-details" open={hasIssue || expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary className="settings-label"><Icon name="chevron" size={13} className="disclosure-chevron" />Advanced · Runtime &amp; recovery{summaryNote}</summary>
       <div style={{ marginTop: "var(--space-3)" }}>
         <p className="helper-text">Inspect the local delivery service and herdr-core terminal runtime. Restarting hc closes its terminals.</p>
         <div className="runtime-status-grid">

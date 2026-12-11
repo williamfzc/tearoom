@@ -23,9 +23,17 @@ export function ThemeSettings() {
   }
 
   return (
-    <>
-      <div className="settings-row">
+    <div className="settings-row">
+      <div className="settings-row-info">
         <label className="settings-label" htmlFor="settings-appearance">Appearance</label>
+        <p className="settings-desc" role="status">
+          {feedback || "Saved in theme.toml; optional [dark] and [light] overrides apply on top."}
+        </p>
+        {(saveError || config.error) && (
+          <p className="error settings-feedback" role="alert">{saveError || config.error}</p>
+        )}
+      </div>
+      <div className="settings-row-control">
         <Select
           id="settings-appearance"
           className="text-input"
@@ -40,12 +48,6 @@ export function ThemeSettings() {
           onChange={(value) => { void update({ appearance: value as Appearance }); }}
         />
       </div>
-      <p className="helper-text settings-feedback" role="status">
-        {feedback || "Saved in theme.toml; optional [dark] and [light] overrides apply on top."}
-      </p>
-      {(saveError || config.error) && (
-        <p className="error settings-feedback" role="alert">{saveError || config.error}</p>
-      )}
-    </>
+    </div>
   );
 }

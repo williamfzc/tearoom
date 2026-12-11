@@ -17,10 +17,27 @@ export function ThreadMinimap({ items, scrollRef }: {
   const drag = useRef<{ pointer: number; startY: number; moved: boolean } | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [scrollable, setScrollable] = useState(false);
 
   useEffect(() => {
     const container = scrollRef.current;
-    if (!container || items.length < 2) return;
+    if (!container || items.length < 6) {
+      setScrollable(false);
+      return;
+    }
+    const syncScrollable = () => {
+      setScrollable(container.scrollHeight > container.clientHeight + 80);
+    };
+    syncScrollable();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncScrollable) : null;
+    observer?.observe(container);
+    for (const child of Array.from(container.children)) observer?.observe(child);
+    return () => observer?.disconnect();
+  }, [items.length, scrollRef]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container || items.length < 6 || !scrollable) return;
     const records = new Map(Array.from(container.querySelectorAll<HTMLElement>("[data-seq]"),
       (node) => [Number(node.dataset.seq), node]));
     const nodes = items.map(({ seq }) => records.get(seq));
@@ -49,9 +66,9 @@ export function ThreadMinimap({ items, scrollRef }: {
     updateActive();
     container.addEventListener("scroll", updateActive, { passive: true });
     return () => container.removeEventListener("scroll", updateActive);
-  }, [items, scrollRef]);
+  }, [items, scrollRef, scrollable]);
 
-  if (items.length < 2) return null;
+  if (items.length < 6 || !scrollable) return null;
   const dotCount = Math.min(9, items.length);
   const lastIndex = items.length - 1;
   const activeDot = Math.round(activeIndex * (dotCount - 1) / lastIndex);

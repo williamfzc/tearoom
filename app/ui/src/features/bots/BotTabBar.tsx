@@ -1,9 +1,10 @@
 /**
  * Compact session tab bar for Bot Direct Chat.
  * Renders the Bot's permanent Main tab, isolated Side session tabs,
- * a `+` trigger to open new side sessions, and a clear session-reset action.
+ * and a `+` session menu to open a side session or reset the active session.
  */
 import { useState, type KeyboardEvent } from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Icon } from "../../components/Icon";
 import { useContextMenu } from "../../components/ContextMenu";
 import { useConfirm } from "../../components/WorkspaceDialog";
@@ -190,30 +191,36 @@ export function BotTabBar({ bot, activeThreadId, activeRecordCount, busy, onSele
             </div>
           );
         })}
-        <button
-          type="button"
-          className="bot-tab-add"
-          aria-label="New side session"
-          title="New side session"
-          disabled={creating}
-          onClick={() => void createSide()}
-        >
-          <Icon name={creating ? "spinner" : "plus"} size={13} className={creating ? "spin-icon" : undefined} />
-        </button>
-      </div>
-      <div className="bot-tab-actions">
-        <button
-          type="button"
-          className="bot-tab-reset"
-          data-action={isMain ? "new-main-session" : "new-tab-session"}
-          aria-label={isMain ? "New main session" : "New session"}
-          disabled={busy}
-          title={isMain ? "Start a fresh main session (keeps history above a New session divider)" : "Start a fresh session in this side tab"}
-          onClick={onNewSession}
-        >
-          <Icon name="reset" size={13} />
-          <span>{isMain ? "New main session" : "New session"}</span>
-        </button>
+        <DropdownMenu.Root modal={false}>
+          <DropdownMenu.Trigger asChild>
+            <button
+              type="button"
+              className="bot-tab-add"
+              aria-label="New session"
+              title="New session"
+              disabled={creating || busy}
+            >
+              <Icon name={creating || busy ? "spinner" : "plus"} size={13} className={creating || busy ? "spin-icon" : undefined} />
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content className="menu-panel floating-menu" align="start" sideOffset={5}>
+              <DropdownMenu.Item className="menu-item" data-action="new-side-session" disabled={creating} onSelect={() => void createSide()}>
+                <Icon name="plus" size={14} className="menu-item-icon" />
+                <span>New side session</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                className="menu-item"
+                data-action={isMain ? "new-main-session" : "new-tab-session"}
+                disabled={busy}
+                onSelect={onNewSession}
+              >
+                <Icon name="reset" size={14} className="menu-item-icon" />
+                <span>{isMain ? "New main session" : "Reset this session"}</span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
       </div>
     </div>
   );

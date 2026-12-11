@@ -27,10 +27,10 @@ interface WorkspaceSettingsProps {
 }
 
 const SETTINGS_SECTIONS = [
-  { id: "settings-general", label: "General" },
-  { id: "settings-remote", label: "Remote access" },
-  { id: "settings-agents", label: "Workers / Agents" },
-  { id: "settings-advanced", label: "Advanced" },
+  { id: "settings-general", label: "General", icon: "settings" },
+  { id: "settings-remote", label: "Remote access", icon: "phone" },
+  { id: "settings-agents", label: "Workers / Agents", icon: "cpu" },
+  { id: "settings-advanced", label: "Advanced", icon: "pulse" },
 ] as const;
 
 export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, onSave, onRecovered }: WorkspaceSettingsProps) {
@@ -61,35 +61,50 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
               onClick={() => {
                 setActiveSection(section.id);
                 document.getElementById(section.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-              }}>{section.label}</button>
+              }}>
+              <Icon name={section.icon} size={14} className="settings-nav-icon" />
+              <span>{section.label}</span>
+            </button>
           ))}
         </nav>
         <div className="settings-content">
-          <section id="settings-general" className="settings-group">
+          <section id="settings-general" className="settings-section">
+            <header className="settings-section-head">
+              <h2 className="settings-section-title">General</h2>
+            </header>
             <ThemeSettings />
             <div className="settings-row">
-              <label className="settings-label" htmlFor="settings-send-mode">When a Bot is working</label>
-              <Select
-                id="settings-send-mode"
-                className="text-input"
-                name="send_mode"
-                aria-label="When a Bot is working"
-                value={sendMode}
-                options={[
-                  { value: "enter_queue", label: "Enter queues · ⌘/Ctrl+Enter follows up" },
-                  { value: "enter_followup", label: "Enter follows up · ⌘/Ctrl+Enter queues" },
-                ]}
-                onChange={(value) => {
-                  const next = value as SendMode;
-                  setPreferredSendMode(next);
-                  setSendModeFeedback(setSendMode(next) ? "" : "Send shortcut changed for this session.");
-                }}
-              />
+              <div className="settings-row-info">
+                <label className="settings-label" htmlFor="settings-send-mode">When a Bot is working</label>
+                <p className="settings-desc" role="status">
+                  {sendModeFeedback || "Shift+Enter adds a newline. When the Bot is idle, either key sends normally."}
+                </p>
+              </div>
+              <div className="settings-row-control">
+                <Select
+                  id="settings-send-mode"
+                  className="text-input"
+                  name="send_mode"
+                  aria-label="When a Bot is working"
+                  value={sendMode}
+                  options={[
+                    { value: "enter_queue", label: "Enter queues · ⌘/Ctrl+Enter follows up" },
+                    { value: "enter_followup", label: "Enter follows up · ⌘/Ctrl+Enter queues" },
+                  ]}
+                  onChange={(value) => {
+                    const next = value as SendMode;
+                    setPreferredSendMode(next);
+                    setSendModeFeedback(setSendMode(next) ? "" : "Send shortcut changed for this session.");
+                  }}
+                />
+              </div>
             </div>
-            <p className="helper-text settings-feedback" role="status">{sendModeFeedback || "Shift+Enter adds a newline. When the Bot is idle, either key sends normally."}</p>
-            <div className="settings-row settings-workspace" style={{ borderBottom: 0 }}>
-              <label className="settings-label" htmlFor="workspace-path">Workspace location</label>
-              <div className="settings-path">
+            <div className="settings-row is-last">
+              <div className="settings-row-info">
+                <label className="settings-label" htmlFor="workspace-path">Workspace location</label>
+                {copyFeedback && <p className="settings-desc" role="status">{copyFeedback}</p>}
+              </div>
+              <div className="settings-row-control settings-path">
                 <input className="text-input mono" id="workspace-path" name="workspace_path" value={path} readOnly />
                 <button className="secondary" type="button" onClick={(event) => {
                   const input = event.currentTarget.parentElement?.querySelector<HTMLInputElement>("input");
@@ -98,7 +113,6 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
                   Copy path
                 </button>
               </div>
-              <p className="helper-text settings-feedback" role="status">{copyFeedback}</p>
             </div>
           </section>
           <div id="settings-remote">
@@ -115,17 +129,21 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
 function RemoteSessionInfo() {
   const [busy, setBusy] = useState(false);
   return (
-    <section className="settings-worker-policy">
-      <h2 className="settings-section-title">Remote session</h2>
-      <div className="settings-row">
-        <div>
+    <section className="settings-section">
+      <header className="settings-section-head">
+        <h2 className="settings-section-title">Remote session</h2>
+      </header>
+      <div className="settings-row is-last">
+        <div className="settings-row-info">
           <p className="settings-label">Connected host</p>
-          <p className="helper-text mono">{transport.capabilities.host || location.origin}</p>
+          <p className="settings-desc mono">{transport.capabilities.host || location.origin}</p>
         </div>
-        <button className="secondary" type="button" disabled={busy} onClick={() => {
-          setBusy(true);
-          void transport.logout().finally(() => setBusy(false));
-        }}>Sign out</button>
+        <div className="settings-row-control">
+          <button className="secondary" type="button" disabled={busy} onClick={() => {
+            setBusy(true);
+            void transport.logout().finally(() => setBusy(false));
+          }}>Sign out</button>
+        </div>
       </div>
     </section>
   );
@@ -183,11 +201,13 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
   }
 
   return (
-    <section className="settings-worker-policy">
-      <h2 className="settings-section-title">Workers / Agents</h2>
-      <p className="helper-text">Runtimes Bots and Wakes may use. Interactive Bot choices are unaffected; an empty model keeps the Agent default.</p>
+    <section className="settings-section settings-worker-policy">
+      <header className="settings-section-head">
+        <h2 className="settings-section-title">Workers / Agents</h2>
+        <p className="settings-section-desc">Runtimes Bots and Wakes may use. Interactive Bot choices are unaffected; an empty model keeps the Agent default.</p>
+      </header>
       <div className="settings-worker-toolbar">
-        <span className="helper-text">Allowed Agents</span>
+        <span className="settings-worker-toolbar-label">Allowed Agents</span>
         <DropdownMenu.Root modal={false} open={pickerOpen} onOpenChange={setPickerOpen}>
           <DropdownMenu.Trigger asChild>
             <button type="button" className="secondary worker-add-trigger" aria-label="Add Agents allowed for Workers">+ Add Agent</button>
@@ -201,37 +221,25 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
               </p>
               {detected.filter((agent) => !draft.agents[agent.id]?.allowed).map((agent) => (
                 <label className="worker-agent-option" key={agent.id}>
-                  <input
-                    type="checkbox"
-                    name={`worker_add_${agent.id}`}
-                    checked={checked.includes(agent.id)}
+                  <input type="checkbox" name={`worker_add_${agent.id}`} checked={checked.includes(agent.id)}
                     onChange={(event) => {
                       const selected = event.currentTarget.checked;
-                      setChecked((ids) => selected
-                        ? [...ids, agent.id] : ids.filter((id) => id !== agent.id));
-                    }}
-                  />
+                      setChecked((ids) => selected ? [...ids, agent.id] : ids.filter((id) => id !== agent.id));
+                    }} />
                   <span>{agent.name || agent.id}</span>
                 </label>
               ))}
               {!scanning && detected.every((agent) => draft.agents[agent.id]?.allowed) &&
                 <p className="helper-text">Every detected Agent is already allowed.</p>}
-              <button
-                className="primary worker-add-selected"
-                type="button"
-                disabled={!checked.length}
+              <button className="primary worker-add-selected" type="button" disabled={!checked.length}
                 onClick={() => {
                   setDraft((current) => ({
                     ...current,
-                    agents: Object.fromEntries([
-                      ...Object.entries(current.agents),
-                      ...checked.map((id) => [id, { allowed: true, model: null }] as const),
-                    ]),
+                    agents: Object.fromEntries([...Object.entries(current.agents), ...checked.map((id) => [id, { allowed: true, model: null }] as const)]),
                   }));
                   setChecked([]);
                   setPickerOpen(false);
-                }}
-              >Add selected</button>
+                }}>Add selected</button>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
@@ -242,17 +250,11 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
           const rule = draft.agents[id]!;
           return (
             <div className="settings-row settings-worker-row" data-agent-id={id} key={id}>
-              <span className="settings-worker-identity"><span className="settings-label">{agent?.name || id}</span><code className="settings-worker-id">{id}</code></span>
-              <span className="settings-worker-controls">
-                <input
-                  className="text-input mono"
-                  type="text"
-                  value={rule.model || ""}
-                  placeholder="Default model"
-                  name={`worker_model_${id}`}
-                  aria-label={`Worker model for ${agent?.name || id}`}
-                  onChange={(event) => updateRule(id, { allowed: true, model: event.currentTarget.value || null })}
-                />
+              <span className="settings-row-info settings-worker-identity"><span className="settings-label">{agent?.name || id}</span><code className="settings-worker-id">{id}</code></span>
+              <span className="settings-row-control settings-worker-controls">
+                <input className="text-input mono" type="text" value={rule.model || ""} placeholder="Default model"
+                  name={`worker_model_${id}`} aria-label={`Worker model for ${agent?.name || id}`}
+                  onChange={(event) => updateRule(id, { allowed: true, model: event.currentTarget.value || null })} />
                 <button className="secondary worker-remove" type="button" aria-label={`Remove ${agent?.name || id} from Worker Agents`}
                   onClick={() => updateRule(id, { ...rule, allowed: false })}>Remove</button>
               </span>
@@ -260,24 +262,22 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
           );
         }) : <p className="helper-text settings-worker-empty">No Agents are allowed for Workers.</p>}
       </div>
-      <label className="settings-custom-command">
-        <input type="checkbox" name="worker_allow_custom_command" checked={draft.allowCustomCommand}
-          onChange={(event) => {
-            const allow = event.currentTarget.checked;
-            setDraft((current) => ({ ...current, allowCustomCommand: allow }));
-          }} />
-        Allow arbitrary custom Worker commands (unsafe; wrappers can bypass Agent rules)
-      </label>
-      <label className="settings-custom-command">
-        <input type="checkbox" name="worker_worktree_prompt" checked={Boolean(draft.worktreePrompt)}
-          onChange={(event) => {
-            const checked = event.currentTarget.checked;
-            setDraft((current) => ({ ...current, worktreePrompt: checked }));
-          }} />
-        Prompt Bots to isolate Git Tasks in a worktree and bind it as the Task workspace
-      </label>
-      <button className="primary" type="button" disabled={saving} onClick={() => void save()}>Save Worker access</button>
-      <p className="helper-text settings-feedback" role="status">{feedback}</p>
+      <div className="settings-checks">
+        <label className="settings-custom-command">
+          <input type="checkbox" name="worker_allow_custom_command" checked={draft.allowCustomCommand}
+            onChange={(e) => { const allow = e.currentTarget.checked; setDraft((c) => ({ ...c, allowCustomCommand: allow })); }} />
+          <span>Allow arbitrary custom Worker commands (unsafe; wrappers can bypass Agent rules)</span>
+        </label>
+        <label className="settings-custom-command">
+          <input type="checkbox" name="worker_worktree_prompt" checked={Boolean(draft.worktreePrompt)}
+            onChange={(e) => { const worktreePrompt = e.currentTarget.checked; setDraft((c) => ({ ...c, worktreePrompt })); }} />
+          <span>Prompt Bots to isolate Git Tasks in a worktree and bind it as the Task workspace</span>
+        </label>
+      </div>
+      <div className="settings-section-footer">
+        <button className="primary" type="button" disabled={saving} onClick={() => void save()}>Save Worker access</button>
+        <p className="settings-feedback" role="status">{feedback}</p>
+      </div>
     </section>
   );
 }

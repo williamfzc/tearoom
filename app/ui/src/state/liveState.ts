@@ -21,7 +21,7 @@ export function botLiveState(bot?: LiveBot | null, session?: BotSession | null) 
     return { tone: "needs", label: state === "error" ? "Terminal error" : "Blocked", detail: activity, live: true };
   }
   if (state === "working") return { tone: "working", label: "Working", detail: activity, live: true };
-  if (unread > 0) return { tone: "waking", label: "Waking…", detail: "", live: true };
+  if (unread > 0) return { tone: "working", label: "Working", detail: "", live: true };
   if (activeCount > 0) {
     return { tone: "working", label: `${activeCount} worker${activeCount > 1 ? "s" : ""} running`, detail: "", live: true };
   }
@@ -42,7 +42,7 @@ export interface SendTarget {
 export function deliveryHint(targets: SendTarget[], mode: "chat" | "comment", sendMode: SendMode = "enter_queue"): string {
   if (!targets.length) return "";
   const follow = sendMode === "enter_followup";
-  if (mode === "chat") return targets[0]!.working ? (follow ? "Enter to follow up · ⌘↵ queue" : "Enter to queue · ⌘↵ follow-up") : `To @${targets[0]!.name}`;
+  if (mode === "chat") return targets[0]!.working ? (follow ? "Enter to follow up · ⌘↵ queue" : "Enter to queue · ⌘↵ follow-up") : "";
   const idle = targets.filter((target) => !target.working).map((target) => `@${target.name}`);
   const busy = targets.filter((target) => target.working).map((target) => `@${target.name}`);
   if (!busy.length) return `Wakes ${idle.join(", ")}`;

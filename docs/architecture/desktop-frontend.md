@@ -48,7 +48,7 @@ restrained dependency budget:
 | Build tool | `Vite` (static SPA output to `app/dist/`) | Official Tauri v2 recommendation; fast HMR in `tauri dev`, clean static assets for WebView |
 | Language | `TypeScript` (`strict: true`, `noUncheckedIndexedAccess: true`) | Static contract across the ~48 Tauri IPC commands and view props |
 | UI framework | `React 19` | Declarative DOM reconciliation; first-class ecosystem for all required desktop primitives; highest accuracy for AI-assisted maintenance |
-| Styling | CSS with [DESIGN.md](../../DESIGN.md) and shared [desktop tokens](../../app/ui/src/styles/tokens.css) | Single soft-neutral dark/light theme (`celadon`) with celadon micro-accent for live state and amber for Needs you, backed by `$TEAROOM_HOME/theme.toml`. |
+| Styling | CSS with [DESIGN.md](../../DESIGN.md) and shared [desktop tokens](../../app/ui/src/styles/tokens.css) | Single untinted monochrome dark/light theme with steel-blue micro-accent for live state and amber for Needs you, backed by `$TEAROOM_HOME/theme.toml`. |
 | Editor | `@tiptap/react` (+ Document, Paragraph, Text, HardBreak, History, Placeholder, Mention) | Replaces hand-bundled `vendor/composer.min.js` and manual `MutationObserver` cleanup |
 | Pane layout | `react-resizable-panels` | Replaces hand-rolled pointer/keyboard resize formulas while enforcing bounded widths |
 | Overlays & menus | `@radix-ui/react-dialog`, `@radix-ui/react-dropdown-menu` | Accessible focus trapping, `Esc` dismissal, focus return, and viewport-safe positioning |
@@ -99,8 +99,7 @@ app/
         workspace.ts       # polling, selection/route, draft preservation, mutation notice
       components/          # Composer, TerminalDrawer, MediaPreview, Attachments, Reply, LiveDot
       features/
-        rail/              # Home + Projects + Bots rail
-        home/              # Global Workspace Home overview (Needs you, Running, Delivered)
+        rail/              # Projects + Bots rail
         projects/          # Project Task Board, filters, Wakes, Project composer
         tasks/             # Task Side Peek, ActiveWorkersBar, Decisions, Activity Timeline, Files
         bots/              # Bot Direct Chat, Bot recovery menu, Bot Settings modal

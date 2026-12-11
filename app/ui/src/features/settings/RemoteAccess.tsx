@@ -2,6 +2,7 @@
 // Pairs on the local network or through a supplied HTTPS address.
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { Icon } from "../../components/Icon";
 import type { CommandResult } from "../../ipc/commands";
 import { invoke } from "../../ipc/transport";
 
@@ -220,27 +221,36 @@ export function RemoteAccess() {
   const activeInvite = invite && remaining > 0 ? invite : null;
 
   return (
-    <section className="settings-worker-policy" aria-labelledby="remote-access-title">
-      <h2 className="settings-section-title" id="remote-access-title">Remote access</h2>
-      <p className="helper-text">Connect your phone and this Mac to the same trusted Wi-Fi network, then scan the QR code. Local pairing uses HTTP.</p>
+    <section className="settings-section" aria-labelledby="remote-access-title">
+      <header className="settings-section-head">
+        <h2 className="settings-section-title" id="remote-access-title">Remote access</h2>
+      </header>
       {!available && <p className="helper-text" role="status">Remote pairing is available in the desktop app.</p>}
       {connected ? (
-        <div className="settings-row" style={{ marginTop: "var(--space-3)" }}>
-          <span>
+        <div className="settings-row is-last">
+          <div className="settings-row-info">
             <span className="settings-label">Connected</span>
-            <span className="helper-text">{status?.origin ? `Remote access is active at ${status.origin}.` : "Remote access is active."}</span>
-          </span>
-          <button className="secondary danger" type="button" disabled={stopping} onClick={() => void stop()}>{stopping ? "Disconnecting…" : "Disconnect"}</button>
+            <span className="settings-desc">{status?.origin ? `Remote access is active at ${status.origin}.` : "Remote access is active."}</span>
+          </div>
+          <div className="settings-row-control">
+            <button className="secondary danger" type="button" disabled={stopping} onClick={() => void stop()}>{stopping ? "Disconnecting…" : "Disconnect"}</button>
+          </div>
         </div>
       ) : (
-        <div className="runtime-actions" style={{ marginTop: "var(--space-3)" }}>
-          <button className="primary" type="button" disabled={busy || !available} onClick={() => void start()}>{busy ? "Generating link…" : "Connect phone"}</button>
-          {activeInvite && <button className="secondary" type="button" disabled={busy} onClick={() => void cancel()}>Cancel</button>}
+        <div className="settings-row is-last">
+          <div className="settings-row-info">
+            <span className="settings-label">Phone pairing</span>
+            <span className="settings-desc">Connect your phone and this Mac to the same trusted Wi-Fi network, then scan the QR code. Local pairing uses HTTP.</span>
+          </div>
+          <div className="settings-row-control">
+            <button className="primary" type="button" disabled={busy || !available} onClick={() => void start()}>{busy ? "Generating link…" : "Connect phone"}</button>
+            {activeInvite && <button className="secondary" type="button" disabled={busy} onClick={() => void cancel()}>Cancel</button>}
+          </div>
         </div>
       )}
       {error && <p className="runtime-status-error" role="alert">{error}</p>}
       {activeInvite && (
-        <div className="settings-row" style={{ alignItems: "flex-start", marginTop: "var(--space-3)" }}>
+        <div className="settings-row is-last" style={{ alignItems: "flex-start" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", minWidth: 0, width: "100%" }}>
             <span className="settings-label">Scan QR code or open link</span>
             <img src={activeInvite.qr} alt="QR code for remote device pairing" width={220} height={220} style={{ maxWidth: "100%", background: "white", borderRadius: "var(--radius-md)", padding: "var(--space-2)" }} />
@@ -253,8 +263,8 @@ export function RemoteAccess() {
         </div>
       )}
       {!connected && (
-        <details style={{ marginTop: "var(--space-3)" }}>
-          <summary className="helper-text" style={{ cursor: "pointer" }}>Use a custom HTTPS address</summary>
+        <details className="settings-disclosure">
+          <summary><Icon name="chevron" size={13} className="disclosure-chevron" />Use a custom HTTPS address</summary>
           <p className="helper-text" style={{ marginTop: "var(--space-2)" }}>Point your HTTPS reverse proxy to <code>http://127.0.0.1:7761</code>. HTTP is accepted only for <code>localhost:7761</code> or <code>127.0.0.1:7761</code> development.</p>
           <label className="settings-workspace" style={{ marginTop: "var(--space-2)" }}>
             <span className="settings-label">Trusted base URL</span>

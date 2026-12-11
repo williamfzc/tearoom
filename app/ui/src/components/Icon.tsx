@@ -19,6 +19,11 @@ const paths: Record<string, string> = {
   collapse: "M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3",
   reset: "M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5",
   menu: "M4 7h16M4 12h16M4 17h16",
+  project: "M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2H18.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
+  phone: "M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm4 15h.01",
+  cpu: "M9 9h6v6H9zm-3-3h12a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm3-3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3",
+  pulse: "M3 12h4l2.5-6 5 12 2.5-6H21",
+  clock: "M12 7v5l3 2",
 };
 const fills: Record<string, string> = {
   progress: "M12 6.5a5.5 5.5 0 0 1 0 11Z",
@@ -31,6 +36,7 @@ const circles: Record<string, [number, number, number][]> = {
   waiting: [[12, 12, 9]],
   done: [[12, 12, 9]],
   canceled: [[12, 12, 9]],
+  clock: [[12, 12, 9]],
 };
 const dots: Record<string, [number, number, number][]> = {
   alert: [[12, 16, 1]],
@@ -41,7 +47,8 @@ export type IconName =
   | "settings" | "chevron" | "close" | "plus" | "terminal"
   | "check" | "alert" | "more" | "todo" | "progress" | "waiting"
   | "done" | "canceled" | "attach" | "send" | "reply" | "spinner"
-  | "expand" | "collapse" | "reset" | "menu";
+  | "expand" | "collapse" | "reset" | "menu" | "project"
+  | "phone" | "cpu" | "pulse" | "clock";
 
 export function Icon({ name, size = 16, className }: { name: IconName | string; size?: number; className?: string }) {
   return <svg className={className} viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"

@@ -140,7 +140,7 @@
 .preview-lightbox-inner img { display: block; max-width: 100%; max-height: 78vh; border-radius: var(--radius-sm); }
 
 .bot-editor-form { display: grid; gap: var(--space-2); max-width: 520px; }
-.bot-fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.bot-fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); align-items: start; }
 @media (max-width: 560px) { .bot-fields-grid { grid-template-columns: 1fr; } }
 .onboarding-card .muted { margin: 2px 0 var(--space-4); font-size: var(--text-sm); }
 .bot-field { display: block; margin-top: var(--space-2); }
@@ -229,7 +229,10 @@ html, body, .app { overflow: hidden; }
 .context-menu:popover-open,
 .select-menu:popover-open { display: flex; }
 .menu-panel { gap: 1px; }
-.menu-item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); width: 100%; line-height: 1.35; }
+.menu-item { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); width: 100%; line-height: 1.35; }
+.menu-item-icon { color: var(--faint); flex: none; transition: color var(--dur-fast) var(--ease-out); }
+.menu-item:hover .menu-item-icon, .menu-item:focus .menu-item-icon, .menu-item[data-highlighted] .menu-item-icon { color: var(--ink); }
+.menu-item.select-option { justify-content: space-between; gap: var(--space-3); }
 .menu-item:focus { background: var(--hover); color: var(--ink); outline: none; }
 .menu-item[aria-selected="true"] { color: var(--ink); font-weight: 500; }
 .menu-item.danger:hover,

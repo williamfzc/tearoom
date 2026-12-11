@@ -20,8 +20,8 @@ export interface TerminalDrawerHandle {
 type Session = { target: PanelTarget; label: string };
 type StatusTone = "working" | "needs" | "ready" | "waking" | "off";
 
-const DARK = { background: "#1D2024", foreground: "#EBEEF2", cursor: "#EBEEF2" };
-const LIGHT = { background: "#FAFBFA", foreground: "#1B2120", cursor: "#1B2120" };
+const DARK = { background: "#191919", foreground: "#EBEBEB", cursor: "#EBEBEB" };
+const LIGHT = { background: "#FFFFFF", foreground: "#262626", cursor: "#262626" };
 
 function terminalTheme() {
   const root = document.documentElement;

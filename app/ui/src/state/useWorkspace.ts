@@ -6,19 +6,25 @@ import type { AgentDto, BotSummary, WorkspaceSnapshot } from "../ipc/types";
 import { syncThemeConfig, themeSyncEpoch } from "./appearance";
 import { readWorkspaceSelection, type ProjectRead, type TaskRead } from "./workspace-reads";
 
-export type Route = { kind: "home" | "settings" | "project" | "bot"; id: string | null };
+export type Route = { kind: "empty" | "settings" | "project" | "bot"; id: string | null };
 interface Selection { route: Route; taskId: string | null }
-const home: Route = { kind: "home", id: null };
+const emptyRoute: Route = { kind: "empty", id: null };
+
+function defaultRoute(snapshot: WorkspaceSnapshot): Route {
+  if (snapshot.projects.length > 0) return { kind: "project", id: snapshot.projects[0]!.id };
+  if (snapshot.bots.length > 0) return { kind: "bot", id: snapshot.bots[0]!.id };
+  return emptyRoute;
+}
 
 function survivingRoute(snapshot: WorkspaceSnapshot, route: Route): Route {
-  if (route.kind === "home" || route.kind === "settings") return route;
+  if (route.kind === "settings") return route;
   if (route.kind === "bot") {
-    return snapshot.bots.some((bot) => bot.id === route.id) ? route : home;
+    return snapshot.bots.some((bot) => bot.id === route.id) ? route : defaultRoute(snapshot);
   }
   if (route.kind === "project") {
-    return snapshot.projects.some((project) => project.id === route.id) ? route : home;
+    return snapshot.projects.some((project) => project.id === route.id) ? route : defaultRoute(snapshot);
   }
-  return home;
+  return defaultRoute(snapshot);
 }
 
 export function resolveBotThread(bot: BotSummary, preferred?: string | null): string {
@@ -29,7 +35,7 @@ export function resolveBotThread(bot: BotSummary, preferred?: string | null): st
 }
 
 export function useWorkspace() {
-  const [selection, setSelection] = useState<Selection>({ route: home, taskId: null });
+  const [selection, setSelection] = useState<Selection>({ route: emptyRoute, taskId: null });
   const [botThreads, setBotThreads] = useState<Record<string, string>>({});
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>();
   const [agents, setAgents] = useState<AgentDto[]>([]);

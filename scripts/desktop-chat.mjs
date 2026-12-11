@@ -788,9 +788,9 @@ async function createTask(page, title, description = "") {
 
 scenario("Projects, Bot Direct Chat, attachments, and Task Workers", async (page, check) => {
   await openWorkspace(page);
-  check("fresh home offers both New Project and New Bot without forcing Bot first",
-    (await page.locator(".home-empty").textContent()).includes("New Project")
-    && (await page.locator(".home-empty").textContent()).includes("New Bot"));
+  check("fresh workspace offers both New Project and New Bot without forcing Bot first",
+    (await page.locator(".workspace-empty").textContent()).includes("New Project")
+    && (await page.locator(".workspace-empty").textContent()).includes("New Bot"));
 
   await createZeroBotProject(page, "Alpha");
   check("Project opens pure Task board without Chat tab or Bot header pills",
@@ -802,9 +802,10 @@ scenario("Projects, Bot Direct Chat, attachments, and Task Workers", async (page
   check("creating a Bot opens its Direct Chat with model badge and puts it in lower rail",
     (await page.locator("#workspace-view .bot-model-badge").textContent()).includes("Pi · GLM-5.3")
     && (await page.locator("#rail-bots .rail-bot-item").getAttribute("title")).includes("GLM-5.3")
-    && (await page.locator("#workspace-view").textContent()).includes("Settings"));
+    && await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Bot menu", exact: true }).isVisible());
 
-  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Bot menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   await page.waitForSelector("#modal-host:not([hidden]) .bot-settings-modal");
   await field(page, "#modal-host textarea[name='launch_command']").fill("pi --model GLM-5.3-Flash --thinking high");
   await field(page, "#modal-host textarea[name='bot_soul']").fill("Lead orchestrator.");
@@ -818,7 +819,8 @@ scenario("Projects, Bot Direct Chat, attachments, and Task Workers", async (page
       return idx !== -1 && bot.command[idx + 1] === "high"
         && window.__STATE__.files.get(bot.id)["SOUL.md"].includes("Lead orchestrator");
     }));
-  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator("#workspace-view .bot-direct-page").getByRole("button", { name: "Bot menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   await page.waitForSelector("#modal-host:not([hidden]) .bot-settings-modal");
   check("Bot Settings modal restores saved launch command",
     (await page.locator("#modal-host textarea[name='launch_command']").inputValue()) === "pi --model GLM-5.3-Flash --thinking high");
@@ -898,10 +900,10 @@ scenario("Projects, Bot Direct Chat, attachments, and Task Workers", async (page
     (await pendingRow.textContent()).includes("Cold queued prompt first line")
     && (await pendingRow.locator(".worker-duration").count()) === 0);
   await page.evaluate((panelKey) => window.__MOCK__.setPanel(panelKey, "working", "", true, "Read wakes.rs"), wireRow.panel);
-  await activeBar.first().locator(".active-worker-activity").waitFor();
+  await page.waitForFunction(() => document.querySelector("#side-peek .worker-list .active-worker-row .activity-stream-current")?.textContent === "Read wakes.rs");
   check("active Worker keeps static goal on line 1 and live panelActivity on line 2 with seq anchor",
     (await activeBar.first().locator(".active-worker-goal").textContent()).includes("Verify the current change")
-    && (await activeBar.first().locator(".active-worker-activity").textContent()) === "Read wakes.rs"
+    && (await activeBar.first().locator(".activity-stream-current").textContent()) === "Read wakes.rs"
     && /^e\d+$/.test((await activeBar.first().locator(".worker-meta-seq").textContent()) || ""));
   const questionSeq = await page.evaluate(([id]) => window.__MOCK__.ask(id, "Which task should we ship first?"), [directId]);
   const askBadge = page.locator("#rail-bots .rail-bot-ask");
@@ -945,6 +947,7 @@ scenario("Projects, Bot Direct Chat, attachments, and Task Workers", async (page
   await page.waitForSelector(".preview-lightbox", { state: "detached" });
   check("Escape closes the image lightbox without leaving the conversation",
     await page.locator("#workspace-view .bot-direct-page").isVisible());
+  const reply = page.getByRole("textbox", { name: "Direct message" });
   await reply.evaluate((input) => {
     const transfer = new DataTransfer();
     transfer.items.add(new File(["image bytes"], "pasted.png", { type: "image/png" }));
@@ -1479,16 +1482,22 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
     const peek = document.querySelector("#side-peek .peek-bar")?.getBoundingClientRect();
     const drawer = document.querySelector("#drawer .drawer-head")?.getBoundingClientRect();
     const railBrand = document.querySelector(".rail-brand")?.getBoundingClientRect();
-    const railHome = document.querySelector("#workspace-home-button .rail-item-title")?.getBoundingClientRect();
     const railSections = [...document.querySelectorAll(".rail-section")].map((n) => n.getBoundingClientRect().left);
+    const projectIcon = document.querySelector("#rail-projects .rail-item-icon")?.getBoundingClientRect();
+    const botAvatar = document.querySelector("#rail-bots .rail-bot-avatar")?.getBoundingClientRect();
+    const settingsIcon = document.querySelector("#workspace-settings-button .rail-item-icon")?.getBoundingClientRect();
     const railProjectTitle = document.querySelector("#rail-projects .rail-item-title")?.getBoundingClientRect();
     const railBotName = document.querySelector("#rail-bots .rail-bot-name")?.getBoundingClientRect();
     const settingsTitle = document.querySelector("#workspace-settings-button .rail-item-title")?.getBoundingClientRect();
+    const addProject = document.querySelector("#add-project-btn")?.getBoundingClientRect();
+    const addBot = document.querySelector("#add-bot-btn")?.getBoundingClientRect();
     return {
       heights: [f6?.height, peek?.height, drawer?.height],
       bottoms: [f6?.bottom, peek?.bottom, drawer?.bottom],
       railBrandLeft: railBrand?.left,
-      railAxes: [railHome?.left, ...railSections, railProjectTitle?.left, railBotName?.left, settingsTitle?.left],
+      railIconAxes: [...railSections, projectIcon?.left, botAvatar?.left, settingsIcon?.left],
+      railTextAxes: [railProjectTitle?.left, railBotName?.left, settingsTitle?.left],
+      addRights: [addProject?.right, addBot?.right],
       boardColumnsCount: document.querySelectorAll(".task-board-columns").length,
       nonNeedsRowStateCount: document.querySelectorAll(".task-row .task-row-state").length,
     };
@@ -1498,10 +1507,12 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
     && Math.abs(alignment.bottoms[0] - alignment.bottoms[1]) <= 1
     && Math.abs(alignment.bottoms[1] - alignment.bottoms[2]) <= 1,
     JSON.stringify(alignment));
-  check("left rail aligns brand, Home, PROJECTS/BOTS, and Settings on 20px axis",
+  check("left rail aligns brand, section labels, icons/avatars on 20px axis and titles on one text axis",
     typeof alignment.railBrandLeft === "number"
     && Math.abs(alignment.railBrandLeft - 20) <= 2
-    && alignment.railAxes.every((left) => typeof left === "number" && Math.abs(left - alignment.railBrandLeft) <= 2),
+    && alignment.railIconAxes.every((left) => typeof left === "number" && Math.abs(left - alignment.railBrandLeft) <= 2)
+    && alignment.railTextAxes.every((left) => typeof left === "number" && Math.abs(left - alignment.railTextAxes[0]) <= 2)
+    && Math.abs((alignment.addRights[0] ?? 0) - (alignment.addRights[1] ?? 0)) <= 2,
     JSON.stringify(alignment));
   check("decluttered Project Board omits redundant column header and repeated status text",
     alignment.boardColumnsCount === 0 && alignment.nonNeedsRowStateCount === 0,
@@ -1550,8 +1561,10 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
   await page.setViewportSize({ width: 1440, height: 820 });
   await page.locator("#drawer-close").click();
   await page.waitForSelector("#drawer", { state: "hidden" });
-  await page.locator("#side-peek .peek-bar button[aria-label='Close Task']").click();
+  await page.locator("#workspace-view .f6-head").click({ position: { x: 260, y: 24 } });
   await page.waitForSelector("#side-peek", { state: "hidden" });
+  check("clicking outside Task Side Peek on the main canvas closes the peek",
+    await page.locator("#side-peek").isHidden());
   check("Task Board retains the outer view as its vertical scroller",
     await page.locator("#workspace-view").evaluate((node) => getComputedStyle(node).overflowY === "auto"));
 
@@ -1572,21 +1585,21 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
     await window.__TAURI_INTERNALS__.invoke("project_send", { project: did, as: bid, text: "Second reply for minimap alignment check" });
   }, [directId, botId]);
   await page.locator("#rail-bots .rail-bot-item").first().click();
-  await page.waitForSelector("#workspace-view .bot-direct-page .thread-minimap");
   await page.waitForSelector(".thread-questions");
-  check("Direct Chat and its open questions share the transcript scroll with right minimap", await page.evaluate(() => {
+  check("Direct Chat and its open questions share the transcript scroll and hide minimap on short threads", await page.evaluate(() => {
     const view = document.getElementById("workspace-view");
     const records = document.querySelector(".thread-records");
     const questions = document.querySelector(".thread-questions");
     const title = document.querySelector("#workspace-view .room-title")?.getBoundingClientRect();
     const record = document.querySelector("#workspace-view .record-card:not(.is-owner)")?.getBoundingClientRect();
-    const minimap = document.querySelector("#workspace-view .thread-minimap")?.getBoundingClientRect();
+    const minimapCount = document.querySelectorAll("#workspace-view .thread-minimap").length;
     return getComputedStyle(view).overflow === "hidden"
       && getComputedStyle(records).overflowY === "auto"
       && questions.parentElement === records
       && !["auto", "scroll"].includes(getComputedStyle(questions).overflowY)
-      && typeof minimap?.left === "number" && typeof record?.left === "number"
-      && minimap.left > record.left + 100 && Math.abs(record.left - title.left) <= 2;
+      && minimapCount === 0
+      && typeof record?.left === "number"
+      && Math.abs(record.left - title.left) <= 2;
   }));
   for (const width of [760, 1440]) {
     await page.setViewportSize({ width, height: 820 });
@@ -1594,17 +1607,6 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
     const ok = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")]
       .every((node) => node.scrollWidth <= node.clientWidth + 1));
     check(`${width}px Bot Direct Chat has zero horizontal overflow`, ok);
-  }
-  await page.locator("#workspace-home-button").click();
-  await page.waitForSelector("#workspace-view .home-workspace .f6-head");
-  const homeHeadHeight = await page.evaluate(() => document.querySelector("#workspace-view .home-workspace .f6-head")?.getBoundingClientRect().height);
-  check("Home header locks to 56px", typeof homeHeadHeight === "number" && Math.abs(homeHeadHeight - 56) <= 1, String(homeHeadHeight));
-  for (const width of [760, 1440]) {
-    await page.setViewportSize({ width, height: 820 });
-    await page.waitForTimeout(80);
-    const ok = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")]
-      .every((node) => node.scrollWidth <= node.clientWidth + 1));
-    check(`${width}px Home overview has zero horizontal overflow`, ok);
   }
 }, { viewport: { width: 1440, height: 820 }, colorScheme: "dark" });
 
@@ -1618,7 +1620,8 @@ scenario("Bot session reset and workspace runtime recovery", async (page, check)
   }), [directId, botId]);
   await page.getByText("A stuck prompt", { exact: true }).waitFor();
 
-  await page.locator(".bot-direct-page [data-action='new-main-session']").click();
+  await page.locator(".bot-tab-bar").getByRole("button", { name: "New session", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New main session", exact: true }).click();
   await page.waitForSelector(".session-reset-divider");
   check("New session appends and renders a subtle boundary without hiding durable history",
     (await page.locator(".session-reset-divider").textContent()).includes("New session")
@@ -1653,7 +1656,7 @@ scenario("Bot session reset and workspace runtime recovery", async (page, check)
     await page.evaluate(() => window.__STATE__.calls.some((call) => call.cmd === "hc_restart" && call.args.confirm === true)));
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
-scenario("Agent picker, Settings, Theme presets, Remote pairing, and narrow keyboard focus", async (page, check) => {
+scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboard focus", async (page, check) => {
   await openWorkspace(page);
   await page.locator("#add-bot-btn").click();
   await page.waitForSelector("#modal-host:not([hidden]) .onboarding-card");
@@ -1694,12 +1697,6 @@ scenario("Agent picker, Settings, Theme presets, Remote pairing, and narrow keyb
   check("Settings exposes System, Light, and Dark appearance choices",
     await page.locator(".select-menu [role='option']").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-value")).sort().join(",")
       === "dark,light,system"));
-  await page.keyboard.press("Escape");
-  const themeSelect = page.locator("#workspace-view .workspace-settings [data-select-name='theme']");
-  await themeSelect.click();
-  check("Settings exposes Celadon, Ink, Warm Stone, and Slate theme presets",
-    await page.locator(".select-menu [role='option']").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-value")).sort().join(",")
-      === "celadon,ink,slate,stone"));
   await page.keyboard.press("Escape");
   await page.locator("#workspace-view .worker-add-trigger").click();
   const codexAdd = page.locator("input[name='worker_add_codex']");
@@ -1769,22 +1766,15 @@ scenario("Agent picker, Settings, Theme presets, Remote pairing, and narrow keyb
 
   await pick(appearance, "light");
   await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
-  const initialAccent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
-  await pick(themeSelect, "stone");
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "stone");
-  const stoneAccent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
-  check("Settings applies theme preset changes immediately",
-    stoneAccent !== initialAccent);
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector("#app:not([hidden])");
-  await page.waitForFunction(() => document.documentElement.dataset.appearance === "light" && document.documentElement.dataset.theme === "stone");
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
   check("Settings preference persists across a full reload",
-    await page.evaluate(() => document.documentElement.dataset.appearance === "light" && document.documentElement.dataset.theme === "stone"));
+    await page.evaluate(() => document.documentElement.dataset.appearance === "light"));
   await page.keyboard.press("Control+,");
   await page.waitForSelector("#workspace-view .workspace-settings [data-select-name='appearance']");
-  check("reopened Settings reflects the persisted appearance and theme choice",
-    await page.locator("#workspace-view .workspace-settings [data-select-name='appearance']").getAttribute("data-value") === "light"
-    && await page.locator("#workspace-view .workspace-settings [data-select-name='theme']").getAttribute("data-value") === "stone");
+  check("reopened Settings reflects the persisted appearance choice",
+    await page.locator("#workspace-view .workspace-settings [data-select-name='appearance']").getAttribute("data-value") === "light");
 
   // Narrow-viewport Task keyboard focus round-trip at the same 760x620 size.
   await createZeroBotProject(page, "Design Review");
@@ -2147,70 +2137,6 @@ scenario("Task Bot Sessions UI: warm Direct session strip and direct terminal", 
   await page.keyboard.press("Escape");
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
-scenario("Home page: Needs you triage, Running pulse, Recently delivered, and Side Peek", async (page, check) => {
-  await openWorkspace(page);
-  await page.evaluate(async () => {
-    const invoke = window.__TAURI_INTERNALS__.invoke;
-    const bot = await invoke("bot_create", { name: "Lead", command: ["pi"] });
-    const alpha = await invoke("project_create", { title: "Alpha", bots: [bot.id] });
-    const beta = await invoke("project_create", { title: "Beta", bots: [bot.id] });
-    const askTask = await invoke("task_create", { project: alpha.id, title: "Approve release" });
-    const runTask = await invoke("task_create", { project: beta.id, title: "Run integration suite" });
-    const doneTask = await invoke("task_create", { project: alpha.id, title: "Shipped patch" });
-    await invoke("task_status", { task: doneTask.id, set: "delivered", text: "Verified green" });
-    window.__MOCK__.taskAsk(askTask.id, "Ship v0.4.0 now?", ["Ship it", "Hold"], bot.id);
-    window.__MOCK__.ask(bot.directProjectId, "Confirm rollout window?", ["Tonight", "Tomorrow"]);
-    const worker = await invoke("worker_spawn", { task: runTask.id, agent: "pi", prompt: "Run integration suite" });
-    const wake = window.__MOCK__.seedWake(alpha.id, { text: "Nightly check", worker: { command: ["pi"], prompt: "check", notify: "on_failure" } });
-    window.__MOCK__.setWakeRunning(alpha.id, wake.seq, { occurrence: 0, name: "tr-w-1", startedMs: Date.now() - 30_000 });
-    window.__STATE__.homeFixture = { botId: bot.id, directId: bot.directProjectId, alphaId: alpha.id, askTaskId: askTask.id, runTaskId: runTask.id, workerId: worker.id, wakeSeq: wake.seq };
-  });
-
-  await page.locator("#workspace-home-button").click();
-  await page.waitForSelector("#workspace-view .home-workspace");
-  check("Home rail item marks active page with Needs-you badge count 2",
-    (await page.locator("#workspace-home-button").getAttribute("aria-current")) === "page"
-    && (await page.locator("#workspace-home-button .rail-count-warn").textContent()) === "2");
-  check("Home renders open Needs you (2), open Running (2), and collapsed Recently delivered (1)",
-    (await page.locator(".home-group-needs > summary").textContent()).includes("Needs you 2")
-    && (await page.locator(".home-group-needs").getAttribute("open")) !== null
-    && (await page.locator(".home-group-running > summary").textContent()).includes("Running 2")
-    && (await page.locator(".home-group-running").getAttribute("open")) !== null
-    && (await page.locator(".home-group-delivered > summary").textContent()).includes("Recently delivered 1")
-    && (await page.locator(".home-group-delivered").getAttribute("open")) === null);
-
-  const fixture = await page.evaluate(() => window.__STATE__.homeFixture);
-  await page.locator(`.home-group-needs .task-row[data-task-id="${fixture.askTaskId}"]`).click();
-  await page.waitForSelector("#side-peek:not([hidden])");
-  check("clicking Needs-you Task from Home opens Side Peek while staying on Home",
-    (await page.locator("#workspace-home-button").getAttribute("aria-current")) === "page"
-    && (await page.locator("#side-peek .peek-title").textContent()).includes("Approve release"));
-
-  await page.locator("#side-peek .decision-card input[type='radio']").first().check();
-  await page.locator("#side-peek .decision-card button[type='submit']").click();
-  await page.waitForFunction(() => document.querySelector("#workspace-home-button .rail-count-warn")?.textContent === "1");
-  check("answering Task Decision clears it from Needs you and updates Home rail badge to 1",
-    (await page.locator(".home-group-needs > summary").textContent()).includes("Needs you 1"));
-  await page.locator('#side-peek [aria-label="Close Task"]').click();
-  await page.waitForSelector("#side-peek", { state: "hidden" });
-
-  await page.locator(`.home-group-needs .home-action-row[data-home-bot-id="${fixture.botId}"] .home-row-trigger`).click();
-  await page.waitForSelector("#workspace-view .bot-direct-page");
-  await page.locator("#workspace-view .decision-card input[type='radio']").first().check();
-  await page.locator("#workspace-view .decision-card button[type='submit']").click();
-  await page.waitForFunction(() => document.querySelectorAll("#workspace-view .decision-card").length === 0);
-
-  await page.evaluate((f) => {
-    window.__MOCK__.settleWorker(f.workerId, "done", "", "All tests passed");
-    window.__MOCK__.setWakeRunning(f.alphaId, f.wakeSeq, null);
-  }, fixture);
-  await page.locator("#workspace-home-button").click();
-  await page.waitForSelector("#workspace-view .home-workspace .empty-panel");
-  check("clearing all Needs you and Running shows All clear and expands Recently delivered",
-    (await page.locator("#workspace-view .home-workspace").textContent()).includes("All clear")
-    && (await page.locator(".home-group-delivered").getAttribute("open")) !== null);
-}, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
-
 scenario("Bot Direct Chat session tab bar, side tabs, and Main reset", async (page, check) => {
   await openWorkspace(page);
   await createBotViaRail(page, "GLM-5.3");
@@ -2221,22 +2147,27 @@ scenario("Bot Direct Chat session tab bar, side tabs, and Main reset", async (pa
 
   await page.waitForSelector(".bot-tab-bar [role='tab']");
   const mainTab = page.locator(".bot-tab-bar").getByRole("tab", { name: "Main" });
-  check("Main tab is active by default with New side session and New main session actions",
-    await mainTab.getAttribute("aria-selected") === "true"
-    && await page.locator(".bot-tab-bar").getByRole("button", { name: "New side session", exact: true }).isVisible()
-    && await page.locator(".bot-tab-bar [data-action='new-main-session']").isVisible());
+  const newSessionBtn = page.locator(".bot-tab-bar").getByRole("button", { name: "New session", exact: true });
+  await newSessionBtn.click();
+  const hasMenuItems = await page.getByRole("menuitem", { name: "New side session", exact: true }).isVisible()
+    && await page.getByRole("menuitem", { name: "New main session", exact: true }).isVisible();
+  check("Main tab is active by default and + opens New side session / New main session menu",
+    await mainTab.getAttribute("aria-selected") === "true" && await newSessionBtn.isVisible() && hasMenuItems);
+  await page.keyboard.press("Escape");
 
   await page.evaluate(([project, bot]) => window.__TAURI_INTERNALS__.invoke("project_send", {
     project, text: "Main topic alpha", to: [bot],
   }), [directId, botId]);
   await page.getByText("Main topic alpha", { exact: true }).waitFor();
 
-  await page.locator(".bot-tab-bar [data-action='new-main-session']").click();
+  await newSessionBtn.click();
+  await page.getByRole("menuitem", { name: "New main session", exact: true }).click();
   await page.waitForSelector(".session-reset-divider");
-  check("New main session button appends session_reset boundary on Main",
+  check("New main session menu item appends session_reset boundary on Main",
     await page.evaluate((did) => window.__STATE__.calls.some((c) => c.cmd === "project_new_session" && c.args.project === did && c.args.confirm === true), directId));
 
-  await page.locator(".bot-tab-bar").getByRole("button", { name: "New side session", exact: true }).click();
+  await newSessionBtn.click();
+  await page.getByRole("menuitem", { name: "New side session", exact: true }).click();
   const sideTab = page.locator(".bot-tab-bar").getByRole("tab", { name: "Side 1" });
   await sideTab.waitFor();
   check("clicking + creates Side 1 tab, switches to it, and isolates its transcript from Main",
@@ -2298,7 +2229,8 @@ scenario("Bot Direct Chat session tab bar, side tabs, and Main reset", async (pa
     await renamedTab.getAttribute("aria-selected") === "true");
 
   // Add an empty second side tab and check responsive overflow at 760px and 1440px.
-  await page.locator(".bot-tab-bar").getByRole("button", { name: "New side session", exact: true }).click();
+  await newSessionBtn.click();
+  await page.getByRole("menuitem", { name: "New side session", exact: true }).click();
   const side2Tab = page.locator(".bot-tab-bar").getByRole("tab", { name: "Side 2" });
   await side2Tab.waitFor();
   for (const width of [760, 1440]) {

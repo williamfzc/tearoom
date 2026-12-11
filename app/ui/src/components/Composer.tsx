@@ -52,6 +52,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // captured per keystroke and consumed by the next submit (Enter or button).
   const followUpRef = useRef<boolean | null>(null);
   candidatesRef.current = props.candidates;
+  const storageKeyRef = useRef(props.storageKey);
+  storageKeyRef.current = props.storageKey;
   const formRef = useRef<HTMLFormElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
   const attachmentRef = useRef<AttachmentHandle>(null);
@@ -68,15 +70,58 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         onKeyDown: ({ event }: any) => { if (event.key === "Escape") { event.stopPropagation(); return true; } if (!current?.items.length || event.isComposing || event.keyCode === 229) return false; if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); active = (active + (event.key === "ArrowUp" ? -1 : 1) + current.items.length) % current.items.length; highlight(); return true; } if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) { event.preventDefault(); current.command(current.items[active]); return true; } return false; }, onExit: close };
     },
   })), [props.name]);
+  const onChangeRef = useRef(props.onChange);
+  onChangeRef.current = props.onChange;
   const update = useCallback((editor: Editor) => {
-    const doc = editor.getJSON(); const text = docText(doc); const next = { ...draft, text, doc };
-    setDraft(next); drafts.set(props.storageKey, next);
-    props.onChange?.({ text: text.trim(), names: new Set(Array.from(text.matchAll(mentionPattern), (match) => match[1]!)) });
-  }, [draft, props]);
+    const doc = editor.getJSON(); const text = docText(doc);
+    setDraft((current) => {
+      const next = { ...current, text, doc };
+      drafts.set(storageKeyRef.current, next);
+      return next;
+    });
+    onChangeRef.current?.({ text: text.trim(), names: new Set(Array.from(text.matchAll(mentionPattern), (match) => match[1]!)) });
+  }, []);
   const editor = useEditor({ content: draft.doc || plainDoc(draft.text), extensions: [Document, Paragraph, Text, HardBreak, History, Placeholder.configure({ placeholder: props.placeholder }), Mention.configure({ HTMLAttributes: { class: "mention-chip" }, deleteTriggerWithBackspace: true, suggestions })], editorProps: { attributes: { class: "composer-input", "aria-label": props.ariaLabel, "aria-controls": `${props.name}-mentions`, "aria-autocomplete": "list", "aria-haspopup": "listbox", name: props.name, "data-composer": props.name }, handleDOMEvents: { compositionstart: () => { composingRef.current = true; return false; }, compositionend: () => { composingRef.current = false; return false; } }, handleKeyDown: (_view, event) => { if (event.isComposing || event.keyCode === 229 || composingRef.current) return false; if (event.key === "Enter" && !event.shiftKey && !event.altKey && !suggestionOpenRef.current) { event.preventDefault(); followUpRef.current = followUpForKey(sendModePreference(), event); formRef.current?.requestSubmit(); return true; } return false; } }, onUpdate: ({ editor: instance }) => update(instance), immediatelyRender: true });
-  useImperativeHandle(ref, () => ({ replyTo(record, authorName) { const next = { ...draft, reply: replyTarget(record, authorName) }; setDraft(next); drafts.set(props.storageKey, next); if (editor && !editor.isDestroyed) { editor.view.focus(); editor.commands.focus("end"); } } }), [draft, editor, props.storageKey]);
-  const clear = useCallback(() => { const next = { ...draft, text: "", doc: null, reply: null, sending: false, key: null, signature: null }; setDraft(next); drafts.set(props.storageKey, next); editor?.commands.clearContent(true); }, [draft, editor, props.storageKey]);
-  const submit = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const followUp = followUpRef.current ?? followUpForKey(sendModePreference(), { metaKey: false, ctrlKey: false }); followUpRef.current = null; if (!editor || draft.sending) return; const text = docText(editor.getJSON()).trim(); const names = new Set(Array.from(text.matchAll(mentionPattern), (match) => match[1]!)); const attachments = attachmentRef.current?.refs() || []; if (!text && !attachments.length) return; const to = props.recipients(names, draft.reply); const replyTo = draft.reply?.seq; const signature = JSON.stringify([text, to, replyTo, attachments]); const key = draft.signature === signature && draft.key ? draft.key : idempotency(`${props.scope}-send`); const next = { ...draft, sending: true, key, signature }; setDraft(next); drafts.set(props.storageKey, next); try { await props.send({ text, to, replyTo, attachments, key, followUp: followUp || undefined }, () => { attachmentRef.current?.clearSent(attachments); clear(); }, submitRef.current!); } finally { const current = drafts.get(props.storageKey)!; const done = { ...current, sending: false }; drafts.set(props.storageKey, done); setDraft(done); } };
+  useImperativeHandle(ref, () => ({ replyTo(record, authorName) { setDraft((current) => { const next = { ...current, reply: replyTarget(record, authorName) }; drafts.set(storageKeyRef.current, next); return next; }); if (editor && !editor.isDestroyed) { editor.view.focus(); editor.commands.focus("end"); } } }), [editor]);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const followUp = followUpRef.current ?? followUpForKey(sendModePreference(), { metaKey: false, ctrlKey: false });
+    followUpRef.current = null;
+    if (!editor || draft.sending) return;
+    const rawDoc = editor.getJSON();
+    const text = docText(rawDoc).trim();
+    const names = new Set(Array.from(text.matchAll(mentionPattern), (match) => match[1]!));
+    const attachments = attachmentRef.current?.refs() || [];
+    if (!text && !attachments.length) return;
+    const to = props.recipients(names, draft.reply);
+    const replyTo = draft.reply?.seq;
+    const signature = JSON.stringify([text, to, replyTo, attachments]);
+    const key = draft.signature === signature && draft.key ? draft.key : idempotency(`${props.scope}-send`);
+    const saved = { text, doc: rawDoc, reply: draft.reply, key, signature };
+    const clearing: Draft = { text: "", doc: null, reply: null, sending: true, key: null, signature: null };
+    drafts.set(props.storageKey, clearing);
+    setDraft(clearing);
+    editor.commands.clearContent(true);
+    let succeeded = false;
+    try {
+      await props.send({ text, to, replyTo, attachments, key, followUp: followUp || undefined }, () => {
+        succeeded = true;
+        attachmentRef.current?.clearSent(attachments);
+      }, submitRef.current!);
+    } finally {
+      const current = drafts.get(props.storageKey) || clearing;
+      if (!succeeded && !current.text.trim() && !docText(editor.getJSON()).trim()) {
+        const restored: Draft = { ...saved, sending: false };
+        drafts.set(props.storageKey, restored);
+        setDraft(restored);
+        if (!editor.isDestroyed) editor.commands.setContent(saved.doc);
+      } else {
+        const done = { ...current, sending: false };
+        drafts.set(props.storageKey, done);
+        setDraft(done);
+      }
+    }
+  };
   const busy = draft.sending;
   return <form ref={(node) => { formRef.current = node; }} className={`${props.formClass}${busy ? " is-sending" : ""}`} onSubmit={(event) => void submit(event)}>
     {draft.reply && <div className="composer-reply"><span className="reply-target"><span className="reply-target-label">Replying to {draft.reply.author === "owner" ? "You" : `@${draft.reply.name}`}</span><span className="reply-target-excerpt">{draft.reply.excerpt || "Original message unavailable"}</span><button type="button" className="reply-target-cancel" aria-label="Cancel reply" onClick={() => { const next = { ...draft, reply: null }; setDraft(next); drafts.set(props.storageKey, next); }}><Icon name="close" size={13} /></button></span></div>}

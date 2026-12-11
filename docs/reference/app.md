@@ -45,22 +45,10 @@ The desktop is one minimalist work window that decouples **Projects** (pure
 Task workspaces) from **Bots** (direct conversational command centers):
 
 - **Direct empty entry:** launching with zero Bots or zero Projects enters
-  the workspace immediately (no forced setup screen). Empty home, **New
+  the workspace immediately (no forced setup screen). The empty workspace, **New
   Project**, and **New Bot** modals create Projects and Bots independently in
   any order.
-- **Layer 0 (Home, Project Task Board, or Bot Direct Chat):**
-  - Selecting **Home** at the top of the left rail (with a live amber
-    `Needs you` count or active `Running` count badge) opens the cross-project,
-    cross-Bot workspace overview with a clean `Home` header. It renders three
-    restrained sections over the existing entities: **Needs you** (open
-    Decisions, blocked/error terminals, and runtime attention across Tasks and
-    Bots, prioritizing open Decisions first), **Running** (advancing Tasks,
-    working/waking Direct Chat sessions, and active Wakes with live elapsed
-    timers and `>_` terminal triggers), and **Recently delivered** (latest
-    delivered Tasks across Projects, collapsed by default while work is active
-    and expanded automatically when all clear). Clicking a Task row opens its
-    **Task Side Peek** directly over Home without switching views; clicking a
-    Bot row navigates to that Bot's Direct Chat.
+- **Layer 0 (Project Task Board or Bot Direct Chat):**
   - Selecting a **Project** renders a pure single-row header (inline-editable
     title, `<done>/<total> done` progress counter when Tasks exist, `+ New task`,
     `⋯` menu with `Delete Project` — zero `Chat` tabs and zero Bot badges)
@@ -80,20 +68,22 @@ Task workspaces) from **Bots** (direct conversational command centers):
   - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
     implicit direct Project (`direct_bot_id`) plus optional isolated **Side
     session** tabs (`side_bot_id`): a clean single-row header (Bot name, live
-    status pill only while active or needing attention, quiet monospace
-    `Agent · Model` label, `Schedules N` when standing wakes exist, `Settings`,
-    and a compact `⋯` menu with **Schedules** when empty and **Open terminal**),
+    status pill only while active or needing attention, quiet UI sans
+    `Agent · Model` label, `Schedules N` when standing wakes exist, and a
+    single `⋯` **Bot menu** with **Open terminal**, **Schedules** when empty,
+    and **Settings**),
     a compact **Session tab bar** directly below the
     header (**Main** permanent tab, closable **Side** tabs with double-click
-    inline rename, silent-at-rest live dots and unread/ask badges, `+` to open
-    a new isolated side session, and a right-aligned **New main session** /
-    **New session** action to restart the active tab's conversation), a
+    inline rename, silent-at-rest live dots and unread/ask badges, and a `+`
+    session menu offering **New side session** and **New main session** /
+    **Reset this session**), a
     left-aligned Markdown stream
-    with inline cross-project `#number` Task links, up to nine right-edge
-    navigation dots (opening their turn preview leftward for clicking or
-    dragging through turns), an inline `is working…` status, and a docked
-    `Enter`-to-send composer whose hint states the current send expectation
-    (`To @bot`, or `Enter to queue · ⌘↵ follow-up` while the Bot works). The
+    with inline cross-project `#number` Task links, up to nine minimal right-edge
+    navigation ticks on scrollable 6+ turn threads (opening their turn preview leftward for clicking or
+    dragging through turns), an inline `is working…` status (filtering internal
+    hook/notification plumbing), and a docked
+    `Enter`-to-send composer that is silent at rest and shows the send
+    expectation while the Bot works (`Enter to queue · ⌘↵ follow-up`). The
     working status card adds `Queued · delivered when @bot finishes` once a
     message is sent but not yet delivered. The status surfaces **Open terminal**
     when the session needs attention or input.
@@ -102,7 +92,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
     use **View original** to jump back from a reply. Older messages headed
     `## Plan` render as ordinary chat history with their attachments and Task
     links.
-    **New session** appends a subtle **New session** divider, preserves older
+    **New session** appends a subtle **New session** divider (collapsing
+    leading or consecutive reset dividers into the latest boundary), preserves older
     Records, acknowledges the old inbox backlog, resets delivery retries, and
     replaces the PTY. When the session needs recovery, the
     attention banner offers **Fresh restart** (with confirmation) and **Retry delivery**.
@@ -112,7 +103,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
     cron/interval/one-shot schedules targeting an isolated Worker or the Bot.
 - **Layer 1 (High-Signal Task Side Peek):** selecting a Task from a Project
   board, a `#number` link in Bot Direct Chat, or a link in another Task comment
-  opens the focused **Task Side Peek** (`Esc`/`×` dismisses and restores focus).
+  opens the focused **Task Side Peek** (`Esc`/`×` or clicking outside the peek
+  on the main canvas dismisses and restores focus).
   Opening a Task closes the current file preview. The peek holds `#number` + `⋯`
   (**Edit title & criteria**, **Set workspace…** / **Edit workspace**, **Delete Task**) + `×`, the owning Project and
   title, a compact **Status + Assignees** strip (inline `Status` select, clickable
@@ -204,7 +196,7 @@ Task workspaces) from **Bots** (direct conversational command centers):
 Only the left navigation rail is a split column beside the main workspace
 canvas; Task Side Peek, Terminal, and File Preview always open as right-hand
 overlay sheets so opening or resizing them never squeezes or reflows the active
-Home, Project, or Direct Chat canvas. Above `760px`, the topmost open overlay
+Project or Direct Chat canvas. Above `760px`, the topmost open overlay
 sheet exposes a left-edge pointer and keyboard resize handle
 (`ArrowLeft`/`ArrowRight`/`Home`/`End`) with locally remembered widths clamped
 to the stage. At `760px` and below, open sheets fill the workspace/window; at
@@ -222,14 +214,16 @@ composers have no native resize corner.
 
 - **Navigation rail:** stacked cleanly below macOS overlay traffic lights
   (`40px` top clearance on macOS desktop) inside one shared scroll area — **Projects** above
-  (`+`, title + amber `Needs you` count) and **Bots** directly below with a
-  subtle hairline divider (`+`, Bot name aligned to the shared text axis with
-  model/status tooltip, right-aligned live dot only while active or needing
-  attention, and pending direct-chat question count when a reply is
-  needed), keeping only **Settings** pinned in the rail footer. Implicit
-  direct-chat Projects never appear under **Projects**.
+  (`+`, folder icon, title + amber `Needs you` count) and **Bots** anchored
+  above **Settings** with a subtle hairline divider (`+`, Bot monogram avatar,
+  Bot name aligned to the shared text axis with model/status tooltip,
+  right-aligned live dot only while active or needing attention, and pending
+  direct-chat question count when a reply is needed), keeping only
+  **Settings** pinned in the rail footer. Implicit direct-chat Projects never
+  appear under **Projects**.
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
-  macOS). **Appearance** (`system`, `light`, `dark`) applies to the workspace
+  macOS), structured into aligned two-column `.settings-row` entries with
+  left-hand labels/descriptions and a unified `300px` right control column. **Appearance** (`system`, `light`, `dark`) applies to the workspace
   and terminal and persists in `$TEAROOM_HOME/theme.toml` (which also accepts
   optional `[dark]` and `[light]` token overrides). **Workers / Agents** shows
   the Agents currently allowed for Task and Wake execution. An **Advanced ·

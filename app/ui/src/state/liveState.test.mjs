@@ -4,12 +4,12 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deliveryHint } from "./liveState.ts";
+import { botLiveState, deliveryHint } from "./liveState.ts";
 
 const target = (name, working = false) => ({ name, working });
 
-test("chat names the recipient while the Bot is idle", () => {
-  assert.equal(deliveryHint([target("agy")], "chat"), "To @agy");
+test("chat stays silent while the Bot is idle", () => {
+  assert.equal(deliveryHint([target("agy")], "chat"), "");
 });
 
 test("chat states that a send queues while the Bot works", () => {
@@ -37,4 +37,8 @@ test("enter_followup mode flips the working hint wording", () => {
   assert.equal(deliveryHint([target("agy", true)], "chat", "enter_followup"), "Enter to follow up · ⌘↵ queue");
   assert.equal(deliveryHint([target("agy", true)], "comment", "enter_followup"), "Follows up @agy · ⌘↵ queue");
   assert.equal(deliveryHint([target("agy"), target("bob", true)], "comment", "enter_followup"), "Wakes @agy · follows up @bob");
+});
+
+test("unread work presents as working without a separate waking label", () => {
+  assert.deepEqual(botLiveState({ unread: 1 }), { tone: "working", label: "Working", detail: "", live: true });
 });

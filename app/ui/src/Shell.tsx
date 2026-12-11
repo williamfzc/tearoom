@@ -12,7 +12,6 @@ import { CreateModal, type CreateKind } from "./features/createModal";
 import { BotSchedulesModal } from "./features/bots/BotSchedulesModal";
 import { BotSettingsModal } from "./features/bots/BotSettingsModal";
 import { BotDirectPage } from "./features/bots/BotDirectPage";
-import { HomeWorkspace } from "./features/home/HomeWorkspace";
 import { ProjectWorkspace } from "./features/projects/ProjectWorkspace";
 import { TaskInspector } from "./features/tasks/TaskInspector";
 import { WorkspaceSettings } from "./features/settings/WorkspaceSettings";
@@ -153,6 +152,27 @@ export function Shell() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || modal || !(event.target instanceof Element)) return;
+      const target = event.target;
+      if (target.closest('.floating-menu, .select-menu, .context-menu, .modal-host, .modal-overlay, .confirm-overlay, .preview-lightbox, [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .pane-resize')) return;
+      const drawerOpen = Boolean(drawer.current?.open);
+      if ((previewFile || drawerOpen) && !previewFull) {
+        if (!target.closest("#terminal-pane, .terminal-trigger, .preview-chip, .attachment-thumb-btn, .active-worker-row, .task-bot-trigger, .thread-working-term, .task-link")) {
+          if (previewFile) { setPreviewFile(null); setPreviewFull(false); }
+          else drawer.current?.close();
+        }
+        return;
+      }
+      if (taskId && !target.closest("#side-peek, .task-row, .task-link, .rail-item")) {
+        closeTask();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [modal, previewFile, previewFull, taskId]);
+
   if (!snapshot) return readError ? <div id="boot-error" className="gate">
     <div className="gate-card">
       <h1>Tearoom could not start</h1>
@@ -214,19 +234,19 @@ export function Shell() {
         onTask={openTask} onCreateTask={() => openCreate("task", activeProject.id)}
         onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }}
         onRefresh={refresh} onDelete={refresh} onError={reportError} />
-      : <HomeWorkspace snapshot={snapshot} activeTaskId={taskId}
-        onTask={openTask}
-        onSelectProject={(id) => navigate("project", id)}
-        onSelectBot={(id) => navigate("bot", id)}
-        onCreate={openCreate}
-        onBotTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
-        onWakeTerminal={(project, seq, occurrence) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`); }} />}
+      : <section className="f6-canvas workspace-empty">
+        <h1 className="room-title">Start your workspace</h1>
+        <div className="inline-form">
+          <button type="button" className="primary" onClick={() => openCreate("project")}>New Project</button>
+          <button type="button" className="secondary" onClick={() => openCreate("bot")}>New Bot</button>
+        </div>
+      </section>}
     </WorkspacePanes>
     {modal && <WorkspaceDialog label={modal.kind === "bot-settings" ? `${modal.bot.name} Settings` : modal.kind === "bot-schedules" ? `${modal.bot.name} Schedules` : `New ${modal.kind}`}
       returnFocus={modalFocus} onClose={() => setModal(null)}>
       {modal.kind === "bot-settings" ? <BotSettingsModal bot={modal.bot} agents={agents}
         onCancel={() => setModal(null)} onSaved={async () => { setModal(null); await refresh(); }}
-        onDeleted={async () => { navigate("home", null); await refresh(); }} />
+        onDeleted={async () => { navigate("empty", null); await refresh(); }} />
       : modal.kind === "bot-schedules" ? <BotSchedulesModal bot={modal.bot}
         wakes={currentProjectRead?.id === modal.bot.directProjectId ? (currentProjectRead.detail.openWakes ?? []) : []}
         agents={agents} workerPolicy={snapshot.workerPolicy} onCancel={() => setModal(null)}
