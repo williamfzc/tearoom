@@ -229,6 +229,26 @@ is still recorded on the Task and zero `bot_inbox` rows are created.
   the Agent's own subagents; cross-turn splits return to the Bot. Reopen only
   with dedicated slot reservation and cascade-cancel semantics.
 
+## State machine and invariants
+
+Worker persistence and execution live in `src/store/workers.rs`,
+`src/store/worker_launch.rs`, and `src/collab/dispatch.rs`:
+
+| State | Event | Guard | Next state / Side effect |
+|---|---|---|---|
+| `pending` | `Dispatcher::pump` | Task open, `!stop_requested`, task/workspace slot free | CAS `launching` (`claim_worker_launch`), then `runtime.launch_worker` |
+| `launching` | `advance_launch` (`idle`) | `!stop_requested`, `baseline_turn.is_some()` | CAS `running` (`set_worker_running` + `worker_started`), then `submit_worker` |
+| `launching` | `advance_launch` (concurrent `stop_requested`) | `set_worker_running` CAS misses and `stop_requested == true` | Settle `canceled` and `teardown` cleanly without error |
+| `running` | `report_worker` | `state == running` and `!stop_requested` | Append `worker_report` Record, update `result_seq` |
+| `running` | `advance_running` (`idle \| done` or exit) | Clean turn end / exit observed | Atomic `settle_worker` (`done`/`empty`/`failed`), enqueue caller callback, `teardown` |
+| Any active | `stop_worker` or Task close | `stop_requested = 1` | Next tick settles `canceled` (clearing `result_seq`) and `teardown` |
+
+Invariants:
+- **I-WORKER-1 (Safety):** Terminal states (`done`, `empty`, `failed`, `canceled`, `lost`, `unconfirmed`) never re-enter active states; `settle_worker` is idempotent.
+- **I-WORKER-2 (Safety):** Once `stop_requested == true`, `report_worker` is refused so no orphan `worker_report` Record can land after cancellation intent.
+- **I-WORKER-3 (Liveness):** Concurrent `stop_requested` during `launching → running` converges cleanly to `canceled` + `cleaned_up = true` without aborting `Dispatcher::pump`.
+- **I-WORKER-4 (Safety):** `working → blocked → idle` never implicitly settles a Worker; only an armed `working → idle`/`done` edge or process exit settles it.
+
 ## Proof plan
 
 - **Unit & mock runtime:** `worker spawn` atomically moves `todo` →

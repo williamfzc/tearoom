@@ -6,7 +6,7 @@ Visual and layout contract for Tearoom's desktop UI (`app/ui/`).
 
 - **Visual & layout contract:** This file owns the aesthetic thesis, token semantics, surface hierarchy, spacing rhythm, alignment grids, component guardrails, and visual refusals for `app/ui/`.
 - **Token values:** [app/ui/src/styles/tokens.css](app/ui/src/styles/tokens.css) is the sole authoritative source for raw CSS custom property values (colors, type stacks, spacing, radii, shadows, and layout track dimensions). Reference token names here; never duplicate raw hex values that can drift.
-- **Behavior & architecture:** Product behavior is governed by [docs/reference/app.md](docs/reference/app.md); desktop renderer architecture and dependency boundaries stay in [docs/architecture/desktop-frontend.md](docs/architecture/desktop-frontend.md).
+- **Behavior, architecture & state machines:** Product behavior is governed by [docs/reference/app.md](docs/reference/app.md); desktop renderer architecture, dependency boundaries, and app-level UI state machines (workspace sync, route/peek selection, overlay/focus stack, and terminal drawer lifecycle) live in [docs/architecture/desktop-frontend.md](docs/architecture/desktop-frontend.md#state-machine-and-invariants). Visual changes must respect those invariants rather than duplicating state rules here.
 
 ## Aesthetic Thesis
 

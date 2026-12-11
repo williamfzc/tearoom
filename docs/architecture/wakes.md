@@ -166,6 +166,23 @@ wake's `seq` (`reply_to`), never a side JSON file:
   Agent process, inserting a firing into `bot_inbox` or `task_bot_inbox` only
   when the trigger hits.
 
+## State machine and invariants
+
+Wake scheduling and settlement live in `src/collab/dispatch/wake_run.rs`,
+`src/collab/dispatch/wake_settle.rs`, and `src/store/record_effects.rs`:
+
+| State | Event | Guard | Next state / Side effect |
+|---|---|---|---|
+| `open` (due) | `WakeScheduler::tick` | Not paused, under per-Project command cap | Persist `wake_runs` row before launching `hc` command terminal |
+| `running` | `watch` (`live` past `timeout_secs`) | `now > started_ms + timeout_secs` | Persist `timed_out = 1` before killing terminal |
+| `running` | `watch` (exited / missing) | Labels match `(project_id, seq, occurrence)` | Append firing Record (if gate/until matched) before finishing `wake_runs` row, then remove terminal |
+| `open` / `running` | `cancel` or Task close (`end_wake_tx`) | `reply_to == wake_seq`, `cancel == true` | Close Wake, mark unfinished run `Skipped`, sweep terminal on next tick |
+
+Invariants:
+- **I-WAKE-1 (Safety):** Firing persistence order is strictly `append firing Record → finish wake_runs row → mark occurrence attempted → remove terminal`, so crashes replay idempotently without double-firing.
+- **I-WAKE-2 (Safety):** A replaced or stale Wake firing never resumes a Task whose `waiting_wake_seq` no longer equals that Wake's `seq`.
+- **I-WAKE-3 (Safety):** Timeout attribution requires observed `hc` termination evidence; a persisted kill intent alone never fabricates a `killed (timeout)` outcome.
+
 ## Proof plan (E10)
 
 - Unit: validation refusals, closure rules, dormancy, occurrence arithmetic,

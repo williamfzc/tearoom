@@ -293,6 +293,25 @@ flowchart TD
   workspace cleanup, and starts the service again. It never scans for or kills
   unrelated processes; automatic hc crash recovery remains a separate gap.
 
+## State machine and invariants
+
+The Bot mailbox, doorbell knock, and warm session lifecycle lives in
+`src/store/inbox.rs`, `src/store/knocks.rs`, and `src/collab/inbox.rs`:
+
+| State / Condition | Event | Guard | Next state / Side effect |
+|---|---|---|---|
+| `terminal = Missing`, `unread > 0` | `InboxPump::tick` | `launch_fails < 3`, `attention == ""`, `now >= next_retry_ms` | `launch_fails += 1`, `active = true`, `runtime.launch(...)` |
+| `terminal = Idle \| Done` (or `Unknown` + quiet template), `unread > 0` | `InboxPump::tick` | `!in_flight`, `knock_retries < 3`, `now >= next_retry_ms` | `in_flight = true`, `knock_retries += 1`, `runtime.submit(doorbell)` |
+| `in_flight == true` | `InboxPump::tick` | `now >= next_retry_ms` | `in_flight = false` (allows next retry or exhaustion) |
+| `launch_fails >= 3` or `knock_retries >= 3` | `InboxPump::tick` | `unread > 0`, `attention == ""` | Set `attention` (`Needs you`); stop automatic retries |
+| Any with `unread > 0` | `Store::ack_inbox` | `inbox_seq <= up_to`, `acked_at IS NULL` | Mark `acked_at`, reset `in_flight = 0`, `launch_fails = 0`, `knock_retries = 0`, `next_retry_ms = 0`, `attention = ""` |
+| `unread == 0`, `!in_flight`, `Idle \| Done` | `InboxPump::tick` | Project idle `>= idle_ms` | `runtime.stop`, clear `active_bot_panels` |
+
+Invariants:
+- **I-BOT-1 (Liveness):** `ack_inbox` resets `launch_fails` alongside retry counters so a healthy Bot undergoing arbitrary cold-launch → ack → idle-release cycles never exhausts `MAX_LAUNCHES` into `attention`.
+- **I-BOT-2 (Safety):** Every knock intent is CAS-persisted in `bot_knocks` before `runtime.launch` or `runtime.submit`, so an interleaved `ack_inbox` wins and a crash mid-knock never loses unread mail.
+- **I-BOT-3 (Isolation):** Model B routes Task comments, handoffs, and Worker callbacks into the Bot's Direct Project `bot_inbox`; no `tr-t-*` panels are launched.
+
 ## Related
 
 - [product.md](../product.md) — authoritative product scope

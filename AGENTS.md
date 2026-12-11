@@ -121,8 +121,13 @@ Check product intent against [product.md](docs/product.md), visual and layout
 changes against [DESIGN.md](DESIGN.md), shipped commands against
 [cli.md](docs/reference/cli.md), implementation gaps against
 [status.md](docs/architecture/status.md), and evidence against
-[evaluations.md](docs/evaluations.md). When behavior changes, verify the
-relevant contract against the implementation and run the applicable checks.
+[evaluations.md](docs/evaluations.md). Whenever a breaking change or lifecycle
+edit touches stored state fields, async pumps, retry/recovery logic, or desktop
+sync/overlay/terminal sessions, audit and update the owning
+`State machine and invariants` section under `docs/architecture/` and lock any
+counterexample with a deterministic regression test. When behavior changes,
+verify the relevant contract against the implementation and run the applicable
+checks.
 `make docs` checks document shape and links, not whether claims are true;
 `make check-evals` checks the evidence registry, not whether evidence proves a
 story. Review those claims and the boundaries explicitly.

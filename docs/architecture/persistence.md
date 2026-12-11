@@ -105,6 +105,24 @@ Each `Store` holds a persistent `Arc<Mutex<Connection>>` and sets
 isolation, save no read cursor, and replay purely from caller-supplied
 `--after` boundaries.
 
+## State machine and invariants
+
+`src/store/task_status.rs` is the sole writer for `tasks.status` and
+`tasks.waiting_wake_seq`:
+
+| From | Event | Guard | To / Side effect |
+|---|---|---|---|
+| `todo` | `worker spawn` | Task open | `in_progress` + `task_status` audit Record (same transaction) |
+| `in_progress` | Task-bound Wake registered | `waiting_wake_seq IS NULL`, non-empty note | `waiting` + `waiting_wake_seq = Some(wake_seq)` |
+| `waiting` | Linked Wake fires/cancels | `wake == waiting_wake_seq` | `in_progress` + `waiting_wake_seq = None` |
+| Any open | `task status --set delivered \| canceled` | Non-empty note | Closed state + `stop_requested = 1` on active Workers + `end_wake_tx` if bound |
+| `delivered \| canceled` | `task status --set reopened` | Non-empty note | `in_progress` (all other transitions from closed states are refused) |
+
+Invariants:
+- **I-TASK-1 (Safety):** Every `tasks.status` mutation lands atomically with its `task_status` audit Record in one `IMMEDIATE` SQLite transaction.
+- **I-TASK-2 (Safety):** A Task bound to `waiting_wake_seq` can only leave `waiting` through that exact Wake or by closing the Task.
+- **I-TASK-3 (Safety):** Closed Tasks never admit new Workers or direct transitions to `todo`/`waiting` without an explicit `reopened` transition.
+
 ## Clean-break cutover discipline
 
 Schema versions are gated by `PRAGMA user_version = 6` on `tearoom.sqlite`.

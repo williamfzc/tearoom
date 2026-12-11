@@ -174,6 +174,27 @@ checkpoint; those hosts are gone.
    keeps the focused editor and its draft while fresh Task data lands, which the
    old full-subtree rebuild could not do.
 
+## State machine and invariants
+
+The desktop renderer's client-side state machines live in
+`app/ui/src/state/useWorkspace.ts`, `app/ui/src/Shell.tsx`, and
+`app/ui/src/components/TerminalDrawer.tsx`. Visual and layout rules in
+[../../DESIGN.md](../../DESIGN.md) reference this section as the sole source
+of truth for UI state transitions.
+
+| Machine | State variables | Event | Guard / Transition |
+|---|---|---|---|
+| **Workspace sync** (`useWorkspace.ts`) | `sequence`, `pending`, `dirty`, `liveWork` | SSE `change` event | If `pending == true`, set `dirty = true`; on `refresh()` completion, if `dirty && !hidden`, immediately re-run `refresh()` |
+| **Route & peek selection** (`useWorkspace.ts`, `Shell.tsx`) | `selection(route, taskId)`, `botThreads` | User `select(...)` vs background `refresh()` | User `select` bumps `sequence` and clears `pending`, invalidating older in-flight reads; `refresh()` uses internal `applySelection` only when `token === sequence` |
+| **Overlay & focus stack** (`Shell.tsx`) | `modal`, `previewFile`, `drawer.open`, `taskId` | `Escape` or outside `pointerdown` | Dismisses strictly outermost layer first (`modal` → `previewFile` → `drawer` → `taskId` Side Peek) and restores origin focus |
+| **Terminal attach** (`TerminalDrawer.tsx`) | `session`, `generation`, `attaching`, `terminal`, `viewer` | `show` / `hide` / 2.5s `refresh` | `attaching` guards per-`generation` attach so slow connections never queue duplicate `openTerminal` handshakes; `hide` increments `generation` and disposes viewer immediately |
+
+Invariants:
+- **I-UI-1 (Liveness):** An SSE change notification arriving while `refresh()` is in flight is never dropped; `dirty` guarantees a follow-up sync without waiting for the 30 s remote fallback poll.
+- **I-UI-2 (Safety):** Stale background `refresh()` responses never clobber a newer user navigation, settings switch, or newly opened Task Side Peek.
+- **I-UI-3 (Safety):** At most one live `TerminalHandle` and at most one in-flight `openTerminal` handshake exist per `TerminalDrawer` generation.
+- **I-UI-4 (Safety):** Overlay dismissal (`Escape` / outside click) never skips layers or strands keyboard focus inside a hidden pane.
+
 ## Acceptance
 
 The cutover is complete and stays complete only while all of the following pass:
