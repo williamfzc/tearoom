@@ -161,10 +161,14 @@ impl Store {
                 seq
             }
             None => {
-                if worker.state != WorkerState::Running {
+                if worker.state != WorkerState::Running || worker.stop_requested {
                     bail!(
                         "Worker {id} is {} and may no longer report",
-                        worker.state.as_str()
+                        if worker.stop_requested {
+                            "stopping"
+                        } else {
+                            worker.state.as_str()
+                        }
                     );
                 }
                 let report =

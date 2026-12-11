@@ -193,12 +193,28 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         let prompt = worker_prompt(&self.store, worker)?;
         // Commit the exact terminal and submit intent before writing the PTY.
         // An Agent can report before hc's reply, and restart may not resend.
-        self.store.set_worker_running(
+        if let Err(err) = self.store.set_worker_running(
             &worker.id,
             Some(address),
             Some(baseline),
             chrono::Utc::now().timestamp_millis(),
-        )?;
+        ) {
+            if self
+                .store
+                .get_worker(&worker.id)
+                .is_ok_and(|latest| latest.is_some_and(|w| w.stop_requested))
+            {
+                let settled = self.store.settle_worker(
+                    &worker.id,
+                    WorkerState::Canceled,
+                    None,
+                    None,
+                    None,
+                )?;
+                return self.teardown(&settled);
+            }
+            return Err(err);
+        }
         events.drain();
         events.arm_before_submit(address);
         match self.runtime.submit_worker(address, &prompt)? {
@@ -511,5 +527,118 @@ mod tests {
         let settled = dispatcher.store.get_worker(&spawned.id).unwrap().unwrap();
         assert_eq!(settled.state, WorkerState::Done);
         assert!(settled.result_seq.is_some());
+    }
+
+    #[test]
+    fn report_worker_is_refused_after_stop_requested() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let project = store.create_project("Ops", &[]).unwrap();
+        let task = store.create_task(&project.id, "Check", "", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["codex".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "audit".into(),
+                caller_project_id: None,
+                caller_task_id: None,
+                caller_bot_id: None,
+                idempotency_key: "stop-rep-1".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&worker.id).unwrap());
+        store
+            .set_worker_running(&worker.id, Some("local:tr-w-1"), Some(1), 1000)
+            .unwrap();
+        store.stop_worker(&worker.id, "cancel").unwrap();
+        let err = store
+            .report_worker(&worker.id, "late report", "late-1")
+            .unwrap_err();
+        assert!(err.to_string().contains("stopping"));
+        assert!(store
+            .get_worker(&worker.id)
+            .unwrap()
+            .unwrap()
+            .result_seq
+            .is_none());
+    }
+
+    #[test]
+    fn concurrent_stop_during_launch_settles_canceled_without_error() {
+        use super::super::worker_runtime::{
+            PromptResult, WorkerFacts, WorkerLaunch, WorkerLaunchFailure, WorkerReceipt,
+            WorkerRuntime, WorkerSubscription,
+        };
+        use std::cell::Cell;
+
+        struct RacingStopRuntime {
+            store: Store,
+            worker_id: String,
+            stopped: Cell<bool>,
+        }
+        impl WorkerRuntime for RacingStopRuntime {
+            fn subscribe_worker_events(&self, _: &Value) -> Result<Option<WorkerSubscription>> {
+                Ok(None)
+            }
+            fn launch_worker(
+                &self,
+                _: &WorkerLaunch,
+            ) -> std::result::Result<WorkerReceipt, WorkerLaunchFailure> {
+                unreachable!("already launching")
+            }
+            fn facts(&self, _: &str, _: &str, _: &str) -> Result<WorkerFacts> {
+                // Simulate concurrent stop_requested arriving while facts() is in flight.
+                self.store.stop_worker(&self.worker_id, "abort")?;
+                Ok(WorkerFacts::Live {
+                    address: "local:tr-w-race".into(),
+                    state: "idle".into(),
+                    activity: None,
+                    turn: Some(1),
+                })
+            }
+            fn submit_worker(&self, _: &str, _: &str) -> Result<PromptResult> {
+                unreachable!("must not submit after concurrent stop")
+            }
+            fn diagnostic_tail(&self, _: &str) -> Result<Option<String>> {
+                Ok(None)
+            }
+            fn stop_worker(&self, _: &str) -> Result<()> {
+                self.stopped.set(true);
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let project = store.create_project("Ops", &[]).unwrap();
+        let task = store.create_task(&project.id, "Race", "", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["codex".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "audit".into(),
+                caller_project_id: None,
+                caller_task_id: None,
+                caller_bot_id: None,
+                idempotency_key: "race-1".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&worker.id).unwrap());
+        let dispatcher = Dispatcher {
+            store: Store::open_or_init(dir.path()).unwrap(),
+            runtime: RacingStopRuntime {
+                store: Store::open_or_init(dir.path()).unwrap(),
+                worker_id: worker.id.clone(),
+                stopped: Cell::new(false),
+            },
+        };
+        let mut pump = WorkerPump::default();
+        dispatcher.pump(&mut pump).unwrap();
+        let settled = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+        assert_eq!(settled.state, WorkerState::Canceled);
+        assert!(settled.cleaned_up);
+        assert!(dispatcher.runtime.stopped.get());
     }
 }

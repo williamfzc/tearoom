@@ -217,7 +217,7 @@ impl Store {
         if acknowledged > 0 {
             tx.execute(
                 "UPDATE bot_knocks
-                 SET in_flight=0,knock_retries=0,next_retry_ms=0,attention=''
+                 SET in_flight=0,launch_fails=0,knock_retries=0,next_retry_ms=0,attention=''
                  WHERE project_id=?1 AND bot_id=?2",
                 params![project.id, bot.id],
             )?;

@@ -473,4 +473,89 @@ mod tests {
         assert_eq!(mailboxes[0].unread, 1);
         assert!(!mailboxes[0].in_flight);
     }
+
+    #[test]
+    fn ack_resets_launch_fails_across_idle_release_cycles() {
+        use super::super::runtime::SubmitResult;
+        use crate::core::{AppendRequest, Bot, OWNER_AUTHOR};
+        use std::cell::{Cell, RefCell};
+        use std::path::Path;
+
+        struct CycleRuntime {
+            live: Cell<bool>,
+            launches: RefCell<usize>,
+        }
+        impl Runtime for CycleRuntime {
+            fn status(&self, _panel: &str) -> Result<PanelStatus> {
+                Ok(if self.live.get() {
+                    PanelStatus::Idle
+                } else {
+                    PanelStatus::Missing
+                })
+            }
+            fn launch(&self, _: &str, _: &str, _: &Bot, _: &Path) -> Result<()> {
+                *self.launches.borrow_mut() += 1;
+                self.live.set(true);
+                Ok(())
+            }
+            fn stop(&self, _: &str) -> Result<()> {
+                self.live.set(false);
+                Ok(())
+            }
+            fn stop_project(&self, _: &str) -> Result<Vec<String>> {
+                self.live.set(false);
+                Ok(Vec::new())
+            }
+            fn submit(&self, _: &str, _: &str, _: PanelStatus) -> Result<SubmitResult> {
+                Ok(SubmitResult {
+                    accepted: true,
+                    started: Some(true),
+                    pending: false,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Planner", &["claude".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let runtime = CycleRuntime {
+            live: Cell::new(false),
+            launches: RefCell::new(0),
+        };
+        let mut pump = InboxPump::default();
+        let mut now = 1_000u64;
+
+        for round in 1..=4u64 {
+            store
+                .append_project(
+                    &project.id,
+                    AppendRequest {
+                        author: OWNER_AUTHOR,
+                        content: &serde_json::json!({
+                            "text": format!("ping {round}"),
+                            "mentions": [&bot.id]
+                        })
+                        .to_string(),
+                        idempotency_key: &format!("k-{round}"),
+                        allow_runtime_author: false,
+                    },
+                )
+                .unwrap();
+            // Cold launch, then ack, then idle release.
+            pump.tick(&store, &runtime, now, 1_000).unwrap();
+            assert_eq!(*runtime.launches.borrow(), round as usize);
+            store.ack_inbox(&project.id, &bot.id, round).unwrap();
+            now += 100;
+            pump.tick(&store, &runtime, now, 1_000).unwrap();
+            now += 2_000;
+            pump.tick(&store, &runtime, now, 1_000).unwrap();
+            assert!(!runtime.live.get());
+            now += 2_000;
+        }
+        let mailboxes = store.bot_mailboxes(Some(&project.id)).unwrap();
+        assert!(mailboxes.iter().all(|m| m.attention.is_empty()));
+    }
 }
