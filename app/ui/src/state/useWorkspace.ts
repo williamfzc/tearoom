@@ -47,18 +47,29 @@ export function useWorkspace() {
   const cachedAgents = useRef(agents);
   const sequence = useRef(0);
   const pending = useRef(false);
+  const dirty = useRef(false);
   const liveWork = useRef(false);
 
-  const select = useCallback((route: Route, taskId: string | null) => {
+  const applySelection = useCallback((route: Route, taskId: string | null) => {
     const next = { route, taskId };
     selected.current = next;
     setSelection(next);
   }, []);
 
+  const select = useCallback((route: Route, taskId: string | null) => {
+    const prev = selected.current;
+    if (prev.route.kind !== route.kind || prev.route.id !== route.id || prev.taskId !== taskId) {
+      sequence.current += 1;
+      pending.current = false;
+    }
+    applySelection(route, taskId);
+  }, [applySelection]);
+
   const refresh = useCallback(async () => {
     const token = ++sequence.current;
     const themeEpoch = themeSyncEpoch();
     pending.current = true;
+    dirty.current = false;
     try {
       const [data, discovered] = await Promise.all([
         transport.snapshot(),
@@ -70,7 +81,7 @@ export function useWorkspace() {
       const route = survivingRoute(data, selected.current.route);
       const taskId = data.projects.some((project) => project.tasks.some((task) => task.id === selected.current.taskId))
         ? selected.current.taskId : null;
-      select(route, taskId);
+      applySelection(route, taskId);
       setSnapshot(data);
       const activeBot = route.kind === "bot" ? data.bots.find((bot) => bot.id === route.id) : undefined;
       const projectId = route.kind === "project" ? route.id
@@ -90,9 +101,15 @@ export function useWorkspace() {
     } catch (error) {
       if (token === sequence.current) setReadError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (token === sequence.current) pending.current = false;
+      if (token === sequence.current) {
+        pending.current = false;
+        if (dirty.current && !document.hidden) {
+          dirty.current = false;
+          void refresh();
+        }
+      }
     }
-  }, [select]);
+  }, [applySelection]);
 
   const selectBotThread = useCallback((botId: string, threadId: string) => {
     activeThreads.current = { ...activeThreads.current, [botId]: threadId };
@@ -106,7 +123,10 @@ export function useWorkspace() {
     const unsubscribe = transport.subscribeChanges(() => {
       if (document.hidden) return;
       if (debounce) clearTimeout(debounce);
-      debounce = setTimeout(() => { if (!pending.current) void refresh(); }, 150);
+      debounce = setTimeout(() => {
+        if (pending.current) dirty.current = true;
+        else void refresh();
+      }, 150);
     });
     const onVisibility = () => {
       if (!document.hidden && !pending.current) void refresh();

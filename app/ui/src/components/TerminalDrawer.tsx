@@ -69,7 +69,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   const terminal = useRef<Terminal | null>(null);
   const fitAddon = useRef<FitAddon | null>(null);
   const viewer = useRef<TerminalHandle | null>(null);
-  const pending = useRef<Promise<unknown>>(Promise.resolve());
+  const attaching = useRef<number | null>(null);
 
   const clearViewer = useCallback(() => {
     const attached = viewer.current;
@@ -96,6 +96,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
 
   const hide = useCallback((restoreFocus: boolean) => {
     generation.current += 1;
+    attaching.current = null;
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     const restore = Boolean(drawerRef.current?.contains(document.activeElement));
@@ -189,14 +190,15 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
         setLocation(info.directory || "");
         setFeedback(info.attention || (info.live && ["blocked", "error"].includes(info.status)
           ? "Agent is waiting for input in this terminal." : ""));
-        if (info.live && !terminal.current) {
-          pending.current = pending.current.then(() => attach(run, target)).catch((error: unknown) => {
-            if (run === generation.current) {
-              clearViewer();
-              setFeedback(errorText(error));
-            }
-          });
-          await pending.current;
+        if (info.live && !terminal.current && attaching.current !== run) {
+          attaching.current = run;
+          try {
+            await attach(run, target);
+          } catch (error: unknown) {
+            if (run === generation.current) { clearViewer(); setFeedback(errorText(error)); }
+          } finally {
+            if (attaching.current === run) attaching.current = null;
+          }
         } else if (!info.live) {
           if (terminal.current) clearViewer();
           setEmptyMessage(target.worker || target.wake
