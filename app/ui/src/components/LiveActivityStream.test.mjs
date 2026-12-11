@@ -33,5 +33,6 @@ test("deduplicates adjacent entries, appends fallback detail, and caps line coun
     ["Step 3", "Step 4"],
   );
   assert.deepEqual(normalizeActivityTrail(null, "  Editing UI  ", 3), ["Editing UI"]);
+  assert.deepEqual(normalizeActivityTrail(["Background notification", "Reading App.tsx"], "Handling background notification", 3), ["Reading App.tsx"]);
   assert.deepEqual(normalizeActivityTrail([], "   ", 3), []);
 });

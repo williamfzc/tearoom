@@ -15,7 +15,7 @@ pub struct TerminalReport<'a> {
 /// Distinctive lines of Tearoom's own doorbell prompt and protocol headers.
 /// Agents may report the prompt verbatim or summarize it into a title such as
 /// `Tearoom Hook Pro...`; neither is work progress the owner should see.
-const INTERNAL_ACTIVITY_MARKERS: [&str; 10] = [
+const INTERNAL_ACTIVITY_MARKERS: [&str; 15] = [
     "tearoom hook",
     "tearoom follow-up",
     "read inbox:",
@@ -26,10 +26,25 @@ const INTERNAL_ACTIVITY_MARKERS: [&str; 10] = [
     "handled inbox_seq",
     "worker policy show",
     "worktree preference is enabled",
+    "background notification",
+    "project inbox",
+    "task inbox",
+    "inbox ack",
+    "unread item",
 ];
 
-const GENERIC_TITLES: [&str; 9] = [
-    "sh", "bash", "zsh", "fish", "dash", "claude", "codex", "pi", "opencode",
+const GENERIC_TITLES: [&str; 11] = [
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "dash",
+    "claude",
+    "codex",
+    "pi",
+    "opencode",
+    "agy",
+    "antigravity",
 ];
 
 fn activity_detail(msg: &str) -> Option<String> {
@@ -155,6 +170,10 @@ mod tests {
             activity_detail("Read task history: \"$TEAROOM_CLI\" task read --task t"),
             None
         );
+        assert_eq!(activity_detail("Background notification"), None);
+        assert_eq!(activity_detail("Handling background notification"), None);
+        assert_eq!(clean_terminal_title("agy"), None);
+        assert_eq!(clean_terminal_title("antigravity"), None);
         assert_eq!(activity_detail("   \n\t "), None);
     }
 

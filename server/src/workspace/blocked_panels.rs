@@ -248,36 +248,31 @@ fn run_watcher(cache: &'static Mutex<BlockedCache>) {
             let (panels, activities) = extract_from_terminals(by_addr.values());
             publish(cache, panels, activities, None);
             let mut last_list = Instant::now();
-            loop {
-                match events.drain() {
-                    Ok(batch) => {
-                        let mut changed = false;
-                        for msg in &batch {
-                            if apply_hc_event(&mut by_addr, msg) {
-                                changed = true;
-                            }
-                        }
-                        let working = by_addr
-                            .values()
-                            .any(|t| terminal_report(t).state == Some("working"));
-                        let sync_every = if working {
-                            Duration::from_millis(1200)
-                        } else {
-                            Duration::from_secs(4)
-                        };
-                        if last_list.elapsed() >= sync_every {
-                            if let Ok(fresh) = fetch_terminal_list(&client) {
-                                by_addr = fresh;
-                                changed = true;
-                            }
-                            last_list = Instant::now();
-                        }
-                        if changed {
-                            let (panels, activities) = extract_from_terminals(by_addr.values());
-                            publish(cache, panels, activities, None);
-                        }
+            while let Ok(batch) = events.drain() {
+                let mut changed = false;
+                for msg in &batch {
+                    if apply_hc_event(&mut by_addr, msg) {
+                        changed = true;
                     }
-                    Err(_) => break,
+                }
+                let working = by_addr
+                    .values()
+                    .any(|t| terminal_report(t).state == Some("working"));
+                let sync_every = if working {
+                    Duration::from_millis(1200)
+                } else {
+                    Duration::from_secs(4)
+                };
+                if last_list.elapsed() >= sync_every {
+                    if let Ok(fresh) = fetch_terminal_list(&client) {
+                        by_addr = fresh;
+                        changed = true;
+                    }
+                    last_list = Instant::now();
+                }
+                if changed {
+                    let (panels, activities) = extract_from_terminals(by_addr.values());
+                    publish(cache, panels, activities, None);
                 }
                 std::thread::sleep(Duration::from_millis(150));
             }

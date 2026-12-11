@@ -13,6 +13,13 @@ export interface LiveActivityStreamProps {
   compact?: boolean;
 }
 
+const INTERNAL_NOISE = ["background notification", "tearoom hook", "inbox ack"];
+
+function isInternalNoise(text: string): boolean {
+  const lower = text.toLowerCase();
+  return INTERNAL_NOISE.some((marker) => lower.includes(marker));
+}
+
 export function normalizeActivityTrail(
   trail?: string[] | null,
   detail?: string | null,
@@ -21,10 +28,10 @@ export function normalizeActivityTrail(
   const lines: string[] = [];
   for (const raw of trail ?? []) {
     const text = String(raw || "").trim();
-    if (text && lines.at(-1) !== text) lines.push(text);
+    if (text && !isInternalNoise(text) && lines.at(-1) !== text) lines.push(text);
   }
   const fallback = String(detail || "").trim();
-  if (fallback && lines.at(-1) !== fallback) lines.push(fallback);
+  if (fallback && !isInternalNoise(fallback) && lines.at(-1) !== fallback) lines.push(fallback);
   return lines.slice(-maxLines);
 }
 
