@@ -83,7 +83,7 @@
 .decision-other { margin-top: var(--space-2); font-size: var(--text-sm); }
 .decision-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 
-.task-composer-dock { flex: none; padding: var(--space-3) var(--peek-px) var(--space-4); border-top: 1px solid var(--border); background: var(--sheet-bg); }
+.task-composer-dock { flex: none; padding: var(--space-3) var(--peek-px) max(var(--space-4), env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--sheet-bg); }
 .task-comment-form { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); background: var(--surface); }
 .task-comment-form:focus-within { border-color: var(--muted); }
 .task-comment-form .composer-input { max-height: 120px; }
@@ -141,7 +141,12 @@
 
 .bot-editor-form { display: grid; gap: var(--space-2); max-width: 520px; }
 .bot-fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); align-items: start; }
-@media (max-width: 560px) { .bot-fields-grid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) {
+  .bot-fields-grid { grid-template-columns: 1fr; }
+  .modal-host { inset: var(--space-3); width: calc(100% - 24px); max-height: calc(100% - 24px); }
+  .modal-form { padding: var(--space-4); }
+  .modal-form .inline-form > button { flex: 1 1 auto; }
+}
 .onboarding-card .muted { margin: 2px 0 var(--space-4); font-size: var(--text-sm); }
 .bot-field { display: block; margin-top: var(--space-2); }
 .bot-field .field-label { margin-top: 0; }
@@ -248,3 +253,7 @@ html, body, .app { overflow: hidden; }
 .select-trigger-chevron.is-open { transform: rotate(270deg); color: var(--ink); }
 .select-option-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select-option-check { flex: none; color: var(--accent); }
+@media (pointer: coarse) {
+  .drawer-close, .assignee-remove { min-width: 32px; min-height: 32px; }
+  .assignee-add, .status-select.select-trigger, .task-tab { min-height: 36px; }
+}
