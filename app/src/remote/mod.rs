@@ -1,6 +1,5 @@
 //! Desktop-owned opt-in browser endpoint. Closing the app drops its server and sessions.
 mod http;
-mod operations;
 mod pairing;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -19,6 +18,7 @@ pub(crate) struct RemoteState(Arc<Mutex<Remote>>);
 struct Remote {
     pairing: Option<Pairing>,
     server: Option<JoinHandle<()>>,
+    watcher: Option<tokio::task::JoinHandle<()>>,
     address: Option<SocketAddrV4>,
 }
 
@@ -26,6 +26,9 @@ impl Remote {
     fn stop(&mut self) {
         self.pairing = None;
         self.address = None;
+        if let Some(watcher) = self.watcher.take() {
+            watcher.abort();
+        }
         if let Some(server) = self.server.take() {
             server.abort();
         }
@@ -94,9 +97,13 @@ impl RemoteState {
         listener
             .set_nonblocking(true)
             .map_err(|error| error.to_string())?;
+        let gateway = gateway_state(&pairing.origin)?;
         remote.stop();
         let invitation = Self::invite(remote, pairing)?;
-        let router = http::router(self.clone());
+        let router = http::router(self.clone(), gateway.clone());
+        remote.watcher = Some(tearoom_server::gateway::events::spawn_change_watcher(
+            gateway,
+        ));
         remote.address = Some(address);
         remote.server = Some(async_runtime::spawn(async move {
             if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
@@ -147,6 +154,14 @@ impl RemoteState {
     }
 }
 
+fn gateway_state(origin: &str) -> Result<tearoom_server::gateway::auth::GatewayState, String> {
+    let pairings = tearoom_server::gateway::pairing_store::PairingStore::open_memory()
+        .map_err(|error| error.to_string())?;
+    let root = tearoom::store::Store::workspace_root().map_err(|error| error.to_string())?;
+    tearoom_server::gateway::auth::GatewayState::new(Arc::new(pairings), root, origin, None, None)
+        .map_err(|error| error.to_string())
+}
+
 fn bind(address: SocketAddrV4) -> Result<TcpListener, String> {
     TcpListener::bind(address).map_err(|error| format!("Cannot start phone pairing. {error}"))
 }
@@ -190,3 +205,9 @@ pub(crate) fn remote_stop(state: tauri::State<'_, RemoteState>) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_pairing;
+
+#[cfg(test)]
+mod tests_lan;

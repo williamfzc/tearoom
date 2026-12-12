@@ -1,6 +1,6 @@
 //! HTTP adapter for the phone browser. Only typed workspace routes cross this boundary.
-use super::{operations, pairing::SESSION_AGE, RemoteState};
-use axum::extract::{DefaultBodyLimit, Path, State};
+use super::{pairing::SESSION_AGE, RemoteState};
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -9,84 +9,54 @@ use axum::{extract::Request, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Instant;
+use tearoom_server::gateway::{self, auth::GatewayState};
 
 const HTTPS_COOKIE: &str = "__Host-tearoom_remote";
 const LOCAL_COOKIE: &str = "tearoom_remote_local";
 
 type Error = (StatusCode, Json<Value>);
-type Api = Result<Json<Value>, Error>;
 
-pub(super) fn router(state: RemoteState) -> Router {
-    let workspace = Router::new()
-        .route("/api/workspace", get(workspace))
-        .route("/api/project/{id}", get(project))
-        .route("/api/task/{id}", get(task))
-        .route("/api/messages", post(message))
-        .route("/api/notes", post(note))
-        .route("/api/status", post(status))
+pub(super) fn router(state: RemoteState, gateway: GatewayState) -> Router {
+    let events_state = gateway.clone();
+    let protected = Router::new()
+        .merge(gateway::desktop_rpc_routes())
+        .route(
+            "/api/events",
+            get(
+                move |State(state): State<RemoteState>, headers: HeaderMap| {
+                    let gateway = events_state.clone();
+                    async move {
+                        let secret = {
+                            let remote = state.lock();
+                            remote
+                                .pairing
+                                .as_ref()
+                                .and_then(|pairing| cookie(&headers, pairing.secure))
+                                .map(str::to_owned)
+                        };
+                        gateway::events::desktop_sse_events(gateway, move || {
+                            let remote = state.lock();
+                            remote.pairing.as_ref().is_some_and(|pairing| {
+                                secret.as_deref().is_some_and(|secret| {
+                                    pairing.authorized(secret, Instant::now())
+                                })
+                            })
+                        })
+                    }
+                },
+            ),
+        )
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticated));
 
     Router::new()
-        .merge(workspace)
-        .route(
-            "/",
-            get(|| async {
-                asset(
-                    "text/html; charset=utf-8",
-                    include_str!("../../remote/index.html"),
-                )
-            }),
-        )
-        .route(
-            "/app.js",
-            get(|| async {
-                asset(
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../remote/app.js"),
-                )
-            }),
-        )
-        .route(
-            "/style.css",
-            get(|| async {
-                asset(
-                    "text/css; charset=utf-8",
-                    include_str!("../../remote/style.css"),
-                )
-            }),
-        )
-        .route(
-            "/api.js",
-            get(|| async {
-                asset(
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../remote/api.js"),
-                )
-            }),
-        )
-        .route(
-            "/view.js",
-            get(|| async {
-                asset(
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../remote/view.js"),
-                )
-            }),
-        )
-        .route(
-            "/icon.svg",
-            get(|| async { asset("image/svg+xml", include_str!("../../icons/icon.svg")) }),
-        )
+        .merge(protected)
+        .merge(gateway::ui_routes(gateway))
         .route("/api/session", get(session))
         .route("/api/pair", post(redeem))
         .route("/api/logout", post(logout))
-        .layer(DefaultBodyLimit::max(24 * 1024))
+        .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), boundary))
         .with_state(state)
-}
-
-fn asset(content_type: &'static str, body: &'static str) -> impl IntoResponse {
-    ([(header::CONTENT_TYPE, content_type)], body)
 }
 
 async fn boundary(State(state): State<RemoteState>, request: Request, next: Next) -> Response {
@@ -107,7 +77,8 @@ async fn boundary(State(state): State<RemoteState>, request: Request, next: Next
                     .get(header::ORIGIN)
                     .and_then(|v| v.to_str().ok());
                 if host != Some(pairing.host.as_str())
-                    || (request.method() == Method::POST && origin != Some(pairing.origin.as_str()))
+                    || (!matches!(*request.method(), Method::GET | Method::HEAD)
+                        && origin != Some(pairing.origin.as_str()))
                 {
                     Err(error(
                         StatusCode::FORBIDDEN,
@@ -129,7 +100,7 @@ async fn boundary(State(state): State<RemoteState>, request: Request, next: Next
         ("referrer-policy", "no-referrer"),
         ("x-content-type-options", "nosniff"),
         ("cross-origin-resource-policy", "same-origin"),
-        ("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+        ("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
@@ -156,13 +127,17 @@ fn paired(state: &RemoteState, headers: &HeaderMap) -> bool {
 }
 
 async fn session(State(state): State<RemoteState>, headers: HeaderMap) -> Json<Value> {
-    Json(json!({ "paired": paired(&state, &headers) }))
+    Json(
+        json!({ "paired": paired(&state, &headers), "mode": "remote", "host": state.lock().pairing.as_ref().map(|pairing| pairing.origin.clone()), "capabilities": { "openFiles": false, "localRemoteControl": false } }),
+    )
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InviteRequest {
     token: String,
+    #[serde(default, rename = "label")]
+    _label: Option<String>,
 }
 
 async fn redeem(
@@ -189,36 +164,6 @@ async fn logout(State(state): State<RemoteState>, headers: HeaderMap) -> Result<
         pairing.logout(secret, Instant::now());
     }
     Ok(set_cookie(false, "", 0, pairing.secure))
-}
-
-async fn workspace() -> Api {
-    result(operations::workspace().await)
-}
-
-async fn project(Path(id): Path<String>) -> Api {
-    result(operations::project(id).await)
-}
-
-async fn task(Path(id): Path<String>) -> Api {
-    result(operations::task(id).await)
-}
-
-async fn message(Json(input): Json<operations::Message>) -> Api {
-    result(operations::message(input).await)
-}
-
-async fn note(Json(input): Json<operations::Note>) -> Api {
-    result(operations::note(input).await)
-}
-
-async fn status(Json(input): Json<operations::Status>) -> Api {
-    result(operations::status(input).await)
-}
-
-fn result(result: Result<Value, String>) -> Api {
-    result
-        .map(Json)
-        .map_err(|message| error(StatusCode::BAD_REQUEST, message))
 }
 
 fn denied(message: String) -> Error {

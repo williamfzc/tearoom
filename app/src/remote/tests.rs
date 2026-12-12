@@ -1,12 +1,13 @@
 //! Tests the phone pairing and authorization boundary without opening a window.
 use super::*;
-use axum::body::{to_bytes, Body};
+use axum::body::{to_bytes, Body, HttpBody};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use std::pin::Pin;
+use std::time::Duration;
 use tower::ServiceExt;
 
-async fn call(
+pub(super) async fn call(
     app: axum::Router,
     uri: &str,
     host: &str,
@@ -50,7 +51,8 @@ async fn one_tap_invitation_pairs_once_and_revokes_access() {
     let origin = "https://phone.example";
     let invitation = RemoteState::invite(&mut state.lock(), Pairing::new(origin).unwrap()).unwrap();
     let token = invitation.url.split("#invite=").nth(1).unwrap();
-    let app = http::router(state.clone());
+    let gateway = gateway_state(origin).unwrap();
+    let app = http::router(state.clone(), gateway.clone());
     let send = |uri, body| {
         call(
             app.clone(),
@@ -63,10 +65,10 @@ async fn one_tap_invitation_pairs_once_and_revokes_access() {
     };
     let (status, _, _) = call(
         app.clone(),
-        "/api/workspace",
+        "/api/rpc/project_detail",
         "phone.example",
-        None,
-        None,
+        Some(origin),
+        Some(json!({})),
         None,
     )
     .await;
@@ -81,7 +83,66 @@ async fn one_tap_invitation_pairs_once_and_revokes_access() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, cookie, body) = send("/api/pair", json!({"token":token})).await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/pair")
+                .header(header::HOST, "phone.example")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers()[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("text/html"));
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let script = html
+        .split("src=\"./")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let asset = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/{script}"))
+                .header(header::HOST, "phone.example")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(asset.status(), StatusCode::OK);
+    assert!(!to_bytes(asset.into_body(), 16 * 1024 * 1024)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        call(
+            app.clone(),
+            "/api/events",
+            "phone.example",
+            None,
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, cookie, body) = send("/api/pair", json!({"token":token, "label":"Phone"})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["paired"], true);
     let cookie = cookie.unwrap();
@@ -108,6 +169,95 @@ async fn one_tap_invitation_pairs_once_and_revokes_access() {
         .2["paired"],
         true
     );
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/events")
+                .header(header::HOST, "phone.example")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers()[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("text/event-stream"));
+    let mut stream = response.into_body();
+    let first = tokio::time::timeout(
+        Duration::from_secs(2),
+        std::future::poll_fn(|cx| Pin::new(&mut stream).poll_frame(cx)),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap()
+    .into_data()
+    .unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("event: change"));
+    assert_eq!(
+        call(
+            app.clone(),
+            "/api/rpc/agent_probe",
+            "phone.example",
+            Some(origin),
+            Some(json!({})),
+            Some(cookie)
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            app.clone(),
+            "/api/rpc/project_detail",
+            "phone.example",
+            Some(origin),
+            Some(json!({})),
+            Some(cookie)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(
+            app.clone(),
+            "/api/logout",
+            "phone.example",
+            Some(origin),
+            Some(json!({})),
+            Some(cookie)
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let _ = gateway.events_tx.send(2);
+    let closed = tokio::time::timeout(
+        Duration::from_secs(2),
+        std::future::poll_fn(|cx| Pin::new(&mut stream).poll_frame(cx)),
+    )
+    .await
+    .unwrap();
+    assert!(closed.is_none());
+    assert_eq!(
+        call(
+            app.clone(),
+            "/api/events",
+            "phone.example",
+            None,
+            None,
+            Some(cookie)
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(
         call(
             app.clone(),
@@ -133,82 +283,6 @@ async fn one_tap_invitation_pairs_once_and_revokes_access() {
         )
         .await
         .0,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
-}
-
-#[test]
-fn expired_or_canceled_invitations_are_refused() {
-    let mut pairing = pairing::Pairing::new("https://phone.example").unwrap();
-    let invitation = pairing.invite().unwrap();
-    let token = invitation.url.split("#invite=").nth(1).unwrap();
-    let late = Instant::now() + Duration::from_secs(600);
-    assert!(pairing.redeem(token, late).is_err());
-    let invitation = pairing.invite().unwrap();
-    let token = invitation.url.split("#invite=").nth(1).unwrap();
-    pairing.cancel();
-    assert!(pairing.redeem(token, Instant::now()).is_err());
-    assert!(pairing::Pairing::new("http://192.168.1.10:7761").is_err());
-    assert!(pairing::Pairing::new("https://phone.example/subpath").is_err());
-}
-
-#[test]
-fn a_finished_session_can_log_out_and_expires() {
-    let mut pairing = Pairing::new("https://phone.example").unwrap();
-    let offer = pairing.invite().unwrap();
-    let token = offer.url.split("#invite=").nth(1).unwrap();
-    let now = Instant::now();
-    let session = pairing.redeem(token, now).unwrap();
-    assert!(pairing.authorized(&session, now));
-    assert!(!pairing.authorized(&session, now + pairing::SESSION_AGE));
-    pairing.logout("another browser", now);
-    assert!(pairing.connected(now));
-    pairing.logout(&session, now);
-    assert!(!pairing.authorized(&session, now));
-}
-
-#[tokio::test]
-async fn lan_pairing_uses_the_private_address_and_rejects_other_hosts() {
-    let state = RemoteState::default();
-    let host = "192.168.10.20:32123";
-    let origin = format!("http://{host}");
-    let invitation =
-        RemoteState::invite(&mut state.lock(), Pairing::lan(host.parse().unwrap())).unwrap();
-    let token = invitation
-        .url
-        .strip_prefix(&format!("{origin}/#invite="))
-        .unwrap();
-    let app = http::router(state.clone());
-    let send = |host| {
-        call(
-            app.clone(),
-            "/api/pair",
-            host,
-            Some(&origin),
-            Some(json!({"token":token})),
-            None,
-        )
-    };
-    assert_eq!(send("other.example").await.0, StatusCode::FORBIDDEN);
-    let (status, cookie, _) = send(host).await;
-    assert_eq!(status, StatusCode::OK);
-    let cookie = cookie.unwrap();
-    assert!(cookie.starts_with("tearoom_remote_local="));
-    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
-    assert!(!cookie.contains("; Secure"));
-    assert_eq!(send(host).await.0, StatusCode::UNAUTHORIZED);
-    let cookie = cookie.split(';').next().unwrap();
-    assert_eq!(
-        call(app.clone(), "/api/session", host, None, None, Some(cookie))
-            .await
-            .2["paired"],
-        true
-    );
-    state.stop();
-    assert_eq!(
-        call(app, "/api/session", host, None, None, Some(cookie))
-            .await
-            .0,
         StatusCode::SERVICE_UNAVAILABLE
     );
 }

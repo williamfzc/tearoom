@@ -1,8 +1,14 @@
 //! Tearoom desktop Tauri library: thin IPC adapter over `tearoom-server`.
+#[cfg(all(not(debug_assertions), dev))]
+compile_error!(
+    "release tearoom-app cannot disable `custom-protocol` (do not pass --no-default-features for release builds); without it, the binary embeds no frontend assets and loads devUrl (white screen)"
+);
+
 pub mod agent_discovery;
 pub mod bot_commands;
 pub mod dashboard;
 pub mod project_commands;
+pub mod queue_commands;
 mod remote;
 pub mod runtime_commands;
 pub mod scoped_files;
@@ -15,8 +21,8 @@ pub use desktop::handler;
 
 mod desktop {
     use super::{
-        agent_discovery, bot_commands, dashboard, project_commands, remote, runtime_commands,
-        scoped_files, task_commands, terminal, wake_commands, worker_commands,
+        agent_discovery, bot_commands, dashboard, project_commands, queue_commands, remote,
+        runtime_commands, scoped_files, task_commands, terminal, wake_commands, worker_commands,
     };
     use std::sync::Arc;
     use tauri::Manager;
@@ -45,7 +51,14 @@ mod desktop {
             project_commands::project_detail,
             project_commands::project_records,
             project_commands::reset_knock,
+            queue_commands::queue_enqueue,
+            queue_commands::queue_update,
+            queue_commands::queue_cancel,
+            queue_commands::queue_send_now,
+            queue_commands::queue_resume,
             runtime_commands::runtime_status,
+            runtime_commands::runtime_cleanup_orphan,
+            runtime_commands::runtime_cleanup_finished,
             runtime_commands::service_restart,
             runtime_commands::hc_restart,
             remote::remote_status,
@@ -108,4 +121,57 @@ pub fn run() {
         .invoke_handler(desktop::handler())
         .run(tauri::generate_context!())
         .expect("tearoom app failed to run");
+}
+
+#[cfg(all(test, feature = "custom-protocol"))]
+mod bundle_tests {
+    use tauri::utils::assets::AssetKey;
+
+    #[test]
+    fn custom_protocol_embeds_index_html_and_all_referenced_assets() {
+        const {
+            assert!(
+                !cfg!(dev),
+                "custom-protocol build must not be in dev mode (would load devUrl and white-screen)"
+            );
+        }
+        let ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let assets = ctx.assets();
+        let index = assets
+            .get(&AssetKey::from("index.html"))
+            .expect("embedded bundle must include index.html");
+        let html = std::str::from_utf8(index.as_ref()).expect("index.html must be UTF-8");
+        assert!(
+            html.contains("<div id=\"root\"></div>"),
+            "index.html must contain the renderer root mount"
+        );
+        let mut refs = Vec::new();
+        for attr in ["src=\"./", "href=\"./"] {
+            let mut rest = html;
+            while let Some(pos) = rest.find(attr) {
+                rest = &rest[pos + attr.len()..];
+                if let Some(end) = rest.find('"') {
+                    refs.push(&rest[..end]);
+                    rest = &rest[end + 1..];
+                }
+            }
+        }
+        assert!(
+            refs.iter().any(|path| path.ends_with(".js")),
+            "index.html must reference at least one built JS entry"
+        );
+        assert!(
+            refs.iter().any(|path| path.ends_with(".css")),
+            "index.html must reference at least one built CSS bundle"
+        );
+        for rel in refs {
+            let asset = assets
+                .get(&AssetKey::from(rel))
+                .unwrap_or_else(|| panic!("embedded bundle is missing asset `{rel}`"));
+            assert!(
+                !asset.as_ref().is_empty(),
+                "embedded asset `{rel}` must not be empty"
+            );
+        }
+    }
 }

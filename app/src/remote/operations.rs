@@ -10,8 +10,7 @@ use tearoom_server::workspace::{dashboard::cached_store, project_commands, task_
 
 const RECORD_TAIL: usize = 200;
 const MAX_KEY_BYTES: usize = 128;
-const MAX_TEXT_CHARS: usize = 16_384;
-const MAX_OPTION_CHARS: usize = 512;
+use super::asks::{ask_value, option_values, text_value};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -202,34 +201,6 @@ fn record_value(record: &Record) -> Value {
         out.insert("askOptions".into(), json!(options));
     }
     Value::Object(out)
-}
-
-fn ask_value(ask: &Value) -> Value {
-    json!({
-        "seq": ask.get("seq").and_then(Value::as_u64).unwrap_or(0),
-        "author": ask.get("author").and_then(Value::as_str).unwrap_or(""),
-        "text": text_value(ask.get("text").unwrap_or(&Value::Null)),
-        "options": option_values(ask.get("options")).unwrap_or_default(),
-    })
-}
-
-fn text_value(value: &Value) -> String {
-    let text = value
-        .as_str()
-        .or_else(|| value.get("text").and_then(Value::as_str))
-        .unwrap_or("");
-    text.chars().take(MAX_TEXT_CHARS).collect()
-}
-
-fn option_values(value: Option<&Value>) -> Option<Vec<String>> {
-    let values = value?.as_array()?;
-    Some(
-        values
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|text| text.chars().take(MAX_OPTION_CHARS).collect())
-            .collect(),
-    )
 }
 
 fn tail(records: &[Record]) -> &[Record] {

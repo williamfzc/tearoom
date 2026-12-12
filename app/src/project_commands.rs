@@ -3,18 +3,23 @@ use serde_json::Value;
 use tearoom_server::workspace::project_commands as ws;
 
 #[tauri::command]
-pub async fn project_create(title: String, bots: Option<Vec<String>>) -> Result<Value, String> {
-    ws::project_create(title, bots).await
+pub async fn project_create(
+    title: String,
+    description: Option<String>,
+    bots: Option<Vec<String>>,
+) -> Result<Value, String> {
+    ws::project_create(title, description, bots).await
 }
 
 #[tauri::command]
 pub async fn project_update(
     project: String,
     title: Option<String>,
+    description: Option<String>,
     add_bots: Option<Vec<String>>,
     remove_bots: Option<Vec<String>>,
 ) -> Result<Value, String> {
-    ws::project_update(project, title, add_bots, remove_bots).await
+    ws::project_update(project, title, description, add_bots, remove_bots).await
 }
 
 #[tauri::command]
@@ -28,8 +33,9 @@ pub async fn project_restart(
     bot: String,
     confirm: Option<bool>,
     new_session: Option<bool>,
+    stop: Option<bool>,
 ) -> Result<Value, String> {
-    ws::project_restart(project, bot, confirm, new_session).await
+    ws::project_restart(project, bot, confirm, new_session, stop).await
 }
 
 #[tauri::command]

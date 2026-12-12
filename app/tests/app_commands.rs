@@ -416,8 +416,8 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
     );
     assert!(store.get_worker(worker).unwrap().unwrap().stop_requested);
 
-    // A Worker whose ending is unknown raises `Needs you` (`attention`) on
-    // both the Task and the Project, in the snapshot and in `task_detail`.
+    // Historical settled `lost` Workers do not raise `Needs you` on the Task
+    // or Project (see `src/collab/needs.rs`).
     let vanished = ok(
         "worker_spawn",
         json!({
@@ -434,17 +434,13 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
             Some("hc lost the session"),
         )
         .unwrap();
-    fn attention<'v>(needs: &'v Value, label: &str, worker: &str) -> &'v Value {
-        match needs
+    let has_worker_attention = |needs: &Value| {
+        needs
             .as_array()
             .unwrap()
             .iter()
-            .find(|r| r["reason"] == "attention" && r["worker"] == worker)
-        {
-            Some(reason) => reason,
-            None => panic!("no attention for {worker} in {label}: {needs}"),
-        }
-    }
+            .any(|r| r["reason"] == "attention" && r["worker"] == vanished)
+    };
     let snapshot = ok("workspace_snapshot", json!({}));
     let card = snapshot["projects"]
         .as_array()
@@ -458,23 +454,10 @@ fn desktop_ipc_projects_tasks_workers_and_scoped_files() {
         .iter()
         .find(|t| t["id"] == task)
         .unwrap();
-    assert_eq!(
-        attention(&task_card["needsYou"], "task card", vanished)["task"],
-        task
-    );
-    assert_eq!(
-        attention(&task_card["needsYou"], "task card", vanished)["state"],
-        "lost"
-    );
-    assert_eq!(
-        attention(&card["needsYou"], "project card", vanished)["task"],
-        task
-    );
+    assert!(!has_worker_attention(&task_card["needsYou"]));
+    assert!(!has_worker_attention(&card["needsYou"]));
     let detail = ok("task_detail", json!({"task":task}));
-    assert_eq!(
-        attention(&detail["needsYou"], "task_detail", vanished)["state"],
-        "lost"
-    );
+    assert!(!has_worker_attention(&detail["needsYou"]));
     let cli_detail: Value =
         serde_json::from_slice(&sandbox.cli(&["task", "show", "--task", task]).stdout).unwrap();
     assert_eq!(detail["joinRecipe"], cli_detail["joinRecipe"]);
