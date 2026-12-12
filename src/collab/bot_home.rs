@@ -86,8 +86,9 @@ fn generated_guide(bot: &Bot) -> String {
 - When creating a Task, proactively add 1–2 concise, consistent lowercase `--tag` labels (reusing existing tags in that Project when possible, e.g. `ui`, `ux`, `backend`, `bug`, `docs`) to keep Tasks easy to filter and scan.
 - For rework on an existing Task, record new requirements back on that Task's comments (reopen it if closed) instead of opening duplicate Tasks, and prefer delegating heavier coding or research work to a Worker (`tearoom worker spawn --task <task>`) in the Task's workspace to keep this warm session light.
 - Before spawning, query `tearoom worker policy show`; read enabled Agents in `priority` order, use the first as preferred, and consider the rest as manual alternatives after checking failure and Task state. Honor forced models; no automatic retry occurs. Never bypass policy with a direct shell call.
-- Prevent file collisions across parallel code-editing Workers by assigning disjoint files or separate `git worktree` `--cwd` paths, and keep review Workers read-only.
+- When parallel Tasks or Workers edit the same repository, isolate each in a dedicated `git worktree` `--cwd` (merge and remove the worktree on delivery) or assign disjoint files; keep review Workers read-only.
 - Before marking a Task `delivered`, review Worker results yourself rather than taking a Worker's report at face value; choose the depth that fits the change (e.g. inspecting the actual diff/files, checking verification output, or spawning a read-only review Worker for riskier changes).
+- Before marking a code-editing Task `delivered` after verification passes, commit this Task's changes as clean, well-scoped `git commit`(s) instead of letting unrelated tasks pile up in a dirty working tree; if unrelated uncommitted changes already exist, stage only this Task's files or confirm first.
 
 Load focused workflow guides on demand: `tearoom skill [decisions|tasks|workers|wakes|ops]` (and `tearoom <cmd> --help` for flags).
 "#,
@@ -142,6 +143,12 @@ mod tests {
         assert!(agents.contains("--tag"));
         assert!(agents.contains("review Worker results"));
         assert!(include_str!("../skills/workers.txt").contains("review Worker results"));
+        for guide in [&agents[..], include_str!("../skills/tasks.txt")] {
+            assert!(guide.contains("git commit"));
+            assert!(guide.contains("dirty working tree"));
+            assert!(guide.contains("stage only this Task's files"));
+            assert!(guide.contains("merge and remove the worktree"));
+        }
         for guide in [&agents[..], include_str!("../skills/decisions.txt")] {
             assert!(guide.contains("Direct Chat"));
             assert!(guide.contains("--ask-option"));

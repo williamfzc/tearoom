@@ -28,9 +28,11 @@ Task lifecycle & handoffs
   create or take the Task, then do it yourself or spawn a Worker. Leave a
   Task in To do only when the owner explicitly asks to defer it.
 - Each Task has a `workspace` directory (default `<TEAROOM_HOME>/tasks/<id>`).
-  When creating a dedicated Git worktree for a Task, bind it with
+  When parallel Tasks edit the same repository, isolate each in a dedicated
+  `git worktree` (`--cwd`) and bind it with
   `tearoom task update --task <task> --workspace <worktree-path>` so the Task
-  UI and subsequent Workers share that directory and branch.
+  UI and subsequent Workers share that directory and branch;
+  merge and remove the worktree after delivery.
 - Keep goal and completion criteria in `--description`; update it with
   `task update --description` when requirements change.
 - For rework on an existing Task, record new requirements on that Task's
@@ -41,6 +43,11 @@ Task lifecycle & handoffs
   enqueue a handoff.
 - Check that the Task is open and still assigned to you before acting on a
   handoff.
+- Code delivery: when a Task modifies a Git repository and verification
+  passes, commit this Task's changes as clean, well-scoped `git commit`(s)
+  before marking the Task `delivered` (avoid letting unrelated tasks pile up
+  in a dirty working tree). If unrelated uncommitted changes already exist,
+  stage only this Task's files or confirm first.
 - Milestones & status:
   - Quiet heartbeat: `tearoom task note --task <task> --quiet --text "..."`
   - Status change (always include reason): `tearoom task status --task <task>
