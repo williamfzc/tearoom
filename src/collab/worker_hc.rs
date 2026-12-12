@@ -127,10 +127,10 @@ impl WorkerRuntime for HcRuntime {
     fn diagnostic_tail(&self, address: &str) -> Result<Option<String>> {
         match self.client.call_existing(
             "terminal.read",
-            json!({"terminal": address, "lines": 20}),
+            json!({"terminal": address, "lines": 100}),
             self.timeout,
         ) {
-            Ok(value) => Ok(value["text"].as_str().map(str::to_owned)),
+            Ok(value) => Ok(value["text"].as_str().and_then(trim_diagnostic_tail)),
             Err(error) if error.is_not_found() => Ok(None),
             Err(error) => Err(error.into()),
         }
@@ -247,6 +247,24 @@ impl WorkerEventSource for HcWorkerEvents {
     }
 }
 
+fn trim_diagnostic_tail(raw: &str) -> Option<String> {
+    let mut lines: Vec<&str> = raw
+        .lines()
+        .rev()
+        .skip_while(|line| line.trim().is_empty())
+        .take(30)
+        .collect();
+    lines.reverse();
+    while lines.first().is_some_and(|line| line.trim().is_empty()) {
+        lines.remove(0);
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
+}
+
 fn classify_launch(error: HcError) -> WorkerLaunchFailure {
     let text = error.to_string();
     match error {
@@ -257,5 +275,25 @@ fn classify_launch(error: HcError) -> WorkerLaunchFailure {
         HcError::Connect(e) => WorkerLaunchFailure::Unreachable(e.to_string()),
         HcError::Startup(e) => WorkerLaunchFailure::Unreachable(e),
         _ => WorkerLaunchFailure::Unconfirmed(text),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trim_diagnostic_tail;
+
+    #[test]
+    fn trim_diagnostic_tail_strips_tui_blank_padding_and_keeps_last_30_lines() {
+        let mut raw = String::new();
+        for i in 1..=40 {
+            raw.push_str(&format!("line {i}\n"));
+        }
+        raw.push_str("\n   \n\n\n");
+        let trimmed = trim_diagnostic_tail(&raw).unwrap();
+        let lines: Vec<&str> = trimmed.lines().collect();
+        assert_eq!(lines.len(), 30);
+        assert_eq!(lines.first().copied(), Some("line 11"));
+        assert_eq!(lines.last().copied(), Some("line 40"));
+        assert!(trim_diagnostic_tail("   \n\n\t\n").is_none());
     }
 }

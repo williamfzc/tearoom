@@ -4,10 +4,11 @@ use super::super::inbox::{enqueue_bot_direct_tx, enqueue_tx, Source};
 use super::super::streams::{append_tx, used_key_tx, Stream};
 use super::super::task_events::{append_worker_input_tx, worker_blocked_json};
 use super::super::worker_launch::{load_worker_tx, spawn_notify_policy_tx};
+use super::super::worker_policy::record_cooldown_from_text_tx;
 use super::super::Store;
 use crate::core::{AppendRequest, Worker, WorkerState, RUNTIME_AUTHOR};
 use anyhow::Result;
-use rusqlite::{params, Transaction, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::Value;
 
 /// Deliver a Worker event (`worker_done` or `worker_blocked`) to its caller Bot's
@@ -69,22 +70,53 @@ pub(super) fn deliver_worker_callback_tx<'a>(
     ending: WorkerState,
     text: &str,
     notify_policy: Option<&'a str>,
+    cooldown_note: Option<&str>,
 ) -> Result<(Vec<String>, Option<&'a str>)> {
+    if ending == WorkerState::Canceled {
+        if let Some(bot) = worker.caller_bot_id.as_deref() {
+            if worker_stop_author_tx(tx, &worker.task_id, &worker.id)?.as_deref() == Some(bot) {
+                return Ok((Vec::new(), Some("self_canceled")));
+            }
+        }
+    }
     let allows = !matches!(notify_policy, Some("never"))
         && (notify_policy != Some("on_failure") || ending != WorkerState::Done);
-    let summary = if text.is_empty() {
+    let base = if text.is_empty() {
         ending.as_str()
     } else {
         text
+    };
+    let summary = match cooldown_note {
+        Some(note) => format!("{base} [{note}]"),
+        None => base.to_owned(),
     };
     deliver_worker_inbox_tx(
         tx,
         worker,
         Source::Worker(&worker.id),
-        summary,
+        &summary,
         allows,
         notify_policy,
     )
+}
+
+fn worker_stop_author_tx(
+    tx: &Transaction<'_>,
+    task_id: &str,
+    worker_id: &str,
+) -> Result<Option<String>> {
+    let author: Option<String> = tx
+        .query_row(
+            "SELECT author FROM task_records
+             WHERE task_id=?1
+               AND json_extract(content, '$.type')='worker_stop_requested'
+               AND json_extract(content, '$.worker_id')=?2
+             ORDER BY seq DESC LIMIT 1",
+            params![task_id, worker_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(author)
 }
 
 impl Store {
@@ -157,6 +189,10 @@ impl Store {
             return Ok(false);
         }
         let policy = spawn_notify_policy_tx(&tx, &worker)?;
+        let cooldown =
+            record_cooldown_from_text_tx(&tx, &worker.command, &worker.id, activity)?.or(
+                record_cooldown_from_text_tx(&tx, &worker.command, &worker.id, diagnostic)?,
+            );
         let detail = activity
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -164,7 +200,13 @@ impl Store {
                 diagnostic.and_then(|t| t.lines().rev().map(str::trim).find(|l| !l.is_empty()))
             })
             .unwrap_or("needs attention");
-        let summary = format!("Worker {id} {state}: {detail}");
+        let summary = match cooldown {
+            Some((agent, entry)) => format!(
+                "Worker {id} {state}: {detail} [quota cooldown: {agent} until {}]",
+                entry.until
+            ),
+            None => format!("Worker {id} {state}: {detail}"),
+        };
         let source = Source::WorkerBlocked { id, turn, state };
         let (woke, suppressed) = deliver_worker_inbox_tx(
             &tx,

@@ -60,17 +60,29 @@ fn spawn(raw: &[String]) -> Result<()> {
     }
     let store = open_store()?;
     let policy = store.worker_policy()?;
+    let cooldowns = store.active_agent_cooldowns()?;
     let actor = author(&store, None)?;
     let enforced = actor != OWNER_AUTHOR;
     let default_agent = a.get("agent").is_empty() && a.get("command").is_empty();
     if default_agent && policy.allowed_agents().is_empty() {
         bail!("no Worker Agent is enabled; enable one in Settings or worker policy")
     }
-    let selected_agent = if default_agent {
-        policy.default_agent.as_str()
+    let fallback_agent = if default_agent {
+        policy
+            .preferred_available_agent(&cooldowns)
+            .unwrap_or_else(|| policy.default_agent.clone())
     } else {
-        a.get("agent")
+        a.get("agent").to_owned()
     };
+    let selected_agent = fallback_agent.as_str();
+    if let Some(agent_id) = crate::store::worker_policy::canonical_agent(selected_agent) {
+        if let Some(cd) = cooldowns.get(agent_id) {
+            eprintln!(
+                "warning: Agent {agent_id:?} is in quota cooldown until {} ({})",
+                cd.until, cd.reason
+            );
+        }
+    }
     let command = if !selected_agent.is_empty() {
         let model = policy.effective_model(selected_agent, a.get("model"), enforced);
         resolve_agent_command(selected_agent, &model)?

@@ -1,5 +1,10 @@
 //! Owner-controlled Worker runtime policy. Discovery and interactive Bot
 //! runtimes are separate; this module only admits commands that spawn Workers.
+#[path = "worker_cooldown.rs"]
+mod worker_cooldown;
+pub(crate) use worker_cooldown::record_cooldown_from_text_tx;
+pub use worker_cooldown::{detect_quota_limit, AgentCooldown, DEFAULT_COOLDOWN_SECS};
+
 use super::streams::{append_tx, Stream};
 use super::Store;
 use crate::core::{AppendRequest, RUNTIME_AUTHOR};
@@ -98,6 +103,15 @@ impl WorkerPolicy {
             .filter(|id| self.agents.get(*id).is_some_and(|rule| rule.allowed))
             .cloned()
             .collect()
+    }
+
+    pub fn preferred_available_agent(
+        &self,
+        cooldowns: &BTreeMap<String, AgentCooldown>,
+    ) -> Option<String> {
+        self.allowed_agents()
+            .into_iter()
+            .find(|id| !cooldowns.contains_key(id))
     }
 
     pub fn effective_model(&self, preset: &str, requested: &str, enforced: bool) -> String {

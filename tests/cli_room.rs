@@ -3246,3 +3246,50 @@ fn task_note_ask_action_skip_writes_explicit_field_and_clears_ask() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn worker_policy_show_surfaces_active_quota_cooldowns_and_recommended_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _ = seed(root);
+
+    ok(
+        root,
+        &[
+            "worker",
+            "policy",
+            "set",
+            "--allow",
+            "codex",
+            "--allow",
+            "pi",
+            "--priority",
+            "codex,pi",
+            "--as",
+            "owner",
+        ],
+    );
+    let clean = ok(root, &["worker", "policy", "show"]);
+    assert_eq!(clean["defaultAgent"], "codex");
+    assert!(clean.get("cooldowns").is_none());
+    assert!(clean.get("recommendedAgent").is_none());
+
+    let store = tearoom::store::Store::open(root.join("workspace")).unwrap();
+    store
+        .record_agent_cooldown(
+            "codex",
+            "w-limit01",
+            "You've hit your usage limit. Try again at 10:12 PM.",
+            900,
+        )
+        .unwrap();
+
+    let cooling = ok(root, &["worker", "policy", "show"]);
+    assert_eq!(cooling["defaultAgent"], "codex");
+    assert_eq!(cooling["recommendedAgent"], "pi");
+    assert_eq!(cooling["cooldowns"]["codex"]["workerId"], "w-limit01");
+    assert!(cooling["cooldowns"]["codex"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("usage limit"));
+}

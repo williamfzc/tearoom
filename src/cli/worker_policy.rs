@@ -9,15 +9,30 @@ const SET_USAGE: &str = "Usage: tearoom worker policy set (--json '<json>' | [--
 
 pub(super) fn policy(raw: &[String]) -> Result<()> {
     let Some((action, rest)) = raw.split_first() else {
-        return print_json(&open_store()?.worker_policy()?);
+        return show_policy(&open_store()?);
     };
     match action.as_str() {
-        "show" if rest.is_empty() => print_json(&open_store()?.worker_policy()?),
+        "show" if rest.is_empty() => show_policy(&open_store()?),
         "set" => policy_set(rest),
         _ => bail!(
             "Usage: tearoom worker policy [show|set (--json <json> | --default-agent <agent> | --priority <agent,...> | --allow <agent> | --deny <agent> | --model <agent>=<model> | --allow-custom-command <true|false> | --worktree-prompt <true|false>) [--as owner]]"
         ),
     }
+}
+
+fn show_policy(store: &crate::store::Store) -> Result<()> {
+    let policy = store.worker_policy()?;
+    let cooldowns = store.active_agent_cooldowns()?;
+    let mut value = serde_json::to_value(&policy)?;
+    if !cooldowns.is_empty() {
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("cooldowns".into(), serde_json::to_value(&cooldowns)?);
+            if let Some(recommended) = policy.preferred_available_agent(&cooldowns) {
+                obj.insert("recommendedAgent".into(), serde_json::json!(recommended));
+            }
+        }
+    }
+    print_json(&value)
 }
 
 fn policy_set(raw: &[String]) -> Result<()> {
