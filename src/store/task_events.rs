@@ -165,7 +165,7 @@ pub(crate) fn worker_done_json(
     }
     obj.insert("duration_ms".into(), json!(duration_ms));
     obj.insert("text".into(), json!(text));
-    if text.is_empty() {
+    if text.is_empty() || ending == WorkerState::Failed {
         if let Some(tail) = diagnostic.filter(|t| !t.trim().is_empty()) {
             obj.insert("diagnostic_tail".into(), json!(tail));
         }

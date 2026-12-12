@@ -225,9 +225,26 @@ impl Store {
             None => String::new(),
         };
         let result_seq = worker.result_seq.filter(|_| ending == WorkerState::Done);
+        let cooldown_note = if ending != WorkerState::Done {
+            super::worker_policy::record_cooldown_from_text_tx(
+                &tx,
+                &worker.command,
+                &worker.id,
+                diagnostic,
+            )?
+            .map(|(agent, entry)| format!("quota cooldown: {agent} until {}", entry.until))
+        } else {
+            None
+        };
         let notify_policy = spawn_notify_policy_tx(&tx, &worker)?;
-        let (woke, notify_suppressed) =
-            deliver_worker_callback_tx(&tx, &worker, ending, &text, notify_policy.as_deref())?;
+        let (woke, notify_suppressed) = deliver_worker_callback_tx(
+            &tx,
+            &worker,
+            ending,
+            &text,
+            notify_policy.as_deref(),
+            cooldown_note.as_deref(),
+        )?;
         let done = worker_done_json(
             &worker,
             ending,
