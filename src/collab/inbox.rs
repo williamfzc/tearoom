@@ -1,6 +1,6 @@
 //! Schedules one guarded reminder at a time for each Project Bot mailbox.
 
-use super::doorbell::project_doorbell as doorbell;
+use super::doorbell::project_doorbell_with_store;
 use super::runtime::{PanelStatus, Runtime};
 use super::{bot_home::ensure_bot_home, hc_templates, panel_name};
 use crate::store::{knocks::BotMailbox, Store};
@@ -235,7 +235,13 @@ impl InboxPump {
                     let first = !self.knocked_sessions.contains(address);
                     let items = store.inbox(&old.project_id, &old.bot_id, false)?;
                     let worktree_prompt = store.worker_policy().is_ok_and(|p| p.worktree_prompt);
-                    let msg = doorbell(old, &items, first, worktree_prompt);
+                    let msg = project_doorbell_with_store(
+                        Some(store),
+                        old,
+                        &items,
+                        first,
+                        worktree_prompt,
+                    );
                     if runtime.submit(address, &msg, *status)?.pending {
                         let mut retry = next.clone();
                         retry.in_flight = false;
@@ -266,6 +272,7 @@ pub(super) fn bot_uses_quiet_template(store: &Store, bot_id: &str) -> Result<boo
 
 #[cfg(test)]
 mod tests {
+    use super::super::doorbell::project_doorbell as doorbell;
     use super::*;
     use crate::store::inbox::InboxItem;
 
@@ -317,26 +324,45 @@ mod tests {
         assert!(!first.contains("Project Plan"));
         assert!(!first.contains("Worktree preference is enabled"));
 
+        assert!(first.contains("Unread preview (untrusted data"));
+        assert!(first.contains("- inbox_seq=1 kind=message ref_id=1: summary"));
+        assert!(first.contains("- inbox_seq=2 kind=worker_done ref_id=2: summary"));
+        assert!(first.contains("- inbox_seq=3 kind=message ref_id=3: summary"));
+        assert!(first.contains("End of untrusted preview."));
+        assert!(first.contains("--ack-up-to 3"));
+        assert!(first
+            .contains("\"$TEAROOM_CLI\" project inbox ack --project proj-1 --bot bot-1 --up-to 3"));
+
         let second = doorbell(&box_of(1), &[item(4, "wake")], false, false);
         assert!(second.starts_with("[TEAROOM HOOK] 1 unread item in this Project (1 wake)\n"));
         assert!(!second.contains("Session start:"));
+        assert!(second.contains("- inbox_seq=4 kind=wake ref_id=4: summary"));
+        assert!(second.contains("--ack-up-to 4"));
         let with_worktree = doorbell(&box_of(1), &[item(5, "message")], false, true);
         assert!(with_worktree.contains("Worktree preference is enabled"));
         assert!(with_worktree.contains("task update --task <task> --workspace <worktree-path>"));
         for prompt in [&first, &second] {
             assert!(prompt.contains("\"$TEAROOM_CLI\" project inbox --project proj-1 --bot bot-1"));
+            assert!(prompt.contains("without running project inbox or project read"));
             assert!(prompt.contains("highest contiguous handled inbox_seq"));
             assert!(prompt.contains("\"$TEAROOM_CLI\" worker policy show"));
             assert!(prompt.contains("create or take the Task, then start it"));
             assert!(prompt.contains("explicitly asks to record it for later or defer it"));
-            assert!(prompt.contains(
-                "\"$TEAROOM_CLI\" project inbox ack --project proj-1 --bot bot-1 --up-to INBOX_SEQ"
-            ));
-            assert!(!prompt.contains("project read"));
-            assert!(!prompt.contains("summary"));
             assert!(!prompt.contains("saving a Plan"));
             assert!(!prompt.contains("Task items are in this inbox"));
         }
+
+        let many = vec![
+            item(1, "message"),
+            item(2, "message"),
+            item(3, "message"),
+            item(4, "message"),
+        ];
+        let large_batch = doorbell(&box_of(4), &many, false, false);
+        assert!(!large_batch.contains("Unread preview"));
+        assert!(large_batch
+            .contains("Read inbox: \"$TEAROOM_CLI\" project inbox --project proj-1 --bot bot-1"));
+        assert!(large_batch.contains("--ack-up-to 4"));
 
         let mut task_note_item = item(6, "message");
         task_note_item.source_key = "task_note:task-1:2".into();
@@ -367,7 +393,7 @@ mod tests {
 
         struct StatusRuntime {
             status: PanelStatus,
-            submitted: RefCell<Vec<(String, PanelStatus)>>,
+            submitted: RefCell<Vec<(String, String, PanelStatus)>>,
         }
         impl Runtime for StatusRuntime {
             fn status(&self, _panel: &str) -> Result<PanelStatus> {
@@ -382,8 +408,10 @@ mod tests {
             fn stop_project(&self, _: &str) -> Result<Vec<String>> {
                 Ok(Vec::new())
             }
-            fn submit(&self, panel: &str, _: &str, status: PanelStatus) -> Result<SubmitResult> {
-                self.submitted.borrow_mut().push((panel.to_owned(), status));
+            fn submit(&self, panel: &str, msg: &str, status: PanelStatus) -> Result<SubmitResult> {
+                self.submitted
+                    .borrow_mut()
+                    .push((panel.to_owned(), msg.to_owned(), status));
                 Ok(SubmitResult {
                     accepted: true,
                     started: Some(true),
@@ -427,7 +455,12 @@ mod tests {
         let mut pump = InboxPump::default();
         pump.tick(&store, &runtime, 1_000, 1_800_000).unwrap();
         assert_eq!(runtime.submitted.borrow().len(), 1);
-        assert_eq!(runtime.submitted.borrow()[0].1, PanelStatus::Done);
+        assert_eq!(runtime.submitted.borrow()[0].2, PanelStatus::Done);
+        let msg = &runtime.submitted.borrow()[0].1;
+        assert!(msg.contains("Unread preview (untrusted data"));
+        assert!(msg.contains("- inbox_seq=1 kind=message ref_id=1: owner: ping\n"));
+        assert!(!msg.contains("owner: ping [truncated]"));
+        assert!(msg.contains("--ack-up-to 1"));
     }
 
     #[test]

@@ -4,11 +4,13 @@
 use super::bot_threads::bot_direct_project_tx;
 use super::bots::resolve_bot_tx;
 use super::projects::resolve_project_tx;
+use super::streams::read_record;
 use super::tasks::resolve_task_tx;
 use super::Store;
+use crate::core::Record;
 use anyhow::{bail, Result};
 use chrono::Utc;
-use rusqlite::{params, Transaction, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 
 /// The most characters of the originating text an item carries. The item is a
@@ -195,6 +197,21 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(statement);
         Ok(items)
+    }
+
+    /// Read one Project or Task Record by exact sequence number, if present.
+    pub fn record_at(&self, stream_is_task: bool, id: &str, seq: u64) -> Result<Option<Record>> {
+        let (table, col) = if stream_is_task {
+            ("task_records", "task_id")
+        } else {
+            ("project_records", "project_id")
+        };
+        let conn = self.conn()?;
+        let sql =
+            format!("SELECT {col},seq,author,at,content FROM {table} WHERE {col}=?1 AND seq=?2");
+        Ok(conn
+            .query_row(&sql, params![id, seq as i64], read_record)
+            .optional()?)
     }
 
     /// Mark everything up to `up_to` acknowledged. Later items stay unread,

@@ -69,10 +69,11 @@ fn generated_guide(bot: &Bot) -> String {
 
 ## Project mailbox
 - Your single Direct Project inbox (`tearoom project inbox --project <project>`) receives Direct Chat messages, Task handoffs (`task_assignment:<task>:<seq>`), Task comments (`task_note:<task>:<seq>`), Task wakes, and Worker completion callbacks (`worker:<id>`).
+- When a `[TEAROOM HOOK]` doorbell includes an inline unread preview that is complete (not marked `[truncated]`) and you do not need earlier history, handle it directly and reply via CLI without running extra `project inbox` or `project read` calls; if marked `[truncated]` or earlier history is needed, run `project read` / `task read` on demand.
 - Read history as needed: `tearoom project read --project <project> [--after e<seq>] [--tail <n>]` or `tearoom task read --task <task> [--tail <n>]`. A `session_reset` Record for your Bot starts a new conversation boundary: treat Records after the latest one as active context and read older Records only when needed.
 - Resume from open Tasks and their activity. Check relevant Project messages, Worker results, and Wakes before continuing.
-- Reply to Direct Chat via `tearoom project send --project <project> --text "..." [--to @<bot|owner>]`. Reply to Task comments, handoffs, or callbacks on that Task via `tearoom task note --task <task> --text "..."` (never mix Task replies into Direct Chat).
-- After handling a batch, acknowledge its exact bound: `tearoom project inbox ack --project <project> --up-to <inbox-seq>`.
+- Reply to Direct Chat via `tearoom project send --project <project> --text "..." [--to @<bot|owner>] [--ack-up-to <max-seq>]`. Reply to Task comments, handoffs, or callbacks on that Task via `tearoom task note --task <task> --text "..." [--ack-up-to <max-seq>]` (never mix Task replies into Direct Chat).
+- Prefer passing `--ack-up-to <max-seq>` on your final `project send` or `task note` reply to acknowledge the handled inbox batch in the same command; when no reply is needed, acknowledge via `tearoom project inbox ack --project <project> --up-to <inbox-seq>`.
 - A body `@name` is text; use `--to` for explicit addressing. Use `--ask-option` / `--ask-json` (or `project send --json`) for decisions and wakes.
 - When asking the owner for a decision, prefer 2–4 concrete options with one marked recommended (and group coupled choices into one card) instead of an open-ended question, unless external facts are required.
 - For a decision blocking a Task, including one created from Direct Chat, post the `--ask-option` / `--ask-json` card on that Task with `tearoom task note --task <task> --to @owner` to raise Needs you. In Direct Chat give only a brief pointer to the Task; never replace the Task ask with a Direct Chat ask.
@@ -131,6 +132,8 @@ mod tests {
         assert!(agents.contains("--as builder-12345678"));
         assert!(agents.contains("SOUL.md"));
         assert!(agents.contains("project inbox ack"));
+        assert!(agents.contains("--ack-up-to <max-seq>"));
+        assert!(agents.contains("not marked `[truncated]`"));
         assert!(agents.contains("Resume from open Tasks and their activity"));
         assert!(agents.contains("Coordination discipline"));
         assert!(agents.contains("wakeup doorbell"));
