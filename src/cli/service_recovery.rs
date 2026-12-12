@@ -149,12 +149,23 @@ fn wait_until_ready(client: &HcClient) -> Result<Value> {
 }
 
 fn stop_locked() -> Result<Value> {
+    let workspace_label = read_state()
+        .ok()
+        .and_then(|s| s.workspace.map(|w| w.owner_label))
+        .filter(|label| !label.is_empty())
+        .or_else(|| {
+            crate::store::Store::workspace_root()
+                .ok()
+                .and_then(|root| crate::collab::workspace_label(&root).ok())
+        });
     if UnixStream::connect(socket()?).is_err() {
         let mut state = read_state()?;
         if state.workspace.is_none() && !state.stopping {
+            super::sessions::clean_finished_tearoom(workspace_label.as_deref(), false);
             return Ok(json!({"running": false, "stopped": true}));
         }
         let errors = shutdown_stop(&mut state)?;
+        super::sessions::clean_finished_tearoom(workspace_label.as_deref(), false);
         return Ok(json!({
             "running": false,
             "stopping": !errors.is_empty(),
@@ -162,5 +173,7 @@ fn stop_locked() -> Result<Value> {
             "cleanup_errors": errors,
         }));
     }
-    call(&json!({"action": "stop"}))
+    let result = call(&json!({"action": "stop"}))?;
+    super::sessions::clean_finished_tearoom(workspace_label.as_deref(), true);
+    Ok(result)
 }

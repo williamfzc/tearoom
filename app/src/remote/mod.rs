@@ -149,7 +149,7 @@ impl RemoteState {
         remote.stop();
     }
 
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.lock().stop();
     }
 }

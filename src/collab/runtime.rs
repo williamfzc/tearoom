@@ -7,7 +7,7 @@ use super::terminal_report;
 use crate::core::Bot;
 use crate::hc::HcClient;
 use anyhow::{bail, Context, Result};
-pub use cleanup::WorkspaceStop;
+pub use cleanup::{is_tearoom_terminal, should_stop_hc, WorkspaceStop};
 pub use launch::stable_label;
 use serde_json::{json, Value};
 use std::path::Path;

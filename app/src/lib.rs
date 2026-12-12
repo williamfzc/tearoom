@@ -7,6 +7,7 @@ compile_error!(
 pub mod agent_discovery;
 pub mod bot_commands;
 pub mod dashboard;
+pub mod lifecycle;
 pub mod project_commands;
 pub mod queue_commands;
 mod remote;
@@ -14,6 +15,7 @@ pub mod runtime_commands;
 pub mod scoped_files;
 pub mod task_commands;
 pub mod terminal;
+mod tray;
 pub mod wake_commands;
 pub mod worker_commands;
 
@@ -21,8 +23,9 @@ pub use desktop::handler;
 
 mod desktop {
     use super::{
-        agent_discovery, bot_commands, dashboard, project_commands, queue_commands, remote,
-        runtime_commands, scoped_files, task_commands, terminal, wake_commands, worker_commands,
+        agent_discovery, bot_commands, dashboard, lifecycle, project_commands, queue_commands,
+        remote, runtime_commands, scoped_files, task_commands, terminal, tray, wake_commands,
+        worker_commands,
     };
     use std::sync::Arc;
     use tauri::Manager;
@@ -100,27 +103,41 @@ mod desktop {
     }
 
     pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-        app.manage(Arc::new(super::terminal::TerminalState::new()));
-        app.manage(remote::RemoteState::default());
         let headless =
             std::env::var_os("TEAROOM_HEADLESS").is_some_and(|v| !v.is_empty() && v != "0");
+        app.manage(Arc::new(super::terminal::TerminalState::new()));
+        app.manage(remote::RemoteState::default());
+        app.manage(Arc::new(lifecycle::QuitCoordinator::new(headless)));
         if headless {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.hide();
             }
+        } else {
+            tray::setup(app)?;
         }
         Ok(())
     }
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(desktop::setup)
+        .on_window_event(lifecycle::handle_window_event)
         .invoke_handler(desktop::handler())
-        .run(tauri::generate_context!())
-        .expect("tearoom app failed to run");
+        .build(tauri::generate_context!())
+        .expect("tearoom app failed to build");
+    app.run(|app_handle, event| match event {
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            lifecycle::handle_exit_requested(app_handle, &api);
+        }
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => {
+            lifecycle::show_main_window(app_handle);
+        }
+        _ => {}
+    });
 }
 
 #[cfg(all(test, feature = "custom-protocol"))]

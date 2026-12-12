@@ -111,6 +111,40 @@ pub(super) fn clean_finished() -> Result<Value> {
     Ok(json!({"removed": removed, "errors": errors}))
 }
 
+/// Best-effort removal of finished Tearoom-owned `hc` records after `service stop`.
+/// Never starts `hc` and never touches external terminals.
+pub(super) fn clean_finished_tearoom(workspace_label: Option<&str>, wait_service_exit: bool) {
+    let Ok(client) = HcClient::from_env() else {
+        return;
+    };
+    if wait_service_exit {
+        let deadline = std::time::Instant::now() + Duration::from_millis(800);
+        while std::time::Instant::now() < deadline {
+            let Ok(live) = list(&client, false) else {
+                return;
+            };
+            let service_live = live
+                .iter()
+                .any(|t| t["labels"]["tearoom.service"].as_str() == Some("global"));
+            if !service_live {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let Ok(terminals) = list(&client, true) else {
+        return;
+    };
+    for terminal in terminals.iter().filter(|t| {
+        t["state"] == "finished"
+            && crate::collab::runtime::is_tearoom_terminal(t, workspace_label)
+    }) {
+        if let Some(address) = terminal["address"].as_str() {
+            let _ = client.call_existing("terminal.rm", json!({"terminal": address}), TIMEOUT);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
