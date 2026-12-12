@@ -12,7 +12,6 @@ export interface WorkerCounts {
   /** Per-phase active counts; absent on snapshots older than the projection. */
   pending?: number; launching?: number; running?: number;
 }
-export interface TaskBotThreadCounts { working: number }
 export interface ProjectCounts { needsYou: number; activeWorkers: number; todo: number; inProgress: number; waiting: number; delivered: number; canceled: number }
 
 export interface TaskSummary {
@@ -34,8 +33,6 @@ export interface TaskSummary {
   filesDir: string;
   joinRecipe: string;
   workers: WorkerCounts;
-  /** Task side-thread Bots observed working, independent of Workers. */
-  botThreads?: TaskBotThreadCounts;
   latestActivity: LatestActivity | null;
   needsYou: Need[];
 }

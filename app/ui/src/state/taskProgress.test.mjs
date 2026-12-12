@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { taskProgress } from "./taskProgress.ts";
 
 const counts = (partial) => ({ active: 0, settled: 0, pending: 0, launching: 0, running: 0, ...partial });
-const task = (status, workers, botThreads) => ({ status, workers, botThreads });
+const task = (status, workers) => ({ status, workers });
 
 test("running Workers advance and name their count", () => {
   const progress = taskProgress(task("in_progress", counts({ active: 2, running: 2 })));
@@ -37,19 +37,12 @@ test("pending-only Workers read as queued", () => {
   assert.equal(progress.label, "3 workers queued");
 });
 
-test("a working Task side-thread Bot advances a Task with no Workers", () => {
-  const progress = taskProgress(task("in_progress", counts({}), { working: 1 }));
-  assert.equal(progress.advancing, true);
-  assert.equal(progress.phase, "bot");
-  assert.equal(progress.tone, "working");
-  assert.equal(progress.label, "1 bot working");
-});
-
-test("in_progress with no Worker and no working Bot is idle", () => {
+test("in_progress with no active Worker is idle under Model B", () => {
   const progress = taskProgress(task("in_progress", counts({})));
   assert.equal(progress.advancing, false);
   assert.equal(progress.phase, "idle");
   assert.equal(progress.tone, "idle");
+  assert.equal(progress.label, "Idle · no active worker");
 });
 
 test("waiting is not advancing even when the panel has no Workers", () => {
@@ -70,10 +63,4 @@ test("older snapshots without phase tallies count active as running", () => {
   assert.equal(progress.phase, "running");
   assert.equal(progress.running, 2);
   assert.equal(progress.label, "2 workers running");
-});
-
-test("an explicit Bot session count overrides the projection", () => {
-  const progress = taskProgress(task("in_progress", counts({}), { working: 0 }), 2);
-  assert.equal(progress.phase, "bot");
-  assert.equal(progress.label, "2 bots working");
 });

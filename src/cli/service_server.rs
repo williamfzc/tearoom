@@ -1,7 +1,7 @@
 //! Runs the per-user socket and the Format-6 workspace pump.
 
 use super::{identity, read_state, Identity, Request, ServiceState};
-use crate::collab::dispatch::{Dispatcher, WakeScheduler};
+use crate::collab::dispatch::{worker_needs_pump, Dispatcher, WakeScheduler};
 use crate::collab::inbox::InboxPump;
 use crate::collab::runtime::HcRuntime;
 use crate::collab::worker_pump::WorkerPump;
@@ -223,7 +223,7 @@ fn pulse(
         .store
         .list_workers(None)?
         .iter()
-        .any(|worker| worker.state.active() || !worker.cleaned_up);
+        .any(worker_needs_pump);
     ws.error.clear();
     if has_inbox || has_workers || pump.wakes.has_open() {
         pump.quiet_since = None;

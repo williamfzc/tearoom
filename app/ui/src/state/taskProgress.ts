@@ -1,14 +1,14 @@
 /**
  * Derived progress and Needs-you predicates for one Task, shared by the
  * Workspace Rail, Project Board, and Task Side Peek.
- * Reads the snapshot's per-phase Worker tallies and the Task side-thread Bot
- * count; `in_progress` with neither is idle, so the UI never shows a working
- * animation for a Task that is not actually advancing.
+ * Under Model B, Bots share a single warm Direct session across Tasks, so
+ * Task-level advancing progress is derived strictly from per-phase Worker
+ * tallies; `in_progress` with no active Worker is idle.
  */
 import type { TaskSummary } from "../ipc/types";
 
 export type TaskPhase =
-  | "running" | "launching" | "queued" | "bot"
+  | "running" | "launching" | "queued"
   | "idle" | "waiting" | "todo" | "delivered" | "canceled";
 
 export interface TaskProgress {
@@ -17,15 +17,12 @@ export interface TaskProgress {
   running: number;
   launching: number;
   queued: number;
-  botWorking: number;
   phase: TaskPhase;
   tone: "working" | "waking" | "idle" | "ready" | "off";
   label: string;
 }
 
-type TaskProgressInput = Pick<TaskSummary, "status" | "workers"> & {
-  botThreads?: { working?: number };
-};
+type TaskProgressInput = Pick<TaskSummary, "status" | "workers">;
 
 type TaskNeedsInput = {
   needsYou?: Array<string | { reason?: string }>;
@@ -46,21 +43,16 @@ export function taskNeedsYou(task: TaskNeedsInput): boolean {
 
 const workersLabel = (count: number) => `${count} worker${count === 1 ? "" : "s"}`;
 
-/**
- * `botWorkingOverride` lets the Task detail count live Bot sessions directly;
- * the Board reads the projection's `botThreads.working` instead.
- */
-export function taskProgress(task: TaskProgressInput, botWorkingOverride?: number): TaskProgress {
+export function taskProgress(task: TaskProgressInput): TaskProgress {
   const counts = task.workers;
   const running = counts?.running ?? 0;
   const launching = counts?.launching ?? 0;
   const queued = counts?.pending ?? 0;
   const active = counts?.active ?? running + launching + queued;
-  const botWorking = botWorkingOverride ?? task.botThreads?.working ?? 0;
   // Snapshots without phase tallies only carry `active`; count it as running.
   const runningCount = running + (active > 0 && running + launching + queued === 0 ? active : 0);
   const queuedCount = launching + queued;
-  const base = { active, botWorking };
+  const base = { active };
   if (runningCount > 0) {
     return {
       ...base, advancing: true, running: runningCount, launching, queued,
@@ -79,13 +71,6 @@ export function taskProgress(task: TaskProgressInput, botWorkingOverride?: numbe
     return {
       ...base, advancing: true, running: 0, launching: 0, queued,
       phase: "queued", tone: "waking", label: `${workersLabel(queued)} queued`,
-    };
-  }
-  if (botWorking > 0) {
-    return {
-      ...base, advancing: true, running: 0, launching: 0, queued: 0,
-      phase: "bot", tone: "working",
-      label: `${botWorking} bot${botWorking === 1 ? "" : "s"} working`,
     };
   }
   const idle = { ...base, advancing: false, running: 0, launching: 0, queued: 0 };

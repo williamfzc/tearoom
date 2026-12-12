@@ -1297,8 +1297,8 @@ fn desktop_direct_session_attention_does_not_double_count_across_tasks() {
             assert_eq!(card["counts"]["needsYou"], 0);
             assert_eq!(card["tasks"][0]["needsYou"], json!([]));
             assert_eq!(card["tasks"][1]["needsYou"], json!([]));
-            assert_eq!(card["tasks"][0]["botThreads"]["working"], 0);
-            assert_eq!(card["tasks"][1]["botThreads"]["working"], 0);
+            assert!(card["tasks"][0].get("botThreads").is_none());
+            assert!(card["tasks"][1].get("botThreads").is_none());
 
             // Meanwhile task_detail still reflects the assigned Bot's warm Direct session state.
             let detail = ok("task_detail", json!({"task": task1}));

@@ -50,10 +50,21 @@ pub struct Dispatcher<R> {
     pub runtime: R,
 }
 
+/// True when a Worker still needs the Dispatcher pump (and keeps the background
+/// service busy): active runs, terminal states awaiting teardown, or an
+/// `Unconfirmed` Worker whose operator/Task-close requested teardown. An
+/// `Unconfirmed` Worker retained for manual inspection (`!stop_requested`) does
+/// not need pumping and must not block service idle exit.
+pub fn worker_needs_pump(worker: &Worker) -> bool {
+    worker.state.active()
+        || (!worker.cleaned_up
+            && (worker.stop_requested || worker.state != WorkerState::Unconfirmed))
+}
+
 impl<R: WorkerRuntime> Dispatcher<R> {
     pub fn pump(&self, events: &mut WorkerPump) -> Result<()> {
         let workers = self.store.list_workers(None)?;
-        if workers.iter().all(|w| w.cleaned_up && !w.state.active()) {
+        if !workers.iter().any(worker_needs_pump) {
             return Ok(());
         }
         let label = super::workspace_label(self.store.root())?;
@@ -1009,10 +1020,12 @@ mod tests {
         dispatcher.pump(&mut pump).unwrap();
         dispatcher.pump(&mut pump).unwrap();
 
-        // While the Task is open and no stop was requested, the terminal stays intact.
+        // While the Task is open and no stop was requested, the terminal stays intact
+        // and no longer needs pumping (allowing the background service to idle-exit).
         let unconfirmed = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
         assert_eq!(unconfirmed.state, WorkerState::Unconfirmed);
         assert!(!unconfirmed.cleaned_up);
+        assert!(!worker_needs_pump(&unconfirmed));
         assert!(dispatcher.runtime.stopped.borrow().is_empty());
         assert!(dispatcher.runtime.removed.borrow().is_empty());
 
@@ -1027,11 +1040,77 @@ mod tests {
                 "",
             )
             .unwrap();
+        let stopping = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+        assert!(stopping.stop_requested);
+        assert!(worker_needs_pump(&stopping));
         dispatcher.pump(&mut pump).unwrap();
         let cleaned = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
         assert_eq!(cleaned.state, WorkerState::Unconfirmed);
         assert!(cleaned.cleaned_up);
+        assert!(!worker_needs_pump(&cleaned));
         assert_eq!(dispatcher.runtime.stopped.borrow().as_slice(), ["t-unconf"]);
         assert_eq!(dispatcher.runtime.removed.borrow().as_slice(), ["t-unconf"]);
+    }
+
+    #[test]
+    fn worker_needs_pump_distinguishes_unconfirmed_from_teardown_states() {
+        let make = |state: WorkerState, cleaned_up: bool, stop_requested: bool| Worker {
+            id: "w-1".into(),
+            task_id: "t-1".into(),
+            caller_project_id: None,
+            caller_task_id: None,
+            caller_bot_id: None,
+            command: vec!["/bin/true".into()],
+            cwd: "/tmp".into(),
+            panel: "tr-w-1".into(),
+            hc_address: None,
+            baseline_turn: None,
+            state,
+            stop_requested,
+            prompt_seq: 1,
+            result_seq: None,
+            diagnostic_tail: None,
+            exit_code: None,
+            signal: None,
+            error: String::new(),
+            created: String::new(),
+            started_ms: None,
+            finished_ms: None,
+            cleaned_up,
+        };
+
+        for active in [
+            WorkerState::Pending,
+            WorkerState::Launching,
+            WorkerState::Running,
+        ] {
+            assert!(worker_needs_pump(&make(active, false, false)));
+            assert!(worker_needs_pump(&make(active, true, false)));
+        }
+        for terminal in [
+            WorkerState::Done,
+            WorkerState::Empty,
+            WorkerState::Failed,
+            WorkerState::Canceled,
+            WorkerState::Lost,
+        ] {
+            assert!(worker_needs_pump(&make(terminal, false, false)));
+            assert!(!worker_needs_pump(&make(terminal, true, false)));
+        }
+        assert!(!worker_needs_pump(&make(
+            WorkerState::Unconfirmed,
+            false,
+            false
+        )));
+        assert!(worker_needs_pump(&make(
+            WorkerState::Unconfirmed,
+            false,
+            true
+        )));
+        assert!(!worker_needs_pump(&make(
+            WorkerState::Unconfirmed,
+            true,
+            true
+        )));
     }
 }

@@ -54,19 +54,9 @@ pub(super) fn task_card(
             "launching": own.iter().filter(|w| w.state.as_str() == "launching").count(),
             "running": own.iter().filter(|w| w.state.as_str() == "running").count(),
         },
-        "botThreads": {"working": working_panel_count(threads, states)},
         "latestActivity": latest_task_activity(&own, records, activities),
         "needsYou": needs_you,
     })
-}
-
-/// Panels observed as `working`; unknown panels count as silent (same rule as `Needs you`).
-fn working_panel_count(threads: TaskThreads<'_>, states: &BTreeMap<String, String>) -> usize {
-    threads
-        .panels
-        .iter()
-        .filter(|(_, _, p)| states.get(p).is_some_and(|s| s == "working"))
-        .count()
 }
 
 fn latest_task_activity(
@@ -199,20 +189,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn working_panel_count_reads_observed_working_states_only() {
-        let panels = vec![
-            ("t1".to_owned(), "b1".to_owned(), "p1".to_owned()),
-            ("t1".to_owned(), "b2".to_owned(), "p2".to_owned()),
-            ("t1".to_owned(), "b3".to_owned(), "p3".to_owned()),
-        ];
-        let states = BTreeMap::from([
-            ("p1".to_owned(), "working".to_owned()),
-            ("p2".to_owned(), "blocked".to_owned()),
-        ]);
-        let threads = TaskThreads {
-            panels: &panels,
-            mailboxes: &[],
-        };
-        assert_eq!(working_panel_count(threads, &states), 1);
+    fn task_card_omits_legacy_bot_threads_under_model_b() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Builder", &["/bin/true".into()]).unwrap();
+        let project = store
+            .create_project("Board", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store
+            .create_task(&project.id, "Check progress", "", &[])
+            .unwrap();
+        let states = BTreeMap::new();
+        let activities = BTreeMap::new();
+        let card = task_card(
+            &store,
+            &task,
+            &[],
+            &[],
+            &[],
+            TaskThreads::default(),
+            (&states, &activities),
+        );
+        assert!(card.get("botThreads").is_none());
     }
 }
