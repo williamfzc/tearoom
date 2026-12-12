@@ -21,3 +21,17 @@ pub async fn hc_restart(confirm: Option<bool>) -> Result<Value, String> {
     ])
     .await
 }
+
+pub async fn runtime_cleanup_orphan(address: String) -> Result<Value, String> {
+    cli_json(vec![
+        "service".into(),
+        "cleanup-orphan".into(),
+        "--address".into(),
+        address,
+    ])
+    .await
+}
+
+pub async fn runtime_cleanup_finished() -> Result<Value, String> {
+    cli_json(vec!["service".into(), "cleanup-finished".into()]).await
+}

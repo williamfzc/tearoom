@@ -1,6 +1,7 @@
 //! Typed JSON request DTOs for Workers, Files, Panels, and Wakes in RPC gateway.
 use crate::workspace::terminal_target::WakeTarget;
 use serde::Deserialize;
+use serde_json::Value;
 use tearoom::store::worker_policy::WorkerPolicy;
 
 #[derive(Deserialize)]
@@ -125,4 +126,43 @@ pub struct WakeCancelArgs {
     pub wake_seq: u64,
     pub reason: Option<String>,
     pub idempotency_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct QueueEnqueueArgs {
+    pub scope_type: String,
+    pub scope_id: String,
+    pub text: String,
+    pub to: Option<Vec<String>>,
+    pub reply_to: Option<u64>,
+    pub attachments: Option<Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct QueueUpdateArgs {
+    pub scope_type: String,
+    pub id: String,
+    pub text: Option<String>,
+    pub to: Option<Vec<String>>,
+    pub reply_to: Option<u64>,
+    pub clear_reply_to: Option<bool>,
+    pub attachments: Option<Vec<Value>>,
+    pub clear_attachments: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct QueueItemArgs {
+    pub scope_type: String,
+    pub id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct QueueResumeArgs {
+    pub scope_type: String,
+    pub scope_id: String,
+    pub bot: Option<String>,
 }

@@ -89,6 +89,7 @@ pub struct BotFileWriteArgs {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProjectCreateArgs {
     pub title: String,
+    pub description: Option<String>,
     pub bots: Option<Vec<String>>,
 }
 
@@ -97,6 +98,7 @@ pub struct ProjectCreateArgs {
 pub struct ProjectUpdateArgs {
     pub project: String,
     pub title: Option<String>,
+    pub description: Option<String>,
     pub add_bots: Option<Vec<String>>,
     pub remove_bots: Option<Vec<String>>,
 }
@@ -115,6 +117,7 @@ pub struct ProjectRestartArgs {
     pub bot: String,
     pub confirm: Option<bool>,
     pub new_session: Option<bool>,
+    pub stop: Option<bool>,
 }
 
 #[derive(Deserialize)]

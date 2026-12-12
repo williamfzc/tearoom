@@ -5,10 +5,18 @@ use super::dashboard::cached_store;
 use anyhow::Result;
 use serde_json::{json, Value};
 use tearoom::collab::needs::{project_reasons, TaskThreads};
+use tearoom::store::staged_queue::QueueScope;
 use tearoom::store::Store;
 
-pub async fn project_create(title: String, bots: Option<Vec<String>>) -> Result<Value, String> {
+pub async fn project_create(
+    title: String,
+    description: Option<String>,
+    bots: Option<Vec<String>>,
+) -> Result<Value, String> {
     let mut args = vec!["project".into(), "create".into(), "--title".into(), title];
+    if let Some(description) = description {
+        args.extend(["--description".into(), description]);
+    }
     push_many(&mut args, "--bot", bots);
     cli_json(args).await
 }
@@ -16,6 +24,7 @@ pub async fn project_create(title: String, bots: Option<Vec<String>>) -> Result<
 pub async fn project_update(
     project: String,
     title: Option<String>,
+    description: Option<String>,
     add_bots: Option<Vec<String>>,
     remove_bots: Option<Vec<String>>,
 ) -> Result<Value, String> {
@@ -26,6 +35,9 @@ pub async fn project_update(
         project,
     ];
     push_opt(&mut args, "--title", title);
+    if let Some(description) = description {
+        args.extend(["--description".into(), description]);
+    }
     push_many(&mut args, "--add-bot", add_bots);
     push_many(&mut args, "--remove-bot", remove_bots);
     cli_json(args).await
@@ -50,8 +62,16 @@ pub async fn project_restart(
     bot: String,
     confirm: Option<bool>,
     new_session: Option<bool>,
+    stop: Option<bool>,
 ) -> Result<Value, String> {
-    restart_project(project, bot, confirm, new_session.unwrap_or(false)).await
+    restart_project(
+        project,
+        bot,
+        confirm,
+        new_session.unwrap_or(false),
+        stop.unwrap_or(false),
+    )
+    .await
 }
 
 pub async fn project_new_session(
@@ -59,7 +79,7 @@ pub async fn project_new_session(
     bot: String,
     confirm: Option<bool>,
 ) -> Result<Value, String> {
-    restart_project(project, bot, confirm, true).await
+    restart_project(project, bot, confirm, true, false).await
 }
 
 async fn restart_project(
@@ -67,6 +87,7 @@ async fn restart_project(
     bot: String,
     confirm: Option<bool>,
     new_session: bool,
+    stop: bool,
 ) -> Result<Value, String> {
     let mut args = vec![
         "project".into(),
@@ -81,6 +102,9 @@ async fn restart_project(
     }
     if new_session {
         args.push("--new-session".into());
+    }
+    if stop {
+        args.push("--stop".into());
     }
     cli_json(args).await
 }
@@ -185,7 +209,12 @@ pub async fn reset_knock(project: String, bot: String) -> Result<Value, String> 
 }
 
 fn detail(reference: &str) -> Result<Value> {
-    let store = cached_store(&Store::workspace_root()?)?;
+    let root = Store::workspace_root()?;
+    detail_at(&root, reference)
+}
+
+pub(crate) fn detail_at(root: &std::path::Path, reference: &str) -> Result<Value> {
+    let store = cached_store(root)?;
     let project = store.resolve_project(reference)?;
     let records = store.read_project(&project.id, 0, None)?;
     let workers = store.list_workers(None)?;
@@ -216,17 +245,30 @@ fn detail(reference: &str) -> Result<Value> {
         .iter()
         .filter_map(|(bot, panel)| panel.as_ref().map(|name| (bot.clone(), name.clone())))
         .collect::<Vec<_>>();
+    let open_tasks = tasks
+        .iter()
+        .filter(|t| !t.status.is_closed())
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut all_asks = open_asks.clone();
+    for task in &open_tasks {
+        for mut ask in tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?) {
+            ask["task"] = json!(task.id);
+            all_asks.push(ask);
+        }
+    }
     let needs_you = project_reasons(
-        &open_asks,
+        &all_asks,
         &named,
         &mailboxes,
-        &tasks,
+        &open_tasks,
         &workers,
         TaskThreads::default(),
         |panel| states.get(panel).map(String::as_str),
     );
+    let queued_messages = store.list_staged_messages(QueueScope::Project, &project.id)?;
     Ok(
-        json!({"id": project.id, "number": project.number, "title": project.title, "bots": project.bots, "directBotId": project.direct_bot_id, "sideBotId": project.side_bot_id, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id)}),
+        json!({"id": project.id, "number": project.number, "title": project.title, "description": project.description, "bots": project.bots, "directBotId": project.direct_bot_id, "sideBotId": project.side_bot_id, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "queuedMessages": queued_messages, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id)}),
     )
 }
 
@@ -235,5 +277,71 @@ fn push_many(args: &mut Vec<String>, flag: &str, values: Option<Vec<String>>) {
         if !values.is_empty() {
             args.extend([flag.into(), values.join(",")]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tearoom::core::{AppendRequest, TaskStatus};
+
+    #[test]
+    fn project_detail_includes_description_and_excludes_closed_task_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
+        let project = store
+            .create_project_with_description(
+                "Alpha",
+                "Core workspace routing",
+                std::slice::from_ref(&bot.id),
+            )
+            .unwrap();
+        let delivered = store
+            .create_task(&project.id, "Delivered work", "", &[])
+            .unwrap();
+        let canceled = store
+            .create_task(&project.id, "Canceled work", "", &[])
+            .unwrap();
+        let waiting = store
+            .create_task(&project.id, "Open decision", "", &[])
+            .unwrap();
+        for (idx, (task, text)) in [
+            (&delivered, "Delivered ask"),
+            (&canceled, "Canceled ask"),
+            (&waiting, "Waiting ask"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let ask = json!({"text": text, "mentions": ["owner"]}).to_string();
+            store
+                .append_task(
+                    &task.id,
+                    AppendRequest {
+                        author: &bot.id,
+                        content: &ask,
+                        idempotency_key: &format!("detail-ask-{idx}"),
+                        allow_runtime_author: false,
+                    },
+                )
+                .unwrap();
+        }
+        store
+            .transition_task(&delivered.id, TaskStatus::Delivered, "Done", &bot.id, "")
+            .unwrap();
+        store
+            .transition_task(&canceled.id, TaskStatus::Canceled, "Dropped", &bot.id, "")
+            .unwrap();
+        store
+            .transition_task(&waiting.id, TaskStatus::Waiting, "Waiting", &bot.id, "")
+            .unwrap();
+
+        let detail = detail_at(dir.path(), &project.id).unwrap();
+        assert_eq!(detail["description"], "Core workspace routing");
+        let needs = detail["needsYou"].as_array().unwrap();
+        assert_eq!(needs.len(), 1);
+        assert_eq!(needs[0]["reason"], "ask");
+        assert_eq!(needs[0]["text"], "Waiting ask");
     }
 }

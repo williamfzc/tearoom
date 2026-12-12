@@ -181,6 +181,19 @@ pub async fn dispatch_secondary(command: &str, payload: Value) -> Option<ApiResu
             )
         }
         "runtime_status" => map_res(runtime_commands::runtime_status().await),
+        "runtime_cleanup_orphan" => {
+            let address = match payload.get("address").and_then(Value::as_str) {
+                Some(value) => value.to_owned(),
+                None => {
+                    return Some(Err(api_error(
+                        StatusCode::BAD_REQUEST,
+                        "address is required",
+                    )))
+                }
+            };
+            map_res(runtime_commands::runtime_cleanup_orphan(address).await)
+        }
+        "runtime_cleanup_finished" => map_res(runtime_commands::runtime_cleanup_finished().await),
         "service_restart" => map_res(runtime_commands::service_restart().await),
         "hc_restart" => {
             let a: ConfirmArgs = match parse_args(payload) {

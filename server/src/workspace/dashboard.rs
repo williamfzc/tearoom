@@ -240,7 +240,11 @@ fn project_card(
     let mut cards = Vec::with_capacity(own.len());
     for task in &own {
         let records = store.read_task(&task.id, 0, None)?;
-        let task_asks = task_open_asks(&records);
+        let task_asks = if task.status.is_closed() {
+            Vec::new()
+        } else {
+            task_open_asks(&records)
+        };
         for mut ask in task_asks.clone() {
             ask["task"] = json!(task.id);
             all_asks.push(ask);
@@ -255,7 +259,12 @@ fn project_card(
             panels,
         ));
     }
-    let own_values = own.iter().copied().cloned().collect::<Vec<_>>();
+    let open_values = own
+        .iter()
+        .copied()
+        .filter(|t| !t.status.is_closed())
+        .cloned()
+        .collect::<Vec<_>>();
     let active_workers = workers
         .iter()
         .filter(|w| w.state.active() && own.iter().any(|t| t.id == w.task_id))
@@ -264,13 +273,14 @@ fn project_card(
         &all_asks,
         &bot_panels,
         &mailboxes,
-        &own_values,
+        &open_values,
         workers,
         TaskThreads::default(),
         |panel| states.get(panel).map(String::as_str),
     );
     Ok(json!({
         "id": project.id, "number": project.number, "title": project.title,
+        "description": project.description,
         "bots": project.bots, "created": project.created,
         "filesDir": store.project_files_dir(&project.id),
         "needsYou": needs,
@@ -442,5 +452,89 @@ mod tests {
         assert_eq!(threads[1]["title"], "Side QA");
         assert_eq!(threads[1]["openAskCount"], 1);
         assert_eq!(with_side["bots"][0]["openAskCount"], 2);
+    }
+
+    #[test]
+    fn delivered_and_canceled_tasks_are_excluded_from_needs_you() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
+        let project = store
+            .create_project_with_description(
+                "Alpha",
+                "Primary release track",
+                std::slice::from_ref(&bot.id),
+            )
+            .unwrap();
+        let delivered = store
+            .create_task(&project.id, "Delivered summary", "", &[])
+            .unwrap();
+        let canceled = store
+            .create_task(&project.id, "Canceled ask", "", &[])
+            .unwrap();
+        let waiting = store
+            .create_task(&project.id, "Open decision", "", &[])
+            .unwrap();
+        let mention = json!({"text": "Report for owner", "mentions": ["owner"]}).to_string();
+        for (idx, task) in [&delivered, &canceled, &waiting].iter().enumerate() {
+            store
+                .append_task(
+                    &task.id,
+                    AppendRequest {
+                        author: &bot.id,
+                        content: &mention,
+                        idempotency_key: &format!("note-{idx}"),
+                        allow_runtime_author: false,
+                    },
+                )
+                .unwrap();
+        }
+        store
+            .transition_task(
+                &delivered.id,
+                tearoom::core::TaskStatus::Delivered,
+                "Done",
+                &bot.id,
+                "",
+            )
+            .unwrap();
+        store
+            .transition_task(
+                &canceled.id,
+                tearoom::core::TaskStatus::Canceled,
+                "Dropped",
+                &bot.id,
+                "",
+            )
+            .unwrap();
+        store
+            .transition_task(
+                &waiting.id,
+                tearoom::core::TaskStatus::Waiting,
+                "Need approval",
+                &bot.id,
+                "",
+            )
+            .unwrap();
+
+        let snap = snapshot_json_at(dir.path()).unwrap();
+        let proj = &snap["projects"][0];
+        assert_eq!(proj["description"], "Primary release track");
+        assert_eq!(proj["counts"]["needsYou"], 1);
+        assert_eq!(proj["needsYou"].as_array().unwrap().len(), 1);
+        let cards = proj["tasks"].as_array().unwrap();
+        let card_for = |id: &str| cards.iter().find(|c| c["id"] == id).unwrap();
+        assert_eq!(card_for(&delivered.id)["needsYou"], json!([]));
+        assert_eq!(card_for(&delivered.id)["openAsks"], json!([]));
+        assert_eq!(card_for(&canceled.id)["needsYou"], json!([]));
+        assert_eq!(card_for(&canceled.id)["openAsks"], json!([]));
+        assert_eq!(
+            card_for(&waiting.id)["needsYou"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            card_for(&waiting.id)["openAsks"].as_array().unwrap().len(),
+            1
+        );
     }
 }

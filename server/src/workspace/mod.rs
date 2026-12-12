@@ -7,6 +7,7 @@ pub mod cli_runner;
 pub mod dashboard;
 mod dashboard_cards;
 pub mod project_commands;
+pub mod queue_commands;
 pub mod runtime_commands;
 pub mod scoped_files;
 pub mod task_commands;

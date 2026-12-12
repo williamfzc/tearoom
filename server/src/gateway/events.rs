@@ -83,9 +83,23 @@ pub async fn sse_events(
     State(state): State<GatewayState>,
     Extension(AuthDevice(device_id)): Extension<AuthDevice>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let auth_state = state.clone();
+    desktop_sse_events(state, move || {
+        auth_state
+            .pairings
+            .is_device_active(&device_id)
+            .unwrap_or(false)
+    })
+}
+
+/// Subscribe with the caller's session check; logout must invalidate that exact session.
+pub fn desktop_sse_events(
+    state: GatewayState,
+    is_active: impl Fn() -> bool + Send + 'static,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let mut rx = state.events_tx.subscribe();
     let initial = state.revision.load(Ordering::SeqCst);
-    let stream = async_stream(&state, device_id, initial, &mut rx);
+    let stream = async_stream(&state, is_active, initial, &mut rx);
     let _ = &rx;
     Sse::new(stream).keep_alive(
         KeepAlive::new()
@@ -96,7 +110,7 @@ pub async fn sse_events(
 
 fn async_stream(
     state: &GatewayState,
-    device_id: String,
+    is_active: impl Fn() -> bool + Send + 'static,
     initial: u64,
     rx: &mut tokio::sync::broadcast::Receiver<u64>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
@@ -104,7 +118,7 @@ fn async_stream(
     let mut rx = rx.resubscribe();
     let (tx, out) = tokio::sync::mpsc::channel(16);
     tokio::spawn(async move {
-        if tx.send(Ok(change_event(initial))).await.is_err() {
+        if !is_active() || tx.send(Ok(change_event(initial))).await.is_err() {
             return;
         }
         let mut check = tokio::time::interval(Duration::from_secs(5));
@@ -113,9 +127,11 @@ fn async_stream(
                 msg = rx.recv() => {
                     match msg {
                         Ok(rev) => {
+                            if !is_active() { break; }
                             if tx.send(Ok(change_event(rev))).await.is_err() { break; }
                         }
                         Err(RecvError::Lagged(_)) => {
+                            if !is_active() { break; }
                             let rev = state.revision.load(Ordering::SeqCst);
                             if tx.send(Ok(change_event(rev))).await.is_err() { break; }
                         }
@@ -123,7 +139,7 @@ fn async_stream(
                     }
                 }
                 _ = check.tick() => {
-                    if !state.pairings.is_device_active(&device_id).unwrap_or(false) {
+                    if !is_active() {
                         break;
                     }
                 }

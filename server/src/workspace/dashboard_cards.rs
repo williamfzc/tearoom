@@ -27,12 +27,24 @@ pub(super) fn task_card(
     let workspace_dir = store.task_workspace_dir(task);
     let workspace_branch = tearoom::store::task_workspace::git_branch(&workspace_dir);
     let active = own.iter().filter(|w| w.state.active()).count();
+    let open_asks = if task.status.is_closed() {
+        &[][..]
+    } else {
+        asks
+    };
+    let needs_you = if task.status.is_closed() {
+        Vec::new()
+    } else {
+        task_reasons(open_asks, &own, threads, |panel| {
+            states.get(panel).map(String::as_str)
+        })
+    };
     json!({
         "id": task.id, "number": task.number, "projectId": task.project_id,
         "title": task.title, "description": task.description, "status": task.status,
         "statusNote": task.status_note, "workspace": task.workspace,
         "workspaceDir": workspace_dir, "workspaceBranch": workspace_branch,
-        "tags": task.tags, "assignees": task.assignees, "openAsks": asks,
+        "tags": task.tags, "assignees": task.assignees, "openAsks": open_asks,
         "created": task.created, "updated": task.updated,
         "filesDir": store.task_files_dir(&task.id),
         "joinRecipe": tearoom::collab::task_join_recipe(store.root(), task.number, &task.id),
@@ -44,7 +56,7 @@ pub(super) fn task_card(
         },
         "botThreads": {"working": working_panel_count(threads, states)},
         "latestActivity": latest_task_activity(&own, records, activities),
-        "needsYou": task_reasons(asks, &own, threads, |panel| states.get(panel).map(String::as_str)),
+        "needsYou": needs_you,
     })
 }
 

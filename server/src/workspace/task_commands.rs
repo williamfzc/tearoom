@@ -6,6 +6,7 @@ use super::scoped_files::task_preview_files;
 use anyhow::Result;
 use serde_json::{json, Value};
 use tearoom::collab::needs::{task_reasons, TaskThreads};
+use tearoom::store::staged_queue::QueueScope;
 use tearoom::store::Store;
 
 #[allow(clippy::too_many_arguments)]
@@ -251,6 +252,7 @@ fn detail(reference: &str) -> Result<Value> {
     out["filesDir"] = json!(store.task_files_dir(&task.id));
     out["files"] = json!(task_preview_files(&store, &task.id));
     out["botSessions"] = json!(bot_sessions);
+    out["queuedMessages"] = json!(store.list_staged_messages(QueueScope::Task, &task.id)?);
     out["openAsks"] = json!(asks);
     out["joinRecipe"] = json!(tearoom::collab::task_join_recipe(
         store.root(),

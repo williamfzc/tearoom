@@ -48,6 +48,13 @@ pub struct PairingStore {
 }
 
 impl PairingStore {
+    pub fn open_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
     pub fn open(workspace_root: &Path) -> Result<Self> {
         ensure_private_dir(workspace_root)?;
         let db_path = workspace_root.join(".serve-pairings.sqlite");
@@ -65,7 +72,6 @@ impl PairingStore {
             conn: Mutex::new(conn),
         })
     }
-
     pub fn db_path(workspace_root: &Path) -> PathBuf {
         workspace_root.join(".serve-pairings.sqlite")
     }

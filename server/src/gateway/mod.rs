@@ -18,6 +18,30 @@ use axum::Router;
 const DEFAULT_BODY_LIMIT: usize = 1024 * 1024;
 const UPLOAD_BODY_LIMIT: usize = 16 * 1024 * 1024;
 
+/// Shared desktop RPC routes. The caller must apply its own authentication and boundary.
+pub fn desktop_rpc_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    Router::new()
+        .route(
+            "/api/rpc/project_attachment_upload",
+            post(|body| rpc::dispatch_upload(Path("project_attachment_upload".to_owned()), body)),
+        )
+        .route(
+            "/api/rpc/task_attachment_upload",
+            post(|body| rpc::dispatch_upload(Path("task_attachment_upload".to_owned()), body)),
+        )
+        .layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT))
+        .route("/api/rpc/{command}", post(rpc::desktop_dispatch))
+}
+
+/// Serve the same bundle as the headless gateway under the caller's boundary.
+pub fn ui_routes<S: Clone + Send + Sync + 'static>(state: GatewayState) -> Router<S> {
+    Router::new()
+        .route("/", get(ui_assets::index))
+        .route("/pair", get(ui_assets::index))
+        .route("/{*path}", get(ui_assets::asset))
+        .with_state(state)
+}
+
 pub fn router(state: GatewayState) -> Router {
     let rpc_uploads = Router::new()
         .route(
