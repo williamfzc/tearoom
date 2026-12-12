@@ -31,11 +31,6 @@ export async function steerQueuedMessages(
   }
 }
 
-export function unobservedQueueItems(items: QueuedMessageDto[], pending: QueuedMessageDto[]): QueuedMessageDto[] {
-  const ids = new Set(items.map((item) => item.id));
-  return pending.filter((item) => !ids.has(item.id));
-}
-
 function itemPreviewText(item: QueuedMessageDto): string {
   const raw = typeof item.content?.text === "string" ? item.content.text.trim() : "";
   if (raw) return raw.replace(/\s+/g, " ");

@@ -1,7 +1,7 @@
 // Composer send preference, Enter submit gating, and optimistic send reconciliation.
 // Persists the working-Bot shortcut in the local WebView; shared by Composer, ProjectThread, and TaskInspector.
 import { useSyncExternalStore } from "react";
-import type { RecordDto } from "../ipc/types";
+import type { AttachmentRef, QueuedMessageDto, RecordDto } from "../ipc/types";
 
 const key = "tearoom.sendMode";
 export type SendMode = "enter_queue" | "enter_followup";
@@ -45,6 +45,15 @@ export interface PendingMessage {
   text: string;
   baselineSeq: number;
   settledSeq?: number;
+  attachmentCount?: number;
+  replyTo?: number;
+}
+
+export interface PendingQueueEntry {
+  item: QueuedMessageDto;
+  confirmed: boolean;
+  baselineSeq: number;
+  baselineQueueIds: readonly string[];
 }
 
 /** Syncs the Composer's composition ref with ProseMirror's authoritative view.composing and keydown flags. */
@@ -84,11 +93,63 @@ export function resolveComposerEnter(
   return "submit";
 }
 
-function recordBodyText(content: RecordDto["content"]): string {
+function recordBodyText(content: RecordDto["content"] | QueuedMessageDto["content"] | undefined): string {
+  if (!content) return "";
   return typeof content === "string" ? content : content.text || "";
 }
 
-/** Filters out optimistic sends already represented in records, matching exact seq first and unsettled owner text 1-to-1. */
+function contentAttachments(content: RecordDto["content"] | QueuedMessageDto["content"] | undefined): AttachmentRef[] {
+  if (!content || typeof content === "string") return [];
+  return Array.isArray(content.attachments) ? (content.attachments as AttachmentRef[]) : [];
+}
+
+function contentReplyTo(content: RecordDto["content"] | QueuedMessageDto["content"] | undefined): number | null {
+  if (!content || typeof content === "string") return null;
+  return typeof content.reply_to === "number" ? content.reply_to : null;
+}
+
+function attachmentsMatch(left: readonly AttachmentRef[], right: readonly AttachmentRef[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((att, index) => {
+    const other = right[index]!;
+    if (att.sha256 && other.sha256) return att.sha256 === other.sha256;
+    if (att.file && other.file) return att.file === other.file;
+    return (att.name || "") === (other.name || "");
+  });
+}
+
+function sameMessageContent(
+  left: QueuedMessageDto["content"] | RecordDto["content"],
+  right: QueuedMessageDto["content"] | RecordDto["content"],
+): boolean {
+  return recordBodyText(left).trim() === recordBodyText(right).trim()
+    && contentReplyTo(left) === contentReplyTo(right)
+    && attachmentsMatch(contentAttachments(left), contentAttachments(right));
+}
+
+function pendingMatchesRecord(
+  item: PendingMessage,
+  record: Pick<RecordDto, "seq" | "author" | "content">,
+): boolean {
+  if (record.author !== "owner" || record.seq <= item.baselineSeq) return false;
+  const expectedText = item.text.trim();
+  if (recordBodyText(record.content).trim() !== expectedText) return false;
+  if (item.replyTo != null && contentReplyTo(record.content) !== item.replyTo) return false;
+  const expectedAtts = item.attachmentCount ?? 0;
+  const actualAtts = contentAttachments(record.content).length;
+  if (expectedAtts > 0) return actualAtts === expectedAtts;
+  if (!expectedText) return actualAtts > 0;
+  return true;
+}
+
+/** Display fallback for optimistic direct sends so attachment-only payloads stay empty for reconciliation. */
+export function pendingDisplayText(item: Pick<PendingMessage, "text" | "attachmentCount">): string {
+  if (item.text.trim()) return item.text;
+  const count = item.attachmentCount ?? 0;
+  return count > 1 ? `${count} attachments` : "Attachment";
+}
+
+/** Filters out optimistic sends already represented in records, matching exact seq first and unsettled owner content 1-to-1. */
 export function reconcilePendingMessages<T extends PendingMessage>(
   pending: readonly T[],
   records: readonly Pick<RecordDto, "seq" | "author" | "content">[],
@@ -105,19 +166,60 @@ export function reconcilePendingMessages<T extends PendingMessage>(
   }
   for (const item of pending) {
     if (matchedKeys.has(item.key) || item.settledSeq != null) continue;
-    const expected = item.text.trim();
-    const match = records.find((record) =>
-      record.author === "owner"
-      && record.seq > item.baselineSeq
-      && !consumed.has(record.seq)
-      && recordBodyText(record.content).trim() === expected,
-    );
+    const match = records.find((record) => !consumed.has(record.seq) && pendingMatchesRecord(item, record));
     if (match) {
       matchedKeys.add(item.key);
       consumed.add(match.seq);
     }
   }
   return pending.filter((item) => !matchedKeys.has(item.key));
+}
+
+/** Filters out optimistic queued sends already observed in server queuedMessages or drained into owner records. */
+export function reconcilePendingQueue<T extends PendingQueueEntry>(
+  pending: readonly T[],
+  queuedMessages: readonly QueuedMessageDto[],
+  records: readonly Pick<RecordDto, "seq" | "author" | "content">[] = [],
+): T[] {
+  if (!pending.length) return [];
+  const queueIds = new Set(queuedMessages.map((item) => item.id));
+  const consumedQueueIds = new Set<string>();
+  const consumedRecordSeqs = new Set<number>();
+  const matchedIndices = new Set<number>();
+
+  pending.forEach((entry, index) => {
+    if (queueIds.has(entry.item.id) && !consumedQueueIds.has(entry.item.id)) {
+      matchedIndices.add(index);
+      consumedQueueIds.add(entry.item.id);
+    }
+  });
+  pending.forEach((entry, index) => {
+    if (matchedIndices.has(index) || entry.confirmed) return;
+    const baseline = new Set(entry.baselineQueueIds);
+    const match = queuedMessages.find((item) =>
+      !consumedQueueIds.has(item.id)
+      && !baseline.has(item.id)
+      && sameMessageContent(entry.item.content, item.content),
+    );
+    if (match) {
+      matchedIndices.add(index);
+      consumedQueueIds.add(match.id);
+    }
+  });
+  pending.forEach((entry, index) => {
+    if (matchedIndices.has(index)) return;
+    const match = records.find((record) =>
+      record.author === "owner"
+      && record.seq > entry.baselineSeq
+      && !consumedRecordSeqs.has(record.seq)
+      && sameMessageContent(entry.item.content, record.content),
+    );
+    if (match) {
+      matchedIndices.add(index);
+      consumedRecordSeqs.add(match.seq);
+    }
+  });
+  return pending.filter((_, index) => !matchedIndices.has(index));
 }
 
 /** Compares mention sets without treating a new Set as a changed recipient list. */

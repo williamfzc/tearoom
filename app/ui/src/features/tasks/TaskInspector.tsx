@@ -5,14 +5,14 @@ import type { ReactNode } from "react";
 import type { AttachmentRef, BotSession, BotSummary, ProjectStatus, ProjectWake, QueuedMessageDto, RecordDto, TaskDetail, TaskSummary, WorkerDto } from "../../ipc/types";
 import { transport, idempotency } from "../../ipc/transport";
 import { botLiveState, deliveryHint } from "../../state/liveState";
-import { reconcilePendingMessages, useSendMode } from "../../state/sendMode";
+import { pendingDisplayText, reconcilePendingMessages, reconcilePendingQueue, useSendMode, type PendingMessage, type PendingQueueEntry } from "../../state/sendMode";
 import { TaskDetailSections, TaskOverview } from "./TaskDetailSections";
 import { TaskDecisions } from "./TaskDecisions";
 import { TaskMeta } from "./TaskMeta";
 import { TaskWaitStrip } from "./TaskWaitStrip";
 import { ActiveWorkers } from "./ActiveWorkers";
 import { Composer, type ComposerHandle } from "../../components/Composer";
-import { ComposerQueueTray, steerQueuedMessages, unobservedQueueItems } from "../../components/ComposerQueueTray";
+import { ComposerQueueTray, steerQueuedMessages } from "../../components/ComposerQueueTray";
 import { replyTarget, type ReplyTarget } from "../../components/Reply";
 import { MediaPreview, type PreviewTarget } from "../../components/MediaPreview";
 import { Icon } from "../../components/Icon";
@@ -108,30 +108,37 @@ export function TaskHeading({ task, disabled, onSave }: {
   </h1>;
 }
 
+const EMPTY_QUEUE: QueuedMessageDto[] = [];
+
 export function TaskInspector(props: TaskInspectorProps): ReactNode {
   const { task, loading, projectId, tasks, onTask, bots, waitingWake, records, workers, activeFile, onOpenFile, onClose, onTerminal, onBotTerminal, onWakeTerminal, onDelete, onRefresh, onError, projectTitle } = props;
   const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
   const [typedNames, setTypedNames] = useState<Set<string>>(() => new Set());
-  const [pendingNotes, setPendingNotes] = useState<Array<{ task: string; key: string; text: string; baselineSeq: number; settledSeq?: number }>>([]);
-  const [pendingQueue, setPendingQueue] = useState<QueuedMessageDto[]>([]);
+  const [pendingNotes, setPendingNotes] = useState<Array<PendingMessage & { task: string }>>([]);
+  const [pendingQueue, setPendingQueue] = useState<PendingQueueEntry[]>([]);
   const sendMode = useSendMode();
   const composer = useRef<ComposerHandle>(null);
   const flushingQueue = useRef(false);
   const retryStatus = useRef<{ set: string; text: string; key: string } | null>(null);
   const onReply = useCallback((record: RecordDto) => composer.current?.replyTo(record, record.author === "owner" ? "You" : bots.find((bot) => bot.id === record.author)?.name || record.author), [bots]);
+  const queuedMessages = task && "queuedMessages" in task && Array.isArray(task.queuedMessages) ? task.queuedMessages : EMPTY_QUEUE;
   useEffect(() => {
+    if (!task?.id) return;
     setPendingNotes((items) => {
-      if (!task?.id) return items;
       const other = items.filter((item) => item.task !== task.id);
       const current = items.filter((item) => item.task === task.id);
       const remaining = reconcilePendingMessages(current, records);
       return remaining.length === current.length ? items : [...other, ...remaining];
     });
-    const ids = new Set((task && "queuedMessages" in task ? task.queuedMessages || [] : []).map((item) => item.id));
-    setPendingQueue((items) => items.filter((item) => item.scopeId !== task?.id || !ids.has(item.id)));
-  }, [records, task]);
+    setPendingQueue((items) => {
+      const other = items.filter((entry) => entry.item.scopeId !== task.id);
+      const current = items.filter((entry) => entry.item.scopeId === task.id);
+      const remaining = reconcilePendingQueue(current, queuedMessages, records);
+      return remaining.length === current.length ? items : [...other, ...remaining];
+    });
+  }, [records, task?.id, queuedMessages]);
   const mutate = async (operation: () => Promise<unknown>) => {
     onError(null);
     try { await operation(); await onRefresh(); return true; } catch (error) { onError(error); return false; }
@@ -139,7 +146,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
   if (!task) return null;
   const taskFiles = "files" in task ? task.files : [];
   const botSessions = "botSessions" in task && Array.isArray(task.botSessions) ? task.botSessions : [];
-  const queuedMessages = "queuedMessages" in task && Array.isArray(task.queuedMessages) ? task.queuedMessages : [];
+  const optimisticQueue = reconcilePendingQueue(pendingQueue.filter((entry) => entry.item.scopeId === task.id), queuedMessages, records).map((entry) => entry.item);
   const recordMap = new Map(records.map((record) => [record.seq, record]));
   const botName = (id: string) => bots.find((bot) => bot.id === id)?.name || id;
   const assigned = task.assignees;
@@ -203,13 +210,13 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     <TaskWaitStrip projectId={projectId} waitingWake={waitingWake} bots={bots}
       onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
     <TaskBotThreads sessions={botSessions} bots={bots} onBotTerminal={onBotTerminal} />
-    <TaskDetailSections task={task} loading={loading} links={{ tasks, onTask }} records={records} workers={workers} bots={bots} onReply={onReply} onOpenFile={onOpenFile} onTerminal={onTerminal} mutate={mutate} renderFiles={() => files} pendingNotes={reconcilePendingMessages(pendingNotes.filter((item) => item.task === task.id), records).map((item) => ({ key: item.key, text: item.text, seq: item.settledSeq }))} />
+    <TaskDetailSections task={task} loading={loading} links={{ tasks, onTask }} records={records} workers={workers} bots={bots} onReply={onReply} onOpenFile={onOpenFile} onTerminal={onTerminal} mutate={mutate} renderFiles={() => files} pendingNotes={reconcilePendingMessages(pendingNotes.filter((item) => item.task === task.id), records).map((item) => ({ key: item.key, text: pendingDisplayText(item), seq: item.settledSeq }))} />
   </div><div className="task-composer-dock">
     <ComposerQueueTray
       scope="task"
       scopeId={task.id}
-      items={[...queuedMessages, ...unobservedQueueItems(queuedMessages, pendingQueue.filter((item) => item.scopeId === task.id))]}
-      pendingIds={new Set(pendingQueue.map((item) => item.id))}
+      items={[...queuedMessages, ...optimisticQueue]}
+      pendingIds={new Set(optimisticQueue.map((item) => item.id))}
       hasComposerDraft={() => Boolean(composer.current?.hasDraft())}
       onSendNow={(item) => mutate(() => transport.queueSendNow({ scopeType: "task", id: item.id }))}
       onSendAllNow={queuedMessages.length ? sendQueuedNow : undefined}
@@ -223,21 +230,21 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined}
       send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
         onError(null);
+        const baselineSeq = records.at(-1)?.seq ?? 0;
         if (!followUp && Boolean(to?.some((id) => workingBotIds.has(id)))) {
           const now = new Date().toISOString();
           const optimistic: QueuedMessageDto = { id: key, scopeType: "task", scopeId: task.id, author: "owner", targetBots: to || [], content: { text, reply_to: replyTo, attachments: attachments as AttachmentRef[] }, position: queuedMessages.length, paused: false, created: now, updated: now };
-          setPendingQueue((items) => [...items, optimistic]);
+          setPendingQueue((items) => [...items, { item: optimistic, confirmed: false, baselineSeq, baselineQueueIds: queuedMessages.map((entry) => entry.id) }]);
           try {
             const saved = await transport.queueEnqueue({ scopeType: "task", scopeId: task.id, text, to: to?.length ? to : undefined, replyTo, attachments: attachments as AttachmentRef[] });
-            setPendingQueue((items) => items.map((item) => item.id === key ? saved : item));
+            setPendingQueue((items) => items.map((entry) => entry.item.id === key ? { ...entry, item: saved, confirmed: true } : entry));
             clear(); void onRefresh().then(() => transport.taskDetail({ task: task.id })).then((detail) => {
-              if (!detail.queuedMessages?.some((item) => item.id === saved.id)) setPendingQueue((items) => items.filter((item) => item.id !== saved.id));
+              if (!detail.queuedMessages?.some((item) => item.id === saved.id)) setPendingQueue((items) => items.filter((entry) => entry.item.id !== saved.id));
             }).catch(onError);
-          } catch (error) { setPendingQueue((items) => items.filter((item) => item.id !== key)); onError(error); throw error; }
+          } catch (error) { setPendingQueue((items) => items.filter((entry) => entry.item.id !== key)); onError(error); throw error; }
           return;
         }
-        const baselineSeq = records.at(-1)?.seq ?? 0;
-        setPendingNotes((items) => [...items, { task: task.id, key, text: text || "Attachment", baselineSeq }]);
+        setPendingNotes((items) => [...items, { task: task.id, key, text, attachmentCount: attachments.length, replyTo, baselineSeq }]);
         try {
           const saved = await transport.taskNote({ task: task.id, text, to: to?.length ? to : undefined, replyTo, attachments: attachments as AttachmentRef[], followUp, idempotencyKey: key });
           if (saved && typeof saved === "object" && "seq" in saved && typeof saved.seq === "number") setPendingNotes((items) => items.map((item) => item.key === key ? { ...item, settledSeq: saved.seq as number } : item));

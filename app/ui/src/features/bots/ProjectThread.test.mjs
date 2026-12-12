@@ -380,3 +380,27 @@ test("ThreadRecords renders zero duplicate message when poll delivers owner reco
   assert.equal(html.includes("is-pending"), false, "matched unsettled pending item must not render");
 });
 
+test("ThreadRecords renders zero duplicate message when poll delivers attachment-only owner record before send ack", () => {
+  const att = { file: "shot.png", name: "shot.png", mime: "image/png", size: 42, sha256: "abc" };
+  const records = [
+    rec(10, "owner", "Earlier message"),
+    rec(11, "owner", "", { attachments: [att] }),
+  ];
+  const pending = [{ key: "k-att", text: "", attachmentCount: 1, baselineSeq: 10 }];
+  const visiblePending = reconcilePendingMessages(pending, records);
+  const project = baseProject();
+  const html = renderToStaticMarkup(React.createElement(ThreadRecords, {
+    timeline: buildThreadTimeline(records, project.openAsks),
+    visiblePending,
+    project,
+    members: bots,
+    names: new Map(bots.map((bot) => [bot.id, bot.name])),
+    links: { tasks: [] },
+    recordMap: new Map(records.map((record) => [record.seq, record])),
+    composer: { current: null },
+    act: async () => true,
+  }));
+  assert.equal((html.match(/data-seq="11"/g) || []).length, 1, "attachment record should render once");
+  assert.equal(html.includes("is-pending"), false, "matched unsettled attachment-only pending item must not render");
+});
+

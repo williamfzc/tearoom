@@ -12,7 +12,7 @@ import { createServer } from "vite";
 let server;
 let ComposerQueueTray;
 let steerQueuedMessages;
-let unobservedQueueItems;
+let reconcilePendingQueue;
 
 before(async () => {
   server = await createServer({
@@ -22,7 +22,8 @@ before(async () => {
     logLevel: "error",
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  ({ ComposerQueueTray, steerQueuedMessages, unobservedQueueItems } = await server.ssrLoadModule("/src/components/ComposerQueueTray.tsx"));
+  ({ ComposerQueueTray, steerQueuedMessages } = await server.ssrLoadModule("/src/components/ComposerQueueTray.tsx"));
+  ({ reconcilePendingQueue } = await server.ssrLoadModule("/src/state/sendMode.ts"));
 });
 
 after(() => server.close());
@@ -67,11 +68,35 @@ test("pending queue entries remain visible but cannot be acted on", () => {
   assert.equal((markup.match(/disabled=""/g) || []).length, 3);
 });
 
-test("queue reconciliation uses identity rather than equal message text", () => {
-  const first = makeItem({ id: "first" });
-  const second = makeItem({ id: "second" });
-  assert.deepEqual(unobservedQueueItems([first], [first, second]), [second]);
-  assert.deepEqual(unobservedQueueItems([], [first, second]), [first, second]);
+test("queue reconciliation deduplicates poll-before-ack and drained items while preserving identical twins 1-to-1", () => {
+  const first = makeItem({ id: "qm-1" });
+  const second = makeItem({ id: "project-send-2" });
+  const pending = [
+    { item: first, confirmed: true, baselineSeq: 1, baselineQueueIds: [] },
+    { item: second, confirmed: false, baselineSeq: 1, baselineQueueIds: [] },
+  ];
+  assert.deepEqual(reconcilePendingQueue(pending, [first], []).map((entry) => entry.item), [second]);
+  assert.deepEqual(reconcilePendingQueue(pending, [], []).map((entry) => entry.item), [first, second]);
+
+  // Poll arrives with server qm-... id before ack replaces client id -> renders 1 item, zero Saving… duplicate
+  const serverQueued = [makeItem({ id: "qm-9", content: { text: "Queued once" } })];
+  const optimistic = reconcilePendingQueue(
+    [{ item: makeItem({ id: "project-send-9", content: { text: "Queued once" } }), confirmed: false, baselineSeq: 5, baselineQueueIds: [] }],
+    serverQueued,
+    [],
+  ).map((entry) => entry.item);
+  const markup = render({ items: [...serverQueued, ...optimistic], pendingIds: new Set(optimistic.map((i) => i.id)) });
+  assert.match(markup, /Queued · 1/);
+  assert.equal((markup.match(/Queued once/g) || []).length, 2); // title attr + span text of 1 item
+  assert.doesNotMatch(markup, /Saving…/);
+
+  // Drained into records before observed in queuedMessages -> tray renders empty
+  const drainedOptimistic = reconcilePendingQueue(
+    [{ item: makeItem({ id: "project-send-10", content: { text: "Flushed" } }), confirmed: false, baselineSeq: 5, baselineQueueIds: [] }],
+    [],
+    [{ seq: 6, author: "owner", content: { text: "Flushed" } }],
+  ).map((entry) => entry.item);
+  assert.equal(render({ items: drainedOptimistic }), "");
 });
 
 test("renders queued items with index, preview text, attachment/reply badges, and action buttons", () => {

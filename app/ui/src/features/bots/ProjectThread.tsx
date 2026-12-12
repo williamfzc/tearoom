@@ -8,7 +8,7 @@ import { formatClockTime, formatFullTime, initials, wakeScheduleLabel } from "..
 import { idempotency, transport } from "../../ipc/transport";
 import type { AttachmentRef, BotSession, BotSummary, OpenAsk, ProjectDetail, QueuedMessageDto, RecordContent, RecordDto, TaskSummary } from "../../ipc/types";
 import { Composer, type ComposerHandle } from "../../components/Composer";
-import { ComposerQueueTray, steerQueuedMessages, unobservedQueueItems } from "../../components/ComposerQueueTray";
+import { ComposerQueueTray, steerQueuedMessages } from "../../components/ComposerQueueTray";
 import { AttachmentLinks } from "../../components/Attachments";
 import { copyText, useContextMenu } from "../../components/ContextMenu";
 import { resolveAskOutcome } from "../../components/askState";
@@ -21,7 +21,9 @@ import { RichText } from "../../components/RichText";
 import { ThreadMinimap } from "../../components/ThreadMinimap";
 import { ThreadAskDock } from "./ThreadAskDock";
 import { nextStickState } from "./stickToBottom";
-import { reconcilePendingMessages, useSendMode } from "../../state/sendMode";
+import { pendingDisplayText, reconcilePendingMessages, reconcilePendingQueue, useSendMode, type PendingMessage, type PendingQueueEntry } from "../../state/sendMode";
+
+const EMPTY_QUEUE: QueuedMessageDto[] = [];
 
 export interface ProjectThreadProps {
   project: ProjectDetail; loading?: boolean; records: RecordDto[]; bots: BotSummary[]; tasks?: TaskSummary[];
@@ -84,11 +86,12 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
   if (optimisticSeqs.current.project !== project.id) {
     optimisticSeqs.current = { project: project.id, seqs: new Set() };
   }
-  const [pending, setPending] = useState<Array<{ key: string; text: string; at: string; baselineSeq: number; settledSeq?: number }>>([]);
-  const [pendingQueue, setPendingQueue] = useState<Array<{ item: QueuedMessageDto; confirmed: boolean }>>([]);
+  const [pending, setPending] = useState<Array<PendingMessage & { at: string }>>([]);
+  const [pendingQueue, setPendingQueue] = useState<PendingQueueEntry[]>([]);
   const [selectedAskSeq, setSelectedAskSeq] = useState<number | null>(null);
   const [askDockExpanded, setAskDockExpanded] = useState(true);
-  useEffect(() => { setPendingQueue((items) => items.filter((entry) => !entry.confirmed || !project.queuedMessages?.some((item) => item.id === entry.item.id))); }, [project.queuedMessages]);
+  const queuedMessages = project.queuedMessages ?? EMPTY_QUEUE;
+  useEffect(() => { setPendingQueue((items) => { const remaining = reconcilePendingQueue(items, queuedMessages, records); return remaining.length === items.length ? items : remaining; }); }, [queuedMessages, records]);
   const members = project.bots.map((id) => bots.find((bot) => bot.id === id) || { id, name: id } as BotSummary);
   const names = useMemo(() => new Map(members.map((bot) => [bot.id, bot.name])), [project.bots, bots]); const projectTasks = tasks.length ? tasks : project.tasks; const multiBot = members.length > 1;
   const act = useCallback(async (operation: () => Promise<unknown>) => { onError?.(null); try { await operation(); await onRefresh?.(); return true; } catch (error) { onError?.(error); return false; } }, [onError, onRefresh]);
@@ -129,8 +132,7 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
   const links = useMemo(() => ({ tasks: projectTasks, onTask }), [projectTasks, onTask]);
   const activeSessions = (project.botSessions || []).filter((session) => !session.attention && botLiveState(session).live);
   const workingBotIds = new Set((project.botSessions || []).filter((session) => botLiveState(session).tone === "working").map((session) => session.bot));
-  const queuedMessages = project.queuedMessages || [];
-  const optimisticQueue = unobservedQueueItems(queuedMessages, pendingQueue.map((entry) => entry.item));
+  const optimisticQueue = useMemo(() => reconcilePendingQueue(pendingQueue, queuedMessages, records).map((entry) => entry.item), [pendingQueue, queuedMessages, records]);
   const pendingQueueIds = new Set(optimisticQueue.map((item) => item.id));
   const soleSession = members.length === 1 ? (project.botSessions || []).find((session) => session.bot === members[0]!.id) : undefined;
   const workingBot = Boolean(soleSession && botLiveState(soleSession).tone === "working");
@@ -188,15 +190,15 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
         if (!followUp && targetBots.some((id) => workingBotIds.has(id))) {
           const at = new Date().toISOString();
           const item: QueuedMessageDto = { id: key, scopeType: "project", scopeId: project.id, author: "owner", targetBots, content: { text, reply_to: replyTo, attachments }, position: queuedMessages.length, paused: false, created: at, updated: at };
-          setPendingQueue((current) => [...current, { item, confirmed: false }]);
+          setPendingQueue((current) => [...current, { item, confirmed: false, baselineSeq: records.at(-1)?.seq ?? 0, baselineQueueIds: queuedMessages.map((entry) => entry.id) }]);
           try {
             const result = await transport.queueEnqueue({ scopeType: "project", scopeId: project.id, text, to, replyTo, attachments });
-            setPendingQueue((current) => current.map((entry) => entry.item.id === key ? { item: result, confirmed: true } : entry));
+            setPendingQueue((current) => current.map((entry) => entry.item.id === key ? { ...entry, item: result, confirmed: true } : entry));
             clear(); void Promise.resolve().then(() => onRefresh?.()).catch((error) => onError?.(error)).then(() => transport.projectDetail({ project: project.id })).then((detail) => { if (!detail.queuedMessages?.some((item) => item.id === result.id)) setPendingQueue((items) => items.filter((entry) => entry.item.id !== result.id)); }).catch((error) => onError?.(error));
           } catch (error) { setPendingQueue((current) => current.filter((entry) => entry.item.id !== key)); onError?.(error); }
           return;
         }
-        stick.current = true; const baselineSeq = records.at(-1)?.seq ?? 0; setPending((current) => [...current, { key, text: text || "Attachment", at: new Date().toISOString(), baselineSeq }]);
+        stick.current = true; const baselineSeq = records.at(-1)?.seq ?? 0; setPending((current) => [...current, { key, text, attachmentCount: attachments.length, replyTo, at: new Date().toISOString(), baselineSeq }]);
         try { const result = await transport.projectSend({ project: project.id, text, to, quiet: !to, replyTo, attachments, followUp, idempotencyKey: key }); const settledSeq = result && typeof result === "object" && "seq" in result && typeof (result as { seq?: unknown }).seq === "number" ? (result as { seq: number }).seq : undefined; if (settledSeq != null) { optimisticSeqs.current.seqs.add(settledSeq); setPending((current) => current.map((item) => item.key === key ? { ...item, settledSeq } : item)); } clear(); refreshLater(); } catch (error) { setPending((current) => current.filter((item) => item.key !== key)); onError?.(error); }
       }} />
     </div>
@@ -209,7 +211,7 @@ export function ThreadRecords({ timeline, visiblePending = [], loading, project,
       ? <div className="loading-skeleton" aria-label="Loading conversation" role="status"><div className="skeleton-line is-short" /><div className="skeleton-line is-long" /><div className="skeleton-line is-med" /></div>
       : <div className="thread-empty"><span className="thread-empty-avatar">{members.length === 1 ? initials(members[0]!.name) : "T"}</span><h2 className="thread-empty-title">{members.length === 1 ? `@${members[0]!.name}` : "Your team"}</h2><p className="muted">Send a message to start.</p></div>)}
     {timeline.map((entry: ThreadTimelineItem) => <Record key={entry.record.seq} record={entry.record} openAsk={entry.kind === "ask" ? entry.ask : undefined} onFocusAsk={onFocusAsk} entering={Boolean(isEntering?.(entry.record.seq))} project={project.id} names={names} links={links} wakes={wakes} recordMap={recordMap} askOutcome={resolveAskOutcome(entry.record.seq, Array.from(recordMap.values()))} multiBot={multiBot} composer={composer} onOpenFile={onOpenFile} act={act} onWakeTerminal={onWakeTerminal} />)}
-    {visiblePending.map((item: { key: string; text: string }) => <article key={item.key} className="record-card is-owner is-pending"><div className="record-head"><span className="record-author is-owner">You</span><span className="record-sending inline-loading is-compact"><Icon name="spinner" size={11} className="spin-icon" />Sending…</span></div><RichText className="record-text" text={item.text} {...links} /></article>)}
+    {visiblePending.map((item: { key: string; text: string; attachmentCount?: number }) => <article key={item.key} className="record-card is-owner is-pending"><div className="record-head"><span className="record-author is-owner">You</span><span className="record-sending inline-loading is-compact"><Icon name="spinner" size={11} className="spin-icon" />Sending…</span></div><RichText className="record-text" text={pendingDisplayText(item)} {...links} /></article>)}
   </>;
 }
 

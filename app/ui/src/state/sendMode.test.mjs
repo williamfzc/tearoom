@@ -22,7 +22,9 @@ let sendModePreference;
 let syncComposerComposing;
 let syncSuggestionOpen;
 let resolveComposerEnter;
+let pendingDisplayText;
 let reconcilePendingMessages;
+let reconcilePendingQueue;
 
 before(async () => {
   server = await createServer({
@@ -43,7 +45,9 @@ before(async () => {
     syncComposerComposing,
     syncSuggestionOpen,
     resolveComposerEnter,
+    pendingDisplayText,
     reconcilePendingMessages,
+    reconcilePendingQueue,
   } = await server.ssrLoadModule("/src/state/sendMode.ts"));
 });
 
@@ -254,5 +258,192 @@ test("reconcilePendingMessages prevents duplicate flash across poll-before-ack, 
       [rec(12, "owner", "ping")],
     ).map((item) => item.key),
     ["k1"],
+  );
+});
+
+test("reconcilePendingMessages deduplicates attachment-only direct sends on poll-before-ack 1-to-1", () => {
+  const att = (name) => ({ file: name, name, mime: "image/png", size: 12, sha256: `sha-${name}` });
+  const rec = (seq, author, text, attachments = [], reply_to) => ({
+    seq,
+    author,
+    content: { text, ...(attachments.length ? { attachments } : {}), ...(reply_to != null ? { reply_to } : {}) },
+  });
+
+  // Display fallback stays separate from empty reconciled text
+  assert.equal(pendingDisplayText({ text: "", attachmentCount: 1 }), "Attachment");
+  assert.equal(pendingDisplayText({ text: "", attachmentCount: 2 }), "2 attachments");
+  assert.equal(pendingDisplayText({ text: "caption", attachmentCount: 1 }), "caption");
+
+  // Single attachment-only send matched before ack
+  assert.deepEqual(
+    reconcilePendingMessages(
+      [{ key: "k1", text: "", attachmentCount: 1, baselineSeq: 10 }],
+      [rec(10, "owner", "", [att("old.png")]), rec(11, "owner", "", [att("a.png")])],
+    ),
+    [],
+  );
+
+  // Attachment count mismatch does not falsely hide pending item
+  assert.deepEqual(
+    reconcilePendingMessages(
+      [{ key: "k1", text: "", attachmentCount: 2, baselineSeq: 10 }],
+      [rec(11, "owner", "", [att("a.png")])],
+    ).map((item) => item.key),
+    ["k1"],
+  );
+
+  // Two identical attachment-only sends reconcile 1-to-1
+  const twoAtts = [
+    { key: "k1", text: "", attachmentCount: 1, baselineSeq: 10 },
+    { key: "k2", text: "", attachmentCount: 1, baselineSeq: 10 },
+  ];
+  assert.deepEqual(
+    reconcilePendingMessages(twoAtts, [rec(11, "owner", "", [att("a.png")])]).map((item) => item.key),
+    ["k2"],
+  );
+  assert.deepEqual(
+    reconcilePendingMessages(twoAtts, [rec(11, "owner", "", [att("a.png")]), rec(12, "owner", "", [att("b.png")])]),
+    [],
+  );
+
+  // Reply-to mismatch does not falsely match an unrelated message with the same text
+  assert.deepEqual(
+    reconcilePendingMessages(
+      [{ key: "k1", text: "yes", replyTo: 5, baselineSeq: 10 }],
+      [rec(11, "owner", "yes")],
+    ).map((item) => item.key),
+    ["k1"],
+  );
+  assert.deepEqual(
+    reconcilePendingMessages(
+      [{ key: "k1", text: "yes", replyTo: 5, baselineSeq: 10 }],
+      [rec(11, "owner", "yes", [], 5)],
+    ),
+    [],
+  );
+});
+
+test("reconcilePendingQueue prevents poll-before-ack duplicates, respects baselineQueueIds 1-to-1, and prunes drained records", () => {
+  const att = (name) => ({ file: name, name, mime: "image/png", size: 12, sha256: `sha-${name}` });
+  const qItem = (id, text, extra = {}) => ({
+    id,
+    scopeType: "project",
+    scopeId: "p1",
+    author: "owner",
+    targetBots: ["bot-1"],
+    content: { text, ...extra },
+    position: 0,
+    paused: false,
+    created: "2026-12-12T10:00:00Z",
+    updated: "2026-12-12T10:00:00Z",
+  });
+  const entry = (item, overrides = {}) => ({
+    item,
+    confirmed: false,
+    baselineSeq: 10,
+    baselineQueueIds: [],
+    ...overrides,
+  });
+  const rec = (seq, author, text, extra = {}) => ({ seq, author, content: { text, ...extra } });
+
+  // 1. Poll-before-ack: client id vs server qm-... id -> 0 remaining pending (1 total in tray)
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("project-send-1", "hello"))],
+      [qItem("qm-1", "hello")],
+      [rec(10, "owner", "old")],
+    ),
+    [],
+  );
+
+  // 2. Existing identical queued item in baselineQueueIds does NOT hide a new identical pending enqueue
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("project-send-2", "ping"), { baselineQueueIds: ["qm-0"] })],
+      [qItem("qm-0", "ping")],
+      [],
+    ).map((e) => e.item.id),
+    ["project-send-2"],
+  );
+  // Once the new server item arrives, it matches 1-to-1
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("project-send-2", "ping"), { baselineQueueIds: ["qm-0"] })],
+      [qItem("qm-0", "ping"), qItem("qm-1", "ping")],
+      [],
+    ),
+    [],
+  );
+
+  // 3. Two identical back-to-back queued messages reconcile 1-to-1
+  const twoQueued = [
+    entry(qItem("project-send-1", "ping")),
+    entry(qItem("project-send-2", "ping")),
+  ];
+  assert.deepEqual(
+    reconcilePendingQueue(twoQueued, [qItem("qm-1", "ping")], []).map((e) => e.item.id),
+    ["project-send-2"],
+  );
+  assert.deepEqual(
+    reconcilePendingQueue(twoQueued, [qItem("qm-1", "ping"), qItem("qm-2", "ping")], []),
+    [],
+  );
+
+  // 4. Confirmed entry matches exact id first and consumes it so an unconfirmed twin stays visible
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [
+        entry(qItem("qm-1", "ping"), { confirmed: true }),
+        entry(qItem("project-send-2", "ping"), { confirmed: false }),
+      ],
+      [qItem("qm-1", "ping")],
+      [],
+    ).map((e) => e.item.id),
+    ["project-send-2"],
+  );
+
+  // 5. Drained into records before observed in queuedMessages (both unconfirmed & confirmed) -> zero overlap
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("project-send-1", "flushed"), { confirmed: false, baselineSeq: 10 })],
+      [],
+      [rec(10, "owner", "flushed"), rec(11, "owner", "flushed")],
+    ),
+    [],
+  );
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("qm-1", "flushed"), { confirmed: true, baselineSeq: 10 })],
+      [],
+      [rec(11, "owner", "flushed")],
+    ),
+    [],
+  );
+  // Older identical record (seq <= baselineSeq) or bot record does NOT prune pending queue item
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("project-send-1", "flushed"), { baselineSeq: 10 })],
+      [],
+      [rec(10, "owner", "flushed"), rec(11, "bot-1", "flushed")],
+    ).map((e) => e.item.id),
+    ["project-send-1"],
+  );
+
+  // 6. Attachment-only and reply_to queued messages match strictly on attachments and reply_to
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("project-send-att", "", { attachments: [att("a.png")], reply_to: 4 }))],
+      [qItem("qm-att", "", { attachments: [att("a.png")], reply_to: 4 })],
+      [],
+    ),
+    [],
+  );
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("project-send-att", "", { attachments: [att("a.png")], reply_to: 4 }))],
+      [qItem("qm-att", "", { attachments: [att("b.png")], reply_to: 4 })],
+      [],
+    ).map((e) => e.item.id),
+    ["project-send-att"],
   );
 });
