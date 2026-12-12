@@ -164,23 +164,26 @@ test("openAsks without needsYou entries still places a Task in Needs you (shared
   assert.equal(result.idle, false);
 });
 
-test("TaskRow renders up to 3 tags as neutral pills and collapses overflow into +N", () => {
+test("TaskRow renders up to 3 tags as native button pills without nested buttons and collapses overflow into +N", () => {
   const untagged = render([task({ id: "t-plain", number: 1, title: "Plain", tags: [] })]);
   assert.doesNotMatch(untagged, /class="task-row-tags"/);
 
   const tagged = render([task({ id: "t-tags", number: 2, title: "Tagged", tags: ["ui", "tags", "board"] })]);
+  assert.match(tagged, /<div class="task-row[^"]*"[^>]*data-task-id="t-tags"/);
+  assert.match(tagged, /<button type="button" class="task-row-hit"/);
+  assert.doesNotMatch(tagged, /role="button"/);
   assert.match(tagged, /class="task-row-tags"/);
-  assert.match(tagged, /class="task-tag-pill"[^>]*>#ui<\/span>/);
-  assert.match(tagged, /class="task-tag-pill"[^>]*>#tags<\/span>/);
-  assert.match(tagged, /class="task-tag-pill"[^>]*>#board<\/span>/);
+  assert.match(tagged, /<button type="button" class="task-tag-pill"[^>]*>#ui<\/button>/);
+  assert.match(tagged, /<button type="button" class="task-tag-pill"[^>]*>#tags<\/button>/);
+  assert.match(tagged, /<button type="button" class="task-tag-pill"[^>]*>#board<\/button>/);
   assert.doesNotMatch(tagged, /is-more/);
 
   const overflow = render([
     task({ id: "t-many", number: 3, title: "Many", tags: ["a", "b", "c", "d", "e"] }),
   ]);
-  assert.match(overflow, /class="task-tag-pill"[^>]*>#a<\/span>/);
-  assert.match(overflow, /class="task-tag-pill"[^>]*>#b<\/span>/);
-  assert.match(overflow, /class="task-tag-pill"[^>]*>#c<\/span>/);
-  assert.doesNotMatch(overflow, />#d<\/span>/);
+  assert.match(overflow, /<button type="button" class="task-tag-pill"[^>]*>#a<\/button>/);
+  assert.match(overflow, /<button type="button" class="task-tag-pill"[^>]*>#b<\/button>/);
+  assert.match(overflow, /<button type="button" class="task-tag-pill"[^>]*>#c<\/button>/);
+  assert.doesNotMatch(overflow, />#d<\/button>/);
   assert.match(overflow, /class="task-tag-pill is-more" title="#d, #e">\+2<\/span>/);
 });

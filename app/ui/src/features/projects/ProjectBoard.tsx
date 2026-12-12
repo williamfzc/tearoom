@@ -102,28 +102,29 @@ function TaskRow({ task, bots, activeTaskId, activeTag, onTask, onTagClick, onDe
   const tags = task.tags || [];
   const visibleTags = tags.slice(0, 3);
   const extraTags = tags.length - visibleTags.length;
-  return <button type="button" className={`task-row${!reasons.length && progress.advancing ? " is-live" : ""}`}
+  return <div className={`task-row${!reasons.length && progress.advancing ? " is-live" : ""}`}
     data-task-id={task.id} aria-current={task.id === activeTaskId ? "true" : undefined}
-    onClick={() => onTask?.(task.id)}
     onContextMenu={(event) => openMenu(event, [
       { label: "Open Task", action: () => onTask?.(task.id) },
       ...(task.number ? [{ label: `Copy #${task.number}`, action: () => copyText(`#${task.number}`) }] : []),
       { label: "Copy title", action: () => copyText(task.title) },
       ...(onDeleteTask ? [{ kind: "separator" as const }, { label: "Delete Task", danger: true, action: () => onDeleteTask(task) }] : []),
     ])}>
+    <button type="button" className="task-row-hit"
+      aria-label={`Open Task ${task.number ? `#${task.number} ` : ""}${task.title}`}
+      onClick={() => onTask?.(task.id)} />
     <TaskGlyph task={task} reasons={reasons} progress={progress} />
     <span className="task-row-main">
       <span className="task-row-line"><span className="task-row-num">#{task.number || ""}</span>
         <span className="task-row-title">{task.title}</span>
         {visibleTags.length > 0 && <span className="task-row-tags">
-          {visibleTags.map((tag) => <span key={tag} role="button" tabIndex={0}
+          {visibleTags.map((tag) => <button key={tag} type="button"
             className={`task-tag-pill${activeTag === tag ? " is-active" : ""}`}
             aria-pressed={activeTag === tag}
             title={activeTag === tag ? `Clear #${tag} filter` : `Filter by #${tag}`}
-            onClick={(event) => { event.stopPropagation(); event.preventDefault(); onTagClick?.(tag); }}
-            onKeyDown={(event) => { if (event.key !== "Enter" && event.key !== " ") return; event.stopPropagation(); event.preventDefault(); onTagClick?.(tag); }}>
+            onClick={() => onTagClick?.(tag)}>
             #{tag}
-          </span>)}
+          </button>)}
           {extraTags > 0 && <span className="task-tag-pill is-more" title={tags.slice(3).map((t) => `#${t}`).join(", ")}>+{extraTags}</span>}
         </span>}
       </span>
@@ -133,7 +134,7 @@ function TaskRow({ task, bots, activeTaskId, activeTag, onTask, onTagClick, onDe
       {showState && <span className="task-row-state">{taskStatusLabels[status(task)] || status(task)}</span>}
       <TaskSignal task={task} bots={bots} reasons={reasons} progress={progress} />
     </span>
-  </button>;
+  </div>;
 }
 
 function TaskGroup({ groupKey, label, rows, bots, activeTaskId, activeTag, onTask, onTagClick, onDeleteTask, defaultOpen, forceOpen }: {

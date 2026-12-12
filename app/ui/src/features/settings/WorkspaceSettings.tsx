@@ -259,10 +259,10 @@ function WorkerAccess({ initialAgents, policy, onSave }: WorkerAccessProps) {
                   const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-agent-id]");
                   drag.current = null;
                   if (row?.dataset.agentId) reorder(id, allowed.indexOf(row.dataset.agentId));
-                }} onPointerCancel={() => { drag.current = null; }}>⠿</span>
+                }} onPointerCancel={() => { drag.current = null; }}><Icon name="grip" size={14} /></span>
                 <span className="settings-worker-move">
-                  <button type="button" data-move="up" aria-label={`Move ${agent?.name || id} up`} disabled={index === 0} aria-disabled={saving} onClick={() => reorder(id, index - 1, "up")}>↑</button>
-                  <button type="button" data-move="down" aria-label={`Move ${agent?.name || id} down`} disabled={index === allowed.length - 1} aria-disabled={saving} onClick={() => reorder(id, index + 1, "down")}>↓</button>
+                  <button type="button" data-move="up" aria-label={`Move ${agent?.name || id} up`} disabled={index === 0} aria-disabled={saving} onClick={() => reorder(id, index - 1, "up")}><Icon name="arrow-up" size={14} /></button>
+                  <button type="button" data-move="down" aria-label={`Move ${agent?.name || id} down`} disabled={index === allowed.length - 1} aria-disabled={saving} onClick={() => reorder(id, index + 1, "down")}><Icon name="arrow-down" size={14} /></button>
                 </span>
               </span>
               <span className="settings-row-info settings-worker-identity"><span className="settings-label">{agent?.name || id}</span><code className="settings-worker-id">{id}</code></span>

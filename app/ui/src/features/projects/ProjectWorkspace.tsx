@@ -46,10 +46,11 @@ function ProjectHeading({ project, onRefresh, onError }: Pick<Props, "project" |
       if (event.key === "Enter") void finish(true);
       if (event.key === "Escape") { event.stopPropagation(); void finish(false); }
     }} />;
-  return <h1 className="room-title editable-title" tabIndex={0} title="Click to rename Project"
-    onClick={() => { finished.current = false; setTitle(project.title); setEditing(true); }}
-    onKeyDown={(event) => { if (event.key === "Enter") { finished.current = false; setTitle(project.title); setEditing(true); } }}>
-    {project.title}
+  return <h1 className="room-title">
+    <button type="button" className="editable-title project-title-trigger" title="Click to rename Project"
+      onClick={() => { finished.current = false; setTitle(project.title); setEditing(true); }}>
+      {project.title}
+    </button>
   </h1>;
 }
 
@@ -86,7 +87,7 @@ function ProjectDescriptionEditor({ project, description, onStopEdit, onRefresh,
     }} />;
 }
 
-function ProjectMenu({ project, onEditDescription, onDelete, onError }: Pick<Props, "project" | "onDelete" | "onError"> & { onEditDescription: () => void }) {
+function ProjectMenu({ project, hasDescription, onEditDescription, onDelete, onError }: Pick<Props, "project" | "onDelete" | "onError"> & { hasDescription: boolean; onEditDescription: () => void }) {
   const confirm = useConfirm();
   const skipCloseFocus = useRef(false);
   return <Dropdown.Root modal={false}>
@@ -96,10 +97,12 @@ function ProjectMenu({ project, onEditDescription, onDelete, onError }: Pick<Pro
     <Dropdown.Portal>
       <Dropdown.Content className="menu-panel floating-menu" align="end" sideOffset={6}
         onCloseAutoFocus={(event) => { if (skipCloseFocus.current) { event.preventDefault(); skipCloseFocus.current = false; } }}>
-        <Dropdown.Item className="menu-item" onSelect={() => { skipCloseFocus.current = true; onEditDescription(); }}>
-          Edit description
-        </Dropdown.Item>
-        <Dropdown.Separator className="menu-separator" />
+        {!hasDescription && <>
+          <Dropdown.Item className="menu-item" onSelect={() => { skipCloseFocus.current = true; onEditDescription(); }}>
+            Add description
+          </Dropdown.Item>
+          <Dropdown.Separator className="menu-separator" />
+        </>}
         <Dropdown.Item className="menu-item danger" onSelect={async () => {
           if (!await confirm({ title: `Delete Project “${project.title}”?`, message: "All Tasks and records in this Project will be permanently removed.", confirmLabel: "Delete Project", danger: true })) return;
           try { await transport.projectDelete({ project: project.id, confirm: true }); await onDelete?.(); }
@@ -125,18 +128,17 @@ export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, 
       </div>
       <div className="head-actions">
         <button type="button" className="primary" onClick={() => onCreateTask?.(project.id)}>+ New Task</button>
-        <ProjectMenu project={project} onEditDescription={() => setEditingDescription(true)} onDelete={onDelete} onError={onError} />
+        <ProjectMenu project={project} hasDescription={Boolean(description)} onEditDescription={() => setEditingDescription(true)} onDelete={onDelete} onError={onError} />
       </div>
     </header>
     {editingDescription
       ? <ProjectDescriptionEditor key={project.id} project={project} description={description}
           onStopEdit={() => setEditingDescription(false)} onRefresh={onRefresh} onError={onError} />
       : description
-        ? <p className="project-description" tabIndex={0} title={`${description} — click to edit`}
-            onClick={() => setEditingDescription(true)}
-            onKeyDown={(event) => { if (event.key === "Enter") setEditingDescription(true); }}>
+        ? <button type="button" className="project-description" title={`${description} — click to edit`}
+            onClick={() => setEditingDescription(true)}>
             {description}
-          </p>
+          </button>
         : null}
     <ProjectBoard project={{ ...project, openWakes: wakes }} tasks={project.tasks} bots={bots}
       activeTaskId={activeTaskId} onTask={onTask} onCreateTask={onCreateTask}

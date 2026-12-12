@@ -25,9 +25,12 @@ const paths: Record<string, string> = {
   pulse: "M3 12h4l2.5-6 5 12 2.5-6H21",
   clock: "M12 7v5l3 2",
   edit: "M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z",
+  "arrow-up": "M12 19V5m-5 5 5-5 5 5",
+  "arrow-down": "M12 5v14m-5-5 5 5 5-5",
 };
 const fills: Record<string, string> = {
   progress: "M12 6.5a5.5 5.5 0 0 1 0 11Z",
+  stop: "M7 7h10v10H7Z",
 };
 const circles: Record<string, [number, number, number][]> = {
   settings: [[14, 7, 2], [10, 17, 2]],
@@ -42,6 +45,7 @@ const circles: Record<string, [number, number, number][]> = {
 const dots: Record<string, [number, number, number][]> = {
   alert: [[12, 16, 1]],
   more: [[5, 12, 1.4], [12, 12, 1.4], [19, 12, 1.4]],
+  grip: [[9, 6, 1.3], [15, 6, 1.3], [9, 12, 1.3], [15, 12, 1.3], [9, 18, 1.3], [15, 18, 1.3]],
 };
 
 export type IconName =
@@ -49,7 +53,8 @@ export type IconName =
   | "check" | "alert" | "more" | "todo" | "progress" | "waiting"
   | "done" | "canceled" | "attach" | "send" | "reply" | "spinner"
   | "expand" | "collapse" | "reset" | "menu" | "project"
-  | "phone" | "cpu" | "pulse" | "clock" | "edit";
+  | "phone" | "cpu" | "pulse" | "clock" | "edit"
+  | "stop" | "grip" | "arrow-up" | "arrow-down";
 
 function syncSpinner(node: SVGSVGElement | null) {
   node?.getAnimations().forEach((animation) => { animation.startTime = 0; });
