@@ -1,15 +1,16 @@
 //! The Project write path. `project send` resolves the author, recipients,
 //! reply links, and wake clauses into their stored shape before one append.
 use super::agent::resolve_agent_command;
-use super::{author, open_store, parse, parse_seq, print_json, refuse_worker, require, split_refs};
-use crate::collab::follow_up;
-use crate::collab::validate_ask_object;
-use crate::collab::wake_payload::check_payload;
-use crate::collab::wake_records::project_open_wakes;
-use crate::collab::wake_validation::validate_wake_clause;
+use super::{
+    author, open_store, parse, parse_ack_up_to, parse_seq, print_record_with_ack, refuse_worker,
+    require, split_refs,
+};
+use crate::collab::{
+    follow_up, validate_ask_object, wake_payload::check_payload, wake_records::project_open_wakes,
+    wake_validation::validate_wake_clause,
+};
 use crate::core::{AppendRequest, Project, OWNER_AUTHOR};
-use crate::store::attachments;
-use crate::store::Store;
+use crate::store::{attachments, Store};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map, Value};
 
@@ -25,10 +26,11 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
             "reply-to",
             "idempotency-key",
             "attachment",
+            "ack-up-to",
         ],
         &["quiet", "cancel", "follow-up"],
     )?;
-    if a.help("Usage: tearoom project send --project <project> (--text <text> | --json <json>) [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--attachment <json>] [--idempotency-key <key>]") {
+    if a.help("Usage: tearoom project send --project <project> (--text <text> | --json <json>) [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--attachment <json>] [--idempotency-key <key>] [--ack-up-to <inbox-seq>]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -43,19 +45,15 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
         None
     } else {
         let seq = parse_seq(a.get("reply-to"))?;
-        if seq == 0 {
-            bail!("--reply-to must name a positive sequence");
-        }
+        anyhow::ensure!(seq > 0, "--reply-to must name a positive sequence");
         Some(seq)
     };
     if !text_form {
         for flag in ["to", "reply-to", "quiet", "cancel", "attachment"] {
-            let given = if matches!(flag, "quiet" | "cancel") {
-                a.switches.contains(flag)
-            } else {
-                a.values.contains_key(flag) || a.repeated.contains_key(flag)
-            };
-            if given {
+            if a.switches.contains(flag)
+                || a.values.contains_key(flag)
+                || a.repeated.contains_key(flag)
+            {
                 bail!("--json cannot be combined with --{flag}");
             }
         }
@@ -74,6 +72,7 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
     let store = open_store()?;
     let project = store.resolve_project(a.get("project"))?;
     let author = author(&store, a.values.get("as").map(String::as_str))?;
+    let ack_up_to = parse_ack_up_to(&author, a.values.get("ack-up-to").map(String::as_str))?;
     let (content, wakes_bots) = if text_form {
         text_form_content(&store, &project, &author, &a, reply, cancel)?
     } else {
@@ -107,7 +106,8 @@ pub(super) fn send(raw: &[String]) -> Result<()> {
             }
         }
     }
-    print_json(&record)
+    let ack = ack_up_to.map(|seq| (project.id.as_str(), seq));
+    print_record_with_ack(&store, &author, &record, ack)
 }
 
 /// `--text`: a plain note is stored as a JSON string; a message that

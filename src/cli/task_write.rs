@@ -2,7 +2,8 @@
 //! Record, resolves `@`-mentions and owner ask options, and wakes assigned or
 //! mentioned Bots through their Direct Project mailboxes.
 use super::{
-    author, open_store, parse, parse_seq, print_json, require, split_refs, worker_identity,
+    author, env, open_store, parse, parse_ack_up_to, parse_seq, print_record_with_ack, require,
+    split_refs, worker_identity,
 };
 use crate::collab::follow_up;
 use crate::collab::validate_ask_object;
@@ -26,11 +27,13 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
             "ask-action",
             "idempotency-key",
             "attachment",
+            "project",
+            "ack-up-to",
         ],
         &["quiet", "follow-up"],
     )?;
     if a.help(
-        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq>] [--ask-option <label>... | --ask-json <json>] [--ask-action skip] [--attachment <json>] [--idempotency-key <key>]",
+        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq>] [--ask-option <label>... | --ask-json <json>] [--ask-action skip] [--attachment <json>] [--idempotency-key <key>] [--ack-up-to <inbox-seq> [--project <project>]]",
     ) {
         return Ok(());
     }
@@ -53,6 +56,8 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
             "ask-json",
             "ask-action",
             "follow-up",
+            "project",
+            "ack-up-to",
         ] {
             if a.values.contains_key(flag)
                 || a.switches.contains(flag)
@@ -78,6 +83,28 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
     } else {
         is_worker = false;
         author(&store, a.values.get("as").map(String::as_str))?
+    };
+    if a.values.contains_key("project") && !a.values.contains_key("ack-up-to") {
+        bail!("--project on task note is only valid with --ack-up-to");
+    }
+    let ack_target = match parse_ack_up_to(&actor, a.values.get("ack-up-to").map(String::as_str))? {
+        None => None,
+        Some(seq) => {
+            let proj = match a
+                .values
+                .get("project")
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .or_else(|| env("TEAROOM_PROJECT"))
+            {
+                Some(project_ref) => store.resolve_project(&project_ref)?.id,
+                None => store
+                    .bot_direct_project(&actor)?
+                    .ok_or_else(|| anyhow!("--ack-up-to requires --project or TEAROOM_PROJECT"))?,
+            };
+            Some((proj, seq))
+        }
     };
 
     let mut obj = Map::new();
@@ -185,7 +212,12 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
             eprintln!("follow-up not delivered: {error:#}");
         }
     }
-    print_json(&record)
+    print_record_with_ack(
+        &store,
+        &actor,
+        &record,
+        ack_target.as_ref().map(|(p, s)| (p.as_str(), *s)),
+    )
 }
 
 fn resolve_mentions(store: &Store, refs: Vec<String>, has_ask: bool) -> Result<Vec<String>> {
