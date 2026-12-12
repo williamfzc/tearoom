@@ -3,7 +3,7 @@ type: reference
 title: App contract
 description: Authoritative contract for the optional Tauri desktop window under the Format-6 Bot, Project, Task, and Worker model.
 tags: [reference, app, desktop, contract]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # App contract
@@ -51,8 +51,10 @@ Task workspaces) from **Bots** (direct conversational command centers):
 - **Layer 0 (Project Task Board or Bot Direct Chat):**
   - Selecting a **Project** renders a pure single-row header (inline-editable
     title, `<done>/<total> done` progress counter when Tasks exist, `+ New task`,
-    `⋯` menu with `Delete Project` — zero `Chat` tabs and zero Bot badges)
-    above a quiet Task filter bar (search, single-chevron status select, tag
+    `⋯` menu with `Add description` when empty and `Delete Project` — zero
+    `Chat` tabs and zero Bot badges), optional inline-editable Project
+    description beneath the header,
+    a quiet Task filter bar (search, single-chevron status select, tag
     select only when tags exist, and `Needs your attention` only when open
     needs exist) and hairline-grouped Tasks (`Needs you`, `In progress`,
     `Waiting`, `To do`, `Done` collapsed by default when active tasks exist
@@ -68,8 +70,9 @@ Task workspaces) from **Bots** (direct conversational command centers):
   - Selecting a **Bot** renders that Bot's **Direct Chat** backed by its
     implicit direct Project (`direct_bot_id`) plus optional isolated **Side
     session** tabs (`side_bot_id`): a clean single-row header (Bot name, live
-    status pill only while active or needing attention, quiet UI sans
-    `Agent · Model` label, `Schedules N` when standing wakes exist, and a
+    status pill only while active or needing attention, a quiet inline
+    `.bot-model-badge` Agent/model summary when configured, `Schedules N` when
+    standing wakes exist, and a
     single `⋯` **Bot menu** with **Open terminal**, **Schedules** when empty,
     and **Settings**),
     a compact **Session tab bar** directly below the
@@ -87,8 +90,11 @@ Task workspaces) from **Bots** (direct conversational command centers):
     working status card adds `Queued · delivered when @bot finishes` once a
     message is sent but not yet delivered. The status surfaces **Open terminal**
     when the session needs attention or input.
-    Open questions remain in the transcript above the composer with their
-    reply controls. Reply to a message to see its context while writing, and
+    Open structured asks dock in **ThreadAskDock** above the composer (with
+    pagination across multiple open asks, collapse/expand toggle, jump-to-source
+    message link, single- or multi-question choice controls, and a quiet
+    **Skip** action writing `ask_action: "skip"`). Reply to a message to see its
+    context while writing, and
     use **View original** to jump back from a reply. Older messages headed
     `## Plan` render as ordinary chat history with their attachments and Task
     links.
@@ -121,8 +127,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
   when completion criteria are present. Normal running Workers live in the **Workers** tab
   (marked with a live green dot while active); above the tabs, only a `blocked`
   / `error` active terminal raises an amber **Needs you** strip with **Open
-  terminal**. Lost or unconfirmed runs remain in **Workers** and project-level
-  Needs-you triage. **Hand off** on an open Task queues it for the chosen Bot
+  terminal**. Lost or unconfirmed runs remain inspectable in **Workers**
+  without raising `Needs you`. **Hand off** on an open Task queues it for the chosen Bot
   and shows the handoff in **Activity**. **Assigned** lists the responsible
   Bots; Workers are temporary execution records and do not change that list.
   The scrollable **Activity** tab shows human and Bot comments, status
@@ -213,17 +219,18 @@ composers have no native resize corner.
 ### Navigation & views
 
 - **Navigation rail:** stacked cleanly below macOS overlay traffic lights
-  (`40px` top clearance on macOS desktop) inside one shared scroll area — **Projects** above
-  (`+`, folder icon, title + amber `Needs you` count) and **Bots** anchored
-  above **Settings** with a subtle hairline divider (`+`, Bot monogram avatar,
-  Bot name aligned to the shared text axis with model/status tooltip,
-  right-aligned live dot only while active or needing attention, and pending
-  direct-chat question count when a reply is needed), keeping only
-  **Settings** pinned in the rail footer. Implicit direct-chat Projects never
-  appear under **Projects**.
+  (`40px` top clearance on macOS desktop) inside one shared scroll area —
+  **Bots** above (`+`, Bot monogram avatar, Bot name aligned to the shared text
+  axis with model/status tooltip, right-aligned live indicator only while
+  active or needing attention, and pending direct-chat question count when a
+  reply is needed) and **Projects** below a subtle hairline divider (`+`,
+  folder icon, title + amber `Needs you` count), keeping only **Settings**
+  pinned in the rail footer. Implicit direct-chat and side-session Projects
+  never appear under **Projects**.
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
   macOS), structured into aligned two-column `.settings-row` entries with
-  left-hand labels/descriptions and a unified `300px` right control column. **Appearance** (`system`, `light`, `dark`) applies to the workspace
+  left-hand labels/descriptions and a unified `320px` right control column
+  (`--settings-control-w`). **Appearance** (`system`, `light`, `dark`) applies to the workspace
   and terminal and persists in `$TEAROOM_HOME/theme.toml` (which also accepts
   optional `[dark]` and `[light]` token overrides). **Workers / Agents** shows
   the Agents currently allowed for Task and Wake execution. An **Advanced ·
@@ -234,7 +241,8 @@ composers have no native resize corner.
   will close. A
   non-empty workspace `serviceError` also adds a **Runtime & recovery** shortcut
   to the error notice. Opening Settings scans local CLIs; **+ Add Agent** opens
-  a checkbox list of detected Agents,
+  a single-select dropdown menu of detected Agents (selecting an Agent adds it
+  immediately),
   and added rows can carry a forced model or be removed. These permissions do
   not change interactive Bot runtimes. The page also shows the active
   workspace path and lets the owner copy it.
@@ -256,14 +264,15 @@ composers have no native resize corner.
   displaying schedule, `@bot` recipients, next run time, last outcome/tail,
   **Pause / Resume**, **Run now**, and **Cancel** — without adding a fifth
   entity.
-- **Task Side Peek timeline & board live signal:** renders the atomic Task
-  event log ([collaboration.md](../architecture/collaboration.md#durable-task-event-log-and-causal-audit))
+- **Task Side Peek timeline & board live signal:** the **Activity** tab renders
+  the atomic Task event log
+  ([collaboration.md](../architecture/collaboration.md#durable-task-event-log-and-causal-audit))
   grouped by day with exact local `HH:MM` timestamps, showing creation, edits,
-  `from → to` transitions, collapsible Worker launch prompts and reports, and
-  settled outcomes with duration, concise failure reasons, collapsed process
-  diagnostics, and who was woken (`woke`). Comments that wake no Bots appear as
-  ordinary comments. Activity is the canonical home for Worker history; only
-  the conditional top bar shows currently active Workers.
+  `from → to` transitions, handoffs, comments, and policy denials with who was
+  woken (`woke`). Comments that wake no Bots appear as ordinary comments. The
+  **Workers** tab is the dedicated home for active and settled Worker runs
+  (prompts, reports, duration, and collapsed process diagnostics), while only a
+  `blocked`/`error` terminal raises an amber strip above the tabs.
   Project Task rows surface the latest live Worker activity or most recent
   timeline update directly on the board.
 - **Needs you (live-derived):** amber indicator naming `ask` (Project or Task
@@ -274,8 +283,8 @@ composers have no native resize corner.
 
 Desktop reads (`Store::open` + `hc`) never start the collaboration service;
 all invariant-bearing mutations invoke the `tearoom` CLI via
-`app/src/cli_runner.rs` using idempotency keys on retries and surfacing CLI
-refusals verbatim.
+`server/src/workspace/cli_runner.rs` (proxied through `app/src/`) using
+idempotency keys on retries and surfacing CLI refusals verbatim.
 
 - **Reads:** `workspace_snapshot` (bots with `directProjectId`, user Projects,
   indexed tasks with `assignees`, `openAsks`, live `needsYou` reasons and

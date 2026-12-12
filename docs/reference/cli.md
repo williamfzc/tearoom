@@ -4,7 +4,7 @@ title: CLI reference
 description: Authoritative command contract for the tearoom CLI under the Format-6 Bot, Project, Task, and Worker model.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # CLI reference
@@ -31,8 +31,8 @@ tearoom bot thread create --bot <bot> [--title <title>]
 tearoom bot thread list --bot <bot>
 tearoom bot thread close --project <project> --confirm
 
-tearoom project create --title <title> [--bot <bot,...>]
-tearoom project update --project <project> [--title <new-title>] [--add-bot <bot,...>] [--remove-bot <bot,...>]
+tearoom project create --title <title> [--description <text>] [--bot <bot,...>]
+tearoom project update --project <project> [--title <new-title>] [--description <text>] [--add-bot <bot,...>] [--remove-bot <bot,...>]
 tearoom project list [--bot <bot>]
 tearoom project show --project <project> [--observe]
 tearoom project delete --project <project> [--confirm]
@@ -43,6 +43,7 @@ tearoom project send --project <project> --json <json> [--as <author>] [--follow
 tearoom project read --project <project> [--after e<seq>] [--tail <n>]
 tearoom project inbox --project <project> [--bot <bot>] [--all]
 tearoom project inbox ack --project <project> [--bot <bot>] --up-to <inbox-seq>
+tearoom project queue <list|add|edit|remove|send-now|resume> [--project <project> | --id <id>] [...]
 
 tearoom task create --project <project> --title <title> [--description <text>] [--workspace <dir>] [--tag <tag>...] [--assign <bot>...] [--handoff]
 tearoom task update --task <task> [--title <new-title>] [--description <text>] [--workspace <dir>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--handoff]
@@ -50,8 +51,9 @@ tearoom task status --task <task> --set <todo|in_progress|waiting|delivered|canc
 tearoom task list [--project <project>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
 tearoom task show --task <task> [--observe]
 tearoom task delete --task <task> [--confirm]
-tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>... | --ask-json <json>] [--quiet] [--follow-up] [--reply-to <seq>] [--idempotency-key <key>]
+tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>... | --ask-json <json>] [--ask-action skip] [--quiet] [--follow-up] [--reply-to <seq>] [--idempotency-key <key>]
 tearoom task read --task <task> [--after e<seq>] [--tail <n>]
+tearoom task queue <list|add|edit|remove|send-now|resume> [--task <task> | --id <id>] [...]
 tearoom task inbox --task <task> [--bot <bot>] [--all]
 tearoom task inbox ack --task <task> [--bot <bot>] --up-to <inbox-seq>
 tearoom task restart --task <task> --bot <bot> [--confirm] [--new-session]
@@ -128,13 +130,14 @@ Otherwise it uses `owner`.
 
 ## Projects
 
-- `project create --title <t> [--bot <bot,...>]` creates a top-level user
-  Project with immutable `id`, monotonic `#number`, editable `title`, optional
+- `project create --title <t> [--description <text>] [--bot <bot,...>]` creates a top-level user
+  Project with immutable `id`, monotonic `#number`, editable `title` and
+  optional `description`, optional
   Bot roster (allowing pure Task Projects with zero explicit Bot members), and
   `projects/<id>/files/`. If no workspace exists yet, this command initializes
   the Format-6 store first; no Bot setup is required. Creates no hidden Tasks
   and wakes nobody.
-- `project update` edits `--title` and Bot membership (`--add-bot`,
+- `project update` edits `--title`, `--description`, and Bot membership (`--add-bot`,
   `--remove-bot`; changing Bot membership on a direct or side-session Project is
   refused, while renaming a side-session title is allowed).
 - `project list [--bot <bot>]` prints JSONL user Projects (`direct_bot_id IS
@@ -150,18 +153,25 @@ Otherwise it uses `owner`.
   of these, only an observed `blocked`/`error` terminal raises `Needs you`
   (`blocked`). The copied recipe exports the absolute workspace path and the
   resolved service and hc addresses for use in another shell.
-- `project restart --project <p> --bot <bot> [--confirm]` stops that
-  `(Project, Bot)` `hc` session cleanly and resets its knock backoff so the next
-  doorbell knock starts a fresh process. It refuses a `working` session unless
-  `--confirm` explicitly authorizes replacement. Add `--new-session` (or use
-  the equivalent `project new-session --project <p> --bot <b> --confirm`) to
-  also append an owner-authored `session_reset` Record with `bot`, `text`, and
-  `inbox_through`, acknowledge every inbox item that existed before the
-  boundary, and clear knock retries in the same Store transaction. Records
-  committed after that transaction remain unread. With no running service, the
-  durable reset still commits and a reachable panel is stopped directly; an
-  absent hc core is a no-op rather than an autostart request. The command returns
-  JSON for a new session and human status lines for a plain restart.
+- `project restart --project <p> --bot <bot> [--confirm] [--new-session | --stop]`
+  stops that `(Project, Bot)` `hc` session cleanly and resets its knock backoff
+  so the next doorbell knock starts a fresh process. It refuses a `working`
+  session unless `--confirm` explicitly authorizes replacement.
+  - `--new-session` (equivalent to `project new-session --project <p> --bot <b> --confirm`)
+    requires `--confirm`, appends an owner-authored `session_reset` Record with
+    `bot`, `text`, and `inbox_through`, acknowledges every inbox item that
+    existed before the boundary, and clears knock retries in the same Store
+    transaction. Records committed after that transaction remain unread.
+  - `--stop` (cannot be combined with `--new-session`) pauses staged messages
+    in `staged_messages` for that `(Project, Bot)` (and Task-scoped staged
+    messages targeting that Bot when stopping its Direct Project), acknowledges
+    all currently unread `bot_inbox` items so the service does not immediately
+    relaunch the Bot, stops the `hc` panel, and resets knock state; returns JSON
+    with `stopped: true`, `acknowledged`, and `panel`.
+  With no running service, durable state still commits and a reachable panel is
+  stopped directly; an absent hc core is a no-op rather than an autostart
+  request. The command returns JSON for `--new-session` / `--stop` and human
+  status lines for a plain restart.
 - `project delete --project <p> [--confirm]` removes the Project, its Tasks,
   Records, `bot_inbox`, and `files/` directories (stopping active Workers/wakes
   on the next tick); requires `--confirm`.
@@ -198,6 +208,19 @@ Otherwise it uses `owner`.
   explicitly marks `bot_inbox` rows with `inbox_seq <= <inbox-seq>` as
   acknowledged, resetting knock retry backoff without ever touching items that
   arrived after `<inbox-seq>`.
+- `project queue <list|add|edit|remove|send-now|resume>` manages staged
+  messages (`staged_messages`) queued for a Project while a Bot is working:
+  - `list --project <p>` prints queued items as JSONL.
+  - `add --project <p> --text <text> [--to @<bot>,...] [--reply-to <seq>] [--attachment <json>...] [--as <author>]`
+    stages a message without appending a Record yet; `InboxPump` auto-dequeues
+    it once the target Bot becomes idle/ready.
+  - `edit --id <id> [--text <text>] [--to @<bot>,...] [--reply-to <seq> | --clear-reply-to] [--attachment <json>... | --clear-attachments]`
+    updates a staged item in place.
+  - `remove --id <id>` deletes a staged item without posting it.
+  - `send-now --id <id>` immediately commits the staged item as a Record +
+    `bot_inbox` row and best-effort sends a `[TEAROOM FOLLOW-UP]` nudge.
+  - `resume --project <p> [--bot <bot>]` unpauses items paused by
+    `project restart --stop` and activates the service.
 
 ## Tasks
 
@@ -238,7 +261,10 @@ Otherwise it uses `owner`.
 - `task note` appends a comment, structured ask (`--to @owner [--ask-option
   ... | --ask-json <json>]`), or reply (`--reply-to <seq>`) Record to
   `task_records` (refused for
-  `TEAROOM_WORKER` targeting any Task other than `TEAROOM_TASK`). Unless
+  `TEAROOM_WORKER` targeting any Task other than `TEAROOM_TASK`). Pass
+  `--ask-action skip` (requires `--reply-to <seq>`, typically paired with
+  `--quiet`) to record `"ask_action": "skip"` and close a Task Decision card
+  using the same skip protocol as Direct Chat. Unless
   `--quiet` is passed, non-Worker notes notify every Bot in `task.assignees`
   plus explicit `--to @bot` targets (excluding `author`) in their Direct Project
   inbox (`bot_inbox`) and activate the local service on demand. `--follow-up`
@@ -247,6 +273,10 @@ Otherwise it uses `owner`.
   with a Task-aware follow-up prompt; everything else waits for the doorbell.
 - `task read --task <t> [--after e<seq>] [--tail <n>]` prints JSONL Task
   Records purely without saving any cursor.
+- `task queue <list|add|edit|remove|send-now|resume>` manages staged Task
+  comments (`staged_messages`) with the same subcommands as `project queue`
+  (`--task <task>` for `list`/`add`/`resume`, `--id <id>` for
+  `edit`/`remove`/`send-now`).
 - `task inbox --task <t> [--bot <bot>] [--all]`, `task inbox ack`,
   `task restart`, and `task new-session` remain available for inspecting or
   cleaning up legacy `task_bot_inbox` / `tr-t-*` state in existing databases;
@@ -259,8 +289,11 @@ Otherwise it uses `owner`.
 
 - `worker policy [show]` prints the workspace Worker admission policy as JSON
   (`defaultAgent`, ordered `priority`, per-Agent `allowed`/`model`, `allowCustomCommand`,
-  `worktreePrompt`); Bots
-  query it before spawning to discover allowed Agents. The default allows only
+  `worktreePrompt`), plus — whenever active usage or rate-limit cooldowns exist
+  in `workspace_settings` (`worker_cooldowns`) — `cooldowns` (map of Agent ID
+  to `{until, reason, workerId, detectedAt}`) and `recommendedAgent` (the first
+  non-cooling enabled Agent in `priority` order); Bots
+  query it before spawning to discover allowed Agents and avoid cooling ones. The default allows only
   `pi`, supplies no model override, rejects arbitrary custom commands, and
   leaves `worktreePrompt` off. When `worktreePrompt` is enabled, Bot doorbells
   inject guidance to create a Git worktree and bind it via

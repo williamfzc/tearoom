@@ -4,8 +4,8 @@ Bot CRUD & workspace policy
 - Create or update a Bot globally: `tearoom bot create|update|list|show`.
 - Only when the owner explicitly asks you to change Worker permissions or
   settings, update them with:
-  `tearoom worker policy set [--default-agent <agent>] [--allow <agent>...]
-  [--deny <agent>...] [--model <agent>=<model>...]
+  `tearoom worker policy set [--default-agent <agent>] [--priority <agent,...>]
+  [--allow <agent>...] [--deny <agent>...] [--model <agent>=<model>...]
   [--allow-custom-command <true|false>] [--worktree-prompt <true|false>] --as owner`
   (use `--model <agent>=` to clear a model override, or `--json '<json>'` to
   replace the whole policy).

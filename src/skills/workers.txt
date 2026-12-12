@@ -5,9 +5,10 @@ Task. Delegate heavier coding, research, testing, or independent review to a
 Worker so your warm Direct Chat session stays light.
 
 Policy check (required before spawning)
-- Query `tearoom worker policy show` for `defaultAgent`, each Agent's
-  `allowed` and `model`, `allowCustomCommand`, `worktreePrompt`, and any
-  active `cooldowns` / `recommendedAgent` (recent usage or rate-limit windows).
+- Query `tearoom worker policy show` for `defaultAgent`, `priority`, each
+  Agent's `allowed` and `model`, `allowCustomCommand`, `worktreePrompt`, and
+  any active `cooldowns` / `recommendedAgent` (recent usage or rate-limit
+  windows).
 - If the top-priority Agent is in `cooldowns`, pick the next non-cooling
   enabled Agent in `priority` order instead of repeatedly hitting the same limit.
 - Worker access is owner-controlled (Settings → Workers / Agents). Never

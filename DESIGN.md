@@ -132,7 +132,7 @@ All spacing derives from the 4px scale (`--space-1` through `--space-8`). Every 
 
 ## Component Guardrails & Explicit Refusals
 
-- **No decorative gradients, rainbow avatars, or colored button blocks:** Primary buttons, rails, Bot avatars, and headers stay within the restrained tinted-neutral surface palette (`--btn-primary-bg`, `--surface`, `--hover`); never introduce decorative gradients, multi-color Bot rainbows, or large saturated brand blocks.
+- **No decorative gradients, rainbow avatars, or colored button blocks:** Primary buttons, rails, Bot avatars, and headers stay within the restrained untinted neutral surface palette (`--btn-primary-bg`, `--surface`, `--hover`); never introduce decorative gradients, multi-color Bot rainbows, or large saturated brand blocks.
 - **No heavy card-in-card nesting:** Lists and task groups use `1px` hairlines (`--border`) instead of boxed drop-shadow cards.
 - **No ad-hoc pixel spacing:** Use `--space-*` and layout tokens from `tokens.css`; never invent one-off margins or paddings that break shared axes.
 - **No nested unaligned paddings:** Never pad a header differently from the rows beneath it; column headers and row cells must share the same grid tracks and edges.

@@ -4,7 +4,7 @@ title: Storage layout
 description: Authoritative Format-6 single-workspace hybrid layout — tearoom.sqlite (WAL, user_version = 6) for Bots, Projects, Tasks, Workers, Records, and Wakes, plus plain files.
 resource: src/store.rs
 tags: [reference, storage, sqlite, migration]
-timestamp: 2026-12-05
+timestamp: 2026-12-12
 ---
 
 # Storage layout
@@ -50,9 +50,10 @@ workspace under `TEAROOM_SERVICE_DIR` (`XDG_STATE_HOME` derived).
 
 - **Open and init gate:** `Store::open` refuses missing workspaces (exit 4)
   and applies idempotent additive Format-6 schema extensions (`workspace_settings`,
-  `projects.direct_bot_id`, `task_assignees`, `task_bot_inbox`,
-  `task_bot_knocks`, `active_task_bot_panels`, `workers.caller_task_id`, and
-  missing implicit direct Projects for existing Bots) without changing
+  `projects.description`, `projects.direct_bot_id`, `projects.side_bot_id`,
+  `tasks.workspace`, `task_assignees`, `staged_messages`, `workers.caller_task_id`,
+  legacy `task_bot_*` tables, and missing implicit direct Projects for existing
+  Bots) without changing
   `PRAGMA user_version = 6`; `bot create` or `project create` initializes the
   workspace on first write (`0700` on Unix). Any retired format — Format-5
   `tearoom.sqlite` (`user_version = 5`), Format-4 `store.json`, legacy SQLite
@@ -76,7 +77,7 @@ CREATE TABLE counters (
 );
 
 CREATE TABLE workspace_settings (
-    key        TEXT PRIMARY KEY,
+    key        TEXT PRIMARY KEY, -- e.g. 'worker_policy', 'worker_cooldowns'
     value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     updated_by TEXT NOT NULL
@@ -86,9 +87,15 @@ CREATE TABLE projects (
     id            TEXT    PRIMARY KEY,
     number        INTEGER NOT NULL UNIQUE, -- workspace-monotonic (#1, #2, ...)
     title         TEXT    NOT NULL,
+    description   TEXT    NOT NULL DEFAULT '',
     direct_bot_id TEXT    NULL UNIQUE REFERENCES bots(id) ON DELETE CASCADE,
+    side_bot_id   TEXT    NULL REFERENCES bots(id) ON DELETE CASCADE,
     created       TEXT    NOT NULL
 );
+CREATE UNIQUE INDEX idx_projects_direct_bot ON projects(direct_bot_id)
+    WHERE direct_bot_id IS NOT NULL;
+CREATE INDEX idx_projects_side_bot ON projects(side_bot_id)
+    WHERE side_bot_id IS NOT NULL;
 
 CREATE TABLE project_bots (
     project_id TEXT    NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -108,6 +115,7 @@ CREATE TABLE tasks (
                      CHECK (status IN ('todo','in_progress','waiting','delivered','canceled')),
     status_note      TEXT    NOT NULL DEFAULT '',
     waiting_wake_seq INTEGER NULL, -- bound Project wake seq while status = 'waiting'
+    workspace        TEXT    NULL, -- optional custom directory path (e.g. Git worktree)
     created          TEXT    NOT NULL,
     updated          TEXT    NOT NULL
 );
@@ -191,6 +199,8 @@ CREATE TABLE active_bot_panels (
     PRIMARY KEY (project_id, bot_id)
 );
 
+-- Legacy compatibility tables retained for pre-Model-B Format-6 databases;
+-- under Model B all new Task notifications route into `bot_inbox`.
 CREATE TABLE task_bot_inbox (
     task_id    TEXT    NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     bot_id     TEXT    NOT NULL REFERENCES bots(id)  ON DELETE CASCADE,
@@ -280,7 +290,26 @@ CREATE TABLE wake_progress (
     attempted  INTEGER NOT NULL,
     PRIMARY KEY (project_id, wake_seq)
 );
+
+CREATE TABLE staged_messages (
+    id               TEXT    PRIMARY KEY,
+    scope_type       TEXT    NOT NULL CHECK (scope_type IN ('project','task')),
+    scope_id         TEXT    NOT NULL,
+    author           TEXT    NOT NULL,
+    target_bots_json TEXT    NOT NULL, -- JSON array of target bot IDs
+    content_json     TEXT    NOT NULL, -- compact Record content JSON
+    position         INTEGER NOT NULL,
+    paused           INTEGER NOT NULL DEFAULT 0,
+    created          TEXT    NOT NULL,
+    updated          TEXT    NOT NULL
+);
+CREATE INDEX idx_staged_messages_scope ON staged_messages(scope_type, scope_id, position);
 ```
+
+### Workspace settings keys (`workspace_settings`)
+
+- `worker_policy`: JSON object storing `{defaultAgent, priority, allowCustomCommand, worktreePrompt, agents: {<id>: {allowed, model}}}`.
+- `worker_cooldowns`: advisory JSON map of `<agent-id>` to `{until, reason, workerId, detectedAt}` recorded automatically when Worker diagnostics or `blocked` activity match provider usage/rate limits (default 15 minutes), surfaced by `tearoom worker policy show` (`cooldowns` / `recommendedAgent`).
 
 ## Record content wire shapes
 
@@ -289,10 +318,11 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
 
 | Stream | Kind | Exact JSON shape |
 |---|---|---|
-| `task_bot_inbox` `source_key` / `ref_id` | Task comment / handoff wakeup | `source_key = 'task_note:<task>:<seq>'` (or `'task_assignment:<task>:<seq>'`), `kind = 'message'`, `ref_id = 'task:<task>:<seq>'` (on each notified Bot's Task side-thread mailbox) |
+| `bot_inbox` `source_key` / `ref_id` | Task comment / handoff wakeup (Model B) | `source_key = 'task_note:<task>:<seq>'` (or `'task_assignment:<task>:<seq>'`), `kind = 'message'`, `ref_id = 'task:<task>:<seq>'` (on each notified Bot's Direct Project `bot_inbox`) |
 | Project / Task | Plain note | `"<text>"` |
 | Project | Addressed message | `{"text":"...","mentions":["<bot-id>\|owner"],"reply_to":42}` |
-| Project / Task | Structured ask | `{"text":"<question>","mentions":["owner"],"ask":{"options":["<opt1>","<opt2>"]}}` |
+| Project / Task | Structured ask | `{"text":"<question>","mentions":["owner"],"ask":{"options":["<opt1>",{"label":"<opt2>","description":"...","recommended":true}],"questions":[{"question":"...","options":["..."]}]}}` (either `options`, `questions`, or `{}` for open-ended) |
+| Project / Task | Ask skip (`owner`) | `{"text":"Skipped","reply_to":42,"quiet":true,"ask_action":"skip"}` |
 | Task | Comment / reply | `{"text":"...","mentions":["<bot-id>"],"reply_to":5}` |
 | Project | Standing wake | `{"text":"...","wake":{"to":["<bot-id>"],"task":"<task-id>",...}}` |
 | Project | Wake firing (`tearoom`) | `{"type":"wake_event","source_seq":12,"mentions":["<bot-id>"],"text":"...","wake_event":{"ending":"fired",...}}` |
@@ -314,6 +344,8 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
   screenshots, and `.html` walkthroughs (`TEAROOM_TASK_FILES`), serving as the
   default `cwd` for Workers bound to that Task.
 - **`theme.toml`** is an optional workspace configuration file holding
-  `appearance` (`system` | `light` | `dark`), `theme` (`celadon`; legacy preset
-  names normalize to `celadon`), and optional `[dark]` / `[light]` CSS token
-  overrides.
+  `appearance` (`system` | `light` | `dark`), `theme` (`celadon` — retained as
+  the default compatibility config key name while the visual palette is
+  untinted monochrome neutral with a restrained steel-blue micro-accent; legacy
+  preset names normalize to `celadon`), and optional `[dark]` / `[light]` CSS
+  token overrides.
