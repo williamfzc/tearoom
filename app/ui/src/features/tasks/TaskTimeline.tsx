@@ -1,11 +1,12 @@
 // Task Record activity stream for the Side Peek.
 // Records stay authoritative: this view groups events and collapses long messages.
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AttachmentRef, BotSummary, RecordDto, TaskDetail, TaskSummary } from "../../ipc/types";
 import { formatClockTime, formatDayLabel, formatFullTime, initials, taskStatusLabels } from "../../presentation";
 import { AttachmentLinks } from "../../components/Attachments";
 import { copyText, useContextMenu } from "../../components/ContextMenu";
+import { resolveAskOutcome } from "../../components/askState";
 import type { PreviewTarget } from "../../components/MediaPreview";
 import { Icon } from "../../components/Icon";
 import { jumpToRecord, ReplyReference } from "../../components/Reply";
@@ -44,7 +45,7 @@ function CompactEvent({ record, dot = "", text, extras = [], isNew = false }: { 
   </div>;
 }
 
-function TimelineText({ record, text, label, links }: { record: RecordDto; text: string; label: string; links: TaskLinkProps }) {
+const TimelineText = memo(function TimelineText({ record, text, label, links }: { record: RecordDto; text: string; label: string; links: TaskLinkProps }) {
   const key = `${record.scope_id}:${record.seq}`;
   const [open, setOpen] = useState(expanded.has(key));
   if (text.length <= 300 && text.split("\n").length <= 5) return <RichText text={text} {...links} className="timeline-body" />;
@@ -54,7 +55,7 @@ function TimelineText({ record, text, label, links }: { record: RecordDto; text:
       const next = event.currentTarget.open; setOpen(next);
       if (next) expanded.add(key); else expanded.delete(key);
     }}><summary>{label}</summary><div className="timeline-message-full"><RichText text={text} {...links} /></div></details></div>;
-}
+}, (a, b) => a.record === b.record && a.text === b.text && a.label === b.label && a.links.tasks === b.links.tasks && a.links.onTask === b.links.onTask);
 
 function TaskUpdated({ record, content, bots, isNew }: { record: RecordDto; content: Content; bots: BotSummary[]; isNew?: boolean }) {
   const handoff = Array.isArray(content.handoff) ? content.handoff.map(String) : [];
@@ -85,7 +86,7 @@ function TaskStatus({ record, content, bots, isNew }: { record: RecordDto; conte
   return <CompactEvent record={record} isNew={isNew} dot={content.to === "delivered" ? "is-ok" : ""} text={`${prefix} moved ${from}${to}${reason}`} extras={extras} />;
 }
 
-function Message({ record, bots, taskId, recordsById, onReply, onOpenFile, links, isNew }: { record: RecordDto; bots: BotSummary[]; taskId: string; links: TaskLinkProps; recordsById: Map<number, RecordDto>; onReply(record: RecordDto): void; onOpenFile?: (target: PreviewTarget) => void; isNew?: boolean }) {
+const Message = memo(function Message({ record, bots, taskId, recordsById, onReply, onOpenFile, links, isNew }: { record: RecordDto; bots: BotSummary[]; taskId: string; links: TaskLinkProps; recordsById: Map<number, RecordDto>; onReply(record: RecordDto): void; onOpenFile?: (target: PreviewTarget) => void; isNew?: boolean }) {
   const openMenu = useContextMenu();
   const content = contentOf(record);
   const owner = record.author === "owner";
@@ -95,6 +96,9 @@ function Message({ record, bots, taskId, recordsById, onReply, onOpenFile, links
   const routed = mentions.length ? mentions : woke;
   const extraWoke = mentions.length ? woke.filter((id) => !mentions.includes(id)) : [];
   const text = textOf(record);
+  const askOutcome = !owner && content.ask && typeof content.ask === "object" && mentions.includes("owner")
+    ? resolveAskOutcome(record.seq, Array.from(recordsById.values()))
+    : null;
   return <article className={`timeline-item timeline-message${owner ? " is-owner" : ""}${isNew ? " is-new" : ""}`} data-seq={record.seq}
     onContextMenu={(event) => {
       const selected = window.getSelection()?.toString() ?? "";
@@ -116,9 +120,10 @@ function Message({ record, bots, taskId, recordsById, onReply, onOpenFile, links
         <Woke bots={bots} ids={extraWoke} /><Stamp seq={record.seq} at={record.at} /></div>
       {text && <TimelineText record={record} text={text} label="Show details" links={links} />}
       {Array.isArray(content.attachments) && content.attachments.length > 0 && <AttachmentLinks scope="task" id={taskId} refs={content.attachments as AttachmentRef[]} onOpenFile={onOpenFile} />}
+      {askOutcome && <p className="record-meta">{askOutcome === "skipped" ? "Skipped" : "Answered"}</p>}
     </div>
   </article>;
-}
+}, (a, b) => a.record === b.record && a.bots === b.bots && a.taskId === b.taskId && a.onReply === b.onReply && a.onOpenFile === b.onOpenFile && a.isNew === b.isNew && a.links.tasks === b.links.tasks && a.links.onTask === b.links.onTask && a.recordsById.size === b.recordsById.size && a.recordsById.get(Number(contentOf(a.record).reply_to)) === b.recordsById.get(Number(contentOf(b.record).reply_to)));
 
 function EventRecord({ record, bots, taskId, recordsById, onReply, onOpenFile, links, isNew }: { record: RecordDto; bots: BotSummary[]; taskId: string; links: TaskLinkProps; recordsById: Map<number, RecordDto>; onReply(record: RecordDto): void; onOpenFile?: (target: PreviewTarget) => void; isNew?: boolean }) {
   const content = contentOf(record);

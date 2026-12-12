@@ -2,8 +2,8 @@
 // Command arguments use Tauri's camelCase keys and responses follow their Rust serializers.
 import type {
   AgentList, AttachmentRef, ChannelRef, FileContent, FilePreview, Id, PanelStatus, PanelTarget,
-  ProjectDetail, ProjectStatus, ProjectWake, RecordDto, RuntimeStatus, ScopedFiles, TaskDetail, TerminalEvent,
-  ThemeConfig, WorkerDto, WorkerPolicy, WorkspaceSnapshot,
+  ProjectDetail, ProjectStatus, ProjectWake, QueuedMessageDto, QueueScopeType, RecordDto, RuntimeStatus,
+  ScopedFiles, TaskDetail, TerminalEvent, ThemeConfig, WorkerDto, WorkerPolicy, WorkspaceSnapshot,
 } from "./types";
 
 export interface CommandArgs {
@@ -20,10 +20,10 @@ export interface CommandArgs {
   bot_files_list: { bot: Id };
   bot_file_read: { bot: Id; path: string };
   bot_file_write: { bot: Id; path: string; content: string };
-  project_create: { title: string; bots?: Id[] };
-  project_update: { project: Id; title?: string; addBots?: Id[]; removeBots?: Id[] };
+  project_create: { title: string; description?: string | null; bots?: Id[] | null };
+  project_update: { project: Id; title?: string | null; description?: string | null; addBots?: Id[] | null; removeBots?: Id[] | null };
   project_delete: { project: Id; confirm: boolean };
-  project_restart: { project: Id; bot: Id; confirm?: boolean; newSession?: boolean };
+  project_restart: { project: Id; bot: Id; confirm?: boolean; newSession?: boolean; stop?: boolean };
   project_new_session: { project: Id; bot: Id; confirm?: boolean };
   project_detail: { project: Id };
   project_records: { project: Id; after?: number; tail?: number };
@@ -55,6 +55,8 @@ export interface CommandArgs {
   detach_panel: { session: number };
   reset_knock: { project: Id; bot: Id };
   runtime_status: undefined;
+  runtime_cleanup_orphan: { address: string };
+  runtime_cleanup_finished: undefined;
   service_restart: undefined;
   hc_restart: { confirm: boolean };
   remote_status: undefined;
@@ -73,6 +75,11 @@ export interface CommandArgs {
   wake_resume: { project: Id; wakeSeq: number };
   wake_trigger: { project: Id; wakeSeq: number };
   wake_cancel: { project: Id; wakeSeq: number; idempotencyKey?: string };
+  queue_enqueue: { scopeType: QueueScopeType; scopeId: Id; text: string; to?: Id[]; replyTo?: number; attachments?: AttachmentRef[] };
+  queue_update: { scopeType: QueueScopeType; id: Id; text?: string; to?: Id[]; replyTo?: number; clearReplyTo?: boolean; attachments?: AttachmentRef[]; clearAttachments?: boolean };
+  queue_cancel: { scopeType: QueueScopeType; id: Id };
+  queue_send_now: { scopeType: QueueScopeType; id: Id };
+  queue_resume: { scopeType: QueueScopeType; scopeId: Id; bot?: Id };
 }
 
 export interface CommandResult {
@@ -96,6 +103,8 @@ export interface CommandResult {
   worker_list: { workers: WorkerDto[] };
   worker_policy_update: { policy: WorkerPolicy };
   runtime_status: RuntimeStatus;
+  runtime_cleanup_orphan: { killed: string };
+  runtime_cleanup_finished: { removed: number; errors: string[] };
   remote_status: { origin: string | null; connected: boolean };
   remote_start: { url: string; qr: string; expiresIn: number };
   remote_cancel: void;
@@ -114,5 +123,10 @@ export interface CommandResult {
   task_file_preview: FilePreview;
   wake_create: RecordDto;
   wake_show: ProjectWake;
+  queue_enqueue: QueuedMessageDto;
+  queue_update: QueuedMessageDto;
+  queue_cancel: { id: Id; deleted?: boolean };
+  queue_send_now: { staged?: QueuedMessageDto; record?: RecordDto };
+  queue_resume: { resumed?: number };
   [command: string]: unknown;
 }

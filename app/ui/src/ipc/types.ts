@@ -6,30 +6,14 @@
 export type Id = string;
 export type ProjectStatus = "todo" | "in_progress" | "waiting" | "delivered" | "canceled";
 export type WorkerState = "pending" | "launching" | "running" | "done" | "empty" | "failed" | "canceled" | "lost" | "unconfirmed";
-
-export interface Need {
-  reason: string;
-  bot?: Id;
-  seq?: number;
-  text?: string;
-  task?: Id;
-}
-
+export interface Need { reason: string; bot?: Id; seq?: number; text?: string; task?: Id }
 export interface WorkerCounts {
   active: number; settled: number;
   /** Per-phase active counts; absent on snapshots older than the projection. */
   pending?: number; launching?: number; running?: number;
 }
 export interface TaskBotThreadCounts { working: number }
-export interface ProjectCounts {
-  needsYou: number;
-  activeWorkers: number;
-  todo: number;
-  inProgress: number;
-  waiting: number;
-  delivered: number;
-  canceled: number;
-}
+export interface ProjectCounts { needsYou: number; activeWorkers: number; todo: number; inProgress: number; waiting: number; delivered: number; canceled: number }
 
 export interface TaskSummary {
   id: Id;
@@ -60,6 +44,7 @@ export interface ProjectSummary {
   id: Id;
   number: number;
   title: string;
+  description?: string;
   bots: Id[];
   created: string;
   filesDir: string;
@@ -68,7 +53,6 @@ export interface ProjectSummary {
   counts: ProjectCounts;
   tasks: TaskSummary[];
 }
-
 export type LivePanelState = string | { state?: string; status?: string } | null;
 
 export interface BotThreadSummary {
@@ -94,7 +78,6 @@ export interface BotSummary {
   activity?: string | null;
   activeCount: number;
 }
-
 export interface RunningWakeSummary {
   projectId: Id;
   projectTitle: string;
@@ -129,7 +112,9 @@ export interface WorkspaceSnapshot {
   runningWakes?: RunningWakeSummary[];
 }
 
-export interface OpenAsk { seq: number; author: Id; text: string; options: string[] }
+export type AskOption = string | { label: string; description?: string; recommended?: boolean };
+export type AskQuestion = { question: string; options?: AskOption[] };
+export type OpenAsk = { seq: number; author: Id; text: string; options?: AskOption[]; questions?: AskQuestion[] };
 export interface LatestActivity {
   kind: string;
   agent?: string;
@@ -151,13 +136,21 @@ export type RecordContent = string | {
   text?: string;
   type?: string;
   mentions?: string[];
-  ask?: { options: string[] };
+  ask?: { options?: AskOption[]; questions?: AskQuestion[] };
   wake?: Record<string, unknown>;
   [key: string]: unknown;
 };
 
+export type QueueScopeType = "project" | "task";
+export interface QueuedMessageContent { text?: string; reply_to?: number; attachments?: AttachmentRef[]; mentions?: string[]; [key: string]: unknown }
+export interface QueuedMessageDto {
+  id: Id; scopeType: QueueScopeType; scopeId: Id; author: Id; targetBots: Id[];
+  content: QueuedMessageContent; position: number; paused: boolean; created: string; updated: string;
+}
+
 export interface ProjectDetail extends ProjectSummary {
   botSessions: BotSession[];
+  queuedMessages?: QueuedMessageDto[];
   openWakes?: ProjectWake[];
   openAsks?: OpenAsk[];
 }
@@ -201,6 +194,7 @@ export interface TaskDetail extends Omit<TaskSummary, "workers" | "projectId"> {
   waiting_wake_seq?: number | null;
   waitingWake?: ProjectWake | null;
   botSessions?: BotSession[];
+  queuedMessages?: QueuedMessageDto[];
   files: string[];
   workers?: WorkerDto[];
 }
@@ -251,6 +245,7 @@ export interface AgentDto {
 export interface AgentList { agents: AgentDto[] }
 export interface WorkerPolicy {
   defaultAgent: string;
+  priority: string[];
   allowCustomCommand: boolean;
   worktreePrompt?: boolean;
   agents: Record<string, { allowed: boolean; model: string | null }>;
@@ -295,6 +290,8 @@ export interface RuntimeStatus {
   stopping?: boolean;
   workspace?: { root?: string; error?: string } | null;
   service?: { running?: boolean; workspace?: { root?: string } | null };
-  hc?: { reachable?: boolean; socket?: string; error?: string };
+  hc?: { reachable?: boolean; socket?: string; error?: string; sessions_error?: string; status?: { version?: string; uptime_ms?: number; live?: number; finished?: number }; sessions?: RuntimeSession[] };
   last_error?: string | null;
 }
+
+export interface RuntimeSession { address: string; name: string; kind: "service" | "bot" | "worker" | "orphan" | "external"; detail: string }

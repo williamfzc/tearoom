@@ -26,9 +26,7 @@ export function ThemeSettings() {
     <div className="settings-row">
       <div className="settings-row-info">
         <label className="settings-label" htmlFor="settings-appearance">Appearance</label>
-        <p className="settings-desc" role="status">
-          {feedback || "Saved in theme.toml; optional [dark] and [light] overrides apply on top."}
-        </p>
+        {feedback && <p className="settings-desc" role="status">{feedback}</p>}
         {(saveError || config.error) && (
           <p className="error settings-feedback" role="alert">{saveError || config.error}</p>
         )}

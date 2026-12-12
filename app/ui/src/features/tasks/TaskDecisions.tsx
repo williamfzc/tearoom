@@ -24,7 +24,8 @@ export function TaskDecisions({ task, bots, links, mutate }: {
             seq={ask.seq}
             authorLabel={authorLabel}
             question={ask.text}
-            options={ask.options}
+            options={ask.options || []}
+            questions={ask.questions}
             links={links}
             onSubmit={(text) => mutate(() => transport.taskNote({
               task: task.id,
@@ -32,6 +33,13 @@ export function TaskDecisions({ task, bots, links, mutate }: {
               to: asker ? [asker.id] : undefined,
               replyTo: ask.seq,
               idempotencyKey: idempotency(`ask-${ask.seq}`),
+            }))}
+            onSkip={() => mutate(() => transport.taskNote({
+              task: task.id,
+              text: "Skipped",
+              replyTo: ask.seq,
+              quiet: true,
+              idempotencyKey: idempotency(`ask-skip-${ask.seq}`),
             }))}
           />
         );

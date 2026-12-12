@@ -110,7 +110,13 @@ export async function httpOpenTerminal(
   rows: number,
   handlers: TerminalHandlers,
 ): Promise<TerminalHandle> {
-  const { ticket } = await postJson<{ ticket: string }>("/api/ws-ticket", {});
+  let ticket: string;
+  try {
+    ({ ticket } = await postJson<{ ticket: string }>("/api/ws-ticket", {}));
+  } catch (error) {
+    if (error instanceof Error && error.message === "HTTP 404") throw new Error("Terminal access is not available through this remote connection.");
+    throw error;
+  }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws/terminal?ticket=${encodeURIComponent(ticket)}`);
   ws.binaryType = "arraybuffer";

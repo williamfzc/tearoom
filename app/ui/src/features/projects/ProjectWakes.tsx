@@ -30,15 +30,22 @@ function WakeRow({ project, wake, bots, onWakeTerminal, onRefresh, onError }: Om
     catch (error) { onError?.(error); }
     finally { setBusy(false); }
   }
-  return <div className="task-row wake-row">
-    <span className="task-row-main">
-      <span className="task-row-line"><span className="task-row-num">e{wake.seq}</span>
-        <span className="task-row-title">{wake.text || "Scheduled wake"}</span></span>
-      <span className="task-row-note">{meta}</span>
+  const mainBody = <>
+    <span className="task-row-line">
+      {wake.running?.name && <span className="live-dot is-working" aria-hidden="true" />}
+      <span className="task-row-num">e{wake.seq}</span>
+      <span className="task-row-title">{wake.text || "Scheduled wake"}</span>
+      {wake.running?.name && onWakeTerminal && <Icon name="terminal" size={13} className="direct-cue" />}
     </span>
+    <span className="task-row-note">{meta}</span>
+  </>;
+  return <div className="task-row wake-row">
+    {wake.running?.name && onWakeTerminal ? (
+      <button type="button" data-drawer-trigger className="task-row-main wake-row-trigger"
+        aria-label={`Open Wake e${wake.seq} terminal`} title={`Open Wake e${wake.seq} terminal`}
+        onClick={() => onWakeTerminal(project, wake.seq, wake.running!.occurrence)}>{mainBody}</button>
+    ) : <span className="task-row-main">{mainBody}</span>}
     <span className="head-actions">
-      {wake.running?.name && onWakeTerminal && <button type="button" className="terminal-trigger" aria-label="Open Wake terminal"
-        onClick={() => onWakeTerminal(project, wake.seq, wake.running!.occurrence)}><Icon name="terminal" size={14} /></button>}
       <button type="button" className="secondary" disabled={busy} onClick={() => void run(wake.paused ? transport.wakeResume : transport.wakePause)}>
         {wake.paused ? "Resume" : "Pause"}
       </button>

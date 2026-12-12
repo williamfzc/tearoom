@@ -104,17 +104,20 @@
   color: var(--faint);
   cursor: pointer;
   flex: none;
-  opacity: 0.6;
+  opacity: 0;
   transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .bot-tab-item:hover .bot-tab-close,
-.bot-tab-item.is-active .bot-tab-close,
+.bot-tab-item:focus-within .bot-tab-close,
 .bot-tab-close:focus-visible {
   opacity: 1;
 }
 .bot-tab-close:hover {
   background: var(--surface-subtle);
   color: var(--ink);
+}
+@media (hover: none), (pointer: coarse) {
+  .bot-tab-close { opacity: 1; }
 }
 
 .bot-tab-rename {

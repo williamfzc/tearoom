@@ -24,6 +24,7 @@ const paths: Record<string, string> = {
   cpu: "M9 9h6v6H9zm-3-3h12a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm3-3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3",
   pulse: "M3 12h4l2.5-6 5 12 2.5-6H21",
   clock: "M12 7v5l3 2",
+  edit: "M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z",
 };
 const fills: Record<string, string> = {
   progress: "M12 6.5a5.5 5.5 0 0 1 0 11Z",
@@ -48,10 +49,15 @@ export type IconName =
   | "check" | "alert" | "more" | "todo" | "progress" | "waiting"
   | "done" | "canceled" | "attach" | "send" | "reply" | "spinner"
   | "expand" | "collapse" | "reset" | "menu" | "project"
-  | "phone" | "cpu" | "pulse" | "clock";
+  | "phone" | "cpu" | "pulse" | "clock" | "edit";
+
+function syncSpinner(node: SVGSVGElement | null) {
+  node?.getAnimations().forEach((animation) => { animation.startTime = 0; });
+}
 
 export function Icon({ name, size = 16, className }: { name: IconName | string; size?: number; className?: string }) {
-  return <svg className={className} viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+  return <svg ref={name === "spinner" ? syncSpinner : undefined} onAnimationStart={name === "spinner" ? (event) => syncSpinner(event.currentTarget) : undefined}
+    className={className} viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
     strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {name === "spinner" && <circle cx={12} cy={12} r={9} opacity={0.22} />}
     {paths[name] && <path d={paths[name]} />}

@@ -59,12 +59,12 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                   </button>
                 </div>
                 {request.message && <p id="confirm-message" className="muted confirm-message">{request.message}</p>}
-                <div className="inline-form confirm-actions">
-                  <button type="button" className={request.danger ? "secondary danger" : "primary"}
-                    autoFocus onClick={() => settle(true)}>{request.confirmLabel || "Confirm"}</button>
+                <div className="inline-form modal-actions confirm-actions">
                   <button type="button" className="secondary" onClick={() => settle(false)}>
                     {request.cancelLabel || "Cancel"}
                   </button>
+                  <button type="button" className={request.danger ? "secondary danger" : "primary"}
+                    autoFocus onClick={() => settle(true)}>{request.confirmLabel || "Confirm"}</button>
                 </div>
               </div>
             </Dialog.Content>

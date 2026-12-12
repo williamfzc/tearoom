@@ -9,8 +9,8 @@ import { transport } from "../ipc/transport";
 import { Icon } from "./Icon";
 import { openLightbox, type PreviewTarget } from "./MediaPreview";
 
-interface Item { id: number; file: File; status: "uploading" | "ready" | "error"; error?: string; ref?: AttachmentRef; previewUrl?: string }
-export interface AttachmentHandle { refs(): AttachmentRef[]; clearSent(refs: AttachmentRef[]): void; trigger(): void }
+interface Item { id: number; file?: File; status: "uploading" | "ready" | "error"; error?: string; ref?: AttachmentRef; previewUrl?: string }
+export interface AttachmentHandle { refs(): AttachmentRef[]; clearSent(refs: AttachmentRef[]): void; restoreRefs(refs: AttachmentRef[]): void; trigger(): void }
 export interface AttachmentState { total: number; ready: number; waiting: number }
 interface Props { scope: "project" | "task"; id: string; name: string; editor: Editor | null; onChange(state: AttachmentState): void }
 const MAX_FILE = 16 * 1024 * 1024;
@@ -78,6 +78,7 @@ export const Attachments = forwardRef<AttachmentHandle, Props>(function Attachme
   useImperativeHandle(ref, () => ({
     refs: () => items.flatMap((item) => item.ref ? [item.ref] : []),
     clearSent: (refs) => setItems((current) => current.filter((item) => !item.ref || !refs.includes(item.ref))),
+    restoreRefs: (refs) => setItems(refs.map((attachment) => ({ id: nextId.current++, status: "ready" as const, ref: attachment }))),
     trigger: () => input.current?.click(),
   }), [items]);
 
@@ -108,9 +109,9 @@ export const Attachments = forwardRef<AttachmentHandle, Props>(function Attachme
   };
 
   const add = (files: File[], normalize = false) => {
-    const existing = new Set(itemsRef.current.map((item) => item.ref?.name || item.file.name));
+    const existing = new Set(itemsRef.current.map((item) => item.ref?.name || item.file?.name || ""));
     const list = normalize ? files.map((file) => normalizePastedFile(file, existing)) : files;
-    if (itemsRef.current.length + list.length > 8 || [...itemsRef.current.map((item) => item.file.size), ...list.map((file) => file.size)].reduce((sum, size) => sum + size, 0) > 64 * 1024 * 1024) {
+    if (itemsRef.current.length + list.length > 8 || [...itemsRef.current.map((item) => item.ref?.size ?? item.file?.size ?? 0), ...list.map((file) => file.size)].reduce((sum, size) => sum + size, 0) > 64 * 1024 * 1024) {
       setFeedback("Attach up to 8 files and 64 MiB per message.");
       return;
     }
@@ -121,21 +122,21 @@ export const Attachments = forwardRef<AttachmentHandle, Props>(function Attachme
   useLayoutEffect(() => onChange({ total: items.length, ready, waiting: items.length - ready }), [items.length, ready, onChange]);
   return <>
     {items.length > 0 && <div className="attachment-list">{items.map((item, index) => {
-      const label = item.ref?.name || item.file.name;
+      const label = item.ref?.name || item.file?.name || "Attachment";
       return item.previewUrl ? (
         <div className={`attachment-chip attachment-thumb is-${item.status}`} key={item.id} title={item.error || label}>
           <button type="button" className="attachment-thumb-btn" aria-label={`Preview ${label}`} onClick={() => openLightbox(label, item.previewUrl!)}>
             <img className="attachment-thumb-img" src={item.previewUrl} alt={label} />
           </button>
           {item.status === "uploading" && <span className="attachment-thumb-badge" aria-label="Uploading"><Icon name="spinner" size={11} className="spin-icon" /></span>}
-          {item.status === "error" && <button type="button" className="secondary attachment-thumb-retry" onClick={() => void upload(item.file, item)}>Retry</button>}
-          <button type="button" className="icon-button attachment-thumb-remove" aria-label={`Remove ${item.file.name}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}><Icon name="close" size={11} /></button>
+          {item.status === "error" && item.file && <button type="button" className="secondary attachment-thumb-retry" onClick={() => void upload(item.file!, item)}>Retry</button>}
+          <button type="button" className="icon-button attachment-thumb-remove" aria-label={`Remove ${label}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}><Icon name="close" size={11} /></button>
         </div>
       ) : (
         <div className={`attachment-chip is-${item.status}`} key={item.id}>
           <span className="attachment-name">{label}</span>{item.status === "uploading" && <span className="inline-loading is-compact"><Icon name="spinner" size={11} className="spin-icon" />Uploading…</span>}{item.error && <span className="error">{item.error}</span>}
-          {item.status === "error" && <button type="button" className="secondary" onClick={() => void upload(item.file, item)}>Retry</button>}
-          <button type="button" className="icon-button" aria-label={`Remove ${item.file.name}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}><Icon name="close" size={13} /></button>
+          {item.status === "error" && item.file && <button type="button" className="secondary" onClick={() => void upload(item.file!, item)}>Retry</button>}
+          <button type="button" className="icon-button" aria-label={`Remove ${label}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}><Icon name="close" size={13} /></button>
         </div>
       );
     })}</div>}
@@ -179,7 +180,7 @@ function dataUrlBlob(dataUrl: string, mime: string) {
 
 export function AttachmentLinks({ scope, id, refs, onOpenFile }: { scope: "project" | "task"; id: string; refs: AttachmentRef[]; onOpenFile?: (target: PreviewTarget) => void }) {
   if (!refs.length) return null;
-  return <div className="attachment-links">{refs.map((ref) => <button type="button" className="file-chip attachment-link" key={`${ref.name}:${ref.file}`} onClick={async (event) => {
+  return <div className="attachment-links">{refs.map((ref) => <button type="button" data-drawer-trigger className="file-chip attachment-link" key={`${ref.name}:${ref.file}`} onClick={async (event) => {
     const button = event.currentTarget; button.disabled = true;
     try { const result: any = scope === "project" ? await transport.projectFilePreview({ project: id, file: ref.file, mime: ref.mime }) : await transport.taskPreview({ task: id, file: ref.file, mime: ref.mime });
       if (result.kind === "download" && result.dataUrl) downloadBlob(dataUrlBlob(result.dataUrl, result.mime || ref.mime), ref.name);

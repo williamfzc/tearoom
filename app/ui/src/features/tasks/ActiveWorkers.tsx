@@ -34,7 +34,7 @@ export function ActiveWorkers({ task, workers, onTerminal }: {
   return <section className="active-workers is-needs">
     <div className="needs-strip active-worker-needs">
       <div className="needs-strip-info"><span className="needs-strip-text">Needs you · {label}</span></div>
-      <button className="secondary" type="button" onClick={() => onTerminal(blockedId, `${agent} · ${blockedId}`)}>Open terminal</button>
+      <button className="secondary" type="button" data-drawer-trigger onClick={() => onTerminal(blockedId, `${agent} · ${blockedId}`)}>Open terminal</button>
     </div>
   </section>;
 }
@@ -74,13 +74,16 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
         || (worker.state === "launching" ? "Launching…" : worker.state === "pending" ? "Queued" : "");
       return <div className="active-worker-row is-clickable" key={worker.id} data-worker-id={worker.id}>
         <div className="worker-row-head">
-          <button type="button" className="worker-row-trigger" onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}>
+          <button type="button" data-drawer-trigger className="worker-row-trigger"
+            aria-label={`Open ${agent} worker terminal`} title={`Open ${agent} worker terminal`}
+            onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}>
             <span className="worker-row-meta">
               <span className={`live-dot ${worker.state === "running" ? "is-working" : "is-waking"}`} role="img" aria-label={worker.state} />
               <span className="active-worker-name" title={worker.id}>{agent}</span>
               {model && <span className="worker-model" title={model}>{model}</span>}
               <span className="worker-meta-seq">{worker.prompt_seq ? `e${worker.prompt_seq}` : ""}</span>
               {worker.started_ms != null && <LiveTime since={worker.started_ms} className="worker-duration" />}
+              <Icon name="terminal" size={13} className="direct-cue" />
             </span>
             <span className="worker-row-lines">
               <span className="active-worker-goal active-worker-summary" title={prompt || undefined}>{firstPromptLine || worker.id}</span>
@@ -88,8 +91,6 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
             </span>
           </button>
           <span className="worker-row-actions">
-            <button className="terminal-trigger" type="button" aria-label="Open Worker terminal"
-              onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}><Icon name="terminal" size={14} /></button>
             <button className="danger-btn" type="button" disabled={worker.stop_requested}
               onClick={() => void mutate(() => transport.workerStop({ worker: worker.id }))}>Stop</button>
           </span>

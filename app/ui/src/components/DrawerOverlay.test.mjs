@@ -1,0 +1,184 @@
+/**
+ * Regression tests for right-hand drawer topbar layout and I-UI-4 overlay dismissal.
+ *   node --test src/components/DrawerOverlay.test.mjs
+ */
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+
+let server;
+let resolveOutsidePointerDismiss;
+let DRAWER_KEEP_SELECTOR;
+let FilePreviewDrawer;
+let TerminalDrawer;
+let ActiveWorkers;
+let ProjectWakes;
+let BotSchedulesModal;
+
+before(async () => {
+  if (!globalThis.location) {
+    globalThis.location = { protocol: "tauri:", hostname: "localhost" };
+  }
+  if (!globalThis.window) {
+    globalThis.window = {
+      __TAURI_INTERNALS__: { invoke() {} },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    };
+  }
+  if (!globalThis.document) {
+    globalThis.document = {
+      documentElement: {
+        dataset: {},
+        style: { setProperty() {}, removeProperty() {} },
+      },
+    };
+  }
+  server = await createServer({
+    root: fileURLToPath(new URL("../..", import.meta.url)),
+    server: { middlewareMode: true, hmr: false },
+    appType: "custom",
+    logLevel: "error",
+    optimizeDeps: { noDiscovery: true, include: [] },
+    ssr: { noExternal: ["@xterm/xterm", "@xterm/addon-fit"] },
+  });
+  ({ resolveOutsidePointerDismiss, DRAWER_KEEP_SELECTOR } = await server.ssrLoadModule("/src/Shell.tsx"));
+  ({ FilePreviewDrawer } = await server.ssrLoadModule("/src/components/MediaPreview.tsx"));
+  ({ TerminalDrawer } = await server.ssrLoadModule("/src/components/TerminalDrawer.tsx"));
+  ({ ActiveWorkers } = await server.ssrLoadModule("/src/features/tasks/ActiveWorkers.tsx"));
+  ({ ProjectWakes } = await server.ssrLoadModule("/src/features/projects/ProjectWakes.tsx"));
+  ({ BotSchedulesModal } = await server.ssrLoadModule("/src/features/bots/BotSchedulesModal.tsx"));
+});
+
+after(() => server.close());
+
+const noop = () => {};
+const noopAsync = async () => true;
+
+test("I-UI-4: outside pointerdown never dismisses drawer or Task Side Peek while a floating menu is open", () => {
+  const result = resolveOutsidePointerDismiss({
+    button: 0,
+    modalOpen: false,
+    popoverOpen: true,
+    previewOpen: false,
+    previewFull: false,
+    drawerOpen: true,
+    taskOpen: true,
+    matchesTarget: () => false,
+  });
+  assert.equal(result, "none");
+});
+
+test("I-UI-4: clicking a [data-drawer-trigger] button does not pre-close an open drawer", () => {
+  const result = resolveOutsidePointerDismiss({
+    button: 0,
+    modalOpen: false,
+    popoverOpen: false,
+    previewOpen: false,
+    previewFull: false,
+    drawerOpen: true,
+    taskOpen: true,
+    matchesTarget: (selector) => selector === DRAWER_KEEP_SELECTOR,
+  });
+  assert.equal(result, "none");
+});
+
+test("I-UI-4: outside pointerdown dismisses strictly one layer at a time (preview -> drawer -> task)", () => {
+  const base = {
+    button: 0,
+    modalOpen: false,
+    popoverOpen: false,
+    previewFull: false,
+    matchesTarget: () => false,
+  };
+  assert.equal(resolveOutsidePointerDismiss({ ...base, previewOpen: true, drawerOpen: true, taskOpen: true }), "preview");
+  assert.equal(resolveOutsidePointerDismiss({ ...base, previewOpen: false, drawerOpen: true, taskOpen: true }), "drawer");
+  assert.equal(resolveOutsidePointerDismiss({ ...base, previewOpen: false, drawerOpen: false, taskOpen: true }), "task");
+});
+
+test("FilePreviewDrawer places Close and Expand on the left, title in the middle, and Open folder on the right", () => {
+  const markup = renderToStaticMarkup(
+    React.createElement(FilePreviewDrawer, {
+      target: { scope: "task", id: "task-1", file: "report.md" },
+      full: false,
+      onToggleFull: noop,
+      onClose: noop,
+    }),
+  );
+  const closeIdx = markup.indexOf('aria-label="Close preview"');
+  const expandIdx = markup.indexOf('aria-label="Full screen"');
+  const nameIdx = markup.indexOf('class="drawer-name mono"');
+  const folderIdx = markup.indexOf(">Open folder<");
+  assert.ok(
+    closeIdx > -1 && expandIdx > closeIdx && nameIdx > expandIdx && folderIdx > nameIdx,
+    "expected Close -> Expand -> Title -> Open folder ordering",
+  );
+});
+
+test("TerminalDrawer places Close and Expand on the left, title in the middle, and status on the right", () => {
+  const markup = renderToStaticMarkup(React.createElement(TerminalDrawer, {}));
+  const closeIdx = markup.indexOf('id="drawer-close"');
+  const expandIdx = markup.indexOf('id="drawer-fullscreen"');
+  const titleIdx = markup.indexOf('id="drawer-title"');
+  const statusIdx = markup.indexOf('id="drawer-status"');
+  assert.ok(
+    closeIdx > -1 && expandIdx > closeIdx && titleIdx > expandIdx && statusIdx > titleIdx,
+    "expected #drawer-close -> #drawer-fullscreen -> #drawer-title -> #drawer-status ordering",
+  );
+});
+
+test("ActiveWorkers blocked Open terminal button carries data-drawer-trigger", () => {
+  const markup = renderToStaticMarkup(
+    React.createElement(ActiveWorkers, {
+      task: {
+        id: "task-10",
+        projectId: "proj-1",
+        number: 10,
+        title: "Fix drawer",
+        status: "in_progress",
+        assignees: [],
+        tags: [],
+        needsYou: [{ reason: "blocked", worker: "w-1", state: "blocked" }],
+        openAsks: [],
+        updated: "2026-12-12T00:00:00Z",
+      },
+      workers: [{ id: "w-1", state: "running", panelStatus: "blocked", command: ["pi"] }],
+      onTerminal: noop,
+      mutate: noopAsync,
+    }),
+  );
+  assert.match(markup, /data-drawer-trigger="true"[^>]*>Open terminal<\/button>/);
+});
+
+test("Direct Manipulation: running ProjectWakes row and BotSchedulesModal status trigger drawer directly without terminal-trigger", () => {
+  const wakesHtml = renderToStaticMarkup(
+    React.createElement(ProjectWakes, {
+      project: "proj-1",
+      bots: [{ id: "bot-1", name: "pi" }],
+      wakes: [{ seq: 5, text: "Nightly check", schedule: { every: 3600 }, running: { name: "w-5", occurrence: 3 } }],
+      onWakeTerminal: noop,
+    }),
+  );
+  assert.match(wakesHtml, /<button type="button" data-drawer-trigger="true" class="task-row-main wake-row-trigger"[^>]*aria-label="Open Wake e5 terminal"[\s\S]*?live-dot is-working[\s\S]*?class="direct-cue"/);
+  assert.doesNotMatch(wakesHtml, /terminal-trigger/);
+  assert.match(wakesHtml, />Pause<\/button><button type="button" class="secondary">Run now<\/button><button type="button" class="secondary">Cancel<\/button>/);
+
+  const schedulesHtml = renderToStaticMarkup(
+    React.createElement(BotSchedulesModal, {
+      bot: { id: "bot-1", name: "pi", directProjectId: "p-direct" },
+      wakes: [{ seq: 8, text: "Morning digest", schedule: { cron: "0 9 * * *" }, running: { name: "w-8", occurrence: 1 } }],
+      agents: [],
+      onCancel: noop,
+      onWakeTerminal: noop,
+      onChanged: noopAsync,
+    }),
+  );
+  assert.match(schedulesHtml, /<button type="button" data-drawer-trigger="true" class="schedule-status is-clickable"[^>]*aria-label="Open Wake e8 terminal"[\s\S]*?live-dot is-working[\s\S]*?Running[\s\S]*?class="direct-cue"/);
+  assert.doesNotMatch(schedulesHtml, /terminal-trigger/);
+  assert.match(schedulesHtml, />Pause<\/button><button type="button" class="secondary">Run now<\/button><button type="button" class="secondary">Cancel<\/button>/);
+});

@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { botLiveState, deliveryHint } from "./liveState.ts";
+import { botLiveState, botSessionStoppable, deliveryHint } from "./liveState.ts";
 
 const target = (name, working = false) => ({ name, working });
 
@@ -41,4 +41,14 @@ test("enter_followup mode flips the working hint wording", () => {
 
 test("unread work presents as working without a separate waking label", () => {
   assert.deepEqual(botLiveState({ unread: 1 }), { tone: "working", label: "Working", detail: "", live: true });
+});
+
+test("only the current session's working or blocked terminal can be stopped", () => {
+  for (const status of ["working", "blocked", { state: "working" }, { status: "blocked" }]) {
+    assert.equal(botSessionStoppable({ status }), true, JSON.stringify(status));
+  }
+  for (const session of [null, {}, { status: "idle" }, { status: "done" }, { status: "error" }, { unread: 3 }, { status: "idle", attention: "Needs input" }]) {
+    assert.equal(botSessionStoppable(session), false, JSON.stringify(session));
+  }
+  assert.equal(botSessionStoppable({ status: "working", attention: "Needs input" }), true);
 });

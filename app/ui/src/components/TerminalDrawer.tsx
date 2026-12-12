@@ -137,18 +137,9 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     requestAnimationFrame(() => document.getElementById("drawer-close")?.focus({ preventScroll: true }));
   }, [close, hide]);
 
-  useImperativeHandle(ref, () => ({
-    get open() { return sessionRef.current !== null; },
-    show,
-    close,
-  }), [close, show]);
-
+  useImperativeHandle(ref, () => ({ get open() { return sessionRef.current !== null; }, show, close }), [close, show]);
   useLayoutEffect(() => { onModeChange?.(session ? full ? "full" : "split" : "closed"); }, [session, full, onModeChange]);
-
-  const setFullScreen = useCallback((next: boolean) => {
-    setFull(next);
-    fit();
-  }, [fit]);
+  const setFullScreen = useCallback((next: boolean) => { setFull(next); fit(); }, [fit]);
 
   const attach = useCallback(async (run: number, target: PanelTarget) => {
     await new Promise<void>((resolve) => {
@@ -249,7 +240,13 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   useEffect(() => {
     const drawer = drawerRef.current;
     if (!drawer) return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); close(); } };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      if (event.target instanceof Element && event.target.closest(".xterm-helper-textarea")) return;
+      event.preventDefault();
+      close();
+    };
     drawer.addEventListener("keydown", onKeyDown);
     return () => drawer.removeEventListener("keydown", onKeyDown);
   }, [close]);
@@ -274,13 +271,13 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   return (
     <aside id="drawer" ref={drawerRef} className={`drawer${full ? " fullscreen" : ""}`} aria-label="Live terminal" hidden={!session}>
       <header className="drawer-head" data-tauri-drag-region="deep">
+        <button id="drawer-close" className="drawer-close" type="button" aria-label="Close terminal" onClick={close}><Icon name="close" size={15} /></button>
+        <button id="drawer-fullscreen" className="icon-button" type="button" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} onClick={() => setFullScreen(!full)}><Icon name={full ? "collapse" : "expand"} size={15} /></button>
         <span id="drawer-title" className="drawer-name">{session?.label || "Terminal"}</span>
         <span id="drawer-status" className={`drawer-status state-pill is-compact is-${tone}`} data-state={status.state} role="status">
           <span className={`live-dot is-${tone}`} aria-hidden="true" />{status.text}
         </span>
-        <button id="drawer-fullscreen" className="icon-button" type="button" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} onClick={() => setFullScreen(!full)}><Icon name={full ? "collapse" : "expand"} size={15} /></button>
         {stopVisible && <button id="drawer-stop" className="drawer-action" type="button" disabled={actionDisabled} title="Stop this Worker" onClick={() => void stop()}>Stop</button>}
-        <button id="drawer-close" className="drawer-close" type="button" aria-label="Close terminal" onClick={close}><Icon name="close" size={15} /></button>
       </header>
       <div id="drawer-location" className="drawer-context" hidden={!location}>{location}</div>
       <div id="drawer-feedback" className="drawer-feedback" role="status" hidden={!feedback}>{feedback}</div>

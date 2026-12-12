@@ -9,7 +9,7 @@ RELEASE_TAG ?= v0.0.0-dev
 RELEASE_DIR ?= dist/releases/$(RELEASE_TAG)
 RELEASE_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 RELEASE_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
-.PHONY: all build cli server-build server-test server-fmt server-vet frontend-install frontend-typecheck frontend-build app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
+.PHONY: all build cli server-build server-test server-fmt server-vet frontend-install frontend-typecheck frontend-test frontend-build app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
 
 all: build
 
@@ -42,6 +42,9 @@ frontend-install:
 frontend-typecheck: frontend-install
 	$(PNPM) --dir app/ui typecheck
 
+frontend-test: frontend-install
+	node --test --test-concurrency=1 $$(find app/ui/src -name '*.test.mjs' | sort)
+
 frontend-build: frontend-typecheck
 	$(PNPM) --dir app/ui build
 
@@ -62,7 +65,7 @@ app-build: frontend-build
 	$(CARGO) build --locked --manifest-path $(APP_MANIFEST)
 
 app-dev: frontend-install
-	cd app && TEAROOM_DEV_CARGO="$(CARGO)" npm exec --yes --package=@tauri-apps/cli@$(TAURI_CLI_VERSION) -- tauri dev --runner ../scripts/app-dev-cargo.sh $(APP_DEV_ARGS) -- --locked
+	cd app && TEAROOM_DEV_CARGO="$(CARGO)" npm exec --yes --package=@tauri-apps/cli@$(TAURI_CLI_VERSION) -- tauri dev --runner ../scripts/app-dev-cargo.sh $(APP_DEV_ARGS) -- --locked --no-default-features
 
 # The desktop app is an Outside face over the same Store; its command-layer
 # tests join the check chain like the CLI's. They drive the real `tearoom`
@@ -121,7 +124,7 @@ docs:
 release-test:
 	python3 scripts/test-release-package.py
 
-check: fmt vet test server-test app-test journeys target-room target-replay check-evals line-budget docs release-test
+check: fmt vet frontend-test test server-test app-test journeys target-room target-replay check-evals line-budget docs release-test
 
 # Each target must be built on a matching native runner, then assembled.
 release-target:

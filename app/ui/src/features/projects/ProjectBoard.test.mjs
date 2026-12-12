@@ -52,10 +52,10 @@ test("a board with only finished Tasks collapses Done and Canceled", () => {
   assert.match(html, /<span>Canceled 1<\/span>/);
 });
 
-test("an idle board shows the All clear panel with a Create task action", () => {
+test("an idle board shows the All clear panel without a duplicate Create Task button", () => {
   const html = render([task({ id: "done-1", status: "delivered" })]);
-  assert.match(html, /All clear — no active tasks\./);
-  assert.match(html, />Create task<\/button>/);
+  assert.match(html, /All clear — no active Tasks\./);
+  assert.doesNotMatch(html, />Create [Tt]ask<\/button>/);
 });
 
 test("an open Task keeps the idle panel away and Done collapsed", () => {
@@ -70,8 +70,15 @@ test("an open Task keeps the idle panel away and Done collapsed", () => {
 
 test("a project with no Tasks keeps the existing empty state", () => {
   const html = render([]);
-  assert.match(html, /No tasks yet/);
+  assert.match(html, /No Tasks yet/);
   assert.doesNotMatch(html, /All clear/);
+});
+
+test("filter bar stays hidden for small boards (<5 Tasks) and appears at 5+ Tasks", () => {
+  const small = render([1, 2, 3, 4].map((n) => task({ id: `t-${n}`, number: n, title: `Task ${n}` })));
+  assert.doesNotMatch(small, /class="task-filters"/);
+  const large = render([1, 2, 3, 4, 5].map((n) => task({ id: `t-${n}`, number: n, title: `Task ${n}` })));
+  assert.match(large, /class="task-filters"/);
 });
 
 test("the default plan marks finished groups collapsed and the board idle", () => {
@@ -146,4 +153,34 @@ test("a query with no matches leaves finished groups closed", () => {
   assert.equal(result.visible.length, 0);
   assert.equal(group(result, "delivered").forceOpen, false);
   assert.equal(result.idle, false);
+});
+
+test("openAsks without needsYou entries still places a Task in Needs you (shared with WorkspaceRail)", () => {
+  const result = plan([
+    task({ id: "ask-only", status: "waiting", needsYou: [], openAsks: [{ seq: 4, text: "Approve?" }] }),
+  ]);
+  assert.equal(group(result, "needs").rows.length, 1);
+  assert.equal(group(result, "waiting").rows.length, 0);
+  assert.equal(result.idle, false);
+});
+
+test("TaskRow renders up to 3 tags as neutral pills and collapses overflow into +N", () => {
+  const untagged = render([task({ id: "t-plain", number: 1, title: "Plain", tags: [] })]);
+  assert.doesNotMatch(untagged, /class="task-row-tags"/);
+
+  const tagged = render([task({ id: "t-tags", number: 2, title: "Tagged", tags: ["ui", "tags", "board"] })]);
+  assert.match(tagged, /class="task-row-tags"/);
+  assert.match(tagged, /class="task-tag-pill"[^>]*>#ui<\/span>/);
+  assert.match(tagged, /class="task-tag-pill"[^>]*>#tags<\/span>/);
+  assert.match(tagged, /class="task-tag-pill"[^>]*>#board<\/span>/);
+  assert.doesNotMatch(tagged, /is-more/);
+
+  const overflow = render([
+    task({ id: "t-many", number: 3, title: "Many", tags: ["a", "b", "c", "d", "e"] }),
+  ]);
+  assert.match(overflow, /class="task-tag-pill"[^>]*>#a<\/span>/);
+  assert.match(overflow, /class="task-tag-pill"[^>]*>#b<\/span>/);
+  assert.match(overflow, /class="task-tag-pill"[^>]*>#c<\/span>/);
+  assert.doesNotMatch(overflow, />#d<\/span>/);
+  assert.match(overflow, /class="task-tag-pill is-more" title="#d, #e">\+2<\/span>/);
 });

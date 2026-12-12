@@ -24,8 +24,12 @@ const localTimezone = () => {
 };
 
 export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, onWakeTerminal, onChanged }: Props) {
-  const allowedAgents = agents.filter((agent) => agent.installed && (workerPolicy?.agents?.[agent.id]?.allowed ?? agent.id === workerPolicy?.defaultAgent));
-  const workerAgents = allowedAgents.length ? allowedAgents : agents.filter((agent) => agent.installed);
+  const workerAgents = workerPolicy
+    ? workerPolicy.priority.flatMap((id) => {
+      const agent = agents.find((item) => item.id === id && item.installed && workerPolicy.agents[id]?.allowed);
+      return agent ? [agent] : [];
+    })
+    : agents.filter((agent) => agent.installed);
   const [creating, setCreating] = useState(false);
   const [busyKey, setBusyKey] = useState("");
   const [error, setError] = useState("");
@@ -37,7 +41,7 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
   const [unit, setUnit] = useState<"minutes" | "hours">("minutes");
   const [targetKind, setTargetKind] = useState<"worker" | "bot">(workerAgents.length ? "worker" : "bot");
   const [workerAgent, setWorkerAgent] = useState(
-    workerAgents.find((agent) => agent.id === workerPolicy?.defaultAgent)?.id || workerAgents[0]?.id || "",
+    workerAgents[0]?.id || "",
   );
   const [workerModel, setWorkerModel] = useState("");
   const [workerPrompt, setWorkerPrompt] = useState("");
@@ -92,9 +96,11 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
     <div className="modal-head">
       <h2>@{bot.name} · Schedules</h2>
       <div className="head-actions">
-        <button type="button" className={creating ? "secondary" : "primary"} onClick={() => { setError(""); setCreating((v) => !v); }}>
-          {creating ? "Back to list" : "+ New schedule"}
-        </button>
+        {!creating && (
+          <button type="button" className="primary" onClick={() => { setError(""); setCreating(true); }}>
+            + New schedule
+          </button>
+        )}
         <button type="button" className="icon-button" aria-label="Close" onClick={onCancel}><Icon name="close" size={15} /></button>
       </div>
     </div>
@@ -144,9 +150,9 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
               options={[{ value: "failure", label: "Command fails" }, { value: "success", label: "Command succeeds" }]} /></div>}
         </div>
       </details>
-      <div className="inline-form">
-        <button type="submit" className="primary" disabled={busyKey === "create"}>{busyKey === "create" ? "Saving…" : "Save schedule"}</button>
+      <div className="inline-form modal-actions">
         <button type="button" className="secondary" onClick={() => setCreating(false)}>Cancel</button>
+        <button type="submit" className="primary" disabled={busyKey === "create"}>{busyKey === "create" ? "Saving…" : "Save schedule"}</button>
       </div>
     </form> : wakes.length ? <div className="schedule-list">
       {wakes.map((wake) => {
@@ -158,7 +164,13 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
           <div className="schedule-head">
             <span className="task-row-num">e{wake.seq}</span>
             <strong className="schedule-title">{wake.text || "Scheduled wake"}</strong>
-            <span className="schedule-status">{wake.running && <span className="live-dot is-working" aria-hidden="true" />}{status}</span>
+            {wake.running?.name && onWakeTerminal ? (
+              <button type="button" data-drawer-trigger className="schedule-status is-clickable"
+                aria-label={`Open Wake e${wake.seq} terminal`} title={`Open Wake e${wake.seq} terminal`}
+                onClick={() => { onCancel(); onWakeTerminal(bot.directProjectId, wake.seq, wake.running!.occurrence); }}>
+                <span className="live-dot is-working" aria-hidden="true" /><span>{status}</span><Icon name="terminal" size={13} className="direct-cue" />
+              </button>
+            ) : <span className="schedule-status">{wake.running && <span className="live-dot is-working" aria-hidden="true" />}{status}</span>}
           </div>
           <div className="schedule-meta">{summary}</div>
           {hasDetail && <details className="schedule-details">
@@ -168,8 +180,6 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
             {wake.lastOutcome?.tail && <pre className="schedule-tail">{wake.lastOutcome.tail}</pre>}
           </details>}
           <div className="schedule-actions">
-            {wake.running?.name && onWakeTerminal && <button type="button" className="terminal-trigger" aria-label="Open Wake terminal"
-              onClick={() => { onCancel(); onWakeTerminal(bot.directProjectId, wake.seq, wake.running!.occurrence); }}><Icon name="terminal" size={14} /></button>}
             <button type="button" className="secondary" disabled={Boolean(busyKey)}
               onClick={() => void runAction(`${wake.seq}:toggle`, () => (wake.paused ? transport.wakeResume : transport.wakePause)({ project: bot.directProjectId, wakeSeq: wake.seq }))}>
               {wake.paused ? "Resume" : "Pause"}

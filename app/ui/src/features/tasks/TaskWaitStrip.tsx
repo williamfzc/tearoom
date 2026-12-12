@@ -28,20 +28,26 @@ export function TaskWaitStrip({ projectId, waitingWake, bots, onWakeTerminal, on
   };
   const timing = wakeNextRunLabel(waitingWake.nextRun) || wakeScheduleLabel(waitingWake.schedule);
   const recipients = (waitingWake.to ?? []).map((id) => `@${bots.find((b) => b.id === id)?.name || id}`).join(", ");
+  const headBody = <>
+    {waitingWake.running?.name && <span className="live-dot is-working" aria-hidden="true" />}
+    <span className="wait-strip-badge">Waiting</span>
+    <span className="wait-strip-title">{waitingWake.text || "Waiting"}</span>
+    <span className="wait-strip-timing">{timing}</span>
+  </>;
   return <div className="wait-strip" data-wake-seq={waitingWake.seq}>
-    <div className="wait-strip-head">
-      <span className="wait-strip-badge">Waiting</span>
-      <span className="wait-strip-title">{waitingWake.text || "Waiting"}</span>
-      <span className="wait-strip-timing">{timing}</span>
-    </div>
+    {waitingWake.running?.name && onWakeTerminal ? (
+      <button type="button" data-drawer-trigger className="wait-strip-head is-clickable"
+        aria-label="Open Wait terminal" title="Open Wait terminal"
+        onClick={() => onWakeTerminal(projectId, waitingWake.seq, waitingWake.running!.occurrence)}>
+        {headBody}<Icon name="terminal" size={13} className="direct-cue" />
+      </button>
+    ) : <div className="wait-strip-head">{headBody}</div>}
     <div className="wait-strip-foot">
       {(waitingWake.run?.command?.length || recipients) ? <div className="wait-strip-meta">
         {waitingWake.run?.command?.length ? <span className="mono">{formatCommandArgv(waitingWake.run.command)}</span> : null}
         {recipients && <span>Wakes {recipients}</span>}
       </div> : <span />}
       <div className="wait-strip-actions">
-        {waitingWake.running?.name && onWakeTerminal && <button type="button" className="terminal-trigger" aria-label="Open Wait terminal"
-          onClick={() => onWakeTerminal(projectId, waitingWake.seq, waitingWake.running!.occurrence)}><Icon name="terminal" size={14} /></button>}
         <button type="button" className="secondary" disabled={busy}
           onClick={() => void act(() => transport.wakeTrigger({ project: projectId, wakeSeq: waitingWake.seq }))}>Run now</button>
         <button type="button" className="secondary" disabled={busy}

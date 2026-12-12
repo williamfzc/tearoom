@@ -598,8 +598,13 @@ async function runScenario(browser, { name, body, options = {} }) {
           const assigned = (args.assignBots || []).filter((id) => !item.assignees.includes(id));
           for (const b of args.assignBots || []) if (!item.assignees.includes(b)) item.assignees.push(b);
           if (args.unassignBots?.length) item.assignees = item.assignees.filter((b) => !args.unassignBots.includes(b));
-          if (args.handoff && args.assignBots?.length) {
-            const record = addRecord("task", item.id, "owner", { type: "task_updated", assigned, handoff: args.assignBots, woke: args.assignBots });
+          if (assigned.length || (args.handoff && args.assignBots?.length)) {
+            const payload = { type: "task_updated", assigned };
+            if (args.handoff && args.assignBots?.length) {
+              payload.handoff = args.assignBots;
+              payload.woke = args.assignBots;
+            }
+            const record = addRecord("task", item.id, "owner", payload);
             item.latestActivity = { kind: "task_updated", author: "owner", at: record.at, text: "" };
           }
           syncProject(project(item.projectId));
@@ -881,7 +886,7 @@ scenario("Projects, Bot Direct Chat, attachments, and Task Workers", async (page
     && (await activeBar.textContent()).includes("pi")
     && (await activeBar.textContent()).includes("Verify the current change")
     && /\d+s/.test(await activeBar.locator(".worker-duration").textContent())
-    && await activeBar.getByRole("button", { name: "Open Worker terminal" }).isVisible()
+    && await activeBar.getByRole("button", { name: /^Open .* worker terminal$/ }).isVisible()
     && await activeBar.getByRole("button", { name: "Stop", exact: true }).isVisible());
   const wireRow = await page.evaluate(async (tid) => {
     const res = await window.__TAURI_INTERNALS__.invoke("worker_list", { task: tid });
@@ -1081,37 +1086,28 @@ scenario("Task assignees, Decisions, Timeline, Workspace, and Delivery", async (
 
   // Assign both Bots via inline '+' popover
   await page.locator("#side-peek .assignee-add").click();
-  await page.locator(".assignee-menu").getByRole("menuitem", { name: "Assign @pi", exact: true }).click();
+  await page.locator(".assignee-menu").getByRole("menuitem", { name: "@pi", exact: true }).click();
+  await page.locator(".assignee-menu").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 1);
   await page.locator("#side-peek .assignee-add").click();
-  await page.locator(".assignee-menu").getByRole("menuitem", { name: "Hand off to @reviewer" }).click();
+  await page.locator(".assignee-menu").getByRole("menuitem", { name: "@reviewer", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 2);
-  check("A handoff queues one named Bot while ordinary assignment keeps ownership only",
-    await page.locator("#side-peek").getByText("→ Handoff queued for @reviewer", { exact: true }).count() === 1
-    && await page.evaluate(() => window.__STATE__.calls.filter((c) => c.cmd === "task_update" && c.args.assignBots).map((c) => Boolean(c.args.handoff)).join(",") === "false,true"));
+  check("Inline assignee menu assigns Bots without triggering handoff",
+    await page.evaluate(() => window.__STATE__.calls.filter((c) => c.cmd === "task_update" && c.args.assignBots).map((c) => Boolean(c.args.handoff)).join(",") === "false,false"));
   check("Task meta strip adds Assignee pills and updates Comment wake hint",
     (await page.locator("#side-peek .task-comment-hint").textContent()).includes("@pi, @reviewer"));
-  await page.locator("#side-peek .assignee-add").click();
-  await page.locator(".assignee-menu").getByRole("menuitem", { name: "Hand off to @pi" }).click();
-  await page.getByText(/handed off to @pi/).waitFor();
-  check("An existing assignee can receive another explicit handoff",
-    await page.locator("#side-peek .assignee-pill").count() === 2
-    && await page.evaluate(() => window.__STATE__.calls.some((c) => c.cmd === "task_update" && c.args.handoff && c.args.assignBots?.[0] === window.__STATE__.bots[0].id)));
   await page.waitForFunction((id) => {
     const records = window.__STATE__.taskRecords.get(`task:${id}`);
     const at = records?.at(-1)?.at;
     return at && document.querySelector(`.task-row[data-task-id="${id}"] .task-row-relative`)?.dataset.relativeTime === at;
   }, taskId);
   check("Task list time follows the latest activity record", true);
-  const filter = page.getByRole("searchbox", { name: "Filter Tasks" });
-  await filter.focus();
   // Advance the clock without changing the rendered node or the Record.
   const now = await page.evaluate(() => Date.now());
   await page.clock.setFixedTime(new Date(now + 120000));
   await page.waitForFunction((id) => document.querySelector(`.task-row[data-task-id="${id}"] .task-row-relative`)?.textContent === "2m", taskId);
   check("Task list relative time advances without a board refresh", true);
   await page.clock.setFixedTime(new Date());
-  await filter.blur();
 
   // Seed a Task-scoped Decision + Worker run + status change, then answer Decision card.
   const askSeq = await page.evaluate(async ([tid, pId]) => {
@@ -1251,11 +1247,15 @@ scenario("Task assignees, Decisions, Timeline, Workspace, and Delivery", async (
   await reason.press("Escape");
   check("Escape closes the status form and keeps the Task pane open",
     await reason.count() === 0 && await status.evaluate((node) => node === document.activeElement));
+  const statusWidthBefore = await status.evaluate((node) => node.getBoundingClientRect().width);
   await status.click();
   await page.locator(".select-menu [role='option'][data-value='delivered']").click();
   await reason.waitFor();
   check("Status select stays uncrushed when status reason form expands",
-    await status.evaluate((node) => node.getBoundingClientRect().width >= 100));
+    await status.evaluate((node, before) => {
+      const rect = node.getBoundingClientRect();
+      return rect.width >= before - 1 && node.scrollWidth <= node.clientWidth + 1;
+    }, statusWidthBefore));
   await reason.fill("Verified the release candidate.");
   await page.getByRole("button", { name: "Mark delivered", exact: true }).click();
   await page.waitForFunction((tid) => window.__STATE__.calls.some((c) => c.cmd === "task_status" && c.args.task === tid && c.args.set === "delivered"), taskId);
@@ -1336,6 +1336,10 @@ scenario("Deliverable HTML preview and Terminal target switching", async (page, 
   await openBotTerminal();
   await page.waitForSelector("#drawer:not([hidden])");
   await page.waitForTimeout(300);
+  await page.waitForFunction(() => {
+    const r = document.getElementById("drawer")?.getBoundingClientRect();
+    return r && r.right <= window.innerWidth + 1;
+  });
   const rects = await page.evaluate(() => ({
     view: document.getElementById("workspace-view").getBoundingClientRect().toJSON(),
     rail: document.getElementById("workspace-rail").getBoundingClientRect().toJSON(),
@@ -1377,7 +1381,7 @@ scenario("Deliverable HTML preview and Terminal target switching", async (page, 
   await page.locator(`#workspace-view .task-link[data-task-id="${taskId}"]`).click();
   await page.waitForSelector("#side-peek:not([hidden])");
   await page.getByRole("tab", { name: /^Workers/ }).click();
-  const workerTerminal = page.locator("#side-peek .active-worker-row button[aria-label='Open Worker terminal']").first();
+  const workerTerminal = page.locator("#side-peek .active-worker-row .worker-row-trigger").first();
   await workerTerminal.waitFor();
   await workerTerminal.click();
   await page.waitForFunction(() => document.querySelector("#drawer-title")?.textContent.includes("worker-1"));
@@ -1471,7 +1475,7 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
   await report.locator("summary").click();
 
   await page.getByRole("tab", { name: /^Workers/ }).click();
-  const workerTerm = page.locator("#side-peek .active-worker-row button[aria-label='Open Worker terminal']").first();
+  const workerTerm = page.locator("#side-peek .active-worker-row .worker-row-trigger").first();
   await workerTerm.waitFor();
   await workerTerm.click();
   await page.waitForSelector("#drawer:not([hidden])");
@@ -1520,7 +1524,11 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
 
   for (const [width, height] of [[1440, 820], [760, 620]]) {
     await page.setViewportSize({ width, height });
-    await page.waitForTimeout(150);
+    await page.waitForFunction(() => {
+      const rect = document.getElementById("drawer")?.getBoundingClientRect();
+      return rect && rect.left >= -1 && rect.right <= innerWidth + 1;
+    });
+    await page.waitForTimeout(100);
     const metrics = await page.evaluate(() => {
       const app = document.getElementById("app");
       const drawer = document.getElementById("drawer");
@@ -1568,7 +1576,17 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
   check("Task Board retains the outer view as its vertical scroller",
     await page.locator("#workspace-view").evaluate((node) => getComputedStyle(node).overflowY === "auto"));
 
+  // Filter bar stays hidden below 5 Tasks and appears once the board reaches 5 Tasks.
+  check("Project Task search stays hidden on small boards",
+    await page.getByRole("searchbox", { name: "Filter Tasks" }).count() === 0);
+  await page.evaluate(async (pid) => {
+    for (let i = 2; i <= 5; i++) {
+      await window.__TAURI_INTERNALS__.invoke("task_create", { project: pid, title: `Board task ${i}`, description: "" });
+    }
+  }, projectId);
+  await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
   const filter = page.getByRole("searchbox", { name: "Filter Tasks" });
+  await filter.waitFor();
   const rows = page.locator("#workspace-view .task-row");
   await filter.fill("no-matching-task");
   check("Project Task search filters out unmatched rows", await rows.count() === 0);
@@ -1699,18 +1717,17 @@ scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboar
       === "dark,light,system"));
   await page.keyboard.press("Escape");
   await page.locator("#workspace-view .worker-add-trigger").click();
-  const codexAdd = page.locator("input[name='worker_add_codex']");
-  await codexAdd.waitFor();
-  await codexAdd.check();
-  await page.getByRole("button", { name: "Add selected", exact: true }).click();
+  await page.locator(".worker-add-panel").getByRole("menuitem", { name: "Codex", exact: true }).click();
   const codexModel = page.locator("input[name='worker_model_codex']");
   await codexModel.waitFor();
   await codexModel.fill("gpt-test");
+  await codexModel.blur();
+  await page.waitForFunction(() => window.__STATE__.workerPolicy.agents.codex?.model === "gpt-test");
   const worktreeToggle = page.locator('input[name="worker_worktree_prompt"]');
   check("worktree prompt checkbox starts unchecked", !(await worktreeToggle.isChecked()));
   await worktreeToggle.check();
-  await page.getByRole("button", { name: "Save Worker access", exact: true }).click();
   await page.getByText("Worker access saved.").waitFor();
+  await page.waitForFunction(() => window.__STATE__.workerPolicy.worktreePrompt === true);
   check("Worker access saves model and worktreePrompt through IPC into workspace policy",
     await page.evaluate(() => window.__STATE__.workerPolicy.agents.codex.allowed === true
       && window.__STATE__.workerPolicy.agents.codex.model === "gpt-test"
@@ -1779,7 +1796,7 @@ scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboar
   // Narrow-viewport Task keyboard focus round-trip at the same 760x620 size.
   await createZeroBotProject(page, "Design Review");
   await createTask(page, "Review the desktop handoff", "Verify keyboard focus round-trip.");
-  const row = page.getByRole("button", { name: /Review the desktop handoff/ });
+  const row = page.locator("#workspace-view .task-row").filter({ hasText: "Review the desktop handoff" });
   await page.getByRole("button", { name: "Close Task" }).press("Escape");
   await row.press("Enter");
   const close = page.getByRole("dialog", { name: "Review the desktop handoff" }).getByRole("button", { name: "Close Task" });
@@ -1991,7 +2008,7 @@ scenario("Bot Schedules modal lifecycle and Wake terminal", async (page, check) 
     await page.evaluate(() => window.__STATE__.calls.some((c) => c.cmd === "wake_cancel")));
 
   // Open live Wake terminal from the running patrol schedule.
-  await patrolCard.getByRole("button", { name: "Open Wake terminal", exact: true }).click();
+  await patrolCard.getByRole("button", { name: new RegExp(`^Open Wake e${seeded.seq} terminal$`) }).click();
   await page.waitForSelector("#modal-host", { state: "hidden" });
   await page.waitForSelector("#drawer:not([hidden])");
   await page.waitForFunction(([did, seq]) => window.__STATE__.calls.some(({ cmd, args }) =>
@@ -2084,7 +2101,7 @@ scenario("Task Bot Sessions UI: warm Direct session strip and direct terminal", 
 
   // Assign @pi; while cold/idle, no task-bot-sessions strip clutters the Task Side Peek.
   await page.locator("#side-peek .assignee-add").click();
-  await page.locator(".assignee-menu").getByRole("menuitem", { name: "Assign @pi", exact: true }).click();
+  await page.locator(".assignee-menu").getByRole("menuitem", { name: "@pi", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 1);
   check("cold Task Bot session keeps Task Side Peek uncluttered",
     await page.locator("#side-peek .task-bot-sessions").count() === 0);

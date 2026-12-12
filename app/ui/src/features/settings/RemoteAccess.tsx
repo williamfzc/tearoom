@@ -240,39 +240,44 @@ export function RemoteAccess() {
         <div className="settings-row is-last">
           <div className="settings-row-info">
             <span className="settings-label">Phone pairing</span>
-            <span className="settings-desc">Connect your phone and this Mac to the same trusted Wi-Fi network, then scan the QR code. Local pairing uses HTTP.</span>
+            <span className="settings-desc">Same Wi-Fi network; scan QR to pair over local HTTP.</span>
           </div>
           <div className="settings-row-control">
-            <button className="primary" type="button" disabled={busy || !available} onClick={() => void start()}>{busy ? "Generating link…" : "Connect phone"}</button>
-            {activeInvite && <button className="secondary" type="button" disabled={busy} onClick={() => void cancel()}>Cancel</button>}
+            {activeInvite ? (
+              <button className="secondary" type="button" disabled={busy} onClick={() => void cancel()}>Cancel</button>
+            ) : (
+              <button className="primary" type="button" disabled={busy || !available} onClick={() => void start()}>{busy ? "Generating link…" : "Connect phone"}</button>
+            )}
           </div>
         </div>
       )}
       {error && <p className="runtime-status-error" role="alert">{error}</p>}
       {activeInvite && (
-        <div className="settings-row is-last" style={{ alignItems: "flex-start" }}>
-          <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", minWidth: 0, width: "100%" }}>
-            <span className="settings-label">Scan QR code or open link</span>
-            <img src={activeInvite.qr} alt="QR code for remote device pairing" width={220} height={220} style={{ maxWidth: "100%", background: "white", borderRadius: "var(--radius-md)", padding: "var(--space-2)" }} />
-            <code className="helper-text" style={{ display: "block", overflowWrap: "anywhere" }}>{activeInvite.url}</code>
-            <div className="runtime-actions">
-              <button className="secondary" type="button" onClick={() => void copyInvite()}>Copy link</button>
-              <span className="helper-text">Invitation expires in {remaining}s.</span>
-            </div>
+        <div className="settings-subpanel">
+          <span className="settings-label">Scan QR code or open link</span>
+          <img src={activeInvite.qr} alt="QR code for remote device pairing" width={220} height={220} className="remote-qr-img" />
+          <code className="helper-text remote-invite-url">{activeInvite.url}</code>
+          <div className="runtime-actions">
+            <button className="secondary" type="button" onClick={() => void copyInvite()}>Copy link</button>
+            <span className="helper-text">Invitation expires in {remaining}s.</span>
           </div>
         </div>
       )}
       {!connected && (
         <details className="settings-disclosure">
           <summary><Icon name="chevron" size={13} className="disclosure-chevron" />Use a custom HTTPS address</summary>
-          <p className="helper-text" style={{ marginTop: "var(--space-2)" }}>Point your HTTPS reverse proxy to <code>http://127.0.0.1:7761</code>. HTTP is accepted only for <code>localhost:7761</code> or <code>127.0.0.1:7761</code> development.</p>
-          <label className="settings-workspace" style={{ marginTop: "var(--space-2)" }}>
-            <span className="settings-label">Trusted base URL</span>
-            <input className="text-input mono" type="url" inputMode="url" autoComplete="url" spellCheck={false}
-              placeholder="https://remote.example.com" value={origin} onChange={(event) => { originTouched.current = true; setOrigin(event.currentTarget.value); setOriginError(""); }} />
-          </label>
-          <p className="helper-text settings-feedback" role="status">{originError}</p>
-          <button className="secondary" type="button" disabled={busy || !available} style={{ marginTop: "var(--space-2)" }} onClick={() => void start(origin)}>Generate custom link</button>
+          <div className="settings-subpanel">
+            <p className="helper-text">Point your HTTPS reverse proxy to <code>http://127.0.0.1:7761</code>.</p>
+            <label className="settings-workspace">
+              <span className="settings-label">Trusted base URL</span>
+              <input className="text-input mono" type="url" inputMode="url" autoComplete="url" spellCheck={false}
+                placeholder="https://remote.example.com" value={origin} onChange={(event) => { originTouched.current = true; setOrigin(event.currentTarget.value); setOriginError(""); }} />
+            </label>
+            {originError && <p className="helper-text settings-feedback" role="status">{originError}</p>}
+            <div className="runtime-actions">
+              <button className="secondary" type="button" disabled={busy || !available} onClick={() => void start(origin)}>Generate custom link</button>
+            </div>
+          </div>
         </details>
       )}
       <p className="helper-text settings-feedback" role="status">{feedback}</p>

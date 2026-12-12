@@ -10,6 +10,12 @@ function stateName(value: LivePanelState | undefined) {
   return typeof value === "string" ? value : value?.state || value?.status || "";
 }
 
+/** Whether an observed session has a turn that can be stopped. */
+export function botSessionStoppable(session?: BotSession | null) {
+  const state = stateName(session?.status);
+  return state === "working" || state === "blocked";
+}
+
 export function botLiveState(bot?: LiveBot | null, session?: BotSession | null) {
   const state = stateName(session?.status) || stateName(bot?.status);
   const activity = String(session?.activity ?? bot?.activity ?? "").trim();

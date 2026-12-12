@@ -1,4 +1,4 @@
-// Pairing gate for browser clients connecting directly to headless `tearoom-server`.
+// Pairing gate for browser clients connecting to desktop Remote or `tearoom-server`.
 // Handles `#invite=<token>` redemption and manual invite paste/submission.
 import { useEffect, useState, type FormEvent } from "react";
 import { onUnauthorized, transport } from "../ipc/transport";
@@ -83,14 +83,17 @@ export function RemoteRoot() {
           Host: <span className="mono">{host}</span>
         </p>
         <p className="helper-text">
-          Run <code className="mono">tearoom-server pair</code> on the server and open its link or paste the invite token below.
+          Scan the QR code or open the pairing link from Remote access in the desktop app.
+          On a headless server, run <code className="mono">tearoom-server pair</code>. You can also paste the link or token below.
         </p>
         <input className="text-input mono" type="password" name="invite_token" aria-label="Invite link or token"
           placeholder="Invite link or token" value={input} onChange={(e) => setInput(e.target.value)} autoFocus required />
         {notice && <p className="error" role="status">{notice}</p>}
-        <button className="primary" type="submit" disabled={submitting}>
-          {submitting ? "Pairing…" : "Connect device"}
-        </button>
+        <div className="inline-form modal-actions">
+          <button className="primary" type="submit" disabled={submitting}>
+            {submitting ? "Pairing…" : "Connect device"}
+          </button>
+        </div>
       </form>
     </main>
   );

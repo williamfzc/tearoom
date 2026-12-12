@@ -201,6 +201,8 @@ export const transport = {
   panelInfo: (args: PanelTarget & { includeContext?: boolean }) => call("panel_info", args),
   resetKnock: (args: Args<"reset_knock">) => call("reset_knock", args),
   runtimeStatus: () => call("runtime_status"),
+  runtimeCleanupOrphan: (args: Args<"runtime_cleanup_orphan">) => call("runtime_cleanup_orphan", args),
+  runtimeCleanupFinished: () => call("runtime_cleanup_finished"),
   serviceRestart: () => call("service_restart"),
   hcRestart: (args: Args<"hc_restart">) => call("hc_restart", args),
   wakeCreate: (args: Args<"wake_create">) => call("wake_create", args),
@@ -209,6 +211,11 @@ export const transport = {
   wakeResume: (args: Args<"wake_resume">) => call("wake_resume", args),
   wakeTrigger: (args: Args<"wake_trigger">) => call("wake_trigger", args),
   wakeCancel: (args: Args<"wake_cancel">) => call("wake_cancel", args),
+  queueEnqueue: (args: Args<"queue_enqueue">) => call("queue_enqueue", args),
+  queueUpdate: (args: Args<"queue_update">) => call("queue_update", args),
+  queueCancel: (args: Args<"queue_cancel">) => call("queue_cancel", args),
+  queueSendNow: (args: Args<"queue_send_now">) => call("queue_send_now", args),
+  queueResume: (args: Args<"queue_resume">) => call("queue_resume", args),
 };
 
 export const idempotency = (prefix: string): string =>

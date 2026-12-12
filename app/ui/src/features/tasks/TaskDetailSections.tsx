@@ -6,13 +6,21 @@ import type { BotSummary, RecordDto, TaskDetail, TaskSummary, WorkerDto } from "
 import { TaskWorkers } from "./ActiveWorkers";
 import { TaskTimeline } from "./TaskTimeline";
 import type { PreviewTarget } from "../../components/MediaPreview";
+import { Icon } from "../../components/Icon";
 import { RichText, type TaskLinkProps } from "../../components/RichText";
 
 function RichValue({ label, value, className }: { label: string; value: string; className: string }) {
   const lines = value.trim().split("\n").filter((line) => line.trim());
   const expandable = lines.length > 2 || value.length > 180;
   return <><dt className="task-overview-label">{label}</dt><dd className={className}>
-    {expandable ? <details className="task-overview-details"><summary>{lines[0]}</summary><RichText text={value} className="task-overview-full" /></details> : <RichText text={value} />}
+    {expandable ? <details className="task-overview-details">
+      <summary className="task-overview-summary">
+        <Icon name="chevron" size={13} className="disclosure-chevron task-overview-chevron" />
+        <span className="task-overview-preview">{lines[0]}</span>
+        <span className="task-overview-collapse-label">Hide goal</span>
+      </summary>
+      <RichText text={value} className="task-overview-full" />
+    </details> : <RichText text={value} />}
   </dd></>;
 }
 
@@ -27,13 +35,14 @@ type TaskTab = "activity" | "workers" | "files";
 const TABS: TaskTab[] = ["activity", "workers", "files"];
 const tabByTask = new Map<string, TaskTab>();
 
-export function TaskDetailSections({ task, loading, links, records, workers, bots, onReply, onOpenFile, onTerminal, mutate, renderFiles }: {
+export function TaskDetailSections({ task, loading, links, records, workers, bots, onReply, onOpenFile, onTerminal, mutate, renderFiles, pendingNotes = [] }: {
   task: TaskDetail | TaskSummary; loading?: boolean; links: TaskLinkProps; records: RecordDto[]; workers: WorkerDto[];
   bots: BotSummary[]; onReply: (record: RecordDto) => void;
   onOpenFile?: (target: PreviewTarget) => void;
   onTerminal(workerId: string, label: string): void;
   mutate(operation: () => Promise<unknown>): Promise<boolean>;
   renderFiles: () => ReactNode;
+  pendingNotes?: Array<{ key: string; text: string; seq?: number }>;
 }) {
   const [selected, setSelected] = useState<TaskTab>(() => tabByTask.get(task.id) || "activity");
   useEffect(() => { setSelected(tabByTask.get(task.id) || "activity"); }, [task.id]);
@@ -66,6 +75,7 @@ export function TaskDetailSections({ task, loading, links, records, workers, bot
     <div id="task-panel-0" className="task-tab-panel" role="tabpanel"
       aria-labelledby="task-tab-0" hidden={selected !== "activity"}>
       <TaskTimeline task={task} loading={loading} links={links} records={records} bots={bots} onReply={onReply} onOpenFile={onOpenFile} />
+      {pendingNotes.map((item) => <article className="timeline-item timeline-message is-owner is-pending" key={item.key} aria-live="polite"><span className="timeline-rail"><span className="timeline-avatar">Y</span></span><div className="timeline-content"><div className="timeline-head"><span className="timeline-author">You</span><span>{item.seq == null ? "Sending…" : "Sent · refreshing…"}</span></div><RichText text={item.text} {...links} className="timeline-body" /></div></article>)}
     </div>
     <div id="task-panel-1" className="task-tab-panel" role="tabpanel"
       aria-labelledby="task-tab-1" hidden={selected !== "workers"}>

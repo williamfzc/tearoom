@@ -57,7 +57,7 @@ export function MediaPreview({ taskId, file, activeFile, onOpenFile }: {
   const canOpen = transport.capabilities.openFiles;
   const { result, error } = useFilePreview({ scope: "task", id: taskId, file: name }, !onOpenFile && open && previewable);
   return <div className="preview-item">
-    <button type="button" className="file-chip preview-chip"
+    <button type="button" data-drawer-trigger className="file-chip preview-chip"
       title={previewable ? `Preview ${name}` : canOpen ? `Open the files folder for ${name}` : `${name} cannot be previewed in remote browser`} aria-expanded={isOpen}
       disabled={!previewable && !canOpen}
       onClick={() => {
@@ -80,24 +80,13 @@ export function FilePreviewDrawer({ target, full, onToggleFull, onClose }: {
 }) {
   const appearance = useResolvedAppearance();
   const { result, error } = useFilePreview(target, Boolean(target));
-  useEffect(() => {
-    if (!target) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [target, onClose]);
   return <aside id="file-drawer" className={`drawer file-drawer${full ? " fullscreen" : ""}`} hidden={!target} aria-label="File preview">
     <div className="drawer-head" data-tauri-drag-region="deep">
+      <button type="button" className="drawer-close" aria-label="Close preview" onClick={onClose}><Icon name="close" size={15} /></button>
+      <button type="button" className="icon-button" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} onClick={onToggleFull}><Icon name={full ? "collapse" : "expand"} size={15} /></button>
       <span className="drawer-name mono">{target?.title || target?.file || "Preview"}</span>
       {target?.scope === "task" && transport.capabilities.openFiles && <button type="button" className="drawer-action"
         onClick={() => transport.taskFilesOpen({ task: target.id }).catch(() => {})}>Open folder</button>}
-      <button type="button" className="icon-button" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} onClick={onToggleFull}><Icon name={full ? "collapse" : "expand"} size={15} /></button>
-      <button type="button" className="drawer-close" aria-label="Close preview" onClick={onClose}><Icon name="close" size={15} /></button>
     </div>
     <div className="drawer-preview-body">
       {target && (error ? <p className="error">{error}</p> : !result ? <span className="inline-loading"><Icon name="spinner" size={14} className="spin-icon" />Loading preview…</span>

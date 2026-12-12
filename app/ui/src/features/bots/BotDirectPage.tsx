@@ -5,7 +5,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Icon } from "../../components/Icon";
-import { botLiveState } from "../../state/liveState";
+import { botLiveState, botSessionStoppable } from "../../state/liveState";
 import { summarizeBot } from "./botCommands";
 import { transport } from "../../ipc/transport";
 import type { AgentDto, BotSummary, BotThreadSummary, ProjectDetail, RecordDto, TaskSummary } from "../../ipc/types";
@@ -33,25 +33,34 @@ interface Props {
   onError?: (error: unknown) => void;
 }
 
-function Status({ bot, thread, project }: { bot: BotSummary; thread?: BotThreadSummary; project?: ProjectDetail | null }) {
-  const live = botLiveState(thread ?? bot, project?.botSessions?.[0]);
-  if (!live.live) return null;
-  return <span className={`state-pill is-compact is-${live.tone}`} title={live.detail || live.label}>
+export function BotStatus({ bot, thread, project, onTerminal }: { bot: BotSummary; thread?: BotThreadSummary; project?: ProjectDetail | null; onTerminal?: () => void }) {
+  const live = botLiveState(thread ?? bot, project?.botSessions?.find((session) => session.bot === bot.id));
+  if (!live.live || live.tone === "working") return null;
+  const inner = <>
     <span className={`live-dot is-${live.tone}`} aria-hidden="true" />
     <span className="state-pill-text">{live.label}</span>
-  </span>;
+  </>;
+  if (onTerminal) {
+    return <button type="button" data-drawer-trigger className={`state-pill is-compact is-clickable is-${live.tone}`}
+      title={`${live.detail || live.label} — click to open terminal`} aria-label={`Open @${bot.name} terminal`} onClick={onTerminal}>
+      {inner}
+    </button>;
+  }
+  return <span className={`state-pill is-compact is-${live.tone}`} title={live.detail || live.label}>{inner}</span>;
 }
 
-function BotMenu({ bot, project, showSchedules, feedback, onOpenSchedules, onOpenSettings, onTerminal }: {
+function BotMenu({ bot, showSchedules, feedback, onOpenTerminal, onOpenSchedules, onOpenSettings }: {
   bot: BotSummary;
-  project: string;
   showSchedules?: boolean;
   feedback: string;
+  onOpenTerminal?: () => void;
   onOpenSchedules?: (bot: BotSummary) => void;
   onOpenSettings?: (bot: BotSummary) => void;
-  onTerminal?: (project: string, bot: string, name: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  if (!onOpenTerminal && !showSchedules && !onOpenSettings) {
+    return feedback ? <span className="bot-recovery-feedback" data-bot-feedback={bot.id} role="status">{feedback}</span> : null;
+  }
   const item = (label: string, icon: string, action: () => void, name: string) =>
     <DropdownMenu.Item className="menu-item" data-action={name} onSelect={action}><Icon name={icon} size={14} className="menu-item-icon" /><span>{label}</span></DropdownMenu.Item>;
   return <>
@@ -60,9 +69,9 @@ function BotMenu({ bot, project, showSchedules, feedback, onOpenSchedules, onOpe
         <Icon name="more" />
       </button></DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={5}>
-        {item("Open terminal", "terminal", () => { setOpen(false); onTerminal?.(project, bot.id, bot.name); }, "open-terminal")}
+        {onOpenTerminal && item("Open terminal", "terminal", () => { setOpen(false); onOpenTerminal(); }, "terminal")}
         {showSchedules && item("Schedules", "clock", () => { setOpen(false); onOpenSchedules?.(bot); }, "schedules")}
-        {onOpenSettings && <DropdownMenu.Separator className="menu-separator" />}
+        {(onOpenTerminal || showSchedules) && onOpenSettings && <DropdownMenu.Separator className="menu-separator" />}
         {onOpenSettings && item("Settings", "settings", () => { setOpen(false); onOpenSettings(bot); }, "settings")}
       </DropdownMenu.Content></DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -74,6 +83,7 @@ export function BotDirectPage(props: Props) {
   const { bot, activeThreadId, onSelectThread, directProject, loading, agents, records, tasks, onTerminal, onWakeTerminal, onTask, onOpenFile, onOpenSchedules, onOpenSettings, onAddBot, onRefresh, onError } = props;
   const [feedback, setFeedback] = useState("");
   const [resetting, setResetting] = useState(false);
+  const [stopping, setStopping] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const threadId = activeThreadId || bot?.directProjectId || "";
   useLayoutEffect(() => {
@@ -112,13 +122,31 @@ export function BotDirectPage(props: Props) {
     }
   };
 
+  const session = directProject?.id === threadId ? directProject.botSessions?.find((item) => item.bot === bot.id) : undefined;
+  const stopBot = async () => {
+    if (!threadId || stopping) return;
+    setStopping(threadId);
+    onError?.(null);
+    try {
+      await transport.projectRestart({ project: threadId, bot: bot.id, confirm: true, stop: true });
+      setFeedback("Bot stopped");
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setFeedback(""), 5000);
+      await onRefresh?.();
+    } catch (error) {
+      onError?.(error);
+    } finally {
+      setStopping(null);
+    }
+  };
   const summary = summarizeBot(bot, agents);
 
+  const openTerminal = threadId && onTerminal ? () => onTerminal(threadId, bot.id, bot.name) : undefined;
   return <section className="f6-canvas project-workspace is-thread bot-direct-page">
     <header className="f6-head" data-tauri-drag-region="deep">
       <div className="f6-head-left">
         <h1 className="room-title">{bot.name}</h1>
-        <Status bot={bot} thread={activeThread} project={directProject} />
+        <BotStatus bot={bot} thread={activeThread} project={directProject} onTerminal={openTerminal} />
         {summary && <span className="bot-model-badge" title={summary}>{summary}</span>}
       </div>
       <div className="head-actions">
@@ -127,7 +155,7 @@ export function BotDirectPage(props: Props) {
             {`Schedules ${scheduleCount}`}
           </button>
         )}
-        {threadId && <BotMenu bot={bot} project={threadId} showSchedules={scheduleCount === 0} feedback={feedback} onOpenSchedules={onOpenSchedules} onOpenSettings={onOpenSettings} onTerminal={onTerminal} />}
+        {threadId && <BotMenu bot={bot} showSchedules={scheduleCount === 0} feedback={feedback} onOpenTerminal={openTerminal} onOpenSchedules={onOpenSchedules} onOpenSettings={onOpenSettings} />}
       </div>
     </header>
     {threadId && (
@@ -143,7 +171,7 @@ export function BotDirectPage(props: Props) {
       />
     )}
     <div className="bot-thread-host" data-bot-thread={bot.id} data-active-thread={threadId} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
-      <ProjectThread key={threadId} project={project} loading={loading} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
+      <ProjectThread key={threadId} project={project} loading={loading} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} stopAction={threadId && (botSessionStoppable(session) || stopping === threadId) ? { onStop: () => void stopBot(), pending: Boolean(stopping) } : undefined} />
     </div>
   </section>;
 }

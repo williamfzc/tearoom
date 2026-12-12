@@ -49,6 +49,7 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
   const [busy, setBusy] = useState(false);
   const agent = agents.find((item) => item.id === selectedId) || null;
   const tier = agent?.readiness || (agent ? "" : "quiet_opt_in");
+  const presetReady = Boolean(agent?.installed && agent.configured && tier !== "quiet_opt_in");
   const canOptIn = mode === "create" && (!agent || tier === "quiet_opt_in") && !agent?.hasTemplate;
   const nameChange = (value: string) => { setName(value); setNameTouched(true); };
   const selectAgent = (id: string) => {
@@ -99,21 +100,27 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
       </div>
       <label className="bot-field"><span className="field-label">Name</span>
         <input autoFocus={focusOnMount && Boolean(preferred)} className="text-input" name="bot_name" required autoComplete="off" spellCheck={false} placeholder="e.g. builder" aria-describedby="bot-name-hint" value={name} onChange={(event) => nameChange(event.target.value)} />
-        <span id="bot-name-hint" className="helper-text">Used in @mentions. Letters, numbers, hyphens or underscores.</span>
+        <span id="bot-name-hint" className="helper-text">Used in @mentions.</span>
       </label>
     </div>
     <label className="bot-field"><span className="field-label">Launch command</span>
       <textarea autoFocus={focusOnMount && !preferred} className="text-area mono-input" name="launch_command" required rows={2} autoComplete="off" spellCheck={false} placeholder="e.g. pi --model fast" aria-describedby="bot-command-hint" value={command} onChange={(event) => setCommand(event.target.value)} />
-      <span id="bot-command-hint" className="helper-text">Edit directly to pass <code>--model</code>, <code>--effort</code>, or any CLI flags.{tier && readinessHints[tier] ? ` ${readinessHints[tier]}` : ""}</span>
+      <span id="bot-command-hint" className="helper-text">Pass <code>--model</code>, <code>--effort</code>, or any CLI flags.</span>
     </label>
-    <div className="bot-probe-row"><button type="button" className="secondary" disabled={busy || probing} onClick={() => void testReadiness()}>Test readiness</button><span className="helper-text" role="status">{probe}</span></div>
-    {probeOutput && <pre className="bot-probe-output">{probeOutput}</pre>}
+    {!presetReady && (
+      <>
+        {tier && readinessHints[tier] && <p className="helper-text">{readinessHints[tier]}</p>}
+        <div className="bot-probe-row"><button type="button" className="secondary" disabled={busy || probing} onClick={() => void testReadiness()}>Test readiness</button><span className="helper-text" role="status">{probe}</span></div>
+        {probeOutput && <pre className="bot-probe-output">{probeOutput}</pre>}
+      </>
+    )}
     <label className="bot-field"><span className="field-label">Role &amp; instructions (optional)</span><textarea className="text-area" name="bot_soul" rows={2} placeholder="What should this Bot handle?" value={soul} onChange={(event) => setSoul(event.target.value)} /></label>
     {canOptIn && <label className="bot-quiet-opt"><input type="checkbox" name="bot_hc_quiet_template" checked={quietTemplate} onChange={(event) => setQuietTemplate(event.target.checked)} /><span title={`Saves ~/.config/herdr-core/templates/${templateNameFor(agent, argvText(command))}.md`}>Let Tearoom deliver messages when this Agent is quiet</span></label>}
     {error && <p className={error === "Saved." ? "muted" : "error"} role="alert">{error}</p>}
-    <div className="inline-form onboarding-actions"><button type="submit" className="primary" disabled={busy}>{busy ? mode === "create" ? "Creating…" : "Saving…" : submitLabel}</button>
+    <div className="inline-form modal-actions onboarding-actions">
       {onDelete && <DeleteBot bot={bot} onDelete={onDelete} onError={(reason) => setError(String(reason instanceof Error ? reason.message : reason))} />}
       {onCancel && <button type="button" className="secondary" onClick={onCancel}>Cancel</button>}
+      <button type="submit" className="primary" disabled={busy}>{busy ? mode === "create" ? "Creating…" : "Saving…" : submitLabel}</button>
     </div>
   </form>;
 }
@@ -143,5 +150,5 @@ function DeleteBot({ bot, onDelete, onError }: { bot: BotSummary | null; onDelet
     try { await onDelete(); } catch (reason) { setArmed(false); onError(reason); }
     finally { setBusy(false); }
   }
-  return <button type="button" className="danger-btn" disabled={busy} onClick={() => void remove()}>{armed ? `Confirm delete @${bot?.name || "Bot"}` : "Delete Bot"}</button>;
+  return <button type="button" className="danger-btn modal-actions-start" disabled={busy} onClick={() => void remove()}>{armed ? `Confirm delete @${bot?.name || "Bot"}` : "Delete Bot"}</button>;
 }

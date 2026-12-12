@@ -1,11 +1,12 @@
 // Unified custom Select dropdown in the Outside UI layer.
 // Shares the floating menu grammar with ContextMenu and DropdownMenu across all platforms.
 import { forwardRef, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 
 export interface SelectOption {
   value: string;
   label: string;
+  icon?: IconName;
   disabled?: boolean;
 }
 
@@ -100,6 +101,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Node ? event.target : null;
       if (target && (listRef.current?.contains(target) || triggerRef.current?.contains(target))) return;
+      event.stopPropagation();
       close(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -155,7 +157,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         className="menu-item select-option"
         onClick={() => choose(opt.value)}
       >
-        <span className="select-option-label">{opt.label}</span>
+        <span className="select-option-label">
+          {opt.icon && <Icon name={opt.icon} size={13} className="select-option-icon" />}
+          <span className="select-option-text">{opt.label}</span>
+        </span>
         {isSelected && <Icon name="check" size={13} className="select-option-check" />}
       </button>
     );
@@ -199,7 +204,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           }
         }}
       >
-        <span className="select-trigger-label">{selected?.label ?? placeholder}</span>
+        <span className="select-trigger-label">
+          {selected?.icon && <Icon name={selected.icon} size={13} className="select-trigger-icon" />}
+          <span className="select-trigger-text">{selected?.label ?? placeholder}</span>
+        </span>
         <Icon name="chevron" size={12} className={`select-trigger-chevron${open ? " is-open" : ""}`} />
       </button>
       {open && (

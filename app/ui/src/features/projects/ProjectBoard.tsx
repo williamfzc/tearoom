@@ -9,7 +9,7 @@ import { copyText, useContextMenu } from "../../components/ContextMenu";
 import { useConfirm } from "../../components/WorkspaceDialog";
 import { transport } from "../../ipc/transport";
 import { needsYouLabel, taskStatusLabels } from "../../presentation";
-import { taskProgress, type TaskProgress } from "../../state/taskProgress";
+import { taskNeedReasons, taskNeedsYou, taskProgress, type TaskProgress } from "../../state/taskProgress";
 import type { BotSummary, LatestActivity, ProjectSummary, TaskSummary } from "../../ipc/types";
 
 interface BoardTask extends Omit<TaskSummary, "latestActivity"> {
@@ -34,8 +34,6 @@ const groupCollapsed = new Set<string>();
 const groupOpen = new Set<string>();
 const boardFilters = new Map<string, Filters>();
 
-const needs = (task: BoardTask) => (task.needsYou || [])
-  .map((reason) => typeof reason === "string" ? reason : reason.reason).filter(Boolean);
 const status = (task: BoardTask) => task.status || task.progress || "todo";
 
 function matchesFilter(task: BoardTask, filter: Filters) {
@@ -44,7 +42,7 @@ function matchesFilter(task: BoardTask, filter: Filters) {
     .filter(Boolean).some((value) => String(value).toLowerCase().includes(query))) return false;
   if (filter.status !== "all" && status(task) !== filter.status) return false;
   if (filter.tag !== "all" && !(task.tags || []).includes(filter.tag)) return false;
-  return !filter.needs || needs(task).length > 0;
+  return !filter.needs || taskNeedsYou(task);
 }
 
 function TaskGlyph({ task, reasons, progress }: { task: BoardTask; reasons: string[]; progress: TaskProgress }) {
@@ -87,19 +85,23 @@ function TaskSignal({ task, bots, reasons, progress }: {
   </span>;
 }
 
-function TaskRow({ task, bots, activeTaskId, onTask, onDeleteTask }: {
-  task: BoardTask; bots: BotSummary[]; activeTaskId: string | null;
+function TaskRow({ task, bots, activeTaskId, activeTag, onTask, onTagClick, onDeleteTask }: {
+  task: BoardTask; bots: BotSummary[]; activeTaskId: string | null; activeTag?: string;
   onTask?: (id: string) => void;
+  onTagClick?: (tag: string) => void;
   onDeleteTask?: (task: BoardTask) => Promise<void>;
 }) {
   const openMenu = useContextMenu();
-  const reasons = needs(task);
+  const reasons = taskNeedReasons(task);
   const progress = taskProgress(task);
   const activity = task.latestActivity;
   const summary = (activity?.kind === "worker_active" && activity.text)
     || (activity?.kind !== "worker_active" && activity?.kind !== "task_created" && activity?.text)
     || task.statusNote || task.status_note || String(task.description || "").split("\n")[0];
   const showState = reasons.length > 0;
+  const tags = task.tags || [];
+  const visibleTags = tags.slice(0, 3);
+  const extraTags = tags.length - visibleTags.length;
   return <button type="button" className={`task-row${!reasons.length && progress.advancing ? " is-live" : ""}`}
     data-task-id={task.id} aria-current={task.id === activeTaskId ? "true" : undefined}
     onClick={() => onTask?.(task.id)}
@@ -112,7 +114,19 @@ function TaskRow({ task, bots, activeTaskId, onTask, onDeleteTask }: {
     <TaskGlyph task={task} reasons={reasons} progress={progress} />
     <span className="task-row-main">
       <span className="task-row-line"><span className="task-row-num">#{task.number || ""}</span>
-        <span className="task-row-title">{task.title}</span></span>
+        <span className="task-row-title">{task.title}</span>
+        {visibleTags.length > 0 && <span className="task-row-tags">
+          {visibleTags.map((tag) => <span key={tag} role="button" tabIndex={0}
+            className={`task-tag-pill${activeTag === tag ? " is-active" : ""}`}
+            aria-pressed={activeTag === tag}
+            title={activeTag === tag ? `Clear #${tag} filter` : `Filter by #${tag}`}
+            onClick={(event) => { event.stopPropagation(); event.preventDefault(); onTagClick?.(tag); }}
+            onKeyDown={(event) => { if (event.key !== "Enter" && event.key !== " ") return; event.stopPropagation(); event.preventDefault(); onTagClick?.(tag); }}>
+            #{tag}
+          </span>)}
+          {extraTags > 0 && <span className="task-tag-pill is-more" title={tags.slice(3).map((t) => `#${t}`).join(", ")}>+{extraTags}</span>}
+        </span>}
+      </span>
       {summary && <span className="task-row-note">{summary}</span>}
     </span>
     <span className="task-row-side">
@@ -122,9 +136,9 @@ function TaskRow({ task, bots, activeTaskId, onTask, onDeleteTask }: {
   </button>;
 }
 
-function TaskGroup({ groupKey, label, rows, bots, activeTaskId, onTask, onDeleteTask, defaultOpen, forceOpen }: {
-  groupKey: string; label: string; rows: BoardTask[]; bots: BotSummary[]; activeTaskId: string | null;
-  onTask?: (id: string) => void; onDeleteTask?: (task: BoardTask) => Promise<void>; defaultOpen: boolean; forceOpen: boolean;
+function TaskGroup({ groupKey, label, rows, bots, activeTaskId, activeTag, onTask, onTagClick, onDeleteTask, defaultOpen, forceOpen }: {
+  groupKey: string; label: string; rows: BoardTask[]; bots: BotSummary[]; activeTaskId: string | null; activeTag?: string;
+  onTask?: (id: string) => void; onTagClick?: (tag: string) => void; onDeleteTask?: (task: BoardTask) => Promise<void>; defaultOpen: boolean; forceOpen: boolean;
 }) {
   const [shown, setShown] = useState(groupShown.get(groupKey) || 8);
   const [open, setOpen] = useState(forceOpen || (defaultOpen ? !groupCollapsed.has(groupKey) : groupOpen.has(groupKey)));
@@ -140,7 +154,7 @@ function TaskGroup({ groupKey, label, rows, bots, activeTaskId, onTask, onDelete
     <summary className="group-title"><span>{label} {rows.length}</span><Icon name="chevron" size={14} className="disclosure-chevron" /></summary>
     <div className="task-group-body">
       {rows.slice(0, shown).map((task) => <TaskRow key={task.id} task={task} bots={bots}
-        activeTaskId={activeTaskId} onTask={onTask} onDeleteTask={onDeleteTask} />)}
+        activeTaskId={activeTaskId} activeTag={activeTag} onTask={onTask} onTagClick={onTagClick} onDeleteTask={onDeleteTask} />)}
       {rows.length > shown && <button type="button" className="group-more" onClick={() => {
         setShown(rows.length); groupShown.set(groupKey, rows.length);
       }}>Show {rows.length - shown} more</button>}
@@ -152,7 +166,7 @@ function TaskFilters({ tasks, value, update }: {
   tasks: BoardTask[]; value: Filters; update: (filters: Filters) => void;
 }) {
   const tags = [...new Set(tasks.flatMap((task) => task.tags || []))].sort();
-  const hasNeeds = tasks.some((task) => needs(task).length > 0);
+  const hasNeeds = tasks.some(taskNeedsYou);
   return <form className="task-filters" aria-label="Filter Tasks" onSubmit={(event) => event.preventDefault()}>
     <input className="text-input" type="search" value={value.query} placeholder="Filter Tasks"
       aria-label="Filter Tasks" onChange={(event) => update({ ...value, query: event.currentTarget.value })} />
@@ -169,6 +183,13 @@ function TaskFilters({ tasks, value, update }: {
           { value: "all", label: "All tags" },
           ...tags.map((tag) => ({ value: tag, label: `#${tag}` })),
         ]} />
+    )}
+    {value.tag !== "all" && (
+      <button type="button" className="task-tag-pill is-active" aria-label={`Clear #${value.tag} filter`}
+        onClick={() => update({ ...value, tag: "all" })}>
+        <span>#{value.tag}</span>
+        <Icon name="close" size={10} />
+      </button>
     )}
     {(hasNeeds || value.needs) && (
       <label className="task-filter-check">
@@ -189,8 +210,8 @@ interface TaskGroupPlan {
 // forces the hit group open. `idle` marks a board whose only Tasks are finished.
 export function boardGroupPlan(tasks: BoardTask[], filters: Filters) {
   const visible = tasks.filter((task) => matchesFilter(task, filters));
-  const rowsFor = (state: string) => visible.filter((task) => !needs(task).length && status(task) === state);
-  const attention = visible.filter((task) => needs(task).length);
+  const rowsFor = (state: string) => visible.filter((task) => !taskNeedsYou(task) && status(task) === state);
+  const attention = visible.filter(taskNeedsYou);
   const active = rowsFor("in_progress"); const waiting = rowsFor("waiting"); const todo = rowsFor("todo");
   const done = rowsFor("delivered"); const canceled = rowsFor("canceled");
   const hasOpen = Boolean(attention.length || active.length || waiting.length || todo.length);
@@ -208,9 +229,10 @@ export function boardGroupPlan(tasks: BoardTask[], filters: Filters) {
   return { visible, idle, groups };
 }
 
-function TaskGroups({ project, tasks, bots, activeTaskId, onTask, onCreateTask, onRefresh, onError, onClear }: Props & { onClear: () => void }) {
+function TaskGroups({ project, tasks, bots, activeTaskId, filters, onTask, onTagClick, onRefresh, onError, onClear }: Props & {
+  filters: Filters; onTagClick: (tag: string) => void; onClear: () => void;
+}) {
   const confirm = useConfirm();
-  const filters = boardFilters.get(project.id) || emptyFilters;
   const { visible, idle, groups } = boardGroupPlan(tasks, filters);
   const deleteTask = async (task: BoardTask) => {
     if (!await confirm({ title: `Delete Task #${task.number}?`, message: `“${task.title}” and its records will be permanently removed.`, confirmLabel: "Delete Task", danger: true })) return;
@@ -228,12 +250,11 @@ function TaskGroups({ project, tasks, bots, activeTaskId, onTask, onCreateTask, 
   return <>
     {idle && <div className="empty-panel">
       <p className="muted">All clear — no active Tasks.</p>
-      <button type="button" className="secondary" onClick={() => onCreateTask?.(project.id)}>Create Task</button>
     </div>}
     {groups.filter((group) => group.rows.length).map((group) => (
       <TaskGroup key={`${project.id}:${group.key}:${filterKey}`} groupKey={`${project.id}:${group.key}`}
-        label={group.label} rows={group.rows} bots={bots} activeTaskId={activeTaskId} onTask={onTask}
-        onDeleteTask={onRefresh ? deleteTask : undefined}
+        label={group.label} rows={group.rows} bots={bots} activeTaskId={activeTaskId} activeTag={filters.tag}
+        onTask={onTask} onTagClick={onTagClick} onDeleteTask={onRefresh ? deleteTask : undefined}
         defaultOpen={group.defaultOpen} forceOpen={group.forceOpen} />
     ))}
   </>;
@@ -243,14 +264,16 @@ export function ProjectBoard(props: Props) {
   const { project, tasks, bots } = props;
   const [filters, setFilters] = useState(boardFilters.get(project.id) || emptyFilters);
   const update = (next: Filters) => { boardFilters.set(project.id, next); setFilters(next); };
+  const toggleTag = (tag: string) => update({ ...filters, tag: filters.tag === tag ? "all" : tag });
   const clear = () => { boardFilters.delete(project.id); setFilters(emptyFilters); };
+  const hasActiveFilter = Boolean(filters.query.trim() || filters.status !== "all" || filters.tag !== "all" || filters.needs);
   return <section className="task-board">
-    {tasks.length > 0 && <TaskFilters tasks={tasks} value={filters} update={update} />}
+    {(tasks.length >= 5 || hasActiveFilter) && <TaskFilters tasks={tasks} value={filters} update={update} />}
     {tasks.length === 0
       ? !(project.openWakes || []).length && <div className="empty-panel"><p className="muted">
         {bots.length ? "No Tasks yet. Create a Task above or instruct a Bot from the left rail."
           : "No Tasks yet. Create a Task above, or add a Bot from the left rail."}
       </p></div>
-      : <TaskGroups {...props} onClear={clear} />}
+      : <TaskGroups {...props} filters={filters} onTagClick={toggleTag} onClear={clear} />}
   </section>;
 }

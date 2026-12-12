@@ -39,10 +39,8 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => { void refresh(); }, 5000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    if (expanded) void refresh();
+  }, [expanded, refresh]);
 
   async function operate(action: () => Promise<unknown>, success: string) {
     setBusy(true);
@@ -59,14 +57,18 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
 
   const running = status?.running ?? status?.service?.running;
   const reachable = status?.hc?.reachable;
-  const runtimeError = status?.last_error || status?.workspace?.error || status?.hc?.error;
+  const runtimeError = status?.last_error || status?.workspace?.error || status?.hc?.error || status?.hc?.sessions_error;
   const hasIssue = Boolean(failure || runtimeError || reachable === false);
   const summaryNote = !hasIssue && reachable ? (running ? " (Running)" : " (Idle)") : hasIssue ? " (Needs attention)" : "";
   return <section className="settings-section runtime-recovery" data-runtime-recovery="">
-    <details className="settings-disclosure runtime-recovery-details" open={hasIssue || expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary className="settings-label"><Icon name="chevron" size={13} className="disclosure-chevron" />Advanced · Runtime &amp; recovery{summaryNote}</summary>
-      <div style={{ marginTop: "var(--space-3)" }}>
-        <p className="helper-text">Inspect the local delivery service and herdr-core terminal runtime. Restarting hc closes its terminals.</p>
+    <header className="settings-section-head">
+      <h2 className="settings-section-title">Runtime &amp; recovery</h2>
+      <p className="settings-section-desc">Local delivery service and hc terminal runtime.</p>
+    </header>
+    <details className="settings-disclosure runtime-recovery-details" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary><Icon name="chevron" size={13} className="disclosure-chevron" />Inspect runtime status{summaryNote}</summary>
+      <div className="settings-subpanel">
+        <button type="button" className="secondary" disabled={busy} onClick={() => void refresh()}>Refresh</button>
         <div className="runtime-status-grid">
           <StatusCard name="service" label="Tearoom service"
             state={failure ? "Unavailable" : !status ? "Checking…" : running == null ? "Unknown" : running ? "Running" : "Idle"}
@@ -77,9 +79,29 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
             detail={failure ? "status request failed" : status?.hc?.socket || (status ? "hc socket unavailable" : "")}
             tone={failure ? "unknown" : !status ? "waking" : reachable === false ? "stopped" : reachable ? "live" : "unknown"} />
         </div>
+        {status?.hc?.status && <div className="runtime-load">
+          <span>Version {status.hc.status.version ?? "Unknown"}</span>
+          <span>Uptime {status.hc.status.uptime_ms == null ? "Unknown" : `${Math.floor(status.hc.status.uptime_ms / 60000)} min`}</span>
+          <span>{status.hc.status.live ?? 0} live · {status.hc.status.finished ?? 0} finished</span>
+          {(status.hc.status.finished ?? 0) > 0 && <button type="button" className="secondary" disabled={busy}
+            onClick={() => void operate(async () => {
+              const result = await transport.runtimeCleanupFinished();
+              if (result.errors.length) {
+                await refresh();
+                throw new Error(`Cleared ${result.removed}; ${result.errors.join("; ")}`);
+              }
+            }, "Finished records cleared.")}>Clear finished</button>}
+        </div>}
+        {status?.hc?.sessions && <ul className="runtime-sessions" aria-label="Runtime sessions">
+          {status.hc.sessions.filter((session) => session.kind !== "external").map((session) => <li key={session.address}>
+            <span className="runtime-session-name"><strong>{session.name}</strong> <span>{session.kind === "service" ? "Service" : session.kind === "bot" ? "Bot" : "Worker"}{session.detail ? ` · ${session.detail}` : ""}</span></span>
+            {session.kind === "orphan" && <><span className="runtime-orphan">Orphan worker</span>
+              <button type="button" className="secondary" disabled={busy} aria-label={`Kill orphan worker ${session.name}`}
+                onClick={() => void operate(() => transport.runtimeCleanupOrphan({ address: session.address }), "Orphan worker terminated.")}>Kill</button></>}
+          </li>)}
+        </ul>}
         <p className="runtime-status-error" role="alert" hidden={!runtimeError}>{runtimeError}</p>
         <div className="runtime-actions">
-          <button type="button" className="secondary" data-action="refresh-runtime" disabled={busy} onClick={() => void refresh()}>Check again</button>
           <button type="button" className="secondary" data-action="restart-service" disabled={busy}
             onClick={() => void operate(transport.serviceRestart, "Tearoom service restarted.")}>Restart service</button>
           <button type="button" className={`secondary${armed ? " danger" : ""}`} data-action="restart-hc" disabled={busy}

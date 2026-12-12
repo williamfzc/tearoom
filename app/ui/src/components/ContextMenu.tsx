@@ -180,6 +180,7 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
     if (!menu) return;
     const onPointerDown = (event: PointerEvent) => {
       if (menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) return;
+      event.stopPropagation();
       close(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {

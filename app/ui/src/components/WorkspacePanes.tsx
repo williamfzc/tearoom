@@ -6,8 +6,8 @@ import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import { Icon } from "./Icon";
 import { TerminalDrawer, type TerminalDrawerHandle } from "./TerminalDrawer";
 
-const COMPACT_BREAKPOINT = 760;
-const MOBILE_RAIL_BREAKPOINT = 640;
+const COMPACT_BREAKPOINT = 768;
+const MOBILE_RAIL_BREAKPOINT = 768;
 const RAIL_MIN = 164;
 const RAIL_DEFAULT = 218;
 const RAIL_MAX = 320;
@@ -179,21 +179,20 @@ export function WorkspacePanes({
         onResize={(size) => setRailWidth(Math.round(size.inPixels))}>
         <aside id="workspace-rail" className="rail" aria-label="Workspace navigation"
           onClick={(event) => {
-            if (mobileRail && (event.target as Element).closest(".rail-item, .rail-add")) setMobileNavOpen(false);
+            if (mobileRail && (event.target as Element).closest(".rail-item, .rail-add, .rail-task-item, .rail-task-more")) setMobileNavOpen(false);
           }}>{rail}</aside>
       </Panel>
       <Separator id="rail-resize" className="pane-resize" aria-label="Resize navigation" />
       <Panel id="workspace-pane" style={{ overflow: "hidden" }}>
         <main id="main" className="conversation">
+          {mobileRail && !taskId && !sideOpen && <header className="mobile-nav-bar">
+            <button id="mobile-nav-toggle" type="button" className="icon-button mobile-nav-toggle"
+              aria-label="Open navigation" aria-expanded={mobileNavOpen} aria-controls="workspace-rail"
+              onClick={() => setMobileNavOpen((open) => !open)}><Icon name="menu" size={18} /></button>
+            <span>Tearoom</span>
+          </header>}
           {notice}
           <div id="work-area" className="workspace-stage">
-            {mobileRail && !taskId && !sideOpen && (
-              <button id="mobile-nav-toggle" type="button" className="icon-button mobile-nav-toggle"
-                aria-label="Open navigation" aria-expanded={mobileNavOpen} aria-controls="workspace-rail"
-                onClick={() => setMobileNavOpen((open) => !open)}>
-                <Icon name="menu" size={16} />
-              </button>
-            )}
             <section id="workspace-view" className="format-view" inert={Boolean(((taskId || sideOpen) && compact) || (mobileRail && mobileNavOpen))}>
               {children}
             </section>

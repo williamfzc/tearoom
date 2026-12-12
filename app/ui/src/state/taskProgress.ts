@@ -1,5 +1,6 @@
 /**
- * Derived progress for one Task, shared by the Project Board and the Task Side Peek.
+ * Derived progress and Needs-you predicates for one Task, shared by the
+ * Workspace Rail, Project Board, and Task Side Peek.
  * Reads the snapshot's per-phase Worker tallies and the Task side-thread Bot
  * count; `in_progress` with neither is idle, so the UI never shows a working
  * animation for a Task that is not actually advancing.
@@ -25,6 +26,23 @@ export interface TaskProgress {
 type TaskProgressInput = Pick<TaskSummary, "status" | "workers"> & {
   botThreads?: { working?: number };
 };
+
+type TaskNeedsInput = {
+  needsYou?: Array<string | { reason?: string }>;
+  openAsks?: unknown[];
+};
+
+export function taskNeedReasons(task: TaskNeedsInput): string[] {
+  const reasons = (task.needsYou || [])
+    .map((reason) => (typeof reason === "string" ? reason : reason?.reason || ""))
+    .filter(Boolean);
+  if (reasons.length > 0) return reasons;
+  return (task.openAsks?.length ?? 0) > 0 ? ["ask"] : [];
+}
+
+export function taskNeedsYou(task: TaskNeedsInput): boolean {
+  return taskNeedReasons(task).length > 0;
+}
 
 const workersLabel = (count: number) => `${count} worker${count === 1 ? "" : "s"}`;
 

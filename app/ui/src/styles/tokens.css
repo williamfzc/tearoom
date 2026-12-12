@@ -41,6 +41,7 @@
   --topbar-h: 56px; --control-h: 32px; --canvas-px: var(--space-8); --peek-px: var(--space-6);
   --rail-inset: var(--space-2); --row-bleed: var(--space-3);
   --board-glyph-col: 18px; --board-status-col: 168px; --meta-label-w: 72px;
+  --measure-ui: 52ch; --measure-prose: 72ch; --settings-control-w: 320px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --dur-fast: 120ms; --dur-base: 180ms; --dur-slow: 260ms;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236F6F6F' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");

@@ -19,6 +19,27 @@ import { resolveBotThread, useWorkspace, type Route } from "./state/useWorkspace
 
 type Modal = { kind: CreateKind; projectId?: string } | { kind: "bot-settings"; bot: BotSummary } | { kind: "bot-schedules"; bot: BotSummary };
 
+export const OPEN_POPOVER_SELECTOR = "[data-radix-popper-content-wrapper], .context-menu, .select-menu, .confirm-host, .preview-lightbox";
+const OVERLAY_GUARD_SELECTOR = '.floating-menu, .select-menu, .context-menu, .modal-host, .modal-overlay, .confirm-overlay, .preview-lightbox, [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .pane-resize';
+export const DRAWER_KEEP_SELECTOR = "#terminal-pane, [data-drawer-trigger], .attachment-thumb-btn, .task-link";
+const PEEK_KEEP_SELECTOR = "#side-peek, .task-row, .task-link, .rail-item";
+
+export type OverlayDismissTarget = "none" | "preview" | "drawer" | "task";
+
+export function resolveOutsidePointerDismiss(input: {
+  button: number; modalOpen: boolean; popoverOpen: boolean;
+  previewOpen: boolean; previewFull: boolean; drawerOpen: boolean; taskOpen: boolean;
+  matchesTarget(selector: string): boolean;
+}): OverlayDismissTarget {
+  if (input.button !== 0 || input.modalOpen || input.popoverOpen || input.matchesTarget(OVERLAY_GUARD_SELECTOR)) return "none";
+  if ((input.previewOpen || input.drawerOpen) && !input.previewFull) {
+    if (input.matchesTarget(DRAWER_KEEP_SELECTOR)) return "none";
+    return input.previewOpen ? "preview" : "drawer";
+  }
+  if (input.taskOpen && !input.matchesTarget(PEEK_KEEP_SELECTOR)) return "task";
+  return "none";
+}
+
 function focus(selector: string) {
   document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
 }
@@ -132,46 +153,50 @@ export function Shell() {
     if (view) view.scrollTop = 0;
   }, [route]);
 
+  const onKeyRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  onKeyRef.current = (event: KeyboardEvent) => {
+    // TipTap consumes Escape inside the editor; the workspace still owns dismissal.
+    if ((event.defaultPrevented && !(event.key === "Escape" && event.target instanceof Element && event.target.closest("[data-composer]"))) || modal || !snapshot) return;
+    if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+      event.preventDefault();
+      navigate("settings", null);
+    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && snapshot.projects.length) {
+      event.preventDefault();
+      openCreate("task", route.kind === "project" ? route.id : snapshot.projects[0]?.id);
+    } else if (event.key === "Escape") {
+      if (document.querySelector(OPEN_POPOVER_SELECTOR)) return;
+      if (previewFile) { setPreviewFile(null); setPreviewFull(false); }
+      else if (drawer.current?.open) drawer.current.close();
+      else if (taskId) closeTask();
+    }
+  };
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      // TipTap consumes Escape inside the editor; the workspace still owns dismissal.
-      if ((event.defaultPrevented && !(event.key === "Escape" && event.target instanceof Element && event.target.closest("[data-composer]"))) || modal || !snapshot) return;
-      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
-        event.preventDefault();
-        navigate("settings", null);
-      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && snapshot.projects.length) {
-        event.preventDefault();
-        openCreate("task", route.kind === "project" ? route.id : snapshot.projects[0]?.id);
-      } else if (event.key === "Escape") {
-        if (previewFile) { setPreviewFile(null); setPreviewFull(false); }
-        else if (drawer.current?.open) drawer.current.close();
-        else if (taskId) closeTask();
-      }
-    };
+    const onKey = (event: KeyboardEvent) => onKeyRef.current(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0 || modal || !(event.target instanceof Element)) return;
+      if (!(event.target instanceof Element)) return;
       const target = event.target;
-      if (target.closest('.floating-menu, .select-menu, .context-menu, .modal-host, .modal-overlay, .confirm-overlay, .preview-lightbox, [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .pane-resize')) return;
-      const drawerOpen = Boolean(drawer.current?.open);
-      if ((previewFile || drawerOpen) && !previewFull) {
-        if (!target.closest("#terminal-pane, .terminal-trigger, .preview-chip, .attachment-thumb-btn, .active-worker-row, .task-bot-trigger, .thread-working-term, .task-link")) {
-          if (previewFile) { setPreviewFile(null); setPreviewFull(false); }
-          else drawer.current?.close();
-        }
-        return;
-      }
-      if (taskId && !target.closest("#side-peek, .task-row, .task-link, .rail-item")) {
-        closeTask();
-      }
+      const dismiss = resolveOutsidePointerDismiss({
+        button: event.button,
+        modalOpen: Boolean(modal),
+        popoverOpen: Boolean(document.querySelector(OPEN_POPOVER_SELECTOR)),
+        previewOpen: Boolean(previewFile),
+        previewFull,
+        drawerOpen: Boolean(drawer.current?.open),
+        taskOpen: Boolean(taskId),
+        matchesTarget: (selector) => Boolean(target.closest(selector)),
+      });
+      if (dismiss === "preview") { setPreviewFile(null); setPreviewFull(false); }
+      else if (dismiss === "drawer") drawer.current?.close();
+      else if (dismiss === "task") closeTask();
     };
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [modal, previewFile, previewFull, taskId]);
+  }, [modal, previewFile, previewFull, taskId, route]);
 
   if (!snapshot) return readError ? <div id="boot-error" className="gate">
     <div className="gate-card">
@@ -190,7 +215,7 @@ export function Shell() {
         onClose={() => { setPreviewFile(null); setPreviewFull(false); }} />}
       sidePreviewOpen={Boolean(previewFile)}
       sidePreviewFull={previewFull}
-      rail={<WorkspaceRail snapshot={snapshot} selected={route} agents={agents} onNavigate={navigate} onCreate={openCreate}
+      rail={<WorkspaceRail snapshot={snapshot} selected={route} activeTaskId={taskId} agents={agents} onNavigate={navigate} onOpenTask={(projectId, id) => { if (route.kind !== "project" || route.id !== projectId) navigate("project", projectId); openTask(id); }} onCreate={openCreate}
         onBotTerminal={(project, bot, name) => { setPreviewFile(null); setPreviewFull(false); drawer.current?.show({ project, bot }, name); }}
         onOpenBotSchedules={(bot) => { navigate("bot", bot.id); selectBotThread(bot.id, bot.directProjectId); openModal({ kind: "bot-schedules", bot }); }}
         onOpenBotSettings={(bot) => openModal({ kind: "bot-settings", bot })}

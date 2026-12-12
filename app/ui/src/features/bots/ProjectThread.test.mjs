@@ -1,0 +1,382 @@
+/**
+ * Unit tests for Direct Chat (ProjectThread) timeline ordering, docked open-ask
+ * panel (ThreadAskDock), session-reset collapsing, minimap turns, and single scrollbar CSS.
+ *
+ * Run with: node --test src/features/bots/ProjectThread.test.mjs
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+
+let server;
+let ThreadRecords;
+let ThreadAskDock;
+let resolveActiveAskIndex;
+let WorkingStrip;
+let WakeCard;
+let BotStatus;
+let buildThreadTimeline;
+let buildMinimapTurns;
+let reconcilePendingMessages;
+
+before(async () => {
+  if (!globalThis.location) {
+    globalThis.location = { protocol: "tauri:", hostname: "localhost" };
+  }
+  if (!globalThis.window) {
+    globalThis.window = {
+      __TAURI_INTERNALS__: { invoke() {} },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    };
+  }
+  if (!globalThis.document) {
+    globalThis.document = {
+      documentElement: {
+        dataset: {},
+        style: { setProperty() {}, removeProperty() {} },
+      },
+    };
+  }
+  server = await createServer({
+    root: fileURLToPath(new URL("../../..", import.meta.url)),
+    server: { middlewareMode: true, hmr: false },
+    appType: "custom",
+    logLevel: "error",
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  ({ ThreadRecords, WorkingStrip, WakeCard, buildThreadTimeline, buildMinimapTurns } = await server.ssrLoadModule(
+    "/src/features/bots/ProjectThread.tsx",
+  ));
+  ({ ThreadAskDock, resolveActiveAskIndex } = await server.ssrLoadModule(
+    "/src/features/bots/ThreadAskDock.tsx",
+  ));
+  ({ BotStatus } = await server.ssrLoadModule("/src/features/bots/BotDirectPage.tsx"));
+  ({ reconcilePendingMessages } = await server.ssrLoadModule("/src/state/sendMode.ts"));
+});
+
+after(() => server.close());
+
+const rec = (seq, author, text, extra = {}) => ({
+  scope: "project",
+  scope_id: "p-direct",
+  seq,
+  author,
+  at: `2026-12-12T06:${String(seq).padStart(2, "0")}:00.000Z`,
+  content: { text, ...extra },
+});
+
+const resetRec = (seq, bot = "bot-1") => ({
+  scope: "project",
+  scope_id: "p-direct",
+  seq,
+  author: "owner",
+  at: `2026-12-12T06:${String(seq).padStart(2, "0")}:00.000Z`,
+  content: { type: "session_reset", bot },
+});
+
+const baseProject = (over = {}) => ({
+  id: "p-direct",
+  number: 0,
+  title: "pi",
+  bots: ["bot-1"],
+  created: "2026-12-12T06:00:00.000Z",
+  filesDir: "/tmp/p-direct",
+  needsYou: [],
+  joinRecipe: "",
+  counts: { needsYou: 0, activeWorkers: 0, todo: 0, inProgress: 0, waiting: 0, delivered: 0, canceled: 0 },
+  tasks: [],
+  botSessions: [],
+  openAsks: [],
+  openWakes: [],
+  queuedMessages: [],
+  ...over,
+});
+
+const bots = [{ id: "bot-1", name: "pi" }];
+
+test("buildThreadTimeline keeps the latest open ask at the end of the timeline", () => {
+  const records = [
+    rec(1, "owner", "First message"),
+    rec(2, "bot-1", "Earlier reply"),
+    rec(3, "owner", "Follow-up question"),
+    rec(4, "bot-1", "Which option do you prefer?", { ask: { options: ["A", "B"] }, mentions: ["owner"] }),
+  ];
+  const openAsks = [{ seq: 4, author: "bot-1", text: "Which option do you prefer?", options: ["A", "B"] }];
+
+  const timeline = buildThreadTimeline(records, openAsks);
+  assert.deepEqual(
+    timeline.map((item) => ({ seq: item.record.seq, kind: item.kind })),
+    [
+      { seq: 1, kind: "record" },
+      { seq: 2, kind: "record" },
+      { seq: 3, kind: "record" },
+      { seq: 4, kind: "ask" },
+    ],
+  );
+});
+
+test("buildThreadTimeline keeps an earlier open ask in its original chronological slot without duplicates", () => {
+  const records = [
+    rec(1, "owner", "Kickoff"),
+    rec(2, "bot-1", "Approve deploy?", { ask: { options: ["Yes", "No"] }, mentions: ["owner"] }),
+    rec(3, "bot-1", "Still running checks while you decide."),
+  ];
+  const openAsks = [{ seq: 2, author: "bot-1", text: "Approve deploy?", options: ["Yes", "No"] }];
+
+  const timeline = buildThreadTimeline(records, openAsks);
+  assert.deepEqual(
+    timeline.map((item) => ({ seq: item.record.seq, kind: item.kind })),
+    [
+      { seq: 1, kind: "record" },
+      { seq: 2, kind: "ask" },
+      { seq: 3, kind: "record" },
+    ],
+  );
+});
+
+test("buildThreadTimeline drops leading resets, collapses consecutive resets, and preserves resets after asks", () => {
+  const records = [
+    resetRec(1),
+    rec(2, "bot-1", "Need a decision", { ask: { options: ["Go"] }, mentions: ["owner"] }),
+    resetRec(3),
+    resetRec(4),
+    rec(5, "owner", "Continuing after reset"),
+  ];
+  const openAsks = [{ seq: 2, author: "bot-1", text: "Need a decision", options: ["Go"] }];
+
+  const timeline = buildThreadTimeline(records, openAsks);
+  assert.deepEqual(
+    timeline.map((item) => ({ seq: item.record.seq, kind: item.kind })),
+    [
+      { seq: 2, kind: "ask" },
+      { seq: 4, kind: "record" },
+      { seq: 5, kind: "record" },
+    ],
+  );
+});
+
+test("buildMinimapTurns includes open asks in chronological order and skips session resets", () => {
+  const records = [
+    rec(1, "owner", "Start"),
+    resetRec(2),
+    rec(3, "bot-1", "", { ask: { questions: [{ question: "Pick a branch?" }] }, mentions: ["owner"] }),
+  ];
+  const openAsks = [{ seq: 3, author: "bot-1", text: "", questions: [{ question: "Pick a branch?" }] }];
+  const timeline = buildThreadTimeline(records, openAsks);
+  const turns = buildMinimapTurns(timeline, new Map([["bot-1", "pi"]]));
+
+  assert.deepEqual(
+    turns.map(({ seq, title, preview }) => ({ seq, title, preview })),
+    [
+      { seq: 1, title: "You", preview: "Start" },
+      { seq: 3, title: "pi", preview: "Pick a branch?" },
+    ],
+  );
+});
+
+const renderThread = (project, records) => renderToStaticMarkup(React.createElement(ThreadRecords, {
+  timeline: buildThreadTimeline(records, project.openAsks),
+  project,
+  members: bots,
+  names: new Map(bots.map((bot) => [bot.id, bot.name])),
+  links: { tasks: [] },
+  recordMap: new Map(records.map((record) => [record.seq, record])),
+  composer: { current: null },
+  act: async () => true,
+}));
+
+test("ThreadRecords renders open asks as normal chronological Records with a clickable Needs your answer meta and no inline DecisionCard", () => {
+  const records = [
+    rec(1, "owner", "History message one"),
+    rec(2, "bot-1", "History message two"),
+    rec(3, "bot-1", "Ready to ship?", { ask: { options: ["Ship", "Hold"] }, mentions: ["owner"] }),
+  ];
+  const project = baseProject({
+    openAsks: [{ seq: 3, author: "bot-1", text: "Ready to ship?", options: ["Ship", "Hold"] }],
+  });
+
+  const html = renderThread(project, records);
+  const firstHistoryIndex = html.indexOf("History message one");
+  const secondHistoryIndex = html.indexOf("History message two");
+  const askRecordIndex = html.indexOf('data-seq="3"');
+
+  assert.ok(firstHistoryIndex >= 0, "first history message should render");
+  assert.ok(secondHistoryIndex > firstHistoryIndex, "second history message should follow first");
+  assert.ok(askRecordIndex > secondHistoryIndex, "open ask record must stay in its chronological slot");
+  assert.equal((html.match(/data-seq="3"/g) || []).length, 1, "ask record must not be rendered twice");
+  assert.equal(html.includes('class="decision-card"'), false, "timeline must not render inline DecisionCard");
+  assert.equal(html.includes('class="thread-questions"'), false, "timeline must not render inline ask wrapper");
+  assert.match(html, /class="record-ask-link"[^>]*>.*Needs your answer<\/button>/, "open ask record should show clickable Needs your answer meta");
+});
+
+test("resolveActiveAskIndex tracks active seq and clamps cleanly when openAsks shrinks", () => {
+  const asks = [
+    { seq: 42, author: "bot-1", text: "First?" },
+    { seq: 50, author: "bot-1", text: "Second?" },
+    { seq: 70, author: "bot-1", text: "Third?" },
+  ];
+  assert.equal(resolveActiveAskIndex([], null, 0), -1);
+  assert.equal(resolveActiveAskIndex(asks, null, 0), 0);
+  assert.equal(resolveActiveAskIndex(asks, 50, 0), 1);
+  // After e50 is answered/skipped, fallbackIndex 1 advances to e70 (now index 1)
+  assert.equal(resolveActiveAskIndex([asks[0], asks[2]], 50, 1), 1);
+  // After e70 is answered/skipped, fallbackIndex 1 clamps to index 0 (e42)
+  assert.equal(resolveActiveAskIndex([asks[0]], 70, 1), 0);
+});
+
+test("ThreadAskDock renders docked DecisionCard without duplicate header, with multi-ask pager, jump button, and collapse mode", () => {
+  const records = [
+    rec(42, "bot-1", "First question?", { ask: { options: ["A", "B"] }, mentions: ["owner"] }),
+    rec(50, "bot-1", "Second question?", { ask: { options: ["C", "D"] }, mentions: ["owner"] }),
+    rec(70, "bot-1", "Third question?", { ask: { options: ["E", "F"] }, mentions: ["owner"] }),
+  ];
+  const openAsks = [
+    { seq: 42, author: "bot-1", text: "First question?", options: ["A", "B"] },
+    { seq: 50, author: "bot-1", text: "Second question?", options: ["C", "D"] },
+    { seq: 70, author: "bot-1", text: "Third question?", options: ["E", "F"] },
+  ];
+  const common = {
+    project: "p-direct",
+    recordMap: new Map(records.map((r) => [r.seq, r])),
+    names: new Map([["bot-1", "pi"]]),
+    links: { tasks: [] },
+    act: async () => true,
+    onJump: () => {},
+  };
+
+  // Empty openAsks renders nothing
+  assert.equal(renderToStaticMarkup(React.createElement(ThreadAskDock, { ...common, openAsks: [] })), "");
+
+  // Single ask: no pager, no duplicate decision-head, has Jump to e42 and Skip
+  const singleHtml = renderToStaticMarkup(React.createElement(ThreadAskDock, { ...common, openAsks: [openAsks[0]] }));
+  assert.match(singleHtml, /class="ask-dock"/);
+  assert.match(singleHtml, /Needs your answer/);
+  assert.equal(singleHtml.includes('class="decision-head"'), false, "docked DecisionCard must hide redundant header");
+  assert.equal(singleHtml.includes('class="ask-dock-pager"'), false, "single ask should not render pager");
+  assert.match(singleHtml, />Jump to e42<\/button>/);
+  assert.match(singleHtml, /data-ask-seq="42"/);
+  assert.equal(singleHtml.includes('data-seq="42"'), false, "docked DecisionCard must not duplicate timeline data-seq");
+  assert.match(singleHtml, />Skip<\/button>/);
+
+  // Multi ask with activeSeq = 50: renders 2 / 3 pager and e50 question
+  const multiHtml = renderToStaticMarkup(React.createElement(ThreadAskDock, { ...common, openAsks, activeSeq: 50 }));
+  assert.match(multiHtml, /class="ask-dock-progress"[^>]*>2 \/ 3<\/span>/);
+  assert.match(multiHtml, />Jump to e50<\/button>/);
+  assert.match(multiHtml, /Second question\?/);
+  assert.match(multiHtml, /aria-label="Previous question"/);
+  assert.match(multiHtml, /aria-label="Next question"/);
+
+  // Collapsed state: single compact bar with count, no DecisionCard body
+  const collapsedHtml = renderToStaticMarkup(React.createElement(ThreadAskDock, { ...common, openAsks, expanded: false }));
+  assert.match(collapsedHtml, /class="ask-dock is-collapsed"/);
+  assert.match(collapsedHtml, /class="ask-dock-collapsed"[^>]*aria-expanded="false"/);
+  assert.match(collapsedHtml, /class="ask-dock-count">3<\/span>/);
+  assert.equal(collapsedHtml.includes('class="decision-card'), false);
+});
+
+test("Single scrollbar CSS: hides native .thread-records scrollbar when .thread-minimap is visible and prevents outer thread scrollbars", () => {
+  const format6 = readFileSync(fileURLToPath(new URL("../../../format6.css", import.meta.url)), "utf8");
+  assert.match(format6, /\.format-view:has\(\.thread-view\)\s*\{\s*overflow:\s*hidden;\s*\}/);
+  assert.match(format6, /\.project-workspace\.is-thread\s*\{[^}]*overflow:\s*hidden;/);
+  assert.match(format6, /\.thread-timeline:has\(\.thread-minimap\)\s+\.thread-records\s*\{\s*scrollbar-width:\s*none;\s*\}/);
+  assert.match(format6, /\.thread-timeline:has\(\.thread-minimap\)\s+\.thread-records::-webkit-scrollbar\s*\{\s*display:\s*none;\s*width:\s*0;\s*height:\s*0;\s*\}/);
+});
+
+test("ThreadRecords renders an answered ask inline as a normal record with Answered metadata", () => {
+  const records = [
+    rec(1, "owner", "History message one"),
+    rec(2, "bot-1", "Ready to ship?", { ask: { options: ["Ship", "Hold"] }, mentions: ["owner"] }),
+    rec(3, "owner", "Ship", { reply_to: 2 }),
+  ];
+  const project = baseProject({ openAsks: [] });
+
+  const html = renderThread(project, records);
+  assert.equal(html.includes('class="decision-card"'), false);
+  assert.equal(html.includes('class="thread-questions"'), false);
+  assert.match(html, /data-seq="2"[\s\S]*Answered/);
+});
+
+test("ThreadRecords labels skipped asks as Skipped and never guesses Answered without an owner reply_to", () => {
+  const skippedRecords = [
+    rec(2, "bot-1", "Ready to ship?", { ask: { options: ["Ship", "Hold"] }, mentions: ["owner"] }),
+    rec(3, "owner", "Skipped", { reply_to: 2, quiet: true, ask_action: "skip" }),
+  ];
+  const skippedHtml = renderThread(baseProject({ openAsks: [] }), skippedRecords);
+  assert.match(skippedHtml, /data-seq="2"[\s\S]*<p class="record-meta">Skipped<\/p>/);
+  assert.doesNotMatch(skippedHtml, /<p class="record-meta">Answered<\/p>/);
+
+  const unresolvedRecords = [
+    rec(2, "bot-1", "Ready to ship?", { ask: { options: ["Ship", "Hold"] }, mentions: ["owner"] }),
+    rec(3, "owner", "Unrelated message without reply_to"),
+  ];
+  const unresolvedHtml = renderThread(baseProject({ openAsks: [] }), unresolvedRecords);
+  assert.doesNotMatch(unresolvedHtml, /<p class="record-meta">Answered<\/p>/);
+  assert.doesNotMatch(unresolvedHtml, /<p class="record-meta">Skipped<\/p>/);
+});
+
+test("Direct Manipulation: WorkingStrip is a direct data-drawer-trigger button with trailing cue, and BotDirectPage drops permanent Terminal button", () => {
+  const stripHtml = renderToStaticMarkup(React.createElement(WorkingStrip, {
+    projectId: "p-direct",
+    names: new Map([["bot-1", "pi"]]),
+    onTerminal: () => {},
+    sessions: [{ bot: "bot-1", live: true, status: "working", activityTrail: ["bash: make test"], unread: 0 }],
+  }));
+  assert.match(stripHtml, /<button type="button" data-drawer-trigger="true" class="working-strip is-clickable is-working"[^>]*aria-label="Open @pi terminal"/);
+  assert.match(stripHtml, /class="direct-cue"/);
+
+  const statusHtml = renderToStaticMarkup(React.createElement(BotStatus, {
+    bot: { id: "bot-1", name: "pi", directProjectId: "p-direct", status: "blocked", live: true, unread: 0, threads: [] },
+    project: baseProject({ botSessions: [{ bot: "bot-1", live: true, status: "blocked", unread: 0 }] }),
+    onTerminal: () => {},
+  }));
+  assert.match(statusHtml, /<button type="button" data-drawer-trigger="true" class="state-pill is-compact is-clickable is-needs"/);
+
+  const pageSrc = readFileSync(fileURLToPath(new URL("./BotDirectPage.tsx", import.meta.url)), "utf8");
+  assert.doesNotMatch(pageSrc, /head-term-btn/);
+  assert.match(pageSrc, /item\("Open terminal", "terminal"/);
+});
+
+test("Direct Manipulation: running WakeCard clicks the label to open terminal without a separate terminal-trigger", () => {
+  const html = renderToStaticMarkup(React.createElement(WakeCard, {
+    project: "p-direct",
+    wake: { seq: 12, schedule: { every: 300 }, running: { name: "w-1", occurrence: 2 } },
+    act: async () => true,
+    onWakeTerminal: () => {},
+  }));
+  assert.match(html, /<button type="button" data-drawer-trigger="true" class="wake-label is-clickable"[^>]*aria-label="Open Wake e12 terminal"/);
+  assert.match(html, /live-dot is-working/);
+  assert.match(html, /class="direct-cue"/);
+  assert.doesNotMatch(html, /terminal-trigger/);
+  assert.match(html, /aria-label="Cancel Wake e12"[^>]*>Cancel<\/button>/);
+});
+
+test("ThreadRecords renders zero duplicate message when poll delivers owner record before send ack sets settledSeq", () => {
+  const records = [
+    rec(10, "owner", "Earlier message"),
+    rec(11, "owner", "Fresh send"),
+  ];
+  const pending = [{ key: "k-1", text: "Fresh send", baselineSeq: 10 }];
+  const visiblePending = reconcilePendingMessages(pending, records);
+  const project = baseProject();
+  const html = renderToStaticMarkup(React.createElement(ThreadRecords, {
+    timeline: buildThreadTimeline(records, project.openAsks),
+    visiblePending,
+    project,
+    members: bots,
+    names: new Map(bots.map((bot) => [bot.id, bot.name])),
+    links: { tasks: [] },
+    recordMap: new Map(records.map((record) => [record.seq, record])),
+    composer: { current: null },
+    act: async () => true,
+  }));
+  assert.equal((html.match(/Fresh send/g) || []).length, 1, "message should appear once without optimistic duplicate");
+  assert.equal(html.includes("is-pending"), false, "matched unsettled pending item must not render");
+});
+

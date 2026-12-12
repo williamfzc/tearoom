@@ -122,7 +122,7 @@ export function useThemeConfig() {
 }
 
 export function useResolvedAppearance() {
-  return useSyncExternalStore(subscribe, resolvedAppearance);
+  return useSyncExternalStore(subscribe, resolvedAppearance, resolvedAppearance);
 }
 
 system.addEventListener("change", applyTheme);

@@ -5,7 +5,10 @@ import { globSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir, platform } from "node:os";
-import { extname, join, normalize, resolve } from "node:path";
+import { dirname, extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const TAURI_CONF = resolve(dirname(fileURLToPath(import.meta.url)), "..", "app", "tauri.conf.json");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -56,6 +59,13 @@ export function browserOptions(chromium) {
 
 export async function startUiServer(uiRoot) {
   const UI = resolve(uiRoot);
+  let tauriCsp = "";
+  try {
+    const conf = JSON.parse(await readFile(TAURI_CONF, "utf8"));
+    if (typeof conf?.app?.security?.csp === "string") tauriCsp = conf.app.security.csp;
+  } catch {
+    // Allow running against an exported bundle without app/tauri.conf.json nearby.
+  }
   const server = createServer(async (req, res) => {
     let path;
     try {
@@ -72,7 +82,9 @@ export async function startUiServer(uiRoot) {
     }
     try {
       const body = await readFile(file);
-      res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
+      const headers = { "content-type": MIME[extname(file)] || "application/octet-stream" };
+      if (extname(file) === ".html" && tauriCsp) headers["content-security-policy"] = tauriCsp;
+      res.writeHead(200, headers);
       res.end(body);
     } catch {
       res.writeHead(404).end("not found");
