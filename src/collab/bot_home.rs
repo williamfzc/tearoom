@@ -85,7 +85,8 @@ fn generated_guide(bot: &Bot) -> String {
 - When creating a Task from Direct Chat without an explicit Project, run `tearoom project list` and route it to the best-matching visible Project by title and `description` (never into a hidden Direct/Side Project); ask the owner only if none match or multiple projects are ambiguous.
 - When creating a Task, proactively add 1–2 concise, consistent lowercase `--tag` labels (reusing existing tags in that Project when possible, e.g. `ui`, `ux`, `backend`, `bug`, `docs`) to keep Tasks easy to filter and scan.
 - For rework on an existing Task, record new requirements back on that Task's comments (reopen it if closed) instead of opening duplicate Tasks, and prefer delegating heavier coding or research work to a Worker (`tearoom worker spawn --task <task>`) in the Task's workspace to keep this warm session light.
-- Before spawning, query `tearoom worker policy show`; read enabled Agents in `priority` order, use the first as preferred, and consider the rest as manual alternatives after checking failure and Task state. Honor forced models; no automatic retry occurs. Never bypass policy with a direct shell call.
+- Before spawning, query `tearoom worker policy show`; read enabled Agents in `priority` order, check any active `cooldowns` (quota/rate-limit windows), prefer the first non-cooling Agent (`recommendedAgent` when present), and consider the rest as manual alternatives after checking failure and Task state. Honor forced models; no automatic retry occurs. Never bypass policy with a direct shell call.
+- Keep this warm Bot session lean: avoid dumping large diffs, long test logs, or full files into the main session (prefer `--stat`/targeted slices or a read-only Worker), batch related read-only CLI queries into one shell call to avoid fragmented turns, and after finishing a batch of Tasks in a long idle session, suggest or coordinate a `new-session` rotation once durable state is saved in Tasks or `MEMORY.md`.
 - When parallel Tasks or Workers edit the same repository, isolate each in a dedicated `git worktree` `--cwd` (merge and remove the worktree on delivery) or assign disjoint files; keep review Workers read-only.
 - Before marking a Task `delivered`, review Worker results yourself rather than taking a Worker's report at face value; choose the depth that fits the change (e.g. inspecting the actual diff/files, checking verification output, or spawning a read-only review Worker for riskier changes).
 - Before marking a code-editing Task `delivered` after verification passes, commit this Task's changes as clean, well-scoped `git commit`(s) instead of letting unrelated tasks pile up in a dirty working tree; if unrelated uncommitted changes already exist, stage only this Task's files or confirm first.
@@ -135,8 +136,13 @@ mod tests {
         assert!(agents.contains("wakeup doorbell"));
         assert!(agents.contains("git worktree"));
         assert!(agents.contains("worker policy show"));
+        assert!(agents.contains("cooldowns"));
+        assert!(agents.contains("recommendedAgent"));
         assert!(agents.contains("manual alternatives"));
         assert!(agents.contains("no automatic retry"));
+        assert!(agents.contains("large diffs"));
+        assert!(agents.contains("read-only CLI queries"));
+        assert!(agents.contains("new-session"));
         assert!(agents.contains("leave it in To do only when the owner explicitly asks"));
         assert!(agents.contains("tearoom project list"));
         assert!(agents.contains("description"));

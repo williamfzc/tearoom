@@ -165,11 +165,14 @@ source:
 - **Diagnostic tail is troubleshooting evidence only, never formal result:**
   `hc terminal.read` returns a screen/scrollback slice with no turn boundary
   (it may contain prompts, approval menus, or raw tool logs). When a Worker
-  ends without calling `worker report`, Tearoom settles honestly as `empty`
-  (`result_seq = NULL`), still enqueues the callback into `caller`'s inbox, and
-  optionally captures a bounded diagnostic tail labeled `diagnostic_tail`
-  (source + truncation flag) for human/Bot inspection — never promoted into
-  `result_seq` or formal acceptance evidence.
+  exits non-zero (`failed`) or ends without calling `worker report` (`empty`),
+  Tearoom reads and persists a bounded `diagnostic_tail` (trimmed meaningful
+  trailing lines) before `terminal.rm` cleanup, never promoted into `result_seq`
+  or formal acceptance evidence. If `diagnostic_tail` or `blocked` activity
+  matches an explicit usage or rate limit, Tearoom records a shared advisory
+  cooldown in `workspace_settings` (`worker_cooldowns`) surfaced by
+  `tearoom worker policy show` (`cooldowns` / `recommendedAgent`) and in the
+  caller inbox summary, without introducing implicit automatic retries.
 - **Startup stall:** after 20 seconds of continuously observed live `unknown`
   during startup, an idempotent `worker_startup_stall` Task Record and eligible
   caller notification request inspection. This is not settlement or permission
@@ -201,15 +204,21 @@ aggregated doorbell hook notifies the `(Project, Bot)` session to run
 ([collaboration.md](collaboration.md#mailbox-bot_inbox-and-doorbell-hooks)).
 
 If `caller` is `owner`, or the calling Bot has left the Project, `worker_done`
-is still recorded on the Task and zero `bot_inbox` rows are created.
+is still recorded on the Task and zero `bot_inbox` rows are created. When the
+calling Bot itself issued `worker stop`, `worker_done` is still recorded on the
+Task with `notify_suppressed = "self_canceled"` and the redundant self-wakeup
+in `bot_inbox` is skipped; stops issued by `owner`, another Bot, or Task close
+still wake the caller Bot.
 Notification policy and caller eligibility also apply to startup warnings;
 recording or queuing one does not prove that the Bot received or acted on it.
 
 ## Concurrency slots, crash recovery, and service lifetime
 
 - **Slots:** at most **8** active (`launching`/`running`) Workers per Task and
-  **16** per workspace. Excess `pending` Workers wait cleanly in FIFO order;
-  they are never refused.
+  **16** per workspace, with at most **2** interactive Workers cold-starting in
+  `launching` simultaneously in `Dispatcher::pump` so concurrent PTY launches
+  stagger cleanly. Excess `pending` Workers wait cleanly in FIFO order; they
+  are never refused.
 - **Durable launch intent & restart reconciliation:** launch intent is written
   to `workers` *before* calling `hc`, using a deterministic terminal name
   derived from `(workspace, worker_id)`. On service restart:
@@ -246,8 +255,8 @@ Worker persistence and execution live in `src/store/workers.rs`,
 
 | State | Event | Guard | Next state / Side effect |
 |---|---|---|---|
-| `pending` | `Dispatcher::pump` | Task open, `!stop_requested`, task/workspace slot free | CAS `launching` (`claim_worker_launch`), then `runtime.launch_worker` |
-| `launching` | `advance_launch` (`idle`) | `!stop_requested`, `baseline_turn.is_some()` | CAS `running` (`set_worker_running` + `worker_started`), then `submit_worker` |
+| `pending` | `Dispatcher::pump` | Task open, `!stop_requested`, task/workspace slot free, interactive `launching < 2` | CAS `launching` (`claim_worker_launch`), then `runtime.launch_worker` |
+| `launching` | `advance_launch` (`idle \| done`) | `!stop_requested`, `baseline_turn.is_some()` | CAS `running` (`set_worker_running` + `worker_started`), then `submit_worker` |
 | `launching` | `advance_launch` (concurrent `stop_requested`) | `set_worker_running` CAS misses and `stop_requested == true` | Settle `canceled` and `teardown` cleanly without error |
 | `running` | `report_worker` | `state == running` and `!stop_requested` | Append `worker_report` Record, update `result_seq` |
 | `running` | `advance_running` (`idle \| done` or exit) | Clean turn end / exit observed | Atomic `settle_worker` (`done`/`empty`/`failed`), enqueue caller callback, `teardown` |

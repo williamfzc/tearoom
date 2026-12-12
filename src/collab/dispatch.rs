@@ -44,6 +44,9 @@ pub use wake_runtime::WakeRunRow;
 pub use wake_sync::WakeScheduler;
 
 const START_TIMEOUT_MS: i64 = 120_000;
+const MAX_CONCURRENT_LAUNCHING: usize = 2;
+const DIAGNOSTIC_TAIL_LINES: usize = 30;
+const DIAGNOSTIC_TAIL_CHARS: usize = 4096;
 
 pub struct Dispatcher<R> {
     pub store: Store,
@@ -59,16 +62,26 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         let label = super::workspace_label(self.store.root())?;
         events.start(&self.runtime, &label)?;
         events.drain();
+        let mut launching = workers
+            .iter()
+            .filter(|w| w.state == WorkerState::Launching && !w.stop_requested)
+            .count();
         let mut first_error = None;
         for worker in workers {
-            if let Err(error) = self.advance(&worker, events, &label) {
+            if let Err(error) = self.advance(&worker, events, &label, &mut launching) {
                 first_error.get_or_insert(error);
             }
         }
         first_error.map_or(Ok(()), Err)
     }
 
-    fn advance(&self, worker: &Worker, events: &mut WorkerPump, label: &str) -> Result<()> {
+    fn advance(
+        &self,
+        worker: &Worker,
+        events: &mut WorkerPump,
+        label: &str,
+        launching: &mut usize,
+    ) -> Result<()> {
         if worker.stop_requested {
             let worker =
                 self.store
@@ -77,8 +90,12 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         }
         match worker.state {
             WorkerState::Pending => {
-                if self.store.claim_worker_launch(&worker.id)? {
-                    self.launch(worker, label)?;
+                let inline_prompt = uses_prompt_placeholder(&worker.command);
+                if !inline_prompt && *launching >= MAX_CONCURRENT_LAUNCHING {
+                    return Ok(());
+                }
+                if self.store.claim_worker_launch(&worker.id)? && self.launch(worker, label)? {
+                    *launching += 1;
                 }
                 Ok(())
             }
@@ -89,7 +106,7 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         }
     }
 
-    fn launch(&self, worker: &Worker, label: &str) -> Result<()> {
+    fn launch(&self, worker: &Worker, label: &str) -> Result<bool> {
         let inline_prompt = uses_prompt_placeholder(&worker.command);
         let command = if inline_prompt {
             let prompt = worker_prompt(&self.store, worker)?;
@@ -112,22 +129,32 @@ impl<R: WorkerRuntime> Dispatcher<R> {
             workspace_label: label.to_owned(),
         };
         match self.runtime.launch_worker(&launch) {
-            Ok(receipt) if inline_prompt => self.store.set_worker_running(
-                &worker.id,
-                Some(&receipt.address),
-                receipt.baseline_turn,
-                chrono::Utc::now().timestamp_millis(),
-            ),
-            Ok(receipt) => self
-                .store
-                .bind_worker_launch(&worker.id, &receipt.address, None),
-            Err(WorkerLaunchFailure::Unreachable(_)) => self.store.retry_worker_launch(&worker.id),
+            Ok(receipt) if inline_prompt => {
+                self.store.set_worker_running(
+                    &worker.id,
+                    Some(&receipt.address),
+                    receipt.baseline_turn,
+                    chrono::Utc::now().timestamp_millis(),
+                )?;
+                Ok(false)
+            }
+            Ok(receipt) => {
+                self.store
+                    .bind_worker_launch(&worker.id, &receipt.address, None)?;
+                Ok(true)
+            }
+            Err(WorkerLaunchFailure::Unreachable(_)) => {
+                self.store.retry_worker_launch(&worker.id)?;
+                Ok(false)
+            }
             Err(WorkerLaunchFailure::Refused(reason)) => {
                 self.store.set_worker_error(&worker.id, &reason)?;
-                self.settle(worker, WorkerState::Failed, None, None, None)
+                self.settle(worker, WorkerState::Failed, None, None, None)?;
+                Ok(false)
             }
             Err(WorkerLaunchFailure::Unconfirmed(reason)) => {
-                self.store.set_worker_error(&worker.id, &reason)
+                self.store.set_worker_error(&worker.id, &reason)?;
+                Ok(true)
             }
         }
     }
@@ -161,7 +188,7 @@ impl<R: WorkerRuntime> Dispatcher<R> {
                     return Ok(());
                 }
                 events.clear_block_notified(&worker.id);
-                if state == "idle" {
+                if matches!(state.as_str(), "idle" | "done") {
                     return self.submit(worker, &address, turn, events);
                 }
                 if start_timeout(worker) {
@@ -170,10 +197,12 @@ impl<R: WorkerRuntime> Dispatcher<R> {
                 Ok(())
             }
             WorkerFacts::Finished {
-                exit_code, signal, ..
+                address,
+                exit_code,
+                signal,
             } => {
                 events.clear_startup_unknown(&worker.id);
-                self.settle_exit(worker, reference, exit_code, signal)
+                self.settle_exit(worker, &address, exit_code, signal)
             }
             WorkerFacts::Missing if start_timeout(worker) => {
                 events.clear_startup_unknown(&worker.id);
@@ -182,15 +211,7 @@ impl<R: WorkerRuntime> Dispatcher<R> {
                     .diagnostic_tail(reference)
                     .ok()
                     .flatten()
-                    .map(|text| {
-                        text.chars()
-                            .rev()
-                            .take(4096)
-                            .collect::<String>()
-                            .chars()
-                            .rev()
-                            .collect::<String>()
-                    });
+                    .and_then(|text| bound_diagnostic_tail(&text));
                 let settled = self.store.settle_worker(
                     &worker.id,
                     WorkerState::Unconfirmed,
@@ -380,7 +401,7 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         } else {
             WorkerState::Empty
         };
-        let tail = (worker.result_seq.is_none())
+        let tail = (state != WorkerState::Done)
             .then(|| self.runtime.diagnostic_tail(address).ok().flatten())
             .flatten();
         self.settle(worker, state, code, signal, tail.as_deref())
@@ -394,23 +415,21 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         signal: Option<i32>,
         diagnostic: Option<&str>,
     ) -> Result<()> {
-        let tail = if diagnostic.is_none()
-            && matches!(state, WorkerState::Unconfirmed | WorkerState::Lost)
-        {
+        let provided = diagnostic.and_then(bound_diagnostic_tail);
+        let tail = if provided.is_none()
+            && matches!(
+                state,
+                WorkerState::Failed
+                    | WorkerState::Empty
+                    | WorkerState::Unconfirmed
+                    | WorkerState::Lost
+            ) {
             let reference = worker.hc_address.as_deref().unwrap_or(&worker.panel);
             self.runtime
                 .diagnostic_tail(reference)
                 .ok()
                 .flatten()
-                .map(|text| {
-                    text.chars()
-                        .rev()
-                        .take(4096)
-                        .collect::<String>()
-                        .chars()
-                        .rev()
-                        .collect::<String>()
-                })
+                .and_then(|text| bound_diagnostic_tail(&text))
         } else {
             None
         };
@@ -419,7 +438,7 @@ impl<R: WorkerRuntime> Dispatcher<R> {
             state,
             code,
             signal,
-            diagnostic.or(tail.as_deref()),
+            provided.as_deref().or(tail.as_deref()),
         )?;
         if worker.state != WorkerState::Unconfirmed {
             self.teardown(&worker)?;
@@ -474,6 +493,32 @@ fn worker_prompt(store: &Store, worker: &Worker) -> Result<String> {
         "You are a one-shot Tearoom Worker on Task #{} ({}). Use `\"$TEAROOM_CLI\" task show --task {}` for the Task description and `$TEAROOM_TASK_FILES` for its files. If you need recent context, use `\"$TEAROOM_CLI\" task read --task {} --tail 5` and widen only as needed. Keep reviewed files unchanged for a read-only assignment. Before ending, report results or blockers with `\"$TEAROOM_CLI\" worker report --text \"...\"`. If the caller says the launch wrapper records your output, return the result in the requested format.\n\nTask title: {}\n\nAssignment:\n{}",
         task.number, task.id, task.id, task.id, task.title, brief,
     ))
+}
+
+fn bound_diagnostic_tail(raw: &str) -> Option<String> {
+    let mut lines: Vec<&str> = raw
+        .lines()
+        .rev()
+        .skip_while(|line| line.trim().is_empty())
+        .take(DIAGNOSTIC_TAIL_LINES)
+        .collect();
+    lines.reverse();
+    while lines.first().is_some_and(|line| line.trim().is_empty()) {
+        lines.remove(0);
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let joined = lines.join("\n");
+    let bounded: String = joined
+        .chars()
+        .rev()
+        .take(DIAGNOSTIC_TAIL_CHARS)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    (!bounded.trim().is_empty()).then_some(bounded)
 }
 
 fn start_timeout(worker: &Worker) -> bool {
@@ -1033,5 +1078,353 @@ mod tests {
         assert!(cleaned.cleaned_up);
         assert_eq!(dispatcher.runtime.stopped.borrow().as_slice(), ["t-unconf"]);
         assert_eq!(dispatcher.runtime.removed.borrow().as_slice(), ["t-unconf"]);
+    }
+
+    #[test]
+    fn failed_and_empty_exits_persist_diagnostic_tail_before_remove_and_record_quota_cooldown() {
+        struct ExitDiagRuntime {
+            exit_code: Option<i32>,
+            tail_text: String,
+            events: RefCell<Vec<&'static str>>,
+        }
+        impl WorkerRuntime for ExitDiagRuntime {
+            fn subscribe_worker_events(&self, _: &Value) -> Result<Option<WorkerSubscription>> {
+                Ok(None)
+            }
+            fn launch_worker(
+                &self,
+                _: &WorkerLaunch,
+            ) -> std::result::Result<WorkerReceipt, WorkerLaunchFailure> {
+                unreachable!()
+            }
+            fn facts(&self, _: &str, _: &str, _: &str) -> Result<WorkerFacts> {
+                Ok(WorkerFacts::Finished {
+                    address: "t-diag".into(),
+                    exit_code: self.exit_code,
+                    signal: None,
+                })
+            }
+            fn submit_worker(&self, _: &str, _: &str) -> Result<PromptResult> {
+                unreachable!()
+            }
+            fn diagnostic_tail(&self, _: &str) -> Result<Option<String>> {
+                self.events.borrow_mut().push("diagnostic_tail");
+                Ok(Some(self.tail_text.clone()))
+            }
+            fn stop_worker(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn remove_worker(&self, _: &str) -> Result<()> {
+                self.events.borrow_mut().push("remove_worker");
+                Ok(())
+            }
+        }
+
+        // Case 1: Non-zero exit (even after a partial report) persists trimmed tail before rm,
+        // and records a shared quota cooldown when rate/usage limit is present.
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Audit", "", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["codex".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "audit".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "diag-fail-1".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&worker.id).unwrap());
+        store
+            .set_worker_running(&worker.id, Some("t-diag"), Some(0), 1_000)
+            .unwrap();
+        store
+            .report_worker(&worker.id, "partial progress", "rep-partial")
+            .unwrap();
+
+        let dispatcher = Dispatcher {
+            store,
+            runtime: ExitDiagRuntime {
+                exit_code: Some(1),
+                tail_text: "\n\nPi Worker failed: You've hit your usage limit. Try again at 10:12 PM.\n\n\n".into(),
+                events: RefCell::new(Vec::new()),
+            },
+        };
+        dispatcher.pump(&mut WorkerPump::default()).unwrap();
+        assert_eq!(
+            dispatcher.runtime.events.borrow().as_slice(),
+            ["diagnostic_tail", "remove_worker"]
+        );
+        let settled = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+        assert_eq!(settled.state, WorkerState::Failed);
+        assert_eq!(settled.exit_code, Some(1));
+        assert!(settled.cleaned_up);
+        assert_eq!(
+            settled.diagnostic_tail.as_deref(),
+            Some("Pi Worker failed: You've hit your usage limit. Try again at 10:12 PM.")
+        );
+        let records = dispatcher.store.read_task(&task.id, 0, None).unwrap();
+        let done: Value = records
+            .iter()
+            .filter_map(|r| serde_json::from_str(r.content.get()).ok())
+            .find(|v: &Value| v["type"] == "worker_done")
+            .unwrap();
+        assert_eq!(
+            done["diagnostic_tail"],
+            "Pi Worker failed: You've hit your usage limit. Try again at 10:12 PM."
+        );
+        let cooldowns = dispatcher.store.active_agent_cooldowns().unwrap();
+        assert!(cooldowns.contains_key("codex"));
+        let inbox = dispatcher.store.inbox(&project.id, &bot.id, false).unwrap();
+        assert_eq!(inbox.len(), 1);
+        assert!(inbox[0].summary.contains("quota cooldown: codex"));
+
+        // Case 2: Clean exit without report settles Empty and persists diagnostic_tail before rm.
+        let empty_worker = dispatcher
+            .store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["pi".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "check".into(),
+                caller_project_id: None,
+                caller_task_id: None,
+                caller_bot_id: None,
+                idempotency_key: "diag-empty-1".into(),
+            })
+            .unwrap();
+        assert!(dispatcher
+            .store
+            .claim_worker_launch(&empty_worker.id)
+            .unwrap());
+        dispatcher
+            .store
+            .set_worker_running(&empty_worker.id, Some("t-diag"), Some(0), 1_000)
+            .unwrap();
+        let empty_dispatcher = Dispatcher {
+            store: Store::open_or_init(dir.path()).unwrap(),
+            runtime: ExitDiagRuntime {
+                exit_code: Some(0),
+                tail_text: "exited without report\n\n".into(),
+                events: RefCell::new(Vec::new()),
+            },
+        };
+        empty_dispatcher.pump(&mut WorkerPump::default()).unwrap();
+        assert_eq!(
+            empty_dispatcher.runtime.events.borrow().as_slice(),
+            ["diagnostic_tail", "remove_worker"]
+        );
+        let empty_settled = empty_dispatcher
+            .store
+            .get_worker(&empty_worker.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(empty_settled.state, WorkerState::Empty);
+        assert_eq!(
+            empty_settled.diagnostic_tail.as_deref(),
+            Some("exited without report")
+        );
+    }
+
+    #[test]
+    fn interactive_cold_start_caps_concurrent_launching_and_accepts_done_state() {
+        struct StaggerRuntime {
+            launched: RefCell<Vec<String>>,
+            submitted: RefCell<Vec<String>>,
+            ready_address: RefCell<Option<String>>,
+        }
+        impl WorkerRuntime for StaggerRuntime {
+            fn subscribe_worker_events(&self, _: &Value) -> Result<Option<WorkerSubscription>> {
+                Ok(None)
+            }
+            fn launch_worker(
+                &self,
+                launch: &WorkerLaunch,
+            ) -> std::result::Result<WorkerReceipt, WorkerLaunchFailure> {
+                let addr = format!("t-{}", self.launched.borrow().len() + 1);
+                self.launched.borrow_mut().push(launch.worker_id.clone());
+                Ok(WorkerReceipt {
+                    address: addr,
+                    baseline_turn: Some(0),
+                })
+            }
+            fn facts(&self, address: &str, _: &str, _: &str) -> Result<WorkerFacts> {
+                let state = if self.ready_address.borrow().as_deref() == Some(address) {
+                    "done"
+                } else {
+                    "unknown"
+                };
+                Ok(WorkerFacts::Live {
+                    address: address.to_owned(),
+                    state: state.into(),
+                    activity: None,
+                    turn: Some(0),
+                })
+            }
+            fn submit_worker(&self, address: &str, _: &str) -> Result<PromptResult> {
+                self.submitted.borrow_mut().push(address.to_owned());
+                Ok(PromptResult::Accepted { turn: Some(1) })
+            }
+            fn diagnostic_tail(&self, _: &str) -> Result<Option<String>> {
+                Ok(None)
+            }
+            fn stop_worker(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn remove_worker(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let project = store.create_project("Ops", &[]).unwrap();
+        let task = store.create_task(&project.id, "Batch", "", &[]).unwrap();
+        let mut ids = Vec::new();
+        for i in 0..5 {
+            let w = store
+                .spawn_worker(&WorkerSpawn {
+                    task: task.id.clone(),
+                    command: vec!["codex".into()],
+                    cwd: dir.path().display().to_string(),
+                    prompt: format!("job {i}"),
+                    caller_project_id: None,
+                    caller_task_id: None,
+                    caller_bot_id: None,
+                    idempotency_key: format!("batch-{i}"),
+                })
+                .unwrap();
+            ids.push(w.id);
+        }
+
+        let dispatcher = Dispatcher {
+            store,
+            runtime: StaggerRuntime {
+                launched: RefCell::new(Vec::new()),
+                submitted: RefCell::new(Vec::new()),
+                ready_address: RefCell::new(None),
+            },
+        };
+        let mut pump = WorkerPump::default();
+
+        // First tick launches at most MAX_CONCURRENT_LAUNCHING (2) interactive Workers.
+        dispatcher.pump(&mut pump).unwrap();
+        assert_eq!(
+            dispatcher.runtime.launched.borrow().len(),
+            MAX_CONCURRENT_LAUNCHING
+        );
+        let states: Vec<WorkerState> = ids
+            .iter()
+            .map(|id| dispatcher.store.get_worker(id).unwrap().unwrap().state)
+            .collect();
+        assert_eq!(
+            states
+                .iter()
+                .filter(|s| **s == WorkerState::Launching)
+                .count(),
+            2
+        );
+        assert_eq!(
+            states
+                .iter()
+                .filter(|s| **s == WorkerState::Pending)
+                .count(),
+            3
+        );
+
+        // Second tick with both still launching must not launch a 3rd.
+        dispatcher.pump(&mut pump).unwrap();
+        assert_eq!(dispatcher.runtime.launched.borrow().len(), 2);
+
+        // Once t-1 reports `done`, advance_launch submits its prompt (moving it to Running),
+        // freeing a launching slot on the next tick for the 3rd Worker.
+        *dispatcher.runtime.ready_address.borrow_mut() = Some("t-1".into());
+        dispatcher.pump(&mut pump).unwrap();
+        assert_eq!(dispatcher.runtime.submitted.borrow().as_slice(), ["t-1"]);
+        assert_eq!(
+            dispatcher.store.get_worker(&ids[0]).unwrap().unwrap().state,
+            WorkerState::Running
+        );
+
+        *dispatcher.runtime.ready_address.borrow_mut() = None;
+        dispatcher.pump(&mut pump).unwrap();
+        assert_eq!(dispatcher.runtime.launched.borrow().len(), 3);
+    }
+
+    #[test]
+    fn self_canceled_worker_suppresses_redundant_bot_wakeup_while_owner_stop_still_wakes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Cancel", "", &[]).unwrap();
+
+        let self_stopped = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["codex".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "self stop".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "self-stop-1".into(),
+            })
+            .unwrap();
+        store
+            .stop_worker_as(&self_stopped.id, "switching agent", &bot.id)
+            .unwrap();
+        store
+            .settle_worker(&self_stopped.id, WorkerState::Canceled, None, None, None)
+            .unwrap();
+        assert!(store.inbox(&project.id, &bot.id, false).unwrap().is_empty());
+
+        let records = store.read_task(&task.id, 0, None).unwrap();
+        let self_done: Value = records
+            .iter()
+            .filter_map(|r| serde_json::from_str(r.content.get()).ok())
+            .find(|v: &Value| v["type"] == "worker_done" && v["worker_id"] == self_stopped.id)
+            .unwrap();
+        assert_eq!(self_done["notify_suppressed"], "self_canceled");
+        assert!(self_done.get("woke").is_none());
+
+        // Owner stopping a Bot's Worker still wakes the Bot.
+        let owner_stopped = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["codex".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "owner stop".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "owner-stop-1".into(),
+            })
+            .unwrap();
+        store
+            .stop_worker_as(
+                &owner_stopped.id,
+                "owner canceled",
+                crate::core::OWNER_AUTHOR,
+            )
+            .unwrap();
+        store
+            .settle_worker(&owner_stopped.id, WorkerState::Canceled, None, None, None)
+            .unwrap();
+        let inbox = store.inbox(&project.id, &bot.id, false).unwrap();
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].ref_id, owner_stopped.id);
     }
 }

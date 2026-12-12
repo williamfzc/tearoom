@@ -6,7 +6,10 @@ Worker so your warm Direct Chat session stays light.
 
 Policy check (required before spawning)
 - Query `tearoom worker policy show` for `defaultAgent`, each Agent's
-  `allowed` and `model`, `allowCustomCommand`, and `worktreePrompt`.
+  `allowed` and `model`, `allowCustomCommand`, `worktreePrompt`, and any
+  active `cooldowns` / `recommendedAgent` (recent usage or rate-limit windows).
+- If the top-priority Agent is in `cooldowns`, pick the next non-cooling
+  enabled Agent in `priority` order instead of repeatedly hitting the same limit.
 - Worker access is owner-controlled (Settings → Workers / Agents). Never
   change policy on your own or bypass a denial through a direct shell call;
   if denied, report the allowed Agents and ask the owner.
