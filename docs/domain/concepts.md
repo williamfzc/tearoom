@@ -4,7 +4,7 @@ title: Domain concepts
 description: Bot, Project, Task, Worker, and Record — immutable IDs, mutable configs, Bot homes, isolated Worker sessions, write/read contract, and trust model.
 resource: docs/product.md
 tags: [domain, concepts, invariants]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # Domain concepts
@@ -68,8 +68,10 @@ implicit direct Project (`direct_bot_id = <bot-id>`).
 | `id` | Required, immutable identifier (`projects/<id>/files/`; `<slug>-<8hex>`). |
 | `number` | Required, unique, immutable workspace-monotonic positive integer (`#1`, `#2`, ..., never reused on delete) for short CLI references. |
 | `title` | Required, editable human label (`project update --title`). Changing `title` never breaks references. |
-| `bots` | Ordered list of existing Bot `id`s (optional for pure Task Projects; at least `[bot_id]` on direct or collaborative Projects). Removing the final Bot from a direct Project is refused. |
+| `description` | Optional, editable Markdown overview (`project create/update --description`). |
+| `bots` | Ordered list of existing Bot `id`s (optional for pure Task Projects; at least `[bot_id]` on direct or collaborative Projects). Removing the final Bot from a direct or side-session Project is refused. |
 | `direct_bot_id` | Optional immutable `bot_id` for a Bot's single implicit direct-chat Project (omitted / `NULL` for user Projects; hidden from user Project listings). |
+| `side_bot_id` | Optional immutable `bot_id` for a Bot's isolated side-session Project created via `bot thread create` (omitted / `NULL` for user and main direct Projects; hidden from user Project listings). |
 | `created` | Creation timestamp assigned by the Store. |
 
 Rules for Projects:
@@ -84,17 +86,22 @@ Rules for Projects:
   inside plain text stay text.
 - **Shared files:** each Project owns `projects/<id>/files/` for project-level
   reference docs, specs, and shared context (`TEAROOM_PROJECT_FILES`).
-- **Open asks & wakes:** a Project Record addressing `owner` is an ask (optionally
-  with `ask.options`) cleared by an owner reply referencing it (or without a
-  reference clearing the latest open ask). Standing wakes may be registered in
-  a Project to fire back into a `(Project, Bot)` session.
+- **Open asks & wakes:** in a Project (including Bot Direct Chat), an open
+  ask requires both `"mentions": ["owner"]` and an explicit `ask` JSON object
+  (`{}` or `ask.options` / `ask.questions`). Plain `@owner` messages without an
+  `ask` object are ordinary messages, not asks. A Project ask clears only when
+  an owner Record carries `reply_to` naming that ask's `seq` (including a quiet
+  skip with `ask_action: "skip"`); unreferenced owner messages never implicitly
+  close a structured ask. Standing wakes may be registered in a Project to fire
+  back into a `(Project, Bot)` session or spawn an isolated Worker.
 
 ## Task
 
 A Task is one concrete deliverable belonging to a Project. It is a first-class
-work item with no Bot roster; Task discussions and handoffs run in isolated
-per-`(Task, Bot)` side-thread sessions
-([collaboration.md](../architecture/collaboration.md#one-hc-session-per-project-bot-or-task-bot)).
+work item with no Bot roster; under Model B, Task comments, handoffs,
+Task-bound wakes, and Worker callbacks route into each target Bot's unified
+Direct Project `bot_inbox`
+([collaboration.md](../architecture/collaboration.md#one-warm-hc-session-per-bot-model-b)).
 
 | Field | Rule |
 |---|---|
@@ -103,6 +110,7 @@ per-`(Task, Bot)` side-thread sessions
 | `project_id` | Required immutable reference to an existing Project `id`. |
 | `title` | Required, editable short title (`task update --title`). |
 | `description` | Optional, editable Markdown goal and acceptance criteria (`task update --description`). |
+| `workspace` | Optional, editable custom directory path (for example a Git worktree) bound via `task create/update --workspace`; defaults to `<TEAROOM_HOME>/tasks/<id>` when omitted. |
 | `tags` | Optional set of normalized lowercase tags (`^[a-z0-9][a-z0-9:_-]{0,31}$`, e.g., `p0`, `bug`, `area:ui`). Mutable metadata, never a fifth entity. |
 | `status` | Explicit durable lifecycle state: `todo`, `in_progress`, `waiting`, `delivered`, or `canceled`. Stored on `tasks` and updated atomically with an immutable `task_status` audit Record in `task_records`. |
 | `status_note` | Concise note accompanying the current status. See the [CLI transition rules](../reference/cli.md#tasks) for when a reason is required. |
@@ -112,21 +120,24 @@ per-`(Task, Bot)` side-thread sessions
 
 Rules for Tasks:
 
-- **Isolated `(Task, Bot)` side-threads and Workers.** Tasks have no Bot
+- **Unified Bot routing and one-shot Workers (Model B):** Tasks have no Bot
   roster; concrete execution happens through bound one-shot **Workers**, while
-  Task comments, handoffs, Task-bound wakes, and Task-spawned Worker callbacks
-  route to isolated per-`(Task, Bot)` side-thread sessions that tear down on
-  idle or Task closure
-  ([collaboration.md](../architecture/collaboration.md#one-hc-session-per-project-bot-or-task-bot)).
+  Task comments, handoffs, Task-bound wakes, and Worker callbacks route into
+  each target Bot's Direct Project `bot_inbox` with Task-preserving metadata
+  ([collaboration.md](../architecture/collaboration.md#one-warm-hc-session-per-bot-model-b)).
 - **Assignees and comment wakeups:** commenting via `task note` without
   `--quiet` resolves recipients as the union of `task.assignees` and any
   explicit `--to @bot` mentions (excluding the author), enqueuing unread
-  items in each recipient's `task_bot_inbox` and activating the local service
-  ([collaboration.md](../architecture/collaboration.md#mailboxes-bot_inbox--task_bot_inbox-and-doorbell-hooks)).
-- **Task-scoped asks:** a Bot calling `task note --to @owner` (optionally with
-  `--ask-option`) writes a Task-scoped ask Record raising `Needs you` (`ask`) on
-  the Task (and rolling up to its parent Project count) until cleared by an
-  owner `task note --reply-to` reply.
+  items in each recipient's Direct Project `bot_inbox` and activating the local
+  service
+  ([collaboration.md](../architecture/collaboration.md#mailbox-bot_inbox-and-doorbell-hooks)).
+- **Task-scoped asks:** a Bot calling `task note --to @owner` with
+  `--ask-option` or `--ask-json` writes a structured Task ask raising
+  `Needs you` (`ask`) until cleared by an explicit owner `task note --reply-to`
+  reply (including `--ask-action skip --quiet`); legacy unstructured `@owner`
+  Task comments also clear on an unreferenced owner comment when at the top of
+  the open-ask stack (never crossing over a structured card). Closed Tasks
+  (`delivered` / `canceled`) suppress open asks and `Needs you`.
 - **Explicit status with atomic audit:**
   - Newly created Tasks start in `todo` (waking nobody).
   - Spawning a Worker on a `todo` Task transitions `tasks.status` to
@@ -139,18 +150,20 @@ Rules for Tasks:
     clears the binding.
   - Explicit `task status --set delivered|canceled|waiting|reopened` updates
     `tasks.status`, `status_note`, and `waiting_wake_seq` and appends a
-    `task_status` audit Record atomically through one Store transition guard.
+    `task_status` audit Record atomically through one Store transition guard
+    (manual `--set waiting` leaves `waiting_wake_seq = NULL`).
     Transitioning to `delivered` or `canceled` marks stop intent on all active
-    Workers bound to that Task, refuses new spawns while closed, closes its
-    one-shot waits, and tears down its `(Task, Bot)` side-thread sessions.
+    Workers bound to that Task, refuses new spawns while closed, and closes its
+    bound one-shot wait without tearing down any Bot's Direct Chat terminal.
 - **Task-scoped files:** each Task owns `tasks/<id>/files/`
   (`TEAROOM_TASK_FILES`) for code artifacts, logs, screenshots, and
   walkthrough reports shared across all Workers of that Task.
 - **Live `Needs you`:** derived live (never stored on `tasks`) from three
   independent sources: an open owner `ask`, a live `blocked`/`error`
   `hc` terminal on any Bot or Worker, or runtime attention (a Bot session
-  exhausting knock retries with unacknowledged inbox items, or an
-  `unconfirmed`/`lost` Worker).
+  exhausting knock retries with unacknowledged inbox items). Historical
+  `unconfirmed` or `lost` Workers remain inspectable but do not trigger
+  `Needs you`.
 
 ## Worker
 
@@ -163,7 +176,7 @@ back.
 |---|---|
 | `id` | Required, immutable identifier (`w-<8hex>`). Anchors `hc` terminal identity, Worker turn history, and `TEAROOM_WORKER`. |
 | `task_id` | Required immutable reference to an existing Task `id`. |
-| `caller_project_id` / `caller_task_id` / `caller_bot_id` | Optional reference to the `(Project, Bot)` or `(Task, Bot)` session that spawned this Worker (all `NULL` when spawned directly by `owner`). Determines whether turn-completion callback hooks deliver to `bot_inbox` or `task_bot_inbox` ([collaboration.md](../architecture/collaboration.md#one-hc-session-per-project-bot-or-task-bot)). |
+| `caller_project_id` / `caller_task_id` / `caller_bot_id` | Optional reference to the Bot session that spawned this Worker (all `NULL` when spawned directly by `owner`). Turn-completion and `worker_blocked` callbacks deliver to `caller`'s `bot_inbox` (the invoking Project or the Bot's Direct Project under Model B; [collaboration.md](../architecture/collaboration.md#one-warm-hc-session-per-bot-model-b)). |
 | `command` | Required immutable non-empty Agent CLI argv executed verbatim over `herdr core` (selected from a detected Agent preset or supplied verbatim). |
 | `cwd` | Working directory for the Worker's `hc` session; defaults to `tasks/<task_id>/files/`, or an explicit caller-supplied path. |
 | `state` | Durable runtime lifecycle: `pending`, `launching`, `running`, `done`, `empty`, `failed`, `canceled`, `lost`, or `unconfirmed`. |
@@ -190,9 +203,8 @@ Rules for Workers:
   `empty` if no report was written, optionally saving a bounded diagnostic
   terminal snapshot for troubleshooting — never promoted into formal
   `result_seq`), appends a `tearoom`-authored `worker_done` Record, enqueues
-  one callback item in `caller`'s scoped inbox (`task_bot_inbox` or
-  `bot_inbox`) in the same transaction, and
-  tears down the terminal.
+  one callback item in `caller`'s `bot_inbox` in the same transaction (unless
+  suppressed as `self_canceled`), and tears down the terminal.
 
 ## Record
 
@@ -225,10 +237,9 @@ comprehension or completion.
 
 Environment defaults:
 
-- Inside a Bot's `(Project, Bot)` or `(Task, Bot)` `hc` session:
-  `TEAROOM_ACTOR=<bot-id>` and `TEAROOM_PROJECT=<project-id>` (plus
-  `TEAROOM_TASK=<task-id>` inside a Task side-thread), so CLI writes and
-  `worker spawn` automatically know who is acting and where callbacks go.
+- Inside a Bot's `(Project, Bot)` `hc` session:
+  `TEAROOM_ACTOR=<bot-id>` and `TEAROOM_PROJECT=<project-id>`, so CLI writes
+  and `worker spawn` automatically know who is acting and where callbacks go.
 - Inside a Worker's `hc` session: `TEAROOM_WORKER=<worker-id>` and
   `TEAROOM_TASK=<task-id>`, so `worker report` and `task note` automatically
   sign with `<worker-id>` on its bound Task.
@@ -243,17 +254,17 @@ Environment defaults:
 | Identical retry with same key | Returns original record; different content with same key conflicts |
 | Unknown or spoofed `author` | Append refused; nothing written |
 | Worker writes to another Task or a Project | Refused on write; a Worker is bound strictly to its own `task_id` |
-| Task `task note` without `--quiet` | Appends a Task Record and wakes every Bot in `task.assignees` plus explicit `--to @bot` mentions (excluding author) in their `(Task, Bot)` side-thread ([collaboration.md](../architecture/collaboration.md#one-hc-session-per-project-bot-or-task-bot)) |
+| Task `task note` without `--quiet` | Appends a Task Record and wakes every Bot in `task.assignees` plus explicit `--to @bot` mentions (excluding author) in their Direct Project `bot_inbox` ([collaboration.md](../architecture/collaboration.md#one-warm-hc-session-per-bot-model-b)) |
 | Task Record addresses `--to @owner` | Starts no session; raises Task-scoped `Needs you` (`ask`) until cleared by an owner reply |
 | Owner or Bot posts in a multi-Bot Project without `--to` | Stored quietly with empty `mentions`; wakes nobody (`@name` in plain text stays text) |
-| Project Record addresses `--to @owner` | Starts no service or Bot session. A structured `ask` raises `Needs you` until cleared by an owner reply |
+| Project Record addresses `--to @owner` | Starts no service or Bot session. A structured `ask` raises `Needs you` until cleared by an owner reply carrying `reply_to` |
 | `worker spawn` on a `todo` Task | Transitions `tasks.status` to `in_progress` and logs `task_status` atomically |
-| Worker finishes | Freezes `worker report` (or settles `empty` with diagnostic tail), enqueues callback in `caller`'s scoped inbox (`task_bot_inbox` or `bot_inbox`), destroys terminal |
+| Worker finishes | Freezes `worker report` (or settles `empty` with diagnostic tail), enqueues callback in `caller`'s `bot_inbox` (unless `self_canceled`), destroys terminal (`unconfirmed` retains terminal until explicit stop/close) |
 | Worker calls `worker report` after settlement | Refused (exit 1); only `running` Workers may write to their bound Task |
-| Worker terminal reports `blocked`/`error` | Never settles the run; surfaces `Needs you` (`blocked`) on the Task for the owner |
-| Task transitions to `delivered` or `canceled` | Marks stop intent on active Workers, refuses new spawns, closes its bound one-shot wake, and tears down live `(Task, Bot)` side-thread terminals |
-| Bot reads `project inbox` or `task inbox` | Purely read-only; never advances watermark until explicit `inbox ack --up-to <inbox_seq>` |
-| Bot session idle past its idle limit | Service stops that `(Project, Bot)` (`TEAROOM_IDLE_SECS`) or `(Task, Bot)` (`TEAROOM_TASK_IDLE_SECS`) terminal; next doorbell knock launches a fresh process cleanly |
+| Worker terminal reports `blocked`/`error` | Never settles the run; surfaces `Needs you` (`blocked`) on the Task for the owner and enqueues a deduplicated `worker_blocked` item to `caller`'s `bot_inbox` so the Bot can inspect (`worker read`), unblock (`worker input`), stop, or escalate |
+| Task transitions to `delivered` or `canceled` | Marks stop intent on active Workers, refuses new spawns, and closes its bound one-shot wake without tearing down any Bot's Direct Chat terminal |
+| Bot reads `project inbox` | Purely read-only; never advances watermark until explicit `project inbox ack --up-to <inbox_seq>` |
+| Bot session idle past its idle limit | Service stops that `(Project, Bot)` (`TEAROOM_IDLE_SECS`) terminal; next doorbell knock launches a fresh process cleanly |
 | Bot session repeatedly fails launch or knock retries | Surfaces `Needs you` (`attention`) with unacknowledged inbox count; no per-message `unknown` adjudication |
 
 **Platform rule:** the storage backend must provide atomic cross-process

@@ -190,8 +190,13 @@ source:
   `tearoom`-authored `worker_done` Record (idempotency key `worker:<wid>`),
   updating `workers.state`, and inserting the callback item into `bot_inbox`
   (with `source_key = worker:<wid>`) commit in one SQLite `BEGIN IMMEDIATE`
-  transaction. Terminal teardown (`terminal.kill`) runs outside the transaction
-  and is retried on subsequent ticks until `hc` confirms the terminal is gone.
+  transaction. Terminal teardown runs outside the transaction — `terminal.kill`
+  followed by `terminal.rm` for live terminals, or direct `terminal.rm` for
+  already-finished terminals — and is retried on subsequent ticks until `hc`
+  confirms the terminal is removed (`cleaned_up = 1`). `unconfirmed` Workers
+  intentionally skip automatic teardown (`cleaned_up = 0`) so their terminal
+  can be inspected until explicit `worker stop` or Task close, and do not block
+  service idle self-exit.
 
 ## Callback to `caller`'s `bot_inbox`
 

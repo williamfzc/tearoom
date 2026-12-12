@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # Implementation status
@@ -17,10 +17,11 @@ executable/hand-run proof in [../evaluations.md](../evaluations.md).
 
 The main Rust crate and [desktop app](../reference/app.md) use the Format-6
 Bot, Project, Task, and Worker contracts. The desktop uses the same Store and
-CLI and presents decoupled Projects (pure Task boards in the upper rail), Bots
-Direct Chat (lower rail + decoupled Settings modal), and a Task Side Peek with
-Completion criteria, inline `Status`/`Assignees` controls, a conditional
-active-Worker bar, Decision cards, and a unified chronological Timeline.
+CLI and presents Bots Direct Chat (upper rail + decoupled Settings modal),
+decoupled Projects (pure Task boards in the lower rail), and a Task Side Peek
+with Completion criteria, inline `Status`/`Assignees`/`Tags` controls, a
+conditional active-Worker bar, Decision cards, and a unified chronological
+Timeline.
 
 | Boundary | Automated proof | Remaining acceptance |
 |---|---|---|
@@ -55,8 +56,6 @@ Automated checks and historical Format-5 evidence are indexed in
   provides partial native desktop evidence. Visible titlebar dragging and
   traffic-light clearance, and the real Chinese IME candidate window, remain
   open.
-- A Task's title and Completion criteria share an edit form. Desktop tag
-  editing and in-place editing remain open.
 - The [desktop frontend cutover](desktop-frontend.md) is complete: one React
   renderer over the Vite bundle owns the shell, navigation, Project Board, Bot
   page, Task sections, Settings, Terminal, and shared editor. The vanilla JS

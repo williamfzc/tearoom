@@ -3,7 +3,7 @@ type: domain
 title: Collaboration journeys
 description: The ten user-facing journeys (S1–S10) and acceptance criteria for Bots, Projects, Tasks, Workers, push-hook delivery, Wakes, and Task recovery.
 tags: [user-stories, collaboration, acceptance]
-timestamp: 2026-12-08
+timestamp: 2026-12-12
 ---
 
 # Collaboration journeys
@@ -132,10 +132,15 @@ directly in the live `hc` terminal.
   numbered `ask.options`, cleared by owner reply by reference), **Blocked
   terminal** (`blocked` — live `blocked`/`error` Bot or Worker terminal,
   cleared only in the terminal), and **Runtime attention** (`attention` — a Bot
-  session failing launch/inbox knock retries with unacknowledged items, or an
-  `unconfirmed`/`lost` Worker).
+  session failing launch/inbox knock retries with unacknowledged items).
+  Historical `unconfirmed` or `lost` Workers remain inspectable without raising
+  `Needs you`.
 - A blocked Worker never settles as finished and never wakes its calling Bot
-  with a false completion; it surfaces directly to the owner on the Task card.
+  with a false completion; it surfaces directly to the owner on the Task card
+  (`Needs you (blocked)`) and delivers a deduplicated `worker_blocked`
+  notification to its calling Bot's `bot_inbox` so the Bot can inspect
+  (`worker read`), send input (`worker input`), stop (`worker stop`), or
+  escalate to `@owner`.
 - Business questions a Worker cannot decide are returned via `worker report` to
   its calling Bot, which decides (spawning a follow-up Worker) or escalates
   cleanly to the owner as a structured `ask`.

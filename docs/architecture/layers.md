@@ -4,7 +4,7 @@ title: Layers and dependency direction
 description: Package ownership and dependency direction for Bot, Project, Task, and Worker over SQLite Format 6 and herdr-core.
 resource: src/
 tags: [architecture, boundaries, layering, clean-break]
-timestamp: 2026-12-05
+timestamp: 2026-12-12
 ---
 
 # Layers and dependency direction
@@ -22,7 +22,7 @@ Remaining acceptance against this Format-6 layout lives in
 | Application | `src/mentions.rs` | Addressing parser and single owner of Bot-name validity |
 | Outside | `src/hc.rs`, `src/hc/{socket,attach}.rs` | Embedded `herdr-core` JSON-RPC client and framed PTY attach (no Project/Task semantics) |
 | Outside | `src/cli.rs`, `src/cli/{bots,projects,tasks,workers,service*}.rs`, `src/main.rs` | CLI parsing and JSON/JSONL output, single-workspace service control, process entry |
-| Outside | `app/src/{lib,dashboard,bot_commands,project_commands,task_commands,worker_commands,agent_discovery,terminal,cli_runner}.rs`, `app/ui/` | Optional desktop Tauri window; `cli_runner.rs` is the single place desktop invokes the `tearoom` CLI |
+| Outside | `server/src/workspace/`, `app/src/`, `app/ui/` | Shared workspace read/write/CLI-runner layer (`server/src/workspace/cli_runner.rs` is the single place desktop and headless server invoke the `tearoom` CLI) and optional desktop Tauri window (`app/src/` thin IPC proxy + `app/ui/` React renderer) |
 
 ## Layer boundaries
 

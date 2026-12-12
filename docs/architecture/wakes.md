@@ -3,7 +3,7 @@ type: architecture
 title: Wakes
 description: Standing Wake Records for command waits, clocks, cron schedules, Bot knocks, and isolated one-shot Worker routines without adding a fifth entity.
 tags: [architecture, wakes, waiting, scheduling, automation]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # Wakes
@@ -39,10 +39,10 @@ A **wake** is a Record in a Project's stream carrying a `wake` clause (and no
 `tearoom`-authored `wake_event` Record and executes its configured target:
 
 1. **Bot session knock (`to`):** enqueues the firing into each target Bot's
-   scoped [mailbox](collaboration.md#mailboxes-bot_inbox--task_bot_inbox-and-doorbell-hooks)
-   (`task_bot_inbox` for decoupled Task-bound wakes, `bot_inbox` for Project
-   roster and Bot direct-chat wakes; best for resuming a waiting Task or
-   standing Bot schedule).
+   [mailbox](collaboration.md#mailbox-bot_inbox-and-doorbell-hooks)
+   (`bot_inbox`: on the invoking Project for roster/direct-chat wakes, or on
+   each target Bot's Direct Project under Model B for decoupled Task-bound
+   wakes; best for resuming a waiting Task or standing Bot schedule).
 2. **Isolated one-shot Worker (`worker`):** spawns a fresh one-shot
    [Worker](workers.md) on the target Task (or an auto-created Project Task for
    that routine/run) without waking or polluting any Bot's main conversation
@@ -60,7 +60,7 @@ A **wake** is a Record in a Project's stream carrying a `wake` clause (and no
 
 | Field | Meaning |
 |---|---|
-| `to` | Target Bots (`@name` or `@self`, resolved to Bot IDs on write). Unlinked Project wakes require recipients to belong to the Project roster; Task-bound wakes (`task` set) on decoupled Format-6 Projects may address any workspace Bot, route firing notifications into each recipient Bot's Task side-thread mailbox (`task_bot_inbox`), and filter out deleted Bots gracefully (`@owner` refused). Required unless `worker` is set; may be paired with `worker` to name who receives callbacks when `notify` triggers. |
+| `to` | Target Bots (`@name` or `@self`, resolved to Bot IDs on write). Unlinked Project wakes require recipients to belong to the Project roster; Task-bound wakes (`task` set) on decoupled Format-6 Projects may address any workspace Bot, route firing notifications into each recipient Bot's Direct Project `bot_inbox`, and filter out deleted Bots gracefully (`@owner` refused). Required unless `worker` is set; may be paired with `worker` to name who receives callbacks when `notify` triggers. |
 | `worker` | Optional isolated one-shot Worker spec (`agent` + optional `model`, or `command` argv including `{prompt}` for non-OSC CLIs; `prompt`; optional `cwd`; optional `notify`: `always`, `on_failure`, or `never`). Default `notify` is `on_failure` for recurring routines (silent on clean completion, matching `NO_REPLY` restraint) and `always` for one-shots. |
 | `text` | Human-readable wait or schedule description shown while open and carried into the firing hook or auto-created Task title. |
 | `task` | Optional `task_id` in the same Project. On a one-shot wait (`now` + `run`, `at`/`in`, or `every`/`cron` + `run` + `once`), registering the wake runs through the Store's Task transition guard: refuses if the Task is closed or already bound to another blocking wake, sets `tasks.waiting_wake_seq = wake_seq` and `tasks.status = 'waiting'` (`status_note = text`) atomically. Firing, canceling, or replacing checks `tasks.waiting_wake_seq == wake_seq` so a late or replaced wake never prematurely resumes a newer wait. For recurring `worker` wakes with no fixed `task`, each firing creates or reuses a tagged Task in the Project so artifacts and audit stay inspectable. |
@@ -111,14 +111,13 @@ wake's `seq` (`reply_to`), never a side JSON file:
   - If `worker` is set, Tearoom inserts the one-shot Worker row (idempotency key
     `wake-worker:<project>:<wake_seq>:<occurrence>`) so settlement follows the
     standard [Worker](workers.md) lifecycle and honors `notify` (`always`,
-    `on_failure`, or `never`) before enqueueing into the target Bot's scoped
-    inbox (`bot_inbox` when on the Project roster, `task_bot_inbox` for
-    decoupled Task-bound wakes) or raising `Needs you`.
+    `on_failure`, or `never`) before enqueueing into the target Bot's
+    `bot_inbox` (on the Project roster, or on the target Bot's Direct Project
+    for decoupled Task-bound wakes) or raising `Needs you`.
   - Otherwise, Tearoom inserts one unread item
     (`source_key = wake:<project>:<wake_seq>:<occurrence>`) into `bot_inbox`
-    for each eligible target Bot on the Project roster, or into
-    `task_bot_inbox` for each still-existing target Bot on decoupled
-    Task-bound wakes.
+    for each eligible target Bot (on the Project roster, or on each
+    still-existing target Bot's Direct Project for decoupled Task-bound wakes).
   - If `tasks.waiting_wake_seq == wake_seq`, Tearoom clears `waiting_wake_seq`
     and transitions `tasks.status` back to `in_progress`.
 - **Worker precheck context:** the launch prompt (stored on the `worker_spawn`
@@ -163,8 +162,7 @@ wake's `seq` (`reply_to`), never a side JSON file:
 - A **Worker** runs a one-shot **Agent** session bound to a **Task** with
   instance-bound settlement ([workers.md](workers.md)).
 - A **Wake** runs a **shell command** or waits on **the clock** without an
-  Agent process, inserting a firing into `bot_inbox` or `task_bot_inbox` only
-  when the trigger hits.
+  Agent process, inserting a firing into `bot_inbox` only when the trigger hits.
 
 ## State machine and invariants
 
@@ -173,10 +171,14 @@ Wake scheduling and settlement live in `src/collab/dispatch/wake_run.rs`,
 
 | State | Event | Guard | Next state / Side effect |
 |---|---|---|---|
-| `open` (due) | `WakeScheduler::tick` | Not paused, under per-Project command cap | Persist `wake_runs` row before launching `hc` command terminal |
+| `open` (due) | `WakeScheduler::tick` | Not paused/dormant, under per-Project command cap (`< 4`) | Persist `wake_runs` row before launching `hc` command terminal (or fire directly if no `run`) |
+| `open` | `wake_control = "pause"` | Control Record with `reply_to == wake_seq` | `paused` (suspends clock/precheck evaluation without losing schedule state) |
+| `paused` | `wake_control = "resume"` | Control Record with `reply_to == wake_seq` | `open` (resumes from next future occurrence; never replays missed runs) |
+| `open` | All `to` Bots leave Project | `worker` is unset and no `to` Bot remains eligible | `dormant` (launches nothing; clock still honors `until`/grace; revives to `open` when a target Bot rejoins) |
+| `open` | `wake_control = "trigger"` | Control Record with `reply_to == wake_seq` | Immediate ad-hoc `running` (or direct fire if no `run`) without shifting the regular schedule |
 | `running` | `watch` (`live` past `timeout_secs`) | `now > started_ms + timeout_secs` | Persist `timed_out = 1` before killing terminal |
 | `running` | `watch` (exited / missing) | Labels match `(project_id, seq, occurrence)` | Append firing Record (if gate/until matched) before finishing `wake_runs` row, then remove terminal |
-| `open` / `running` | `cancel` or Task close (`end_wake_tx`) | `reply_to == wake_seq`, `cancel == true` | Close Wake, mark unfinished run `Skipped`, sweep terminal on next tick |
+| `open` / `paused` / `dormant` / `running` | `cancel` or Task close (`end_wake_tx`) | `reply_to == wake_seq`, `cancel == true` (or bound Task closed) | Close Wake, mark unfinished run `Skipped`, sweep terminal on next tick |
 
 Invariants:
 - **I-WAKE-1 (Safety):** Firing persistence order is strictly `append firing Record → finish wake_runs row → mark occurrence attempted → remove terminal`, so crashes replay idempotently without double-firing.

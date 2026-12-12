@@ -3,7 +3,7 @@ type: architecture
 title: Persistence direction
 description: Single-workspace Format-6 hybrid SQLite and filesystem persistence, explicit Task status with atomic audit Records, and clean-break cutover discipline.
 tags: [architecture, persistence, sqlite, migration]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # Persistence direction
@@ -30,10 +30,11 @@ transactional state:
     `project_bots`, `tasks`, `task_tags`, `task_assignees`.
   - Append-only streams: `project_records`, `task_records`, `idempotency`
     (with native SQLite foreign keys and `ON DELETE CASCADE`).
-  - Runtime mailbox, Worker & Wake bookkeeping: `bot_inbox`, `bot_knocks`,
-    `active_bot_panels`, `task_bot_inbox`, `task_bot_knocks`,
-    `active_task_bot_panels`, `workers` (including `caller_task_id`),
-    `wake_runs`, `wake_progress`.
+  - Runtime mailbox, staged queue, Worker & Wake bookkeeping: `bot_inbox`,
+    `bot_knocks`, `active_bot_panels`, `staged_messages`, `workers` (including
+    `caller_task_id`), `wake_runs`, `wake_progress`. Legacy `task_bot_inbox`,
+    `task_bot_knocks`, and `active_task_bot_panels` remain in the schema only
+    for backward compatibility with pre-Model-B Format-6 databases.
 - There are no per-project `.tearoom` directories, no Room hierarchy tables,
   no JSON sidecar state files, and no credential/admission files.
 
@@ -84,8 +85,9 @@ immutable `task_status` Record in `task_records` inside one `BEGIN IMMEDIATE`
 transaction**, including:
 
 - Explicit `task status --set ...` transitions (closing a Task also records
-  stop intent on active Workers, refuses new spawns, acknowledges remaining
-  `task_bot_inbox` mail, and clears Task side-thread knock state);
+  stop intent on active Workers, refuses new spawns, and closes any bound
+  one-shot wake without tearing down any Bot's shared Direct Chat terminal;
+  legacy `task_bot_inbox` rows, if present, are acknowledged);
 - Automatic `todo` → `in_progress` promotion on `worker spawn` (refused on
   closed Tasks);
 - Automatic `in_progress` → `waiting` (binding `tasks.waiting_wake_seq`) and
@@ -94,7 +96,7 @@ transaction**, including:
 
 `Needs you` is **never** persisted as a mutable column; it is derived live from
 open asks, live `blocked`/`error` `hc` terminals, and budget-exhausted `bot_knocks`
-or `task_bot_knocks` with unacknowledged inbox items. Historical Worker endings
+with unacknowledged inbox items. Historical Worker endings
 remain available without independently raising attention.
 
 ### Connection & read performance
@@ -114,7 +116,9 @@ isolation, save no read cursor, and replay purely from caller-supplied
 |---|---|---|---|
 | `todo` | `worker spawn` | Task open | `in_progress` + `task_status` audit Record (same transaction) |
 | `in_progress` | Task-bound Wake registered | `waiting_wake_seq IS NULL`, non-empty note | `waiting` + `waiting_wake_seq = Some(wake_seq)` |
+| `todo \| in_progress` | `task status --set waiting` | Non-empty note | `waiting` (`waiting_wake_seq = NULL`) + `task_status` audit Record |
 | `waiting` | Linked Wake fires/cancels | `wake == waiting_wake_seq` | `in_progress` + `waiting_wake_seq = None` |
+| `waiting` | `task status --set todo \| in_progress` | `waiting_wake_seq IS NULL` | Target open state + `task_status` audit Record |
 | Any open | `task status --set delivered \| canceled` | Non-empty note | Closed state + `stop_requested = 1` on active Workers + `end_wake_tx` if bound |
 | `delivered \| canceled` | `task status --set reopened` | Non-empty note | `in_progress` (all other transitions from closed states are refused) |
 

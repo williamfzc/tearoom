@@ -3,7 +3,7 @@ type: architecture
 title: Project Bot sessions and unified mailbox push-hook delivery
 description: Model B unified Bot warm sessions (Direct Project session + parallel Workers), read-only mailboxes with explicit ack, aggregated doorbell push hooks, Task-based recovery, idle release, and local service.
 tags: [architecture, collaboration, hc, inbox, hooks]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # Bot sessions and unified mailbox push-hook delivery
@@ -75,9 +75,9 @@ knocks**:
      `task_assignment:<task>:<seq>`, `worker:<wid>`, or
      `wake:<project>:<wake_seq>:<occ>`) preventing duplicate inbox rows across
      replays or retries without colliding with Direct Chat messages;
-   - `kind` (`message`, `worker_done`, `wake`), `ref_id` (`<seq>`,
-     `task:<task>:<seq>`, or `<wid>`), concise `summary` (prefixed with
-     `Task #<N>` for Task events), and `acked_at` (`NULL` while unread).
+   - `kind` (`message`, `worker_done`, `worker_blocked`, `wake`), `ref_id`
+     (`<seq>`, `task:<task>:<seq>`, or `<wid>`), concise `summary` (prefixed
+     with `Task #<N>` for Task events), and `acked_at` (`NULL` while unread).
 2. **`project inbox` is strictly read-only; acknowledgment is explicit.**
    Reading never mutates state — if a Bot crashes right after reading 4 items,
    all 4 remain unacknowledged and stay eligible for re-knocking. After handling
@@ -140,6 +140,21 @@ knocks**:
    message on the next tick. An idle Bot behaves like a plain send. The desktop
    Composer maps Enter and Cmd/Ctrl+Enter to queue versus follow-up while a Bot
    works.
+7. **Staged message queue (`staged_messages`) and `project restart --stop`:**
+   messages queued while a Bot is working (`project queue add` / `task queue add`
+   or Enter in the desktop Composer) persist in `staged_messages` (`paused = 0`,
+   ordered by `position`) without yet appending to `project_records` or
+   `task_records`. On each tick, when a Bot's mailbox has `unread == 0`,
+   `!in_flight`, empty `attention`, and `status in {Idle, Done, Missing}`,
+   `InboxPump::inspect` atomically pops the next unpaused staged message for
+   that Bot (`pop_next_staged_for_bot`), commits its Record + `bot_inbox` rows,
+   and knocks immediately. `queue send-now` commits a staged item immediately
+   and best-effort sends a `[TEAROOM FOLLOW-UP]` nudge. Stopping a running Bot
+   via `project restart --stop` pauses its staged queue items (including
+   Task-scoped items targeting that Bot when stopping its Direct Project),
+   acknowledges all currently unread `bot_inbox` rows so the service does not
+   immediately relaunch the Bot, stops the `hc` panel, and resets knock state;
+   `queue resume` clears the pause flag so auto-dequeue resumes.
 
 ## Trust framing
 
@@ -300,11 +315,13 @@ The Bot mailbox, doorbell knock, and warm session lifecycle lives in
 
 | State / Condition | Event | Guard | Next state / Side effect |
 |---|---|---|---|
+| `staged_messages` has unpaused row for Bot | `InboxPump::tick` | `unread == 0`, `!in_flight`, `attention == ""`, `status in Idle \| Done \| Missing` | `pop_next_staged_for_bot`: delete staged row, commit Record + `bot_inbox`, proceed to launch/knock |
 | `terminal = Missing`, `unread > 0` | `InboxPump::tick` | `launch_fails < 3`, `attention == ""`, `now >= next_retry_ms` | `launch_fails += 1`, `active = true`, `runtime.launch(...)` |
 | `terminal = Idle \| Done` (or `Unknown` + quiet template), `unread > 0` | `InboxPump::tick` | `!in_flight`, `knock_retries < 3`, `now >= next_retry_ms` | `in_flight = true`, `knock_retries += 1`, `runtime.submit(doorbell)` |
 | `in_flight == true` | `InboxPump::tick` | `now >= next_retry_ms` | `in_flight = false` (allows next retry or exhaustion) |
 | `launch_fails >= 3` or `knock_retries >= 3` | `InboxPump::tick` | `unread > 0`, `attention == ""` | Set `attention` (`Needs you`); stop automatic retries |
 | Any with `unread > 0` | `Store::ack_inbox` | `inbox_seq <= up_to`, `acked_at IS NULL` | Mark `acked_at`, reset `in_flight = 0`, `launch_fails = 0`, `knock_retries = 0`, `next_retry_ms = 0`, `attention = ""` |
+| Any | `project restart --stop` | Bot is on Project roster | Pause staged messages (`paused = 1`), ack all unread `bot_inbox`, stop `hc` panel, reset knock state |
 | `unread == 0`, `!in_flight`, `Idle \| Done` | `InboxPump::tick` | Project idle `>= idle_ms` | `runtime.stop`, clear `active_bot_panels` |
 
 Invariants:

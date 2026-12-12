@@ -3,7 +3,7 @@ type: product
 title: Product definition
 description: Authoritative definition of Tearoom's Bots, Projects, Tasks, Workers, Record logs, push-hook delivery, and completion standard.
 tags: [product, scope, authority]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # Product definition
@@ -26,7 +26,7 @@ over `herdr core` that execute in isolation and call back when finished.**
 | Entity | Sole responsibility |
 |---|---|
 | **Bot** | A long-lived collaborator with an immutable `id`, an editable display `name`, a global home directory (`bots/<id>/`) holding its identity (`SOUL.md`) and cross-project memory (`MEMORY.md`, `memory/`), and a `herdr core` launch command. A Bot is free-floating across the workspace and operates through the `tearoom` CLI. |
-| **Project** | A top-level conversation space and Task container: an immutable `id`, a workspace-monotonic short `number` (`#1`, `#2`, ...), an editable title, an optional list of member Bots, a shared `files/` directory, and one append-only conversation Record stream. A zero-Bot user Project is a pure Task workspace; each Bot's implicit 1-Bot Project backs Direct Chat; a multi-Bot user Project is a group. |
+| **Project** | A top-level conversation space and Task container: an immutable `id`, a workspace-monotonic short `number` (`#1`, `#2`, ...), an editable title and optional description, an optional list of member Bots, a shared `files/` directory, and one append-only conversation Record stream. A zero-Bot user Project is a pure Task workspace; each Bot's implicit 1-Bot Project backs Direct Chat; a multi-Bot user Project is a group. |
 | **Task** | One concrete deliverable belonging to a Project: an immutable `id`, a workspace-monotonic short `number`, an editable `title` and `description`, optional normalized `tags`, an explicit `status` (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`) with `status_note`, a task-scoped `files/` directory, and one append-only audit Record stream. |
 | **Worker** | A temporary, stateless, one-shot execution instance bound to one **Task**: instantiated from an Agent CLI command/preset, a `prompt`, an optional `cwd`, and a `caller` (`(project_id, bot_id)`, `(task_id, bot_id)`, or `owner`). Runs in its own `herdr core` session, never touches any Bot's `MEMORY.md`, writes its result to the Task, records a callback in `caller`'s inbox, and tears down cleanly on settlement. |
 
@@ -62,9 +62,11 @@ Tearoom replaces overloaded multi-purpose Rooms with clean separation between
 - **Tasks (shared work items):** a Task belongs to one Project and carries
   explicit `status` (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`)
   and `status_note` stored directly on the `tasks` row and audited atomically
-  in `task_records`. Tasks have no Bot `roster`; Task comments, handoffs, and
-  Task-bound wakes isolate per-`(Task, Bot)` side-thread sessions from Direct
-  Chat ([collaboration.md](architecture/collaboration.md#one-hc-session-per-project-bot-or-task-bot)).
+  in `task_records`. Tasks have no Bot `roster`; under Model B, Task comments,
+  handoffs, Task-bound wakes, and Worker callbacks all route into each target
+  Bot's unified Direct Project mailbox (`bot_inbox`) rather than launching
+  separate per-Task Bot terminals
+  ([collaboration.md](architecture/collaboration.md#one-warm-hc-session-per-bot-model-b)).
   Each Task owns `tasks/<id>/files/` for deliverables, logs, screenshots, and
   walkthrough reports.
 - **Workers (execution plane):** when a Bot (or the owner) needs concrete work
@@ -146,11 +148,10 @@ reserved in amber and CLI/admin mechanics kept beneath the UI.
   desktop enters an empty workspace inviting **New Bot** or **New Project**
   without a blocking setup gate.
 - **Keep Projects and Bots decoupled on the surface.** The left rail holds two
-  clean lists: **Projects** above (`+`) and **Bots** below (`+`, showing Bot
-  name and model). Selecting a Project opens its pure Task Board with no Chat
-  tab and no Bot badges in the header. Selecting a Bot opens direct Chat with
-  that Bot and a decoupled **Settings** modal (Agent, Model, Role — zero
-  Project lists).
+  clean lists: **Bots** above (`+`) and **Projects** below (`+`). Selecting a
+  Bot opens Direct Chat with that Bot and a decoupled **Settings** modal
+  (Agent, Model, Role — zero Project lists). Selecting a Project opens its pure
+  Task Board with no Chat tab and no Bot badges in the header.
 - **High-signal Task Side Peek & assignee wakeups:** selecting a Task from any
   Project board or Bot chat chip slides open a focused **Task Side Peek**
   (**Layer 1**) showing title + completion criteria, a compact single-row
@@ -186,11 +187,12 @@ bookkeeping — never peer entities.
 
 - **One workspace per user.** Everything lives under `~/.tearoom` (overridable
   via `TEAROOM_HOME`); no per-project `.tearoom` workspaces exist.
-- **One `hc` session per `(Project, Bot)` or `(Task, Bot)`.** A Bot keeps
-  isolated `hc` sessions per Project (including its implicit direct chat) and
-  per active Task side-thread, all sharing one Bot home (`bots/<id>/`); Task
-  side-threads tear down automatically on idle or Task closure
-  ([collaboration.md](architecture/collaboration.md#one-hc-session-per-project-bot-or-task-bot)).
+- **One warm `hc` session per Bot (Model B).** Each Bot keeps one continuous
+  warm `hc` session on its implicit direct-chat Project (plus one isolated
+  session per explicit roster Project or side session), all sharing one Bot
+  home (`bots/<id>/`). Task events route into the Bot's Direct Project
+  `bot_inbox` without spawning separate per-Task Bot terminals
+  ([collaboration.md](architecture/collaboration.md#one-warm-hc-session-per-bot-model-b)).
 - **One `hc` session per `Worker`, bound to one `Task`.** A Worker never writes
   to another Task and never shares or mutates any Bot's `MEMORY.md`.
 - **Decoupled Projects and implicit Bot direct chats.** User Projects
@@ -220,19 +222,20 @@ Full delivery mechanics live in
 [workers.md](architecture/workers.md); key product rules:
 
 - **Mailbox & aggregated push-hook delivery into Bot `hc` sessions:** every
-  Project or Task event targeting a Bot commits atomically to its scoped
-  mailbox (`bot_inbox` or `task_bot_inbox`), and Tearoom sends **at most one**
+  Project or Task event targeting a Bot commits atomically to its `bot_inbox`
+  (Direct Project mailbox for Direct Chat and Task events, or the invoking
+  Project mailbox for multi-Bot Projects), and Tearoom sends **at most one**
   lightweight doorbell push hook (`[TEAROOM HOOK]`) per ready session instead
   of replaying events one by one. Inbox reads are strictly read-only until
   explicit acknowledgment
-  ([collaboration.md](architecture/collaboration.md#mailboxes-bot_inbox--task_bot_inbox-and-doorbell-hooks)).
+  ([collaboration.md](architecture/collaboration.md#mailbox-bot_inbox-and-doorbell-hooks)).
   *PTY writes prove handoff, not consumption.*
 - **Explicit `@Bot` addressing and Task comment wakeups:** only explicitly
   addressed Bots (`mentions` persisted at write time) enter `bot_inbox` on
   shared Projects. On a Task, unflagged comments wake every Bot in
   `Task.assignees` plus any explicitly `@`-mentioned Bot (excluding the
-  author) in their isolated `(Task, Bot)` side-thread mailbox
-  ([collaboration.md](architecture/collaboration.md#one-hc-session-per-project-bot-or-task-bot)).
+  author) in their Direct Project `bot_inbox`
+  ([collaboration.md](architecture/collaboration.md#one-warm-hc-session-per-bot-model-b)).
   See [the CLI reference](reference/cli.md) for Project and Task decision
   syntax.
 - **Workers pull Task context:** the launch prompt supplies the Task address
@@ -249,12 +252,16 @@ Full delivery mechanics live in
   Follow-up or review
   work spawns a fresh Worker reading Task history and `tasks/<id>/files/`.
 - **Worker escalation boundary:** terminal blockers (`blocked`/`error`) surface
-  directly to the owner as `Needs you`; business/design questions are returned
-  via `worker report` to `caller` so the Bot decides (and spawns a follow-up
-  Worker) or escalates cleanly to the owner.
-- **Idle Bot session release and recovery:** a quiet `(Project, Bot)` or
-  `(Task, Bot)` session is released after its idle limit (and Task side-threads
-  tear down immediately on Task closure). The next session
+  to the owner as `Needs you` (`blocked`) and also enqueue a deduplicated
+  `worker_blocked` item into the calling Bot's `bot_inbox` so the Bot can
+  inspect the terminal (`worker read`), send input or keys (`worker input`),
+  stop the Worker (`worker stop`), or escalate to `@owner` when human login or
+  high-risk approval is required; business/design questions return via
+  `worker report` to `caller`.
+- **Idle Bot session release and recovery:** a quiet `(Project, Bot)` session
+  is released after its idle limit; closing a Task stops its active Workers and
+  bound one-shot wakes without tearing down any Bot's shared Direct Chat
+  terminal. The next session
   [resumes from Tasks and relevant conversation history](architecture/collaboration.md#resume-from-tasks).
 - **Wakes (timers, `cron`, & long commands):** a Project or Bot may park on a
   command, one-shot time, interval, or IANA-timezone `cron` schedule via a

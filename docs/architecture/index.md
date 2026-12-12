@@ -3,7 +3,7 @@ type: index
 title: Architecture
 description: Layer ownership, Format-6 persistence, Project Bot sessions, task-bound Workers, Wakes, and implementation status.
 tags: [index, architecture]
-timestamp: 2026-12-09
+timestamp: 2026-12-12
 ---
 
 # Architecture
@@ -15,7 +15,7 @@ proof lives in [../evaluations.md](../evaluations.md).
 |---|---|
 | [layers.md](layers.md) | Package ownership, dependency direction, and clean-break Format-6 boundaries |
 | [collaboration.md](collaboration.md) | `(Project, Bot)` `hc` sessions, push-hook delivery & trust framing, Task recovery, idle release, delivery recovery, local service |
-| [workers.md](workers.md) | Task-bound stateless Workers — instantiation, turn-counter settlement, 2-minute warm grace & follow-up, callback hooks, crash reconciliation |
+| [workers.md](workers.md) | Task-bound stateless one-shot Workers — instantiation, turn-counter settlement, callback hooks, cooldowns, crash reconciliation |
 | [wakes.md](wakes.md) | Standing Wake Records that let a Bot park on a command or time and be woken with the result |
 | [persistence.md](persistence.md) | Single-workspace Format-6 SQLite + filesystem persistence, atomic `tasks.status` + audit Records, clean-break discipline |
 | [desktop-frontend.md](desktop-frontend.md) | `pnpm` + Vite + TypeScript + React desktop UI architecture and the clean-break cutover record |
@@ -25,8 +25,8 @@ proof lives in [../evaluations.md](../evaluations.md).
 ## Open-source references
 
 - **Orca** informs the clean split between persistent Bots (control-plane
-  coordinators with homes and memory), task-bound temporary Workers (with a
-  short warm grace window for follow-ups and callback hand-back),
+  coordinators with homes and memory), task-bound temporary one-shot Workers
+  (with callback hand-back),
   Automations ([Wakes](wakes.md), [Workers](workers.md),
   [Orca event & recovery study](../lessons/orca-event-restraint.md)), and the
   `Host-as-Workspace` server separation ([Remote servers](remote-servers.md)).
