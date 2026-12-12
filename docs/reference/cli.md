@@ -36,7 +36,7 @@ tearoom project update --project <project> [--title <new-title>] [--add-bot <bot
 tearoom project list [--bot <bot>]
 tearoom project show --project <project> [--observe]
 tearoom project delete --project <project> [--confirm]
-tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session]
+tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session | --stop]
 tearoom project new-session --project <project> --bot <bot> --confirm
 tearoom project send --project <project> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--idempotency-key <key>]
 tearoom project send --project <project> --json <json> [--as <author>] [--follow-up] [--idempotency-key <key>]
@@ -50,7 +50,7 @@ tearoom task status --task <task> --set <todo|in_progress|waiting|delivered|canc
 tearoom task list [--project <project>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
 tearoom task show --task <task> [--observe]
 tearoom task delete --task <task> [--confirm]
-tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>...] [--quiet] [--follow-up] [--reply-to <seq>] [--idempotency-key <key>]
+tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>... | --ask-json <json>] [--quiet] [--follow-up] [--reply-to <seq>] [--idempotency-key <key>]
 tearoom task read --task <task> [--after e<seq>] [--tail <n>]
 tearoom task inbox --task <task> [--bot <bot>] [--all]
 tearoom task inbox ack --task <task> [--bot <bot>] --up-to <inbox-seq>
@@ -59,7 +59,7 @@ tearoom task new-session --task <task> --bot <bot> --confirm
 
 tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
 tearoom worker policy [show]
-tearoom worker policy set (--json <policy-json> | [--default-agent <agent>] [--allow <agent>...] [--deny <agent>...] [--model <agent>=<model>...] [--allow-custom-command <true|false>] [--worktree-prompt <true|false>]) [--as owner]
+tearoom worker policy set (--json <policy-json> | [--default-agent <agent>] [--priority <agent,...>] [--allow <agent>...] [--deny <agent>...] [--model <agent>=<model>...] [--allow-custom-command <true|false>] [--worktree-prompt <true|false>]) [--as owner]
 tearoom worker report [--worker <worker>] --text <text> [--idempotency-key <key>]
 tearoom worker list [--task <task>] [--state <pending|launching|running|done|empty|failed|canceled|lost|unconfirmed|active>]
 tearoom worker show --worker <worker> [--observe]
@@ -86,8 +86,8 @@ tearoom service inbox [--project <project> | --task <task>] [--bot <bot>]
 tearoom service reset-knock (--project <project> | --task <task>) --bot <bot>
 
 tearoom hc [args...]
-tearoom skill [--pi-extension | --opencode-plugin | --osc-adapter]
-tearoom --skill [--pi-extension | --opencode-plugin | --osc-adapter]
+tearoom skill [decisions|tasks|workers|wakes|ops] [--pi-extension | --opencode-plugin | --osc-adapter]
+tearoom --skill [decisions|tasks|workers|wakes|ops] [--pi-extension | --opencode-plugin | --osc-adapter]
 tearoom --version
 ```
 
@@ -236,7 +236,8 @@ Otherwise it uses `owner`.
   `needs_you` reasons (`ask`, `blocked`, `attention` — the three sources defined
   in [product.md](../product.md#desktop-workspace)).
 - `task note` appends a comment, structured ask (`--to @owner [--ask-option
-  ...]`), or reply (`--reply-to <seq>`) Record to `task_records` (refused for
+  ... | --ask-json <json>]`), or reply (`--reply-to <seq>`) Record to
+  `task_records` (refused for
   `TEAROOM_WORKER` targeting any Task other than `TEAROOM_TASK`). Unless
   `--quiet` is passed, non-Worker notes notify every Bot in `task.assignees`
   plus explicit `--to @bot` targets (excluding `author`) in their Direct Project
@@ -257,7 +258,7 @@ Otherwise it uses `owner`.
 ## Workers
 
 - `worker policy [show]` prints the workspace Worker admission policy as JSON
-  (`defaultAgent`, per-Agent `allowed`/`model`, `allowCustomCommand`,
+  (`defaultAgent`, ordered `priority`, per-Agent `allowed`/`model`, `allowCustomCommand`,
   `worktreePrompt`); Bots
   query it before spawning to discover allowed Agents. The default allows only
   `pi`, supplies no model override, rejects arbitrary custom commands, and
@@ -265,11 +266,18 @@ Otherwise it uses `owner`.
   inject guidance to create a Git worktree and bind it via
   `task update --workspace <worktree-path>`.
   `worker policy set --json ... --as owner` replaces the entire policy; partial
-  flags (`--default-agent`, repeatable `--allow`/`--deny`/`--model <agent>=<model>`
+  flags (`--default-agent`, `--priority codex,pi`, repeatable `--allow`/`--deny`/`--model <agent>=<model>`
   with `<agent>=` to clear a model override, `--allow-custom-command`, and
   `--worktree-prompt`) patch the stored policy in place without replacing
   unspecified fields (`--json` cannot be combined with partial flags, and
-  Workers are always refused). Settings writes the same Store value. Each Agent has `allowed` and `model`; a
+  Workers are always refused). Priority includes disabled configured Agents, so
+  re-enabling preserves their position; omitted configured Agents are appended.
+  The first enabled Agent is the default; `--default-agent` moves an enabled
+  Agent to the front. At least one Agent must remain enabled. Remaining enabled
+  Agents are manual alternatives, not automatic retries. Legacy JSON without
+  `priority` starts with its enabled default and then the other Agents in stable
+  order. A replacement JSON without `priority`, including a write from an older
+  client, resets the order using that migration. Settings writes the same Store value. Each Agent has `allowed` and `model`; a
   non-empty `model` is forced for Bot/Wake launches, while `null` forbids
   caller-supplied model overrides. `allowCustomCommand` controls unrecognized
   argv[0] programs. This is an anti-misselection guard, not a sandbox: a Bot
@@ -371,7 +379,8 @@ adds no entity and no side ledger:
   to knock immediately.
 - `hc [args...]` passes through to embedded `herdr-core` (honoring
   `TEAROOM_HC_AUTOSTART=0` before exec; `tearoom hc update` is disabled).
-- `skill [--pi-extension | --opencode-plugin | --osc-adapter]` (and top-level
-  alias `--skill`) prints the concise Bot/Worker CLI guide, the bundled Pi or
-  OpenCode OSC 7501 status plugin, or the minimal OSC 7501 adapter spec for
-  custom CLIs.
+- `skill [decisions|tasks|workers|wakes|ops] [--pi-extension | --opencode-plugin | --osc-adapter]`
+  (and top-level alias `--skill`) prints the concise Bot/Worker quick-reference
+  and topic index by default, a focused workflow guide when given a topic, the
+  bundled Pi or OpenCode OSC 7501 status plugin, or the minimal OSC 7501
+  adapter spec for custom CLIs.

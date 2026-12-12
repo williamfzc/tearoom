@@ -93,9 +93,9 @@ transaction**, including:
   Task-linked one-shot `wake` is registered, canceled, replaced, or fires.
 
 `Needs you` is **never** persisted as a mutable column; it is derived live from
-open asks, live `blocked`/`error` `hc` terminals, budget-exhausted `bot_knocks`
-or `task_bot_knocks` with unacknowledged inbox items, and `unconfirmed`/`lost`
-Workers.
+open asks, live `blocked`/`error` `hc` terminals, and budget-exhausted `bot_knocks`
+or `task_bot_knocks` with unacknowledged inbox items. Historical Worker endings
+remain available without independently raising attention.
 
 ### Connection & read performance
 

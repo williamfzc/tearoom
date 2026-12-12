@@ -170,8 +170,8 @@ reserved in amber and CLI/admin mechanics kept beneath the UI.
   terminal** (`blocked`: live `blocked`/`error` Bot or Worker `hc` terminal,
   cleared only in the terminal), and **Runtime attention** (`attention`: a Bot
   session that repeatedly failed to launch or acknowledge its inbox past retry
-  budget, or an `unconfirmed`/`lost` Worker run awaiting review). A recorded
-  stop request clears the review indicator for that run.
+  budget). Historical `unconfirmed` or `lost` Workers remain inspectable but
+  do not themselves require owner attention.
 
 ## Concept budget
 
@@ -242,11 +242,11 @@ Full delivery mechanics live in
   explicit acknowledgment of the relevant instruction. The Worker reports its
   result through the existing Task write path.
 - **One-shot Workers and callback:** when a Worker finishes, Tearoom freezes
-  its `worker report` (or settles honestly as `empty` with a raw diagnostic
-  tail for troubleshooting if no report was written), appends a `worker_done`
-  Record on the Task, inserts a callback item into `caller`'s scoped inbox
-  (`task_bot_inbox` or `bot_inbox`) in the same transaction, and destroys the
-  Worker terminal. Follow-up or review
+  its `worker report` (or settles honestly as `empty` with a diagnostic tail
+  when available), appends a `worker_done` Record on the Task, and inserts a
+  callback into an eligible caller's scoped inbox in the same transaction.
+  Terminal cleanup follows the [Worker lifecycle](architecture/workers.md#lifecycle-and-settlement).
+  Follow-up or review
   work spawns a fresh Worker reading Task history and `tasks/<id>/files/`.
 - **Worker escalation boundary:** terminal blockers (`blocked`/`error`) surface
   directly to the owner as `Needs you`; business/design questions are returned

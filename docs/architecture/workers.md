@@ -170,6 +170,14 @@ source:
   optionally captures a bounded diagnostic tail labeled `diagnostic_tail`
   (source + truncation flag) for human/Bot inspection — never promoted into
   `result_seq` or formal acceptance evidence.
+- **Startup stall:** after 20 seconds of continuously observed live `unknown`
+  during startup, an idempotent `worker_startup_stall` Task Record and eligible
+  caller notification request inspection. This is not settlement or permission
+  to resubmit or kill the process. A state change, missing panel, observation
+  failure, or lost event stream resets the timer; restart begins a fresh timer,
+  while the persisted Worker key prevents duplicate warnings. The existing
+  120-second final deadline remains. On `unconfirmed` or `lost`, the available
+  bounded terminal tail is diagnostic evidence, not a result.
 - **Presets without reliable OSC 7501 status:** CLIs that do not emit reliable
   OSC 7501 lifecycle signals run in launch-with-prompt mode (`{prompt}` in
   `argv`), settling strictly on process exit (or explicit `worker stop`).
@@ -194,6 +202,8 @@ aggregated doorbell hook notifies the `(Project, Bot)` session to run
 
 If `caller` is `owner`, or the calling Bot has left the Project, `worker_done`
 is still recorded on the Task and zero `bot_inbox` rows are created.
+Notification policy and caller eligibility also apply to startup warnings;
+recording or queuing one does not prove that the Bot received or acted on it.
 
 ## Concurrency slots, crash recovery, and service lifetime
 
@@ -244,6 +254,8 @@ Worker persistence and execution live in `src/store/workers.rs`,
 | Any active | `stop_worker` or Task close | `stop_requested = 1` | Next tick settles `canceled` (clearing `result_seq`) and `teardown` |
 
 Invariants:
+- **I-WORKER-STARTUP (Safety):** A startup warning does not submit, settle, or
+  stop a Worker; at most one warning is recorded per Worker across restarts.
 - **I-WORKER-1 (Safety):** Terminal states (`done`, `empty`, `failed`, `canceled`, `lost`, `unconfirmed`) never re-enter active states; `settle_worker` is idempotent.
 - **I-WORKER-2 (Safety):** Once `stop_requested == true`, `report_worker` is refused so no orphan `worker_report` Record can land after cancellation intent.
 - **I-WORKER-3 (Liveness):** Concurrent `stop_requested` during `launching → running` converges cleanly to `canceled` + `cleaned_up = true` without aborting `Dispatcher::pump`.
