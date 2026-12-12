@@ -200,6 +200,7 @@ pub struct TaskNoteArgs {
     pub ask_options: Option<Vec<String>>,
     pub reply_to: Option<u64>,
     pub quiet: Option<bool>,
+    pub ask_action: Option<String>,
     pub idempotency_key: Option<String>,
     pub attachments: Option<Vec<Value>>,
     pub follow_up: Option<bool>,

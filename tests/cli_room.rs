@@ -3127,3 +3127,122 @@ fn worker_policy_priority_migrates_and_preserves_disabled_order() {
         policy["priority"]
     );
 }
+
+#[test]
+fn task_note_ask_action_skip_writes_explicit_field_and_clears_ask() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bot = ok(
+        root,
+        &["bot", "create", "--name", "lead", "--command", "/bin/true"],
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let project = ok(
+        root,
+        &["project", "create", "--title", "Board", "--bot", "lead"],
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let task = ok(
+        root,
+        &[
+            "task",
+            "create",
+            "--project",
+            &project,
+            "--title",
+            "Verify skip",
+            "--assign",
+            &bot,
+        ],
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ask = ok(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task,
+            "--as",
+            &bot,
+            "--text",
+            "Ship now?",
+            "--ask-option",
+            "Yes",
+            "--ask-option",
+            "No",
+        ],
+    );
+    let ask_seq = ask["seq"].as_u64().unwrap();
+    assert_eq!(
+        ok(root, &["task", "show", "--task", &task])["openAsks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Reject missing --reply-to and unknown --ask-action values.
+    assert!(!cli(root)
+        .args([
+            "task",
+            "note",
+            "--task",
+            &task,
+            "--text",
+            "Skipped",
+            "--ask-action",
+            "skip",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!cli(root)
+        .args([
+            "task",
+            "note",
+            "--task",
+            &task,
+            "--text",
+            "Skipped",
+            "--reply-to",
+            &ask_seq.to_string(),
+            "--ask-action",
+            "dismiss",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success());
+
+    let skip = ok(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task,
+            "--text",
+            "Skipped",
+            "--reply-to",
+            &ask_seq.to_string(),
+            "--quiet",
+            "--ask-action",
+            "skip",
+        ],
+    );
+    assert_eq!(skip["content"]["ask_action"], "skip");
+    assert_eq!(skip["content"]["reply_to"], ask_seq);
+    assert_eq!(skip["content"]["quiet"], true);
+    assert!(ok(root, &["task", "show", "--task", &task])["openAsks"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}

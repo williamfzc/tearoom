@@ -5,6 +5,7 @@ use super::dashboard::cached_store;
 use super::scoped_files::task_preview_files;
 use anyhow::Result;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use tearoom::collab::needs::{task_reasons, TaskThreads};
 use tearoom::store::staged_queue::QueueScope;
 use tearoom::store::Store;
@@ -97,18 +98,13 @@ pub async fn task_note(
     ask_options: Option<Vec<String>>,
     reply_to: Option<u64>,
     quiet: Option<bool>,
+    ask_action: Option<String>,
     idempotency_key: Option<String>,
     attachments: Option<Vec<Value>>,
     follow_up: Option<bool>,
 ) -> Result<Value, String> {
-    let mut args = vec![
-        "task".into(),
-        "note".into(),
-        "--task".into(),
-        task,
-        "--text".into(),
-        text,
-    ];
+    let mut args = vec!["task".into(), "note".into(), "--task".into(), task];
+    args.extend(["--text".into(), text]);
     if let Some(to) = to {
         let refs = to
             .into_iter()
@@ -125,6 +121,7 @@ pub async fn task_note(
     if quiet == Some(true) {
         args.push("--quiet".into());
     }
+    push_opt(&mut args, "--ask-action", ask_action);
     if follow_up == Some(true) {
         args.push("--follow-up".into());
     }
@@ -211,12 +208,19 @@ pub fn task_records(
 
 fn detail(reference: &str) -> Result<Value> {
     let store = cached_store(&Store::workspace_root()?)?;
+    detail_in(&store, reference, &panel_states())
+}
+
+fn detail_in(store: &Store, reference: &str, states: &BTreeMap<String, String>) -> Result<Value> {
     let task = store.resolve_task(reference)?;
     let workers = store.list_workers(Some(&task.id))?;
-    let states = panel_states();
     let activities = panel_activities();
     let trails = panel_activity_trails();
-    let asks = tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?);
+    let asks = if task.status.is_closed() {
+        Vec::new()
+    } else {
+        tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?)
+    };
     let bot_sessions = task
         .assignees
         .iter()
@@ -250,7 +254,7 @@ fn detail(reference: &str) -> Result<Value> {
     out["workspaceDir"] = json!(&workspace_dir);
     out["workspaceBranch"] = json!(tearoom::store::task_workspace::git_branch(&workspace_dir));
     out["filesDir"] = json!(store.task_files_dir(&task.id));
-    out["files"] = json!(task_preview_files(&store, &task.id));
+    out["files"] = json!(task_preview_files(store, &task.id));
     out["botSessions"] = json!(bot_sessions);
     out["queuedMessages"] = json!(store.list_staged_messages(QueueScope::Task, &task.id)?);
     out["openAsks"] = json!(asks);
@@ -272,12 +276,13 @@ fn detail(reference: &str) -> Result<Value> {
     out["waitingWake"] = json!(waiting_wake);
     // Bot Direct session attention/blocked states surface once on the Bot's
     // Direct Project card rather than duplicating across every assigned Task.
-    out["needsYou"] = json!(task_reasons(
-        &asks,
-        &workers,
-        TaskThreads::default(),
-        |panel| states.get(panel).map(String::as_str),
-    ));
+    out["needsYou"] = json!(if task.status.is_closed() {
+        Vec::new()
+    } else {
+        task_reasons(&asks, &workers, TaskThreads::default(), |p| {
+            states.get(p).map(String::as_str)
+        })
+    });
     Ok(out)
 }
 
@@ -286,5 +291,74 @@ fn push_many(args: &mut Vec<String>, flag: &str, values: Option<Vec<String>>) {
         for v in values {
             args.extend([flag.into(), v]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tearoom::core::{AppendRequest, TaskStatus, OWNER_AUTHOR};
+
+    #[test]
+    fn closed_task_detail_suppresses_open_asks_and_needs_you() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Builder", &["/bin/true".into()]).unwrap();
+        let project = store
+            .create_project("Board", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Ship fix", "", &[]).unwrap();
+        let ask_body = json!({
+            "text": "Approve rollout?",
+            "mentions": [OWNER_AUTHOR],
+            "ask": {"options": ["Yes", "No"]}
+        })
+        .to_string();
+        store
+            .append_task_comment(
+                &task.id,
+                AppendRequest {
+                    author: &bot.id,
+                    content: &ask_body,
+                    idempotency_key: "",
+                    allow_runtime_author: false,
+                },
+                &[],
+            )
+            .unwrap();
+
+        let states = BTreeMap::new();
+        let open = detail_in(&store, &task.id, &states).unwrap();
+        assert_eq!(open["openAsks"].as_array().unwrap().len(), 1);
+        assert_eq!(open["needsYou"].as_array().unwrap().len(), 1);
+
+        store
+            .transition_task(&task.id, TaskStatus::Delivered, "done", OWNER_AUTHOR, "")
+            .unwrap();
+        let delivered = detail_in(&store, &task.id, &states).unwrap();
+        assert_eq!(delivered["openAsks"], json!([]));
+        assert_eq!(delivered["needsYou"], json!([]));
+
+        let task2 = store
+            .create_task(&project.id, "Canceled fix", "", &[])
+            .unwrap();
+        store
+            .append_task_comment(
+                &task2.id,
+                AppendRequest {
+                    author: &bot.id,
+                    content: &ask_body,
+                    idempotency_key: "",
+                    allow_runtime_author: false,
+                },
+                &[],
+            )
+            .unwrap();
+        store
+            .transition_task(&task2.id, TaskStatus::Canceled, "dropped", OWNER_AUTHOR, "")
+            .unwrap();
+        let canceled = detail_in(&store, &task2.id, &states).unwrap();
+        assert_eq!(canceled["openAsks"], json!([]));
+        assert_eq!(canceled["needsYou"], json!([]));
     }
 }

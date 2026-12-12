@@ -13,6 +13,43 @@ export function editableFocused() {
   return Boolean(active && active.matches("textarea, input, select"));
 }
 
+export function normalizeAskOptions(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (typeof item === "string" && item.trim()) {
+      out.push({ label: item.trim(), description: "", recommended: false });
+    } else if (item && typeof item === "object" && typeof item.label === "string" && item.label.trim()) {
+      out.push({
+        label: item.label.trim(),
+        description: typeof item.description === "string" ? item.description.trim() : "",
+        recommended: item.recommended === true,
+      });
+    }
+  }
+  return out;
+}
+
+export function normalizeAskQuestions(ask) {
+  if (Array.isArray(ask?.questions) && ask.questions.length) {
+    const valid = ask.questions
+      .filter((q) => q && typeof q.question === "string" && q.question.trim())
+      .map((q) => ({ question: q.question.trim(), options: normalizeAskOptions(q.options) }));
+    if (valid.length) return valid;
+  }
+  return [{ question: String(ask?.text || ""), options: normalizeAskOptions(ask?.options) }];
+}
+
+export function formatMultiAskAnswer(questions, getAnswer) {
+  const parts = [];
+  for (let i = 0; i < questions.length; i++) {
+    const value = String(getAnswer(i) || "").trim();
+    if (!value) return "";
+    parts.push(`${i + 1}. ${questions[i].question}: ${value}`);
+  }
+  return parts.join("\n");
+}
+
 export function createView(root, state, actions) {
   const { answer, back, loadProject, loadTask, logout, refresh, saveStatus, setNotice, submitRecord } = actions;
 
@@ -154,13 +191,33 @@ export function createView(root, state, actions) {
     return `<section class="section records" aria-label="Activity">${items}</section>`;
   }
 
+  function optionInnerMarkup(option) {
+    const badge = option.recommended ? ` <span class="choice-badge">Recommended</span>` : "";
+    const desc = option.description ? `<span class="choice-desc">${escapeHtml(option.description)}</span>` : "";
+    return `<span class="choice-label">${escapeHtml(option.label)}${badge}</span>${desc}`;
+  }
+
   function decisionsMarkup(asks, kind) {
     if (!asks || !asks.length) return "";
     const items = asks.map((ask) => {
-      const choices = (ask.options || []).map((option) => `<button class="choice-button" type="button" data-action="answer" data-kind="${escapeHtml(kind)}" data-seq="${escapeHtml(ask.seq)}" data-option="${escapeHtml(option)}">${escapeHtml(option)}</button>`).join("");
+      const questions = normalizeAskQuestions(ask);
+      if (questions.length > 1) {
+        const blocks = questions.map((q, idx) => {
+          const qKey = `answer:${kind}:${ask.seq}:${idx}`;
+          const selected = state.drafts[qKey] || "";
+          const control = q.options.length
+            ? `<div class="choice-list">${q.options.map((opt) => `<button class="choice-button${selected === opt.label ? " is-selected" : ""}${opt.recommended ? " is-recommended" : ""}" type="button" data-action="pick-option" data-draft-key="${escapeHtml(qKey)}" data-option="${escapeHtml(opt.label)}" aria-pressed="${selected === opt.label ? "true" : "false"}">${optionInnerMarkup(opt)}</button>`).join("")}</div>`
+            : `<input data-draft-key="${escapeHtml(qKey)}" value="${escapeHtml(selected)}" placeholder="Write an answer…" aria-label="${escapeHtml(q.question)}" />`;
+          return `<div class="decision-question"><p class="decision-text">${idx + 1}. ${escapeHtml(q.question)}</p>${control}</div>`;
+        }).join("");
+        const intro = ask.text ? `<p class="decision-text">${escapeHtml(ask.text)}</p>` : "";
+        return `<article class="decision"><p class="decision-label">Decision · e${escapeHtml(ask.seq)}</p>${intro}<form class="decision-form multi-decision" data-form="answer-multi" data-kind="${escapeHtml(kind)}" data-seq="${escapeHtml(ask.seq)}">${blocks}<button class="secondary-button" type="submit">Submit answers</button></form></article>`;
+      }
+      const single = questions[0];
+      const choices = single.options.map((option) => `<button class="choice-button${option.recommended ? " is-recommended" : ""}" type="button" data-action="answer" data-kind="${escapeHtml(kind)}" data-seq="${escapeHtml(ask.seq)}" data-option="${escapeHtml(option.label)}">${optionInnerMarkup(option)}</button>`).join("");
       const answerKey = `answer:${kind}:${ask.seq}`;
       const textAnswer = `<form class="decision-form" data-form="answer" data-kind="${escapeHtml(kind)}" data-seq="${escapeHtml(ask.seq)}"><input data-answer-text data-draft-key="${escapeHtml(answerKey)}" value="${escapeHtml(state.drafts[answerKey] || "")}" placeholder="Write an answer…" aria-label="Answer decision" /><button class="secondary-button" type="submit">Answer</button></form>`;
-      return `<article class="decision"><p class="decision-label">Decision · e${escapeHtml(ask.seq)}</p><p class="decision-text">${escapeHtml(ask.text)}</p><div class="choice-list">${choices || textAnswer}</div></article>`;
+      return `<article class="decision"><p class="decision-label">Decision · e${escapeHtml(ask.seq)}</p><p class="decision-text">${escapeHtml(single.question)}</p><div class="choice-list">${choices || textAnswer}</div></article>`;
     }).join("");
     return `<section class="decisions" aria-label="Decisions"><div class="section-title"><h2>Needs your answer</h2><span>${asks.length}</span></div>${items}</section>`;
   }
@@ -208,6 +265,9 @@ export function createView(root, state, actions) {
       });
     } else if (action === "answer") {
       answer(target.dataset.kind, state.selectedId, target.dataset.seq, target.dataset.option, target);
+    } else if (action === "pick-option" && target.dataset.draftKey) {
+      state.drafts[target.dataset.draftKey] = target.dataset.option || "";
+      render();
     } else if (action === "save-status") {
       saveStatus(state.selectedId);
     }
@@ -221,6 +281,10 @@ export function createView(root, state, actions) {
       const input = form.querySelector("[data-answer-text]");
       const value = input.value.trim();
       if (value) answer(form.dataset.kind, state.selectedId, form.dataset.seq, value, form.querySelector("button"));
+    } else if (form.dataset.form === "answer-multi") {
+      const ask = (state.detail?.asks || []).find((a) => String(a.seq) === form.dataset.seq);
+      const formatted = ask ? formatMultiAskAnswer(normalizeAskQuestions(ask), (i) => state.drafts[`answer:${form.dataset.kind}:${form.dataset.seq}:${i}`]) : "";
+      if (formatted) answer(form.dataset.kind, state.selectedId, form.dataset.seq, formatted, form.querySelector("button[type='submit']"));
     } else {
       submitRecord(form.dataset.form, form.dataset.id, form);
     }

@@ -31,7 +31,7 @@ export interface CommandArgs {
   task_create: { project: Id; title: string; description?: string; workspace?: string; tags?: string[]; assignBots?: Id[]; handoff?: boolean };
   task_update: { task: Id; title?: string; description?: string; workspace?: string; addTags?: string[]; removeTags?: string[]; assignBots?: Id[]; unassignBots?: Id[]; handoff?: boolean };
   task_status: { task: Id; set: ProjectStatus | "reopened"; text: string; idempotencyKey?: string };
-  task_note: { task: Id; text: string; to?: Id[]; askOptions?: string[]; replyTo?: number; quiet?: boolean; idempotencyKey?: string; attachments?: AttachmentRef[]; followUp?: boolean };
+  task_note: { task: Id; text: string; to?: Id[]; askOptions?: string[]; replyTo?: number; quiet?: boolean; askAction?: "skip"; idempotencyKey?: string; attachments?: AttachmentRef[]; followUp?: boolean };
   task_delete: { task: Id; confirm: boolean };
   task_detail: { task: Id };
   task_records: { task: Id; after?: number; tail?: number };

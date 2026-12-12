@@ -39,6 +39,7 @@ export function TaskDecisions({ task, bots, links, mutate }: {
               text: "Skipped",
               replyTo: ask.seq,
               quiet: true,
+              askAction: "skip",
               idempotencyKey: idempotency(`ask-skip-${ask.seq}`),
             }))}
           />

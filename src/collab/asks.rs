@@ -278,4 +278,26 @@ mod tests {
         cleared.push(rec(5, "owner", json!({"text": "Answered legacy question"})));
         assert!(task_open_asks(&cleared).is_empty());
     }
+
+    #[test]
+    fn explicit_ask_action_skip_clears_both_project_and_task_open_asks() {
+        let records = vec![
+            rec(
+                1,
+                "bot-1",
+                json!({
+                    "text": "Proceed?",
+                    "mentions": ["owner"],
+                    "ask": {"options": ["Yes", "No"]}
+                }),
+            ),
+            rec(
+                2,
+                "owner",
+                json!({"text": "Skipped", "reply_to": 1, "quiet": true, "ask_action": "skip"}),
+            ),
+        ];
+        assert!(project_open_asks(&records).is_empty());
+        assert!(task_open_asks(&records).is_empty());
+    }
 }

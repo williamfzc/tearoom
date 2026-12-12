@@ -81,6 +81,7 @@ pub(super) async fn note(input: Note) -> Result<Value, String> {
         None,
         input.reply_to,
         None,
+        None,
         Some(key),
         None,
         None,

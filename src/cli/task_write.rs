@@ -23,13 +23,14 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
             "reply-to",
             "ask-option",
             "ask-json",
+            "ask-action",
             "idempotency-key",
             "attachment",
         ],
         &["quiet", "follow-up"],
     )?;
     if a.help(
-        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq>] [--ask-option <label>... | --ask-json <json>] [--attachment <json>] [--idempotency-key <key>]",
+        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq>] [--ask-option <label>... | --ask-json <json>] [--ask-action skip] [--attachment <json>] [--idempotency-key <key>]",
     ) {
         return Ok(());
     }
@@ -45,7 +46,14 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
         if a.values.contains_key("as") {
             bail!("a Worker may not pass --as");
         }
-        for flag in ["to", "quiet", "ask-option", "ask-json", "follow-up"] {
+        for flag in [
+            "to",
+            "quiet",
+            "ask-option",
+            "ask-json",
+            "ask-action",
+            "follow-up",
+        ] {
             if a.values.contains_key(flag)
                 || a.switches.contains(flag)
                 || a.repeated.contains_key(flag)
@@ -122,6 +130,15 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
     }
     if a.switches.contains("quiet") {
         obj.insert("quiet".into(), json!(true));
+    }
+    if let Some(action) = a.values.get("ask-action").map(|s| s.trim()) {
+        if action != "skip" {
+            bail!("--ask-action must be \"skip\", got {action:?}");
+        }
+        if !obj.contains_key("reply_to") {
+            bail!("--ask-action skip requires --reply-to <seq>");
+        }
+        obj.insert("ask_action".into(), json!("skip"));
     }
 
     let has_bot_mentions = mentions.iter().any(|recipient| recipient != OWNER_AUTHOR);
