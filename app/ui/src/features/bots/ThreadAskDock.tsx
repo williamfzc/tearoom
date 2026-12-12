@@ -5,9 +5,12 @@
 import { useEffect, useState } from "react";
 import { idempotency, transport } from "../../ipc/transport";
 import type { OpenAsk, RecordDto } from "../../ipc/types";
+import { resolveActiveAskIndex } from "../../components/askState";
 import { DecisionCard } from "../../components/DecisionCard";
 import { Icon } from "../../components/Icon";
 import type { TaskLinkProps } from "../../components/RichText";
+
+export { resolveActiveAskIndex };
 
 export interface ThreadAskDockProps {
   project: string;
@@ -21,19 +24,6 @@ export interface ThreadAskDockProps {
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
   onJump?: (seq: number) => void;
-}
-
-export function resolveActiveAskIndex(
-  openAsks: OpenAsk[],
-  activeSeq?: number | null,
-  fallbackIndex = 0,
-): number {
-  if (!openAsks.length) return -1;
-  if (activeSeq != null) {
-    const idx = openAsks.findIndex((ask) => ask.seq === activeSeq);
-    if (idx >= 0) return idx;
-  }
-  return Math.max(0, Math.min(fallbackIndex, openAsks.length - 1));
 }
 
 export function ThreadAskDock({

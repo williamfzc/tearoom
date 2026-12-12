@@ -11,6 +11,7 @@ import { TaskDecisions } from "./TaskDecisions";
 import { TaskMeta } from "./TaskMeta";
 import { TaskWaitStrip } from "./TaskWaitStrip";
 import { ActiveWorkers } from "./ActiveWorkers";
+import { askReplyTarget, resolveActiveOpenAsk } from "../../components/askState";
 import { Composer, type ComposerHandle } from "../../components/Composer";
 import { ComposerQueueTray, steerQueuedMessages } from "../../components/ComposerQueueTray";
 import { replyTarget, type ReplyTarget } from "../../components/Reply";
@@ -148,12 +149,15 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
   const botSessions = "botSessions" in task && Array.isArray(task.botSessions) ? task.botSessions : [];
   const optimisticQueue = reconcilePendingQueue(pendingQueue.filter((entry) => entry.item.scopeId === task.id), queuedMessages, records).map((entry) => entry.item);
   const recordMap = new Map(records.map((record) => [record.seq, record]));
-  const botName = (id: string) => bots.find((bot) => bot.id === id)?.name || id;
+  const botNames = new Map(bots.map((bot) => [bot.id, bot.name]));
+  const botName = (id: string) => botNames.get(id) || id;
+  const activeAsk = resolveActiveOpenAsk(task.openAsks, { defaultSide: "last" });
+  const defaultAskReply = activeAsk ? askReplyTarget(activeAsk, botNames, recordMap.get(activeAsk.seq)) : null;
   const assigned = task.assignees;
   const recipients = (names: Set<string>, reply: ReplyTarget | null) => bots.filter((bot) => assigned.includes(bot.id)
     || names.has(bot.name) || bot.id === reply?.author).map((bot) => bot.id);
   const workingBotIds = new Set(botSessions.filter((session) => botLiveState(session).tone === "working").map((session) => session.bot));
-  const wakeTargets = recipients(typedNames, null).map((id) => ({ name: botName(id), working: workingBotIds.has(id) }));
+  const wakeTargets = recipients(typedNames, defaultAskReply).map((id) => ({ name: botName(id), working: workingBotIds.has(id) }));
   const wakeHint = deliveryHint(wakeTargets, "comment", sendMode) || (bots.length ? "Type @ to wake a Bot" : "");
   const editQueued = async (item: QueuedMessageDto, nextText?: string) => {
     if (nextText !== undefined) return mutate(() => transport.queueUpdate({ scopeType: "task", id: item.id, text: nextText }));
@@ -224,7 +228,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       onCancel={(item) => mutate(() => transport.queueCancel({ scopeType: "task", id: item.id }))}
       onResume={() => mutate(() => transport.queueResume({ scopeType: "task", scopeId: task.id }))}
     />
-    <Composer ref={composer} scope="task" id={task.id} storageKey={`task:${task.id}`} name="task_comment" formClass="task-comment-form" rowClass="task-comment-row" ariaLabel="Task comment" submitLabel="Send comment" placeholder="Write a comment…" candidates={bots} recipients={recipients}
+    <Composer ref={composer} scope="task" id={task.id} storageKey={`task:${task.id}`} name="task_comment" formClass="task-comment-form" rowClass="task-comment-row" ariaLabel="Task comment" submitLabel="Send comment" placeholder="Write a comment…" candidates={bots} defaultAskReply={defaultAskReply} recipients={recipients}
       description={<span className="task-comment-hint" id={`task-comment-hint-${task.id}`}>{wakeHint}</span>}
       onChange={({ names }) => setTypedNames(names)}
       onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined}

@@ -186,3 +186,9 @@ test("Direct Manipulation: active TaskWorkers body opens terminal directly and k
   assert.doesNotMatch(waitHtml, /terminal-trigger/);
   assert.match(waitHtml, />Run now<\/button><button type="button" class="secondary">Cancel wait<\/button>/);
 });
+
+test("TaskInspector binds Composer defaultAskReply to the latest open Ask", () => {
+  const src = readFileSync(fileURLToPath(new URL("./TaskInspector.tsx", import.meta.url)), "utf8");
+  assert.match(src, /resolveActiveOpenAsk\(task\.openAsks,\s*\{\s*defaultSide:\s*"last"\s*\}\)/);
+  assert.match(src, /defaultAskReply=\{defaultAskReply\}/);
+});

@@ -243,6 +243,7 @@ details.task-group[open] > summary:hover .disclosure-chevron, details.task-group
 .reply-target-cancel { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-sm); transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
 .reply-target-cancel:hover { background: var(--hover); }
 .composer-reply { margin: 0 0 var(--space-2); }
+.composer-reply.is-ask .reply-target-label { color: var(--warn); font-weight: 500; }
 .composer-reply[hidden] { display: none; }
 
 /* Explicit conversation and local-runtime recovery controls. */

@@ -446,4 +446,22 @@ test("reconcilePendingQueue prevents poll-before-ack duplicates, respects baseli
     ).map((e) => e.item.id),
     ["project-send-att"],
   );
+
+  // 7. Queued free-text Ask answer carrying reply_to reconciles cleanly when drained into records
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("project-send-ask", "Ship it", { reply_to: 42 }), { baselineSeq: 42 })],
+      [],
+      [rec(43, "owner", "Ship it")],
+    ).map((e) => e.item.id),
+    ["project-send-ask"],
+  );
+  assert.deepEqual(
+    reconcilePendingQueue(
+      [entry(qItem("project-send-ask", "Ship it", { reply_to: 42 }), { baselineSeq: 42 })],
+      [],
+      [rec(43, "owner", "Ship it", { reply_to: 42 })],
+    ),
+    [],
+  );
 });
