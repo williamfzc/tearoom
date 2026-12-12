@@ -82,6 +82,12 @@ pub(super) fn status_with_hc(mut status: Value) -> Value {
         "workspace": status["workspace"].clone(),
     });
     status["hc"] = hc_status();
+    if status["hc"]["reachable"] == true {
+        match super::sessions::sessions() {
+            Ok(sessions) => status["hc"]["sessions"] = json!(sessions),
+            Err(error) => status["hc"]["sessions_error"] = json!(error.to_string()),
+        }
+    }
     let last_error = status["workspace"]["error"]
         .as_str()
         .map(str::trim)

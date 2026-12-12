@@ -186,6 +186,8 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
     let parsed = match action.as_str() {
         "start" | "status" | "stop" | "restart" => parse(rest, &[], &[])?,
         "restart-hc" => parse(rest, &[], &["confirm"])?,
+        "cleanup-orphan" => parse(rest, &["address"], &[])?,
+        "cleanup-finished" => parse(rest, &[], &[])?,
         "inbox" | "reset-knock" => parse(rest, &["project", "task", "bot"], &[])?,
         _ => bail!("unknown service command {action:?}"),
     };
@@ -232,6 +234,8 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
             let confirm = parsed.switches.contains("confirm");
             print_json(&super::recovery::restart_hc(open_store()?.root(), confirm)?)
         }
+        "cleanup-orphan" => print_json(&super::sessions::kill_orphan(parsed.get("address"))?),
+        "cleanup-finished" => print_json(&super::sessions::clean_finished()?),
         "inbox" => {
             let (project, task) = (parsed.get("project"), parsed.get("task"));
             if !project.is_empty() && !task.is_empty() {

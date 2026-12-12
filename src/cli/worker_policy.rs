@@ -5,7 +5,7 @@ use crate::core::OWNER_AUTHOR;
 use crate::store::worker_policy::{canonical_agent, WorkerPolicy};
 use anyhow::{anyhow, bail, Result};
 
-const SET_USAGE: &str = "Usage: tearoom worker policy set (--json '<json>' | [--default-agent <agent>] [--allow <agent>...] [--deny <agent>...] [--model <agent>=<model>...] [--allow-custom-command <true|false>] [--worktree-prompt <true|false>]) [--as owner]";
+const SET_USAGE: &str = "Usage: tearoom worker policy set (--json '<json>' | [--default-agent <agent>] [--priority <agent,...>] [--allow <agent>...] [--deny <agent>...] [--model <agent>=<model>...] [--allow-custom-command <true|false>] [--worktree-prompt <true|false>]) [--as owner]";
 
 pub(super) fn policy(raw: &[String]) -> Result<()> {
     let Some((action, rest)) = raw.split_first() else {
@@ -15,7 +15,7 @@ pub(super) fn policy(raw: &[String]) -> Result<()> {
         "show" if rest.is_empty() => print_json(&open_store()?.worker_policy()?),
         "set" => policy_set(rest),
         _ => bail!(
-            "Usage: tearoom worker policy [show|set (--json <json> | --default-agent <agent> | --allow <agent> | --deny <agent> | --model <agent>=<model> | --allow-custom-command <true|false> | --worktree-prompt <true|false>) [--as owner]]"
+            "Usage: tearoom worker policy [show|set (--json <json> | --default-agent <agent> | --priority <agent,...> | --allow <agent> | --deny <agent> | --model <agent>=<model> | --allow-custom-command <true|false> | --worktree-prompt <true|false>) [--as owner]]"
         ),
     }
 }
@@ -25,6 +25,7 @@ fn policy_set(raw: &[String]) -> Result<()> {
         "json",
         "as",
         "default-agent",
+        "priority",
         "allow",
         "deny",
         "model",
@@ -38,9 +39,14 @@ fn policy_set(raw: &[String]) -> Result<()> {
     a.no_positional()?;
     refuse_worker("change the Worker policy")?;
     let has_json = a.values.contains_key("json");
-    let has_patch = ["default-agent", "allow-custom-command", "worktree-prompt"]
-        .iter()
-        .any(|k| a.values.contains_key(*k))
+    let has_patch = [
+        "default-agent",
+        "priority",
+        "allow-custom-command",
+        "worktree-prompt",
+    ]
+    .iter()
+    .any(|k| a.values.contains_key(*k))
         || ["allow", "deny", "model"]
             .iter()
             .any(|k| a.repeated.contains_key(*k));
@@ -85,9 +91,6 @@ fn apply_policy_flags(policy: &mut WorkerPolicy, a: &Args) -> Result<()> {
             })
             .transpose()
     };
-    if let Some(v) = a.values.get("default-agent") {
-        policy.default_agent = normalize(v, "--default-agent")?;
-    }
     for v in a.repeated.get("allow").into_iter().flatten() {
         policy
             .agents
@@ -112,6 +115,21 @@ fn apply_policy_flags(policy: &mut WorkerPolicy, a: &Args) -> Result<()> {
             .entry(normalize(agent, "--model")?)
             .or_default()
             .model = (!model.is_empty()).then(|| model.to_owned());
+    }
+    if let Some(v) = a.values.get("priority") {
+        policy.priority = v.split(',').map(|id| id.trim().to_owned()).collect();
+    }
+    if let Some(v) = a.values.get("default-agent") {
+        let mut seen = std::collections::HashSet::new();
+        if policy.priority.iter().any(|id| !seen.insert(id)) {
+            bail!("duplicate priority Agent");
+        }
+        let id = normalize(v, "--default-agent")?;
+        if !policy.agents.get(&id).is_some_and(|rule| rule.allowed) {
+            bail!("--default-agent must name an enabled Worker Agent");
+        }
+        policy.priority.retain(|entry| entry != &id);
+        policy.priority.insert(0, id);
     }
     if let Some(v) = bool_flag("allow-custom-command")? {
         policy.allow_custom_command = v;

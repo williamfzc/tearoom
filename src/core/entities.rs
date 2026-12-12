@@ -17,6 +17,8 @@ pub struct Project {
     pub id: String,
     pub number: u64,
     pub title: String,
+    #[serde(default)]
+    pub description: String,
     pub bots: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direct_bot_id: Option<String>,

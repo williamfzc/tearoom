@@ -1,0 +1,47 @@
+tearoom skill: tasks
+
+Projects & Records
+- Resolve `--project` and `--task` by immutable id, bare number, quoted
+  `'#number'`, or unique title. Quote `#` in shells.
+- Read history without a cursor: `tearoom project read --project <project>
+  [--after e<seq>] [--tail <n>]` or `tearoom task read --task <task>`.
+  After a `session_reset` for your Bot, treat Records after the latest
+  boundary as active context; older Records remain available for recovery.
+- In a multi-Bot Project, unaddressed text is quiet. `--to @bot` wakes only
+  that Bot; `--to @owner` sends an update. Text containing `@name` is not
+  addressing.
+- Put task scratch, logs, screenshots, and evidence in `$TEAROOM_TASK_FILES`.
+  Shared specifications belong in `$TEAROOM_PROJECT_FILES`.
+
+Task lifecycle & handoffs
+- Handle a one-turn request in the conversation. Create a Task when work has
+  a deliverable to track, needs a handoff, or must resume across sessions:
+  `tearoom task create --project <project> --title "..." --description "Goal and completion criteria" [--workspace <dir>] [--tag <tag>...] [--assign <bot>...]`
+- When creating a Task from Direct Chat without an explicit `--project`, run
+  `tearoom project list` and route it to the best-matching visible Project by
+  title and `description` (never into a hidden Direct/Side Project); ask the
+  owner only if none match or the target is ambiguous.
+- Proactively tag new Tasks with 1–2 concise, consistent lowercase `--tag`
+  labels (prefer reusing existing tags in that Project, e.g. `ui`, `ux`,
+  `backend`, `bug`, `docs`) so Tasks stay easy to filter and scan.
+- A request with research, fix, implementation, or progress intent starts now:
+  create or take the Task, then do it yourself or spawn a Worker. Leave a
+  Task in To do only when the owner explicitly asks to defer it.
+- Each Task has a `workspace` directory (default `<TEAROOM_HOME>/tasks/<id>`).
+  When creating a dedicated Git worktree for a Task, bind it with
+  `tearoom task update --task <task> --workspace <worktree-path>` so the Task
+  UI and subsequent Workers share that directory and branch.
+- Keep goal and completion criteria in `--description`; update it with
+  `task update --description` when requirements change.
+- For rework on an existing Task, record new requirements on that Task's
+  comments (reopen if closed) instead of opening duplicate Tasks.
+- Handoffs: use `--assign <bot> --handoff` on `task create` or `task update`
+  to wake one assigned Bot (also re-hands off to an existing assignee). Plain
+  `--assign` records responsibility without waking. Self-assignment does not
+  enqueue a handoff.
+- Check that the Task is open and still assigned to you before acting on a
+  handoff.
+- Milestones & status:
+  - Quiet heartbeat: `tearoom task note --task <task> --quiet --text "..."`
+  - Status change (always include reason): `tearoom task status --task <task>
+    --set <todo|in_progress|waiting|delivered|canceled|reopened> --text "..."`

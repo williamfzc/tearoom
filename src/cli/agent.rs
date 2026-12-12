@@ -267,6 +267,8 @@ pub(super) fn resolve_agent_command(preset: &str, model: &str) -> Result<Vec<Str
                 "--dangerously-bypass-approvals-and-sandbox",
                 "-c",
                 "shell_environment_policy.inherit=all",
+                "-c",
+                "check_for_update_on_startup=false",
             ]
             .map(str::to_owned),
         ),
@@ -292,18 +294,24 @@ pub(super) fn resolve_agent_command(preset: &str, model: &str) -> Result<Vec<Str
     }
     crate::collab::ensure_pi_lifecycle(&command)
 }
-
 fn command_available(name: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
 }
-
 #[cfg(test)]
 mod tests {
-    use super::{resolve_probe_cwd_from, trim_probe_output};
+    use super::{resolve_agent_command, resolve_probe_cwd_from, trim_probe_output};
     use std::fs;
     use std::path::Path;
     use tempfile::tempdir;
+
+    #[test]
+    fn codex_preset_disables_startup_update_check() {
+        let command = resolve_agent_command("codex", "").unwrap();
+        assert!(command
+            .windows(2)
+            .any(|args| args == ["-c", "check_for_update_on_startup=false"]));
+    }
 
     #[test]
     fn trim_probe_output_drops_blanks_rules_and_bounds_utf8_tail() {

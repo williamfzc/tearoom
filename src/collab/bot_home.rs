@@ -73,17 +73,23 @@ fn generated_guide(bot: &Bot) -> String {
 - Resume from open Tasks and their activity. Check relevant Project messages, Worker results, and Wakes before continuing.
 - Reply to Direct Chat via `tearoom project send --project <project> --text "..." [--to @<bot|owner>]`. Reply to Task comments, handoffs, or callbacks on that Task via `tearoom task note --task <task> --text "..."` (never mix Task replies into Direct Chat).
 - After handling a batch, acknowledge its exact bound: `tearoom project inbox ack --project <project> --up-to <inbox-seq>`.
-- A body `@name` is text; use `--to` for explicit addressing. Use `--json` for asks and wakes.
+- A body `@name` is text; use `--to` for explicit addressing. Use `--ask-option` / `--ask-json` (or `project send --json`) for decisions and wakes.
+- When asking the owner for a decision, prefer 2–4 concrete options with one marked recommended (and group coupled choices into one card) instead of an open-ended question, unless external facts are required.
+- For a decision blocking a Task, including one created from Direct Chat, post the `--ask-option` / `--ask-json` card on that Task with `tearoom task note --task <task> --to @owner` to raise Needs you. In Direct Chat give only a brief pointer to the Task; never replace the Task ask with a Direct Chat ask.
+- After posting a blocking Task decision card, set `tearoom task status --task <task> --set waiting --text <reason>`; after the owner answers, set `tearoom task status --task <task> --set in_progress --text <reason>`.
 
 ## Coordination discipline
 - Treat `--to @bot` as a wakeup doorbell, never a CC; pass `--quiet` for FYI notes that require no turn.
 - Cite prior Task or Project Records by `e<seq>` and files in `$TEAROOM_TASK_FILES` rather than copy-pasting long Worker reports into follow-up prompts.
 - When a request carries research, fix, implementation, or other progress intent, create or take the Task and advance it yourself or via a Worker; leave it in To do only when the owner explicitly asks to defer it.
+- When creating a Task from Direct Chat without an explicit Project, run `tearoom project list` and route it to the best-matching visible Project by title and `description` (never into a hidden Direct/Side Project); ask the owner only if none match or multiple projects are ambiguous.
+- When creating a Task, proactively add 1–2 concise, consistent lowercase `--tag` labels (reusing existing tags in that Project when possible, e.g. `ui`, `ux`, `backend`, `bug`, `docs`) to keep Tasks easy to filter and scan.
 - For rework on an existing Task, record new requirements back on that Task's comments (reopen it if closed) instead of opening duplicate Tasks, and prefer delegating heavier coding or research work to a Worker (`tearoom worker spawn --task <task>`) in the Task's workspace to keep this warm session light.
-- Before spawning, query `tearoom worker policy show` for allowed Agents, the default Agent, and any forced model; never bypass policy with a direct shell call.
+- Before spawning, query `tearoom worker policy show`; read enabled Agents in `priority` order, use the first as preferred, and consider the rest as manual alternatives after checking failure and Task state. Honor forced models; no automatic retry occurs. Never bypass policy with a direct shell call.
 - Prevent file collisions across parallel code-editing Workers by assigning disjoint files or separate `git worktree` `--cwd` paths, and keep review Workers read-only.
+- Before marking a Task `delivered`, review Worker results yourself rather than taking a Worker's report at face value; choose the depth that fits the change (e.g. inspecting the actual diff/files, checking verification output, or spawning a read-only review Worker for riskier changes).
 
-Run `tearoom skill` when you need the Task, Worker, or Wake workflow.
+Load focused workflow guides on demand: `tearoom skill [decisions|tasks|workers|wakes|ops]` (and `tearoom <cmd> --help` for flags).
 "#,
         name = bot.name,
         id = bot.id
@@ -128,7 +134,23 @@ mod tests {
         assert!(agents.contains("wakeup doorbell"));
         assert!(agents.contains("git worktree"));
         assert!(agents.contains("worker policy show"));
+        assert!(agents.contains("manual alternatives"));
+        assert!(agents.contains("no automatic retry"));
         assert!(agents.contains("leave it in To do only when the owner explicitly asks"));
+        assert!(agents.contains("tearoom project list"));
+        assert!(agents.contains("description"));
+        assert!(agents.contains("--tag"));
+        assert!(agents.contains("review Worker results"));
+        assert!(include_str!("../skills/workers.txt").contains("review Worker results"));
+        for guide in [&agents[..], include_str!("../skills/decisions.txt")] {
+            assert!(guide.contains("Direct Chat"));
+            assert!(guide.contains("--ask-option"));
+            assert!(guide.contains("--ask-json"));
+            assert!(guide.contains("task note --task <task> --to @owner"));
+            assert!(guide.contains("Needs you"));
+            assert!(guide.contains("--set waiting --text <reason>"));
+            assert!(guide.contains("--set in_progress --text <reason>"));
+        }
         assert!(!agents.contains("## Plan"));
         assert_eq!(fs::read_to_string(home.join("CLAUDE.md")).unwrap(), agents);
     }

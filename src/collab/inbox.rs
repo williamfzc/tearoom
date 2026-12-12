@@ -70,7 +70,8 @@ impl InboxPump {
         Ok(store
             .bot_mailboxes(None)?
             .iter()
-            .any(|row| row.active || (row.member && row.unread > 0 && row.attention.is_empty())))
+            .any(|row| row.active || (row.member && row.unread > 0 && row.attention.is_empty()))
+            || store.has_unpaused_staged_messages()?)
     }
 
     pub fn restart(
@@ -110,19 +111,19 @@ impl InboxPump {
         ready_projects: &mut BTreeMap<String, bool>,
         releasable: &mut Vec<(String, String, String)>,
     ) -> Result<()> {
-        let project = &mailbox.project_id;
-        let bot = &mailbox.bot_id;
-        let name = panel_name(store.root(), project, bot)?;
-        let terminal = runtime.bot_terminal(&name, project, bot)?;
+        let project = mailbox.project_id.clone();
+        let bot = mailbox.bot_id.clone();
+        let name = panel_name(store.root(), &project, &bot)?;
+        let terminal = runtime.bot_terminal(&name, &project, &bot)?;
         if terminal.is_none() && mailbox.active {
-            store.clear_bot_panel(project, bot)?;
+            store.clear_bot_panel(&project, &bot)?;
             mailbox.active = false;
         }
         if !mailbox.member {
             if let Some((address, _)) = terminal {
                 runtime.stop(&address)?;
                 self.knocked_sessions.remove(&address);
-                store.clear_bot_panel(project, bot)?;
+                store.clear_bot_panel(&project, &bot)?;
             }
             return Ok(());
         }
@@ -133,13 +134,31 @@ impl InboxPump {
         let ready = mailbox.unread == 0
             && !mailbox.in_flight
             && matches!(status, PanelStatus::Idle | PanelStatus::Done);
+        let can_pop_staged = mailbox.unread == 0
+            && !mailbox.in_flight
+            && mailbox.attention.is_empty()
+            && matches!(
+                status,
+                PanelStatus::Idle | PanelStatus::Done | PanelStatus::Missing
+            );
+        if can_pop_staged && store.pop_next_staged_for_bot(&project, &bot)?.is_some() {
+            if let Some(updated) = store
+                .bot_mailboxes(Some(&project))?
+                .into_iter()
+                .find(|m| m.bot_id == bot)
+            {
+                *mailbox = updated;
+            }
+            ready_projects.insert(project, false);
+            return self.notify(store, runtime, mailbox, terminal.as_ref(), &name, now_ms);
+        }
         ready_projects
             .entry(project.clone())
             .and_modify(|all| *all &= ready)
             .or_insert(ready);
         if ready {
             if let Some((address, _)) = terminal {
-                releasable.push((project.clone(), bot.clone(), address));
+                releasable.push((project, bot, address));
             }
             return Ok(());
         }
@@ -557,5 +576,103 @@ mod tests {
         }
         let mailboxes = store.bot_mailboxes(Some(&project.id)).unwrap();
         assert!(mailboxes.iter().all(|m| m.attention.is_empty()));
+    }
+
+    #[test]
+    fn idle_bot_auto_flushes_one_unpaused_staged_message_per_cycle() {
+        use super::super::runtime::SubmitResult;
+        use crate::core::{Bot, OWNER_AUTHOR};
+        use crate::store::staged_queue::{EnqueueStagedRequest, QueueScope};
+        use std::cell::{Cell, RefCell};
+        use std::path::Path;
+
+        struct SwitchRuntime {
+            status: Cell<PanelStatus>,
+            submitted: RefCell<Vec<String>>,
+        }
+        impl Runtime for SwitchRuntime {
+            fn status(&self, _panel: &str) -> Result<PanelStatus> {
+                Ok(self.status.get())
+            }
+            fn launch(&self, _: &str, _: &str, _: &Bot, _: &Path) -> Result<()> {
+                Ok(())
+            }
+            fn stop(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn stop_project(&self, _: &str) -> Result<Vec<String>> {
+                Ok(Vec::new())
+            }
+            fn submit(&self, _: &str, prompt: &str, _: PanelStatus) -> Result<SubmitResult> {
+                self.submitted.borrow_mut().push(prompt.to_owned());
+                Ok(SubmitResult {
+                    accepted: true,
+                    started: Some(true),
+                    pending: false,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Agy", &["agy".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        for text in ["queued one", "queued two"] {
+            store
+                .enqueue_staged(EnqueueStagedRequest {
+                    scope_type: QueueScope::Project,
+                    scope_id: &project.id,
+                    author: OWNER_AUTHOR,
+                    target_bots: std::slice::from_ref(&bot.id),
+                    content: &serde_json::json!({"text": text, "mentions": [&bot.id]}),
+                })
+                .unwrap();
+        }
+
+        let runtime = SwitchRuntime {
+            status: Cell::new(PanelStatus::Working),
+            submitted: RefCell::new(Vec::new()),
+        };
+        let mut pump = InboxPump::default();
+        // While working, nothing is popped or delivered.
+        assert!(pump.tick(&store, &runtime, 1_000, 1_800_000).unwrap());
+        assert!(runtime.submitted.borrow().is_empty());
+        assert_eq!(
+            store
+                .list_staged_messages(QueueScope::Project, &project.id)
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // Once idle, exactly 1 staged message is popped, committed, and knocked.
+        runtime.status.set(PanelStatus::Idle);
+        pump.tick(&store, &runtime, 2_000, 1_800_000).unwrap();
+        assert_eq!(runtime.submitted.borrow().len(), 1);
+        assert_eq!(store.read_project(&project.id, 0, None).unwrap().len(), 1);
+        assert_eq!(
+            store
+                .list_staged_messages(QueueScope::Project, &project.id)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Pausing the remaining message prevents auto-flush even after ack.
+        store.ack_inbox(&project.id, &bot.id, 1).unwrap();
+        store
+            .pause_staged_scope(QueueScope::Project, &project.id, Some(&bot.id))
+            .unwrap();
+        pump.tick(&store, &runtime, 3_000, 1_800_000).unwrap();
+        assert_eq!(runtime.submitted.borrow().len(), 1);
+        assert_eq!(
+            store
+                .list_staged_messages(QueueScope::Project, &project.id)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }

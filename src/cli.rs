@@ -5,7 +5,9 @@ mod agent;
 mod bots;
 mod project_write;
 mod projects;
+mod queue;
 mod service;
+mod skill;
 mod task_session;
 mod task_write;
 mod tasks;
@@ -91,26 +93,7 @@ fn execute(args: &[String]) -> Result<()> {
         return Ok(());
     }
     if matches!(command.as_str(), "skill" | "--skill") {
-        let parsed = parse(
-            rest,
-            &[],
-            &["pi-extension", "opencode-plugin", "osc-adapter"],
-        )?;
-        if parsed.help("Usage: tearoom skill [--pi-extension | --opencode-plugin | --osc-adapter]")
-        {
-            return Ok(());
-        }
-        parsed.no_positional()?;
-        if parsed.switches.contains("pi-extension") {
-            print!("{}", include_str!("../scripts/pi-hc-status.ts"));
-        } else if parsed.switches.contains("opencode-plugin") {
-            print!("{}", include_str!("../scripts/opencode-hc-status.js"));
-        } else if parsed.switches.contains("osc-adapter") {
-            print!("{}", include_str!("osc-adapter.txt"));
-        } else {
-            print!("{}", include_str!("skill.txt"));
-        }
-        return Ok(());
+        return skill::skill_command(rest);
     }
     match command.as_str() {
         "agent" => agent::agent_command(rest),

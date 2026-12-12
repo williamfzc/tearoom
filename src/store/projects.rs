@@ -9,14 +9,24 @@ use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use std::fs;
 
 /// The `projects` columns in the order `read_project` reads them.
-pub(super) const COLUMNS: &str = "id,number,title,created,direct_bot_id,side_bot_id";
+pub(super) const COLUMNS: &str = "id,number,title,description,created,direct_bot_id,side_bot_id";
 
 impl Store {
     pub fn create_project(&self, title: &str, bots: &[String]) -> Result<Project> {
+        self.create_project_with_description(title, "", bots)
+    }
+
+    pub fn create_project_with_description(
+        &self,
+        title: &str,
+        description: &str,
+        bots: &[String],
+    ) -> Result<Project> {
         let title = title.trim();
         if title.is_empty() {
             bail!("project title is required");
         }
+        let description = description.trim();
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut members = Vec::new();
@@ -37,13 +47,13 @@ impl Store {
         let number = next_counter(&tx, "project_number")?;
         let created = Utc::now().to_rfc3339();
         tx.execute(
-            "INSERT INTO projects(id,number,title,created) VALUES(?1,?2,?3,?4)",
-            params![id, number, title, created],
+            "INSERT INTO projects(id,number,title,description,created) VALUES(?1,?2,?3,?4,?5)",
+            params![id, number, title, description, created],
         )?;
-        for (position, bot) in members.iter().enumerate() {
+        for (pos, bot) in members.iter().enumerate() {
             tx.execute(
                 "INSERT INTO project_bots(project_id,bot_id,position) VALUES(?1,?2,?3)",
-                params![id, bot, position as i64],
+                params![id, bot, pos as i64],
             )?;
         }
         tx.commit()?;
@@ -53,6 +63,7 @@ impl Store {
             id,
             number,
             title: title.to_owned(),
+            description: description.to_owned(),
             bots: members,
             direct_bot_id: None,
             side_bot_id: None,
@@ -68,7 +79,7 @@ impl Store {
             read_project,
         )
         .optional()?
-        .map(|project| with_members(&conn, project))
+        .map(|p| with_members(&conn, p))
         .transpose()
     }
 
@@ -78,28 +89,19 @@ impl Store {
     }
 
     pub fn list_projects(&self, bot: Option<&str>) -> Result<Vec<Project>> {
-        let bot = bot
-            .map(|reference| self.resolve_bot(reference))
-            .transpose()?;
+        let bot = bot.map(|r| self.resolve_bot(r)).transpose()?;
         let conn = self.conn()?;
-        let mut statement = conn.prepare(&format!(
+        let mut stmt = conn.prepare(&format!(
             "SELECT {COLUMNS} FROM projects
              WHERE direct_bot_id IS NULL AND side_bot_id IS NULL
-               AND (?1 IS NULL OR EXISTS(
-                   SELECT 1 FROM project_bots WHERE project_id=projects.id AND bot_id=?1))
+               AND (?1 IS NULL OR EXISTS(SELECT 1 FROM project_bots WHERE project_id=projects.id AND bot_id=?1))
              ORDER BY number"
         ))?;
-        let projects = statement
-            .query_map(
-                params![bot.as_ref().map(|bot| bot.id.as_str())],
-                read_project,
-            )?
+        let rows = stmt
+            .query_map(params![bot.as_ref().map(|b| b.id.as_str())], read_project)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        drop(statement);
-        projects
-            .into_iter()
-            .map(|project| with_members(&conn, project))
-            .collect()
+        drop(stmt);
+        rows.into_iter().map(|p| with_members(&conn, p)).collect()
     }
 
     pub fn list_all_projects(&self) -> Result<Vec<Project>> {
@@ -121,10 +123,22 @@ impl Store {
         add: &[String],
         remove: &[String],
     ) -> Result<Project> {
+        self.update_project_with_description(project_ref, title, None, add, remove)
+    }
+
+    pub fn update_project_with_description(
+        &self,
+        project_ref: &str,
+        title: Option<&str>,
+        description: Option<&str>,
+        add: &[String],
+        remove: &[String],
+    ) -> Result<Project> {
         let title = title.map(str::trim);
         if title.is_some_and(str::is_empty) {
             bail!("project title is required");
         }
+        let description = description.map(str::trim);
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut project = resolve_project_tx(&tx, project_ref)?;
@@ -139,6 +153,12 @@ impl Store {
                 params![title, project.id],
             )?;
             project.title = title.to_owned();
+        }
+        if let Some(description) = description {
+            tx.execute(
+                "UPDATE projects SET description=?1 WHERE id=?2",
+                params![description, project.id],
+            )?;
         }
         for reference in add {
             let bot = resolve_bot_tx(&tx, reference)?;
@@ -216,28 +236,21 @@ pub(crate) fn resolve_project_tx(conn: &rusqlite::Connection, reference: &str) -
     let project = match by_key().optional()? {
         Some(project) => project,
         None => {
-            let titles: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM projects
-                 WHERE title=?1 AND direct_bot_id IS NULL AND side_bot_id IS NULL",
-                [reference.trim()],
-                |r| r.get(0),
-            )?;
-            if titles > 1 {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {COLUMNS} FROM projects
+                 WHERE title=?1 AND direct_bot_id IS NULL AND side_bot_id IS NULL"
+            ))?;
+            let mut rows = stmt
+                .query_map([reference.trim()], read_project)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if rows.len() > 1 {
                 bail!(
                     "project title {:?} is ambiguous; use its id or #number",
                     reference.trim()
                 );
             }
-            conn.query_row(
-                &format!(
-                    "SELECT {COLUMNS} FROM projects
-                     WHERE title=?1 AND direct_bot_id IS NULL AND side_bot_id IS NULL"
-                ),
-                [reference.trim()],
-                read_project,
-            )
-            .optional()?
-            .with_context(|| format!("unknown project {reference:?}"))?
+            rows.pop()
+                .with_context(|| format!("unknown project {reference:?}"))?
         }
     };
     with_members(conn, project)
@@ -263,15 +276,15 @@ pub(super) fn with_members(conn: &rusqlite::Connection, mut project: Project) ->
 }
 
 pub(super) fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
-    let number = u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0);
     Ok(Project {
         id: row.get(0)?,
-        number,
+        number: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
         title: row.get(2)?,
+        description: row.get(3)?,
         bots: Vec::new(),
-        direct_bot_id: row.get(4)?,
-        side_bot_id: row.get(5)?,
-        created: row.get(3)?,
+        direct_bot_id: row.get(5)?,
+        side_bot_id: row.get(6)?,
+        created: row.get(4)?,
     })
 }
 
@@ -384,5 +397,68 @@ mod tests {
         let side = reopened.create_bot_side_project(&bot.id, None).unwrap();
         assert_eq!(side.side_bot_id.as_deref(), Some(bot.id.as_str()));
         assert_eq!(reopened.list_bot_side_projects(&bot.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn existing_format6_store_migrates_project_description_idempotently() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let existing = store.create_project("Legacy", &[]).unwrap();
+        drop(store);
+
+        // Simulate a pre-description Format-6 database by dropping `description`.
+        let conn = rusqlite::Connection::open(dir.path().join("tearoom.sqlite")).unwrap();
+        conn.execute_batch("ALTER TABLE projects DROP COLUMN description;")
+            .unwrap();
+        drop(conn);
+
+        let reopened = Store::open(dir.path()).unwrap();
+        let loaded = reopened.get_project(&existing.id).unwrap().unwrap();
+        assert_eq!(loaded.description, "");
+        let updated = reopened
+            .update_project_with_description(&existing.id, None, Some("Core backend"), &[], &[])
+            .unwrap();
+        assert_eq!(updated.description, "Core backend");
+
+        // Re-opening again is idempotent and preserves the stored description.
+        drop(reopened);
+        let again = Store::open(dir.path()).unwrap();
+        assert_eq!(
+            again
+                .get_project(&existing.id)
+                .unwrap()
+                .unwrap()
+                .description,
+            "Core backend"
+        );
+    }
+
+    #[test]
+    fn project_description_create_update_and_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let plain = store.create_project("Plain", &[]).unwrap();
+        assert_eq!(plain.description, "");
+
+        let described = store
+            .create_project_with_description("Web", "  Frontend and design system  ", &[])
+            .unwrap();
+        assert_eq!(described.description, "Frontend and design system");
+
+        let renamed_only = store
+            .update_project_with_description(&described.id, Some("Web UI"), None, &[], &[])
+            .unwrap();
+        assert_eq!(renamed_only.title, "Web UI");
+        assert_eq!(renamed_only.description, "Frontend and design system");
+
+        let cleared = store
+            .update_project_with_description(&described.id, None, Some("   "), &[], &[])
+            .unwrap();
+        assert_eq!(cleared.description, "");
+
+        let listed = store.list_projects(None).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].description, "");
+        assert_eq!(listed[1].description, "");
     }
 }

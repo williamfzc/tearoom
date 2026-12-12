@@ -1,0 +1,60 @@
+tearoom skill: decisions
+
+When you need the owner to decide, ask through a structured Decision card —
+never a local terminal prompt, and avoid open-ended short-answer questions
+unless the owner must supply external facts (such as a URL, token, or copy).
+
+Rules
+- Ask on the relevant Task when the decision only affects that Task; use
+  Direct Chat / Project only for cross-Task or Project-level decisions.
+- If a Task was created from Direct Chat, post any decision card blocking that
+  Task with `tearoom task note --task <task> --to @owner` and `--ask-option` or
+  `--ask-json` to raise Needs you. In Direct Chat give only a brief pointer to
+  the Task; never use a Direct Chat ask instead of the Task card.
+- After posting a blocking Task decision card, set
+  `tearoom task status --task <task> --set waiting --text <reason>`. After the
+  owner answers, set `tearoom task status --task <task> --set in_progress --text <reason>`.
+- Give 2–4 concrete options with short trade-off descriptions, and mark one
+  option with `"recommended": true`. The UI always appends an `Other…`
+  escape hatch, so do not add your own "Other" option.
+- Group 2–4 coupled decisions into one multi-question card (`questions`) so
+  the owner can answer in one pass instead of multiple turns.
+- State what the decision blocks in `text`.
+
+Single decision on a Task (simple flags)
+  tearoom task note --task <task> --to @owner \
+    --text "Roll out the new layout now? Blocks release build." \
+    --ask-option "Ship to all (Recommended)" \
+    --ask-option "Beta flag first"
+
+Structured single decision on a Task (with recommended + description)
+  tearoom task note --task <task> --to @owner \
+    --text "How should we roll out the new sidebar? Blocks release." \
+    --ask-json '{"options":[
+      {"label":"Canary 10%","description":"Lower blast radius","recommended":true},
+      {"label":"Ship to all","description":"Faster feedback"}
+    ]}'
+
+Multi-question decision on a Task (coupled choices in one card)
+  tearoom task note --task <task> --to @owner \
+    --text "Two quick release choices before I cut the build:" \
+    --ask-json '{"questions":[
+      {"question":"Rollout scope?","options":[
+        {"label":"Canary 10%","description":"Safer default","recommended":true},
+        {"label":"All users","description":"Immediate rollout"}
+      ]},
+      {"question":"Keep legacy toggle?","options":[
+        {"label":"Yes, 1 release","recommended":true},
+        {"label":"Remove now"}
+      ]}
+    ]}'
+
+Decision in Direct Chat / Project
+  tearoom project send --project <project> --json '{
+    "text":"Which direction should we take?",
+    "mentions":["owner"],
+    "ask":{"options":[
+      {"label":"Option A","description":"Why it fits","recommended":true},
+      {"label":"Option B","description":"Trade-off"}
+    ]}
+  }'

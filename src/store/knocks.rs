@@ -34,9 +34,19 @@ impl Store {
             "WITH unread AS (
                SELECT project_id,bot_id,count(*) AS total,max(inbox_seq) AS latest
                FROM bot_inbox WHERE acked_at IS NULL GROUP BY project_id,bot_id
+             ), staged AS (
+               SELECT s.scope_id AS project_id, je.value AS bot_id
+               FROM staged_messages s, json_each(s.target_bots_json) je
+               WHERE s.paused=0 AND s.scope_type='project'
+               UNION
+               SELECT p.id AS project_id, je.value AS bot_id
+               FROM staged_messages s, json_each(s.target_bots_json) je
+               JOIN projects p ON p.direct_bot_id=je.value
+               WHERE s.paused=0 AND s.scope_type='task'
              ), pairs AS (
                SELECT project_id,bot_id FROM unread
                UNION SELECT project_id,bot_id FROM active_bot_panels
+               UNION SELECT project_id,bot_id FROM staged
              )
              SELECT pairs.project_id,pairs.bot_id,COALESCE(k.panel,''),COALESCE(k.in_flight,0),
                     COALESCE(k.last_knock_seq,0),COALESCE(k.launch_fails,0),COALESCE(k.knock_retries,0),

@@ -161,12 +161,22 @@ impl Runtime for HcRuntime {
     }
 
     fn stop(&self, panel: &str) -> Result<()> {
+        let killed = match self.client.call_existing(
+            "terminal.kill",
+            json!({"terminal": panel}),
+            self.timeout,
+        ) {
+            Ok(term) => term,
+            Err(error) if error.is_not_found() => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let target = killed["address"].as_str().unwrap_or(panel);
         match self
             .client
-            .call_existing("terminal.kill", json!({"terminal": panel}), self.timeout)
+            .call_existing("terminal.rm", json!({"terminal": target}), self.timeout)
         {
             Ok(_) => Ok(()),
-            Err(error) if error.is_not_found() => Ok(()),
+            Err(error) if error.is_not_found() || error.is_live() => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -246,5 +256,94 @@ impl Runtime for HcRuntime {
             None => format!("signal {}", term["signal"].as_i64().unwrap_or(0)),
         };
         Ok(Some(code))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::collab::worker_runtime::WorkerRuntime;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    fn mock_hc(
+        replies: Vec<&'static str>,
+    ) -> (
+        tempfile::TempDir,
+        HcRuntime,
+        std::thread::JoinHandle<Vec<Value>>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("mock-hc.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                seen.push(serde_json::from_str(&line).unwrap());
+                writeln!(stream, "{reply}").unwrap();
+            }
+            seen
+        });
+        let runtime = HcRuntime {
+            client: HcClient::new(&sock),
+            timeout: Duration::from_secs(2),
+            workspace_label: Some("ws".into()),
+            caller: None,
+        };
+        (dir, runtime, server)
+    }
+
+    #[test]
+    fn hc_runtime_stop_kills_then_removes_by_returned_address() {
+        let (_dir, runtime, server) = mock_hc(vec![
+            r#"{"jsonrpc":"2.0","id":1,"result":{"address":"t42","state":"finished"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"removed":true}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"address":"t43","state":"live"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"data":{"kind":"live"},"message":"live"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"data":{"kind":"not_found"},"message":"not_found"}}"#,
+        ]);
+        runtime.stop("tr-bot-1").unwrap();
+        runtime.stop("t43").unwrap();
+        runtime.stop("t-gone").unwrap();
+
+        let calls = server.join().unwrap();
+        let summary: Vec<(&str, &str)> = calls
+            .iter()
+            .map(|c| {
+                (
+                    c["method"].as_str().unwrap(),
+                    c["params"]["terminal"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("terminal.kill", "tr-bot-1"),
+                ("terminal.rm", "t42"),
+                ("terminal.kill", "t43"),
+                ("terminal.rm", "t43"),
+                ("terminal.kill", "t-gone"),
+            ]
+        );
+    }
+
+    #[test]
+    fn worker_remove_ignores_not_found_and_surfaces_live_for_retry() {
+        let (_dir, runtime, server) = mock_hc(vec![
+            r#"{"jsonrpc":"2.0","id":1,"result":{"removed":true}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"data":{"kind":"not_found"},"message":"not_found"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"data":{"kind":"live"},"message":"live"}}"#,
+        ]);
+        runtime.remove_worker("t1").unwrap();
+        runtime.remove_worker("t2").unwrap();
+        assert!(runtime.remove_worker("t3").is_err());
+
+        let calls = server.join().unwrap();
+        assert_eq!(calls.len(), 3);
+        assert!(calls.iter().all(|c| c["method"] == "terminal.rm"));
     }
 }

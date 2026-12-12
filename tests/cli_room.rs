@@ -2826,3 +2826,304 @@ fn worker_read_and_input_enforce_worker_isolation_and_mode_guards() {
     assert!(!after_stop.status.success());
     assert!(String::from_utf8_lossy(&after_stop.stderr).contains("cannot accept input"));
 }
+
+#[test]
+fn skill_command_supports_progressive_disclosure_topics() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let overview = run(root, &["skill"]);
+    assert!(overview.status.success());
+    let overview_text = String::from_utf8_lossy(&overview.stdout);
+    assert!(overview_text.contains("tearoom skill decisions"));
+    assert!(overview_text.contains("tearoom skill workers"));
+
+    for topic in ["decisions", "tasks", "workers", "wakes", "ops"] {
+        let out = run(root, &["skill", topic]);
+        assert!(out.status.success(), "skill {topic} failed");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains(&format!("tearoom skill: {topic}")),
+            "skill {topic} missing header"
+        );
+    }
+
+    let alias = run(root, &["--skill", "decisions"]);
+    assert!(alias.status.success());
+    assert!(String::from_utf8_lossy(&alias.stdout).contains("--ask-json"));
+
+    let unknown = run(root, &["skill", "nonexistent"]);
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown skill topic"));
+
+    let conflict = run(root, &["skill", "decisions", "--osc-adapter"]);
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("cannot combine"));
+}
+
+#[test]
+fn task_note_ask_json_projects_structured_options_and_multi_questions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let bot = ok(
+        root,
+        &["bot", "create", "--name", "lead", "--command", "pi"],
+    );
+    let bot_id = bot["id"].as_str().unwrap().to_owned();
+    let project = ok(
+        root,
+        &["project", "create", "--title", "Release", "--bot", &bot_id],
+    );
+    let project_id = project["id"].as_str().unwrap().to_owned();
+    let task = ok(
+        root,
+        &[
+            "task",
+            "create",
+            "--project",
+            &project_id,
+            "--title",
+            "Ship",
+        ],
+    );
+    let task_id = task["id"].as_str().unwrap().to_owned();
+
+    // --ask-json with structured options + multi-question array implicitly addresses @owner.
+    let ask_json = serde_json::json!({
+        "questions": [
+            {
+                "question": "Rollout scope?",
+                "options": [
+                    {"label": "Canary 10%", "description": "Lower blast radius", "recommended": true},
+                    {"label": "All users", "description": "Faster feedback"}
+                ]
+            },
+            {
+                "question": "Keep legacy toggle?",
+                "options": [
+                    {"label": "Yes, 1 release", "recommended": true},
+                    {"label": "Remove now"}
+                ]
+            }
+        ]
+    })
+    .to_string();
+    let rec = ok(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task_id,
+            "--as",
+            &bot_id,
+            "--text",
+            "Two release choices:",
+            "--ask-json",
+            &ask_json,
+        ],
+    );
+    let shown = ok(root, &["task", "show", "--task", &task_id]);
+    assert_eq!(shown["openAsks"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["openAsks"][0]["seq"], rec["seq"]);
+    assert_eq!(
+        shown["openAsks"][0]["questions"][0]["question"],
+        "Rollout scope?"
+    );
+    assert_eq!(
+        shown["openAsks"][0]["questions"][0]["options"][0]["recommended"],
+        true
+    );
+
+    // Combining --ask-option and --ask-json is refused.
+    let both = run(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task_id,
+            "--as",
+            &bot_id,
+            "--text",
+            "Conflict",
+            "--ask-option",
+            "A",
+            "--ask-json",
+            "{}",
+        ],
+    );
+    assert!(!both.status.success());
+    assert!(String::from_utf8_lossy(&both.stderr).contains("cannot be combined"));
+
+    // Invalid ask payloads fail fast on both task note and project send.
+    let bad_task = run(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task_id,
+            "--as",
+            &bot_id,
+            "--text",
+            "Bad",
+            "--ask-json",
+            r#"{"questions":[]}"#,
+        ],
+    );
+    assert!(!bad_task.status.success());
+    assert!(String::from_utf8_lossy(&bad_task.stderr).contains("cannot be empty"));
+
+    let bad_proj = run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project_id,
+            "--as",
+            &bot_id,
+            "--json",
+            r#"{"text":"Bad","mentions":["owner"],"ask":{"options":[{"label":""}]}}"#,
+        ],
+    );
+    assert!(!bad_proj.status.success());
+    assert!(String::from_utf8_lossy(&bad_proj.stderr).contains("invalid ask"));
+}
+
+#[test]
+fn project_restart_stop_drains_unread_inbox_without_session_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let bot = ok(
+        root,
+        &["bot", "create", "--name", "lead", "--command", "pi"],
+    );
+    let bot_id = bot["id"].as_str().unwrap().to_owned();
+    let direct = bot["directProjectId"].as_str().unwrap().to_owned();
+
+    // Send a message so bot_inbox has 1 unread item (service autostart is off in unit tests).
+    let _ = run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &direct,
+            "--text",
+            "Start work",
+        ],
+    );
+    let store = tearoom::store::Store::open(root.join("workspace")).unwrap();
+    assert_eq!(store.inbox(&direct, &bot_id, false).unwrap().len(), 1);
+
+    // --stop drains unread inbox items without appending a session_reset boundary.
+    let stopped = ok(
+        root,
+        &[
+            "project",
+            "restart",
+            "--project",
+            &direct,
+            "--bot",
+            &bot_id,
+            "--confirm",
+            "--stop",
+        ],
+    );
+    assert_eq!(stopped["stopped"], true);
+    assert_eq!(stopped["acknowledged"], 1);
+    assert!(store.inbox(&direct, &bot_id, false).unwrap().is_empty());
+    let records = store.read_project(&direct, 0, None).unwrap();
+    assert_eq!(
+        records.len(),
+        1,
+        "stop must not append a session_reset record"
+    );
+}
+
+#[test]
+fn worker_policy_priority_migrates_and_preserves_disabled_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let legacy = r#"{"defaultAgent":"pi","agents":{"pi":{"allowed":true},"codex":{"allowed":true},"claude":{"allowed":false}}}"#;
+    seed(root);
+    db(root).execute("INSERT INTO workspace_settings(key,value_json,updated_at,updated_by) VALUES('worker_policy',?1,'','owner') ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", [legacy]).unwrap();
+    let loaded = ok(root, &["worker", "policy", "show"]);
+    assert_eq!(
+        loaded["priority"],
+        serde_json::json!(["pi", "claude", "codex"])
+    );
+    let policy = ok(
+        root,
+        &["worker", "policy", "set", "--json", legacy, "--as", "owner"],
+    );
+    assert_eq!(
+        policy["priority"],
+        serde_json::json!(["pi", "claude", "codex"])
+    );
+    let policy = ok(
+        root,
+        &[
+            "worker",
+            "policy",
+            "set",
+            "--priority",
+            "codex,pi,claude",
+            "--as",
+            "owner",
+        ],
+    );
+    assert_eq!(policy["defaultAgent"], "codex");
+    let policy = ok(
+        root,
+        &[
+            "worker", "policy", "set", "--deny", "codex", "--as", "owner",
+        ],
+    );
+    assert_eq!(policy["defaultAgent"], "pi");
+    let policy = ok(
+        root,
+        &[
+            "worker", "policy", "set", "--allow", "codex", "--as", "owner",
+        ],
+    );
+    assert_eq!(policy["defaultAgent"], "codex");
+    let policy = ok(
+        root,
+        &[
+            "worker",
+            "policy",
+            "set",
+            "--default-agent",
+            "pi",
+            "--as",
+            "owner",
+        ],
+    );
+    assert_eq!(
+        policy["priority"],
+        serde_json::json!(["pi", "codex", "claude"])
+    );
+    for args in [
+        vec!["--priority", "pi,pi"],
+        vec!["--priority", "bogus"],
+        vec!["--deny", "pi", "--deny", "codex"],
+        vec!["--default-agent", "claude"],
+    ] {
+        let output = cli(root)
+            .args(["worker", "policy", "set"])
+            .args(args)
+            .args(["--as", "owner"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+    }
+    assert_eq!(
+        ok(root, &["worker", "policy", "show"])["priority"],
+        policy["priority"]
+    );
+}

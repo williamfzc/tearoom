@@ -3,13 +3,14 @@ use super::views::{project_row, project_summary, Live};
 use super::{open_store, parse, parse_seq, print_json, refuse_worker, require, split_refs};
 use crate::collab::inbox::InboxPump;
 use crate::collab::runtime::Runtime;
+use crate::store::staged_queue::QueueScope;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
 
 pub(super) fn project_command(args: &[String]) -> Result<()> {
     let Some((action, rest)) = args.split_first() else {
-        bail!("Usage: tearoom project <create|update|list|show|delete|restart|new-session|send|read|inbox>")
+        bail!("Usage: tearoom project <create|update|list|show|delete|restart|new-session|send|read|inbox|queue>")
     };
     match action.as_str() {
         "create" => create(rest),
@@ -17,18 +18,21 @@ pub(super) fn project_command(args: &[String]) -> Result<()> {
         "list" => list(rest),
         "show" => show(rest),
         "delete" => delete(rest),
-        "restart" => restart(rest),
-        "new-session" => new_session(rest),
+        "restart" => restart_mode(rest, false),
+        "new-session" => restart_mode(rest, true),
         "send" => super::project_write::send(rest),
         "read" => read(rest),
         "inbox" => inbox(rest),
+        "queue" => super::queue::project_queue(rest),
         _ => bail!("unknown project command {action:?}"),
     }
 }
 
 fn create(raw: &[String]) -> Result<()> {
-    let a = parse(raw, &["title", "bot"], &[])?;
-    if a.help("Usage: tearoom project create --title <title> [--bot <bot,...>]") {
+    let a = parse(raw, &["title", "description", "bot"], &[])?;
+    if a.help(
+        "Usage: tearoom project create --title <title> [--description <text>] [--bot <bot,...>]",
+    ) {
         return Ok(());
     }
     a.no_positional()?;
@@ -40,12 +44,20 @@ fn create(raw: &[String]) -> Result<()> {
     // Project creation is a first-launch write, so it must be independent of
     // Bot setup while retaining the shared Store's retired-workspace gate.
     let store = Store::open_or_init_default()?;
-    print_json(&store.create_project(a.get("title"), &bots)?)
+    print_json(&store.create_project_with_description(
+        a.get("title"),
+        a.get("description"),
+        &bots,
+    )?)
 }
 
 fn update(raw: &[String]) -> Result<()> {
-    let a = parse(raw, &["project", "title", "add-bot", "remove-bot"], &[])?;
-    if a.help("Usage: tearoom project update --project <project> [--title <title>] [--add-bot <bot,...>] [--remove-bot <bot,...>]") {
+    let a = parse(
+        raw,
+        &["project", "title", "description", "add-bot", "remove-bot"],
+        &[],
+    )?;
+    if a.help("Usage: tearoom project update --project <project> [--title <title>] [--description <text>] [--add-bot <bot,...>] [--remove-bot <bot,...>]") {
         return Ok(());
     }
     a.no_positional()?;
@@ -53,12 +65,17 @@ fn update(raw: &[String]) -> Result<()> {
     require(a.get("project"), "--project")?;
     let add = split_refs(a.get("add-bot"));
     let remove = split_refs(a.get("remove-bot"));
-    if !a.values.contains_key("title") && add.is_empty() && remove.is_empty() {
-        bail!("provide --title, --add-bot, or --remove-bot")
+    if !a.values.contains_key("title")
+        && !a.values.contains_key("description")
+        && add.is_empty()
+        && remove.is_empty()
+    {
+        bail!("provide --title, --description, --add-bot, or --remove-bot")
     }
-    print_json(&open_store()?.update_project(
+    print_json(&open_store()?.update_project_with_description(
         a.get("project"),
         a.values.get("title").map(String::as_str),
+        a.values.get("description").map(String::as_str),
         &add,
         &remove,
     )?)
@@ -123,25 +140,17 @@ fn delete(raw: &[String]) -> Result<()> {
     print_json(&json!({"id": p.id, "deleted": true}))
 }
 
-fn restart(raw: &[String]) -> Result<()> {
-    restart_mode(raw, false)
-}
-
-fn new_session(raw: &[String]) -> Result<()> {
-    restart_mode(raw, true)
-}
-
 fn restart_mode(raw: &[String], dedicated: bool) -> Result<()> {
     let switches: &[&str] = if dedicated {
         &["confirm"]
     } else {
-        &["confirm", "new-session"]
+        &["confirm", "new-session", "stop"]
     };
     let a = parse(raw, &["project", "bot"], switches)?;
     let usage = if dedicated {
         "Usage: tearoom project new-session --project <project> --bot <bot> --confirm"
     } else {
-        "Usage: tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session]"
+        "Usage: tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session | --stop]"
     };
     if a.help(usage) {
         return Ok(());
@@ -151,6 +160,10 @@ fn restart_mode(raw: &[String], dedicated: bool) -> Result<()> {
     require(a.get("project"), "--project")?;
     require(a.get("bot"), "--bot")?;
     let new_session = dedicated || a.switches.contains("new-session");
+    let stop = !dedicated && a.switches.contains("stop");
+    if new_session && stop {
+        bail!("--new-session and --stop cannot be combined");
+    }
     let confirm = a.switches.contains("confirm");
     if new_session && !confirm {
         bail!("repeat with --confirm to start a new session and acknowledge its old inbox");
@@ -166,6 +179,20 @@ fn restart_mode(raw: &[String], dedicated: bool) -> Result<()> {
     } else {
         None
     };
+    // Pause staged messages and drain unread inbox items before stopping so
+    // the service pump does not immediately re-launch and re-knock the Bot.
+    let stopped_acked = if stop {
+        let _ = store.pause_staged_scope(QueueScope::Project, &p.id, Some(&bot.id))?;
+        if p.direct_bot_id.as_deref() == Some(bot.id.as_str()) {
+            let _ = store.pause_staged_for_bot(QueueScope::Task, &bot.id)?;
+        }
+        match store.inbox(&p.id, &bot.id, false)?.last() {
+            Some(last) => store.ack_inbox(&p.id, &bot.id, last.inbox_seq)?,
+            None => 0,
+        }
+    } else {
+        0
+    };
     let root = store.root().to_path_buf();
     let panel = match super::service::restart_if_running(&root, &p.id, &bot.id, confirm)? {
         Some(result) => result["panel"].as_str().unwrap_or("panel").to_owned(),
@@ -177,17 +204,15 @@ fn restart_mode(raw: &[String], dedicated: bool) -> Result<()> {
         }
     };
     if let Some((record, acknowledged)) = reset {
-        print_json(&json!({
-            "project": p.id,
-            "bot": bot.id,
-            "new_session": true,
-            "seq": record.seq,
-            "acknowledged": acknowledged,
-            "panel": panel,
-        }))
+        print_json(
+            &json!({"project": p.id, "bot": bot.id, "new_session": true, "seq": record.seq, "acknowledged": acknowledged, "panel": panel}),
+        )
+    } else if stop {
+        print_json(
+            &json!({"project": p.id, "bot": bot.id, "stopped": true, "acknowledged": stopped_acked, "panel": panel}),
+        )
     } else {
-        println!("restarted {panel}");
-        println!("the next message starts a fresh conversation");
+        println!("restarted {panel}\nthe next message starts a fresh conversation");
         Ok(())
     }
 }
@@ -208,12 +233,10 @@ fn read(raw: &[String]) -> Result<()> {
 }
 
 fn inbox(raw: &[String]) -> Result<()> {
-    if let Some((action, rest)) = raw.split_first() {
-        if action == "ack" {
-            return inbox_ack(rest);
-        }
+    match raw.split_first() {
+        Some((a, rest)) if a == "ack" => inbox_ack(rest),
+        _ => inbox_list(raw),
     }
-    inbox_list(raw)
 }
 
 fn inbox_bot(store: &crate::store::Store, flag: Option<&str>) -> Result<String> {

@@ -88,8 +88,13 @@ pub(super) fn project_summary(
         }));
         bot_panels.push((bot.clone(), panel));
     }
+    let open_tasks = tasks
+        .iter()
+        .filter(|t| !t.status.is_closed())
+        .cloned()
+        .collect::<Vec<_>>();
     let mut all_asks = asks.clone();
-    for task in &tasks {
+    for task in &open_tasks {
         for mut ask in task_open_asks(&store.read_task(&task.id, 0, None)?) {
             ask["task"] = json!(task.id);
             all_asks.push(ask);
@@ -99,7 +104,7 @@ pub(super) fn project_summary(
         &all_asks,
         &bot_panels,
         &mailboxes,
-        &tasks,
+        &open_tasks,
         workers,
         TaskThreads::default(),
         live.panel_state(),
@@ -108,6 +113,7 @@ pub(super) fn project_summary(
         "id": project.id,
         "number": project.number,
         "title": project.title,
+        "description": project.description,
         "bots": project.bots,
         "directBotId": project.direct_bot_id,
         "sideBotId": project.side_bot_id,
@@ -136,8 +142,13 @@ pub(super) fn project_row(store: &Store, project: &Project, workers: &[Worker]) 
         .iter()
         .map(|bot| Ok((bot.clone(), panel_name(store.root(), &project.id, bot)?)))
         .collect::<Result<Vec<_>>>()?;
+    let open_tasks = tasks
+        .iter()
+        .filter(|t| !t.status.is_closed())
+        .cloned()
+        .collect::<Vec<_>>();
     let mut all_asks = asks;
-    for task in &tasks {
+    for task in &open_tasks {
         for mut ask in task_open_asks(&store.read_task(&task.id, 0, None)?) {
             ask["task"] = json!(task.id);
             all_asks.push(ask);
@@ -147,7 +158,7 @@ pub(super) fn project_row(store: &Store, project: &Project, workers: &[Worker]) 
         &all_asks,
         &bot_panels,
         &mailboxes,
-        &tasks,
+        &open_tasks,
         workers,
         TaskThreads::default(),
         unobserved,
@@ -170,7 +181,11 @@ fn unobserved(_panel: &str) -> Option<&'static str> {
 
 pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Value> {
     let workers = store.list_workers(Some(&task.id))?;
-    let task_asks = task_open_asks(&store.read_task(&task.id, 0, None)?);
+    let task_asks = if task.status.is_closed() {
+        Vec::new()
+    } else {
+        task_open_asks(&store.read_task(&task.id, 0, None)?)
+    };
     live.require_observed(&workers)?;
     let mut sessions = Vec::with_capacity(task.assignees.len());
     for bot in &task.assignees {
@@ -200,12 +215,16 @@ pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Va
             "attention": mailbox.as_ref().map_or("", |row| row.attention.as_str()),
         }));
     }
-    let needs = task_reasons(
-        &task_asks,
-        &workers,
-        TaskThreads::default(),
-        live.panel_state(),
-    );
+    let needs = if task.status.is_closed() {
+        Vec::new()
+    } else {
+        task_reasons(
+            &task_asks,
+            &workers,
+            TaskThreads::default(),
+            live.panel_state(),
+        )
+    };
     let mut value = serde_json::to_value(task)?;
     let ws = store.task_workspace_dir(task);
     value["workspaceDir"] = json!(&ws);
@@ -235,12 +254,14 @@ pub(super) fn task_row(
         "active": workers.iter().filter(|w| w.state.active()).count(),
         "settled": workers.iter().filter(|w| !w.state.active()).count(),
     });
-    value["needsYou"] = json!(
-        task_reasons(asks, workers, TaskThreads::default(), unobserved,)
+    value["needsYou"] = json!(if task.status.is_closed() {
+        Vec::new()
+    } else {
+        task_reasons(asks, workers, TaskThreads::default(), unobserved)
             .iter()
             .map(|reason| reason["reason"].clone())
             .collect::<Vec<_>>()
-    );
+    });
     Ok(value)
 }
 
@@ -250,4 +271,101 @@ pub(super) fn worker_summary(worker: &Worker, live: &Live) -> Result<Value> {
         value["terminal"] = json!({"panel": worker.panel, "status": live.state(&worker.panel)?});
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{AppendRequest, TaskStatus};
+
+    #[test]
+    fn closed_tasks_are_excluded_from_cli_needs_you_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
+        let project = store
+            .create_project("Alpha", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let delivered = store
+            .create_task(&project.id, "Delivered report", "", &[])
+            .unwrap();
+        let canceled = store
+            .create_task(&project.id, "Canceled ask", "", &[])
+            .unwrap();
+        let waiting = store
+            .create_task(&project.id, "Waiting decision", "", &[])
+            .unwrap();
+        let mention = json!({"text": "Status for owner", "mentions": ["owner"]}).to_string();
+        for (idx, task) in [&delivered, &canceled, &waiting].iter().enumerate() {
+            store
+                .append_task(
+                    &task.id,
+                    AppendRequest {
+                        author: &bot.id,
+                        content: &mention,
+                        idempotency_key: &format!("cli-note-{idx}"),
+                        allow_runtime_author: false,
+                    },
+                )
+                .unwrap();
+        }
+        let delivered = store
+            .transition_task(&delivered.id, TaskStatus::Delivered, "Shipped", &bot.id, "")
+            .unwrap();
+        let canceled = store
+            .transition_task(&canceled.id, TaskStatus::Canceled, "Dropped", &bot.id, "")
+            .unwrap();
+        let waiting = store
+            .transition_task(&waiting.id, TaskStatus::Waiting, "Need input", &bot.id, "")
+            .unwrap();
+
+        let p_summary = project_summary(&store, &project, &[], &Live::off()).unwrap();
+        assert_eq!(p_summary["needs_you"].as_array().unwrap().len(), 1);
+        let p_row = project_row(&store, &project, &[]).unwrap();
+        assert_eq!(p_row["needsYou"], 1);
+
+        let d_summary = task_summary(&store, &delivered, &Live::off()).unwrap();
+        assert_eq!(d_summary["needs_you"], json!([]));
+        assert_eq!(d_summary["openAsks"], json!([]));
+        let c_summary = task_summary(&store, &canceled, &Live::off()).unwrap();
+        assert_eq!(c_summary["needs_you"], json!([]));
+        assert_eq!(c_summary["openAsks"], json!([]));
+        let w_summary = task_summary(&store, &waiting, &Live::off()).unwrap();
+        assert_eq!(w_summary["needs_you"].as_array().unwrap().len(), 1);
+
+        let raw_asks = task_open_asks(&store.read_task(&delivered.id, 0, None).unwrap());
+        assert_eq!(raw_asks.len(), 1);
+        assert_eq!(
+            task_row(&store, &delivered, &raw_asks, &[]).unwrap()["needsYou"],
+            json!([])
+        );
+        assert_eq!(
+            task_row(&store, &canceled, &raw_asks, &[]).unwrap()["needsYou"],
+            json!([])
+        );
+        assert_eq!(
+            task_row(&store, &waiting, &raw_asks, &[]).unwrap()["needsYou"],
+            json!(["ask"])
+        );
+    }
+
+    #[test]
+    fn project_list_and_show_views_include_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let with_desc = store
+            .create_project_with_description("API", "Core HTTP gateway & RPC", &[])
+            .unwrap();
+        let without_desc = store.create_project("Scratch", &[]).unwrap();
+
+        let list_with = project_row(&store, &with_desc, &[]).unwrap();
+        assert_eq!(list_with["description"], "Core HTTP gateway & RPC");
+        let show_with = project_summary(&store, &with_desc, &[], &Live::off()).unwrap();
+        assert_eq!(show_with["description"], "Core HTTP gateway & RPC");
+
+        let list_without = project_row(&store, &without_desc, &[]).unwrap();
+        assert_eq!(list_without["description"], "");
+        let show_without = project_summary(&store, &without_desc, &[], &Live::off()).unwrap();
+        assert_eq!(show_without["description"], "");
+    }
 }

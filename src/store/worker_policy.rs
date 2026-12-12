@@ -19,6 +19,8 @@ pub struct WorkerPolicy {
     /// Agents create a Git worktree and bind it as the Task's workspace.
     pub worktree_prompt: bool,
     pub agents: BTreeMap<String, WorkerAgentPolicy>,
+    #[serde(default)]
+    pub priority: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +45,7 @@ impl Default for WorkerPolicy {
             allow_custom_command: false,
             worktree_prompt: false,
             agents,
+            priority: vec!["pi".into()],
         }
     }
 }
@@ -57,20 +60,44 @@ impl WorkerPolicy {
             )
             .optional()?;
         match raw {
-            Some(raw) => Ok(serde_json::from_str(&raw)?),
+            Some(raw) => {
+                let mut policy: Self = serde_json::from_str(&raw)?;
+                policy.reconcile_priority();
+                Ok(policy)
+            }
             None => Ok(Self::default()),
         }
     }
 
-    pub fn allowed_agents(&self) -> Vec<String> {
-        let mut ids: Vec<_> = self
-            .agents
+    fn reconcile_priority(&mut self) {
+        if self.priority.is_empty()
+            && self
+                .agents
+                .get(&self.default_agent)
+                .is_some_and(|rule| rule.allowed)
+        {
+            self.priority.push(self.default_agent.clone());
+        }
+        for id in self.agents.keys() {
+            if !self.priority.contains(id) {
+                self.priority.push(id.clone());
+            }
+        }
+        if let Some(id) = self
+            .priority
             .iter()
-            .filter(|(_, rule)| rule.allowed)
-            .map(|(id, _)| id.clone())
-            .collect();
-        ids.sort();
-        ids
+            .find(|id| self.agents.get(*id).is_some_and(|rule| rule.allowed))
+        {
+            self.default_agent = id.clone();
+        }
+    }
+
+    pub fn allowed_agents(&self) -> Vec<String> {
+        self.priority
+            .iter()
+            .filter(|id| self.agents.get(*id).is_some_and(|rule| rule.allowed))
+            .cloned()
+            .collect()
     }
 
     pub fn effective_model(&self, preset: &str, requested: &str, enforced: bool) -> String {
@@ -209,8 +236,23 @@ impl Store {
     }
 
     pub fn save_worker_policy(&self, policy: &mut WorkerPolicy, actor: &str) -> Result<()> {
-        if policy.default_agent.trim().is_empty() {
-            bail!("defaultAgent is required");
+        let mut seen = std::collections::HashSet::new();
+        for id in policy.agents.keys().chain(policy.priority.iter()) {
+            if canonical_agent(id) != Some(id.as_str()) {
+                bail!("invalid Worker Agent ID: {id:?}");
+            }
+        }
+        for id in &policy.priority {
+            if !policy.agents.contains_key(id) {
+                bail!("priority Agent {id:?} is not configured");
+            }
+            if !seen.insert(id) {
+                bail!("duplicate priority Agent: {id:?}");
+            }
+        }
+        policy.reconcile_priority();
+        if policy.allowed_agents().is_empty() {
+            bail!("at least one Worker Agent must be enabled");
         }
         for rule in policy.agents.values_mut() {
             rule.model = rule
@@ -261,7 +303,7 @@ pub fn canonical_agent(program: &str) -> Option<&'static str> {
         "agy" => "agy",
         "opencode" => "opencode",
         "gemini" => "gemini",
-        "cursor-agent" | "agent" => "cursor",
+        "cursor" | "cursor-agent" | "agent" => "cursor",
         "omp" => "omp",
         "amp" => "amp",
         "goose" => "goose",

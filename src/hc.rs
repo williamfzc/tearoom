@@ -45,6 +45,11 @@ impl HcError {
         matches!(self, Self::Remote(error) if error["data"]["kind"] == "not_found")
     }
 
+    /// A remote refusal that means the terminal is still live (e.g. `terminal.rm`).
+    pub fn is_live(&self) -> bool {
+        matches!(self, Self::Remote(error) if error["data"]["kind"] == "live")
+    }
+
     /// A remote refusal where hc confirms nothing was typed and retry is safe.
     pub fn is_retryable_submit_rejection(&self) -> bool {
         matches!(self, Self::Remote(error)

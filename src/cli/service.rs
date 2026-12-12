@@ -284,6 +284,9 @@ mod recovery;
 #[path = "service_server.rs"]
 mod server;
 #[cfg(unix)]
+#[path = "service_sessions.rs"]
+mod sessions;
+#[cfg(unix)]
 #[path = "service_shutdown.rs"]
 mod shutdown;
 

@@ -7,7 +7,8 @@ CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 CREATE TABLE workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL,
   updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);
 CREATE TABLE projects (id TEXT PRIMARY KEY, number INTEGER NOT NULL UNIQUE,
-  title TEXT NOT NULL, direct_bot_id TEXT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  direct_bot_id TEXT NULL REFERENCES bots(id) ON DELETE CASCADE,
   side_bot_id TEXT NULL REFERENCES bots(id) ON DELETE CASCADE,
   created TEXT NOT NULL);
 CREATE UNIQUE INDEX idx_projects_direct_bot ON projects(direct_bot_id) WHERE direct_bot_id IS NOT NULL;
@@ -86,6 +87,44 @@ CREATE INDEX idx_wake_runs_unfinished ON wake_runs(project_id, wake_seq, occurre
   WHERE finished_ms IS NULL OR settled IS NULL;
 CREATE TABLE wake_progress (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   wake_seq INTEGER NOT NULL, attempted INTEGER NOT NULL, PRIMARY KEY(project_id, wake_seq));
+CREATE TABLE staged_messages (id TEXT PRIMARY KEY,
+  scope_type TEXT NOT NULL CHECK(scope_type IN ('project','task')),
+  scope_id TEXT NOT NULL, author TEXT NOT NULL, target_bots_json TEXT NOT NULL,
+  content_json TEXT NOT NULL, position INTEGER NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL, updated TEXT NOT NULL);
+CREATE INDEX idx_staged_messages_scope ON staged_messages(scope_type, scope_id, position);
+"#;
+
+/// Additive DDL applied to existing Format-6 databases on open.
+pub(super) const ADDITIVE_EXTENSIONS_SQL: &str = r#"
+CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_direct_bot ON projects(direct_bot_id) WHERE direct_bot_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_projects_side_bot ON projects(side_bot_id) WHERE side_bot_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS task_assignees (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, created TEXT NOT NULL,
+  PRIMARY KEY(task_id, bot_id));
+CREATE INDEX IF NOT EXISTS idx_task_assignees_bot ON task_assignees(bot_id);
+CREATE TABLE IF NOT EXISTS workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS task_bot_inbox (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, inbox_seq INTEGER NOT NULL,
+  source_key TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('message','worker_done','wake')),
+  ref_id TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, acked_at TEXT NULL,
+  PRIMARY KEY(task_id, bot_id, inbox_seq), UNIQUE(task_id, bot_id, source_key));
+CREATE INDEX IF NOT EXISTS idx_task_bot_inbox_unread ON task_bot_inbox(task_id, bot_id, inbox_seq) WHERE acked_at IS NULL;
+CREATE TABLE IF NOT EXISTS task_bot_knocks (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, panel TEXT NOT NULL,
+  in_flight INTEGER NOT NULL DEFAULT 0, last_knock_seq INTEGER NOT NULL DEFAULT 0,
+  launch_fails INTEGER NOT NULL DEFAULT 0, knock_retries INTEGER NOT NULL DEFAULT 0,
+  next_retry_ms INTEGER NOT NULL DEFAULT 0, attention TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(task_id, bot_id));
+CREATE TABLE IF NOT EXISTS active_task_bot_panels (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, PRIMARY KEY(task_id, bot_id));
+CREATE TABLE IF NOT EXISTS staged_messages (id TEXT PRIMARY KEY,
+  scope_type TEXT NOT NULL CHECK(scope_type IN ('project','task')),
+  scope_id TEXT NOT NULL, author TEXT NOT NULL, target_bots_json TEXT NOT NULL,
+  content_json TEXT NOT NULL, position INTEGER NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL, updated TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_staged_messages_scope ON staged_messages(scope_type, scope_id, position);
 "#;
 
 /// True when an existing Format-6 `bot_inbox` table still lacks `'worker_blocked'`

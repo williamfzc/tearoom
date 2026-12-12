@@ -63,6 +63,9 @@ fn spawn(raw: &[String]) -> Result<()> {
     let actor = author(&store, None)?;
     let enforced = actor != OWNER_AUTHOR;
     let default_agent = a.get("agent").is_empty() && a.get("command").is_empty();
+    if default_agent && policy.allowed_agents().is_empty() {
+        bail!("no Worker Agent is enabled; enable one in Settings or worker policy")
+    }
     let selected_agent = if default_agent {
         policy.default_agent.as_str()
     } else {

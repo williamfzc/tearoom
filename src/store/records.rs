@@ -36,12 +36,23 @@ impl Store {
     pub fn append_project(&self, project_ref: &str, req: AppendRequest<'_>) -> Result<Record> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let project = resolve_project_tx(&tx, project_ref)?;
+        let record = self.append_project_tx(&tx, project_ref, req)?;
+        tx.commit()?;
+        Ok(record)
+    }
+
+    pub(super) fn append_project_tx(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        project_ref: &str,
+        req: AppendRequest<'_>,
+    ) -> Result<Record> {
+        let project = resolve_project_tx(tx, project_ref)?;
         let value: Value = serde_json::from_str(req.content)?;
         let refs = attachments::from_content(&value)?;
         let replay = !req.idempotency_key.is_empty()
             && used_key_tx(
-                &tx,
+                tx,
                 Stream::Project,
                 &project.id,
                 req.author,
@@ -52,20 +63,18 @@ impl Store {
             attachments::validate(&self.project_files_dir(&project.id), &refs)?;
         }
         let author = req.author;
-        let appended = append_tx(&tx, Stream::Project, &project.id, req)?;
+        let appended = append_tx(tx, Stream::Project, &project.id, req)?;
         if appended.fresh {
-            validate_project_mentions(&tx, author, &value, &project.bots)?;
+            validate_project_mentions(tx, author, &value, &project.bots)?;
             // A firing resumes Tasks; only the runtime may write one.
             if value["type"].as_str() == Some(WAKE_EVENT_TYPE) && author != RUNTIME_AUTHOR {
                 bail!("a wake firing is written by Tearoom alone");
             }
-            apply_wake_firing(&tx, &project, &value)?;
-            apply_wake_effects(&tx, &project.id, &appended.record, &value)?;
-            enqueue_mentions(&tx, &project, &appended.record, &value)?;
+            apply_wake_firing(tx, &project, &value)?;
+            apply_wake_effects(tx, &project.id, &appended.record, &value)?;
+            enqueue_mentions(tx, &project, &appended.record, &value)?;
         }
-        let record = appended.record;
-        tx.commit()?;
-        Ok(record)
+        Ok(appended.record)
     }
 
     /// Start one fresh conversation slice: append the owner-authored boundary,
@@ -128,18 +137,30 @@ impl Store {
     ) -> Result<Record> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let task = resolve_task_tx(&tx, task_ref)?;
+        let record = self.append_task_comment_tx(&tx, task_ref, req, notify_bots)?;
+        tx.commit()?;
+        Ok(record)
+    }
+
+    pub(super) fn append_task_comment_tx(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        task_ref: &str,
+        req: AppendRequest<'_>,
+        notify_bots: &[String],
+    ) -> Result<Record> {
+        let task = resolve_task_tx(tx, task_ref)?;
         let value: Value = serde_json::from_str(req.content)?;
         let refs = attachments::from_content(&value)?;
         let replay = !req.idempotency_key.is_empty()
-            && used_key_tx(&tx, Stream::Task, &task.id, req.author, req.idempotency_key)?.is_some();
+            && used_key_tx(tx, Stream::Task, &task.id, req.author, req.idempotency_key)?.is_some();
         if !replay {
             attachments::validate(&self.task_files_dir(&task.id), &refs)?;
         }
         let mut seen: Vec<String> = Vec::new();
         if !task.status.is_closed() {
             for bot_ref in notify_bots {
-                let bot = resolve_bot_tx(&tx, bot_ref)?;
+                let bot = resolve_bot_tx(tx, bot_ref)?;
                 if !seen.contains(&bot.id) {
                     seen.push(bot.id);
                 }
@@ -150,7 +171,7 @@ impl Store {
             content: &enriched,
             ..req
         };
-        let appended = append_tx(&tx, Stream::Task, &task.id, req)?;
+        let appended = append_tx(tx, Stream::Task, &task.id, req)?;
         if appended.fresh && !seen.is_empty() {
             let value: Value = serde_json::from_str(appended.record.content.get())?;
             let text = value
@@ -168,12 +189,10 @@ impl Store {
                 seq: appended.record.seq,
             };
             for bot_id in &seen {
-                enqueue_bot_direct_tx(&tx, bot_id, source, &summary)?;
+                enqueue_bot_direct_tx(tx, bot_id, source, &summary)?;
             }
         }
-        let record = appended.record;
-        tx.commit()?;
-        Ok(record)
+        Ok(appended.record)
     }
 }
 

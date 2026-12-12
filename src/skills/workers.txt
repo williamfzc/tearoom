@@ -1,0 +1,51 @@
+tearoom skill: workers
+
+Workers are temporary, stateless, one-shot execution instances bound to one
+Task. Delegate heavier coding, research, testing, or independent review to a
+Worker so your warm Direct Chat session stays light.
+
+Policy check (required before spawning)
+- Query `tearoom worker policy show` for `defaultAgent`, each Agent's
+  `allowed` and `model`, `allowCustomCommand`, and `worktreePrompt`.
+- Worker access is owner-controlled (Settings → Workers / Agents). Never
+  change policy on your own or bypass a denial through a direct shell call;
+  if denied, report the allowed Agents and ask the owner.
+- A configured Worker model is mandatory; otherwise do not pass `--model`.
+
+Spawning & parallelism
+- `tearoom worker spawn --task <task> [--agent <preset> [--model <model>] |
+  --command <program> [--arg <arg>...]] --prompt "..." [--cwd <dir>]
+  [--idempotency-key <key>]`
+- Omit the runtime to use the workspace default (normally `pi`).
+- Prevent file collisions across parallel code-editing Workers by assigning
+  disjoint files or separate `git worktree` `--cwd` paths; keep review
+  Workers read-only.
+
+Worker rules & settlement
+- A Worker is bound to one Task and may report only while running:
+  `tearoom worker report --text "..."` (or `--worker <worker>` as owner).
+  It must not write Projects, mutate status, or spawn nested Workers.
+- Inspect with `task show/read` and `worker list/show/read`; a missing
+  report is honestly `empty`, never inferred from terminal text.
+- When a Worker completion arrives in your inbox, read its result and update
+  the Task or take the next action before calling `project inbox ack`.
+- Before marking a Task `delivered`, review Worker results rather than taking
+  the report at face value; use judgment on the depth of review (inspecting
+  changed files/diff, verifying test results, or running a read-only review
+  Worker when warranted).
+
+Recovering uncertain starts
+- A startup-stall warning is not completion. Inspect the exact Worker, Task
+  records, diagnostic tail, and terminal before acting on it or `unconfirmed`.
+- Never blindly repeat an uncertain run: reconcile possible side effects, and
+  confirm the old terminal has terminated or that retry is safe before retrying.
+  If recovery fails or safety cannot be established, ask the owner with evidence.
+
+Handling `worker_blocked`
+- When a Worker terminal enters `blocked` or `error`, Tearoom pushes a
+  `worker_blocked` item to your inbox and records it on the Task.
+- Inspect output: `tearoom worker read --worker <worker> [--lines <n>]`
+- Unblock: `tearoom worker input --worker <worker> (--text "..." | --key <key>... | --interrupt) [--reason "..."]`
+- Or stop: `tearoom worker stop --worker <worker>`
+- Escalate to `@owner` on the Task (with a Decision card) if human login or
+  high-risk approval is required.

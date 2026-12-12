@@ -88,6 +88,54 @@ pub(super) fn deliver_worker_callback_tx<'a>(
 }
 
 impl Store {
+    /// Record and deliver at most one nonterminal startup warning per Worker.
+    pub fn record_worker_startup_stall(&self, id: &str, address: &str) -> Result<bool> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let worker = load_worker_tx(&tx, id)?;
+        if !worker.state.active()
+            || worker.stop_requested
+            || worker.hc_address.as_deref() != Some(address)
+        {
+            return Ok(false);
+        }
+        let key = format!("worker-startup-stall:{id}");
+        if used_key_tx(&tx, Stream::Task, &worker.task_id, RUNTIME_AUTHOR, &key)?.is_some() {
+            return Ok(false);
+        }
+        let content =
+            serde_json::json!({"type":"worker_startup_stall", "worker_id":id, "address":address,
+            "message":"Startup remains unknown; inspect this Worker terminal before retrying."})
+            .to_string();
+        let appended = append_tx(
+            &tx,
+            Stream::Task,
+            &worker.task_id,
+            AppendRequest {
+                author: RUNTIME_AUTHOR,
+                content: &content,
+                idempotency_key: &key,
+                allow_runtime_author: true,
+            },
+        )?;
+        let policy = spawn_notify_policy_tx(&tx, &worker)?;
+        let summary =
+            format!("Worker {id} startup-stall: inspect Task record and terminal before retrying");
+        deliver_worker_inbox_tx(
+            &tx,
+            &worker,
+            Source::TaskComment {
+                task: &worker.task_id,
+                seq: appended.record.seq,
+            },
+            &summary,
+            policy.as_deref() != Some("never"),
+            policy.as_deref(),
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Record a live Worker `blocked`/`error` episode once per `(worker, turn, state)`
     /// and notify its caller Bot's mailbox in the same transaction.
     pub fn record_worker_blocked(
@@ -177,6 +225,56 @@ mod tests {
     use crate::core::WorkerState;
     use rusqlite::Connection;
     use serde_json::{json, Value};
+
+    #[test]
+    fn startup_stall_is_nonterminal_and_durable_once_per_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let bot = store.create_bot("Lead", &["mock".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Run", "", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["mock".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "run".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "stall".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&worker.id).unwrap());
+        store.bind_worker_launch(&worker.id, "t1", None).unwrap();
+        assert!(!store
+            .record_worker_startup_stall(&worker.id, "wrong")
+            .unwrap());
+        assert!(store.record_worker_startup_stall(&worker.id, "t1").unwrap());
+        let reopened = Store::open_or_init(dir.path()).unwrap();
+        assert!(!reopened
+            .record_worker_startup_stall(&worker.id, "t1")
+            .unwrap());
+        assert_eq!(
+            reopened.get_worker(&worker.id).unwrap().unwrap().state,
+            WorkerState::Launching
+        );
+        let inbox = reopened.inbox(&project.id, &bot.id, false).unwrap();
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].kind, "message");
+        assert!(inbox[0].summary.contains("startup-stall"));
+        let records = reopened.read_task(&task.id, 0, None).unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .filter(|r| r.content.get().contains("worker_startup_stall"))
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn worker_blocked_notifies_caller_once_per_turn_and_re_notifies_on_new_turn() {

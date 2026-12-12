@@ -1,0 +1,29 @@
+tearoom skill: ops
+
+Bot CRUD & workspace policy
+- Create or update a Bot globally: `tearoom bot create|update|list|show`.
+- Only when the owner explicitly asks you to change Worker permissions or
+  settings, update them with:
+  `tearoom worker policy set [--default-agent <agent>] [--allow <agent>...]
+  [--deny <agent>...] [--model <agent>=<model>...]
+  [--allow-custom-command <true|false>] [--worktree-prompt <true|false>] --as owner`
+  (use `--model <agent>=` to clear a model override, or `--json '<json>'` to
+  replace the whole policy).
+
+Agent probing & OSC 7501 adapters
+- `tearoom agent probe (--command <prog> [--arg ...] | --bot <bot>)
+  [--cwd <dir>] [--timeout-secs <n>]` checks OSC 7501 readiness and returns
+  `output`, `cwd`, `exitCode`, `observedState`, and `botReady`.
+- `tearoom skill --pi-extension | --opencode-plugin | --osc-adapter` (or
+  `tearoom --skill ...`) prints status adapters for interactive CLIs.
+
+Service, hc, and exit codes
+- `tearoom service start|status|stop|restart` controls the per-user service;
+  `service restart-hc --confirm` restarts the embedded hc core and
+  re-registers the workspace after stopping Tearoom-owned terminals.
+- `tearoom service inbox [--project <project>]` shows unread work and knock
+  state; `service reset-knock --project <project> --bot <bot>` re-arms a Bot.
+- `tearoom hc [args...]` passes through to the embedded terminal runtime;
+  `tearoom hc update` is disabled. `TEAROOM_HC_AUTOSTART=0` refuses autostart.
+- Exit codes: 0 = success (including empty reads), 1 = validation or runtime
+  error, 4 = missing or incompatible workspace.

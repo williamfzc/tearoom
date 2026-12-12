@@ -7,7 +7,7 @@ use anyhow::{bail, Result};
 use serde_json::json;
 
 const USAGE: &str =
-    "Usage: tearoom task <create|update|status|list|show|delete|note|read|inbox|restart|new-session>";
+    "Usage: tearoom task <create|update|status|list|show|delete|note|read|inbox|restart|new-session|queue>";
 
 pub(super) fn task_command(args: &[String]) -> Result<()> {
     let Some((action, rest)) = args.split_first() else {
@@ -29,6 +29,7 @@ pub(super) fn task_command(args: &[String]) -> Result<()> {
         "inbox" => super::task_session::inbox(rest),
         "restart" => super::task_session::restart(rest),
         "new-session" => super::task_session::new_session(rest),
+        "queue" => super::queue::task_queue(rest),
         _ => bail!("unknown task command {action:?}"),
     }
 }

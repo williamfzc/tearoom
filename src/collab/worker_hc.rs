@@ -146,6 +146,17 @@ impl WorkerRuntime for HcRuntime {
             Err(error) => Err(error.into()),
         }
     }
+
+    fn remove_worker(&self, address: &str) -> Result<()> {
+        match self
+            .client
+            .call_existing("terminal.rm", json!({"terminal": address}), self.timeout)
+        {
+            Ok(_) => Ok(()),
+            Err(error) if error.is_not_found() => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
 }
 
 impl HcRuntime {

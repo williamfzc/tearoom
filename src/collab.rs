@@ -1,6 +1,6 @@
 //! Collaboration services for Project Bot sessions, Workers, and Wakes.
 mod asks;
-pub use asks::{project_open_asks, task_open_asks};
+pub use asks::{project_open_asks, task_open_asks, validate_ask_object};
 pub mod bot_home;
 pub mod dispatch;
 mod doorbell;

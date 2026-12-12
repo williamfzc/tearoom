@@ -1,0 +1,14 @@
+tearoom skill: wakes
+
+Standing Wakes let a Bot park on a time or command condition and be woken
+with the result, or run recurring isolated Worker routines.
+
+- Manage Wakes with `tearoom wake create|list|show|pause|resume|trigger|cancel`
+  (or `project send --json`). Run `tearoom wake create --help` for flags.
+- Supports `at`/`in`/`every`/`cron` (+ IANA `tz`), zero-LLM `run`
+  command prechecks, `--to @bot`, or isolated `--worker-*` runs.
+- A wake's command runs separately from Bot sessions. Never sleep or poll in
+  a Bot terminal.
+- Record blockers and the condition to continue on the waiting Task. Include
+  relevant Task, Worker, or Wake references, and check referenced work before
+  starting it again on resume.

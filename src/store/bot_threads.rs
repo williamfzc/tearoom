@@ -70,6 +70,7 @@ impl Store {
             id,
             number: 0,
             title,
+            description: String::new(),
             bots: vec![bot.id.clone()],
             direct_bot_id: None,
             side_bot_id: Some(bot.id),

@@ -5,11 +5,12 @@ use super::{
     author, open_store, parse, parse_seq, print_json, require, split_refs, worker_identity,
 };
 use crate::collab::follow_up;
+use crate::collab::validate_ask_object;
 use crate::core::{AppendRequest, WorkerState, OWNER_AUTHOR};
 use crate::store::attachments;
 use crate::store::Store;
 use anyhow::{anyhow, bail, Context, Result};
-use serde_json::{json, Map};
+use serde_json::{json, Map, Value};
 
 pub(super) fn note(raw: &[String]) -> Result<()> {
     let a = parse(
@@ -21,13 +22,14 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
             "to",
             "reply-to",
             "ask-option",
+            "ask-json",
             "idempotency-key",
             "attachment",
         ],
         &["quiet", "follow-up"],
     )?;
     if a.help(
-        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq>] [--ask-option <label>...] [--attachment <json>] [--idempotency-key <key>]",
+        "Usage: tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq>] [--ask-option <label>... | --ask-json <json>] [--attachment <json>] [--idempotency-key <key>]",
     ) {
         return Ok(());
     }
@@ -43,7 +45,7 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
         if a.values.contains_key("as") {
             bail!("a Worker may not pass --as");
         }
-        for flag in ["to", "quiet", "ask-option", "follow-up"] {
+        for flag in ["to", "quiet", "ask-option", "ask-json", "follow-up"] {
             if a.values.contains_key(flag)
                 || a.switches.contains(flag)
                 || a.repeated.contains_key(flag)
@@ -89,10 +91,18 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
         obj.insert("reply_to".into(), json!(seq));
     }
 
+    let has_ask_options = a
+        .repeated
+        .get("ask-option")
+        .is_some_and(|opts| !opts.is_empty());
+    let has_ask_json = a.values.contains_key("ask-json");
+    if has_ask_options && has_ask_json {
+        bail!("--ask-option and --ask-json cannot be combined");
+    }
     let mentions = resolve_mentions(
         &store,
         split_refs(a.get("to")),
-        a.repeated.get("ask-option"),
+        has_ask_options || has_ask_json,
     )?;
     if let Some(options) = a.repeated.get("ask-option").filter(|o| !o.is_empty()) {
         for opt in options {
@@ -101,6 +111,11 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
             }
         }
         obj.insert("ask".into(), json!({"options": options}));
+    } else if has_ask_json {
+        let ask: Value = serde_json::from_str(a.get("ask-json"))
+            .map_err(|e| anyhow!("invalid --ask-json: {e}"))?;
+        validate_ask_object(&ask).map_err(|e| anyhow!("invalid --ask-json: {e}"))?;
+        obj.insert("ask".into(), ask);
     }
     if !mentions.is_empty() {
         obj.insert("mentions".into(), json!(mentions));
@@ -156,11 +171,7 @@ pub(super) fn note(raw: &[String]) -> Result<()> {
     print_json(&record)
 }
 
-fn resolve_mentions(
-    store: &Store,
-    refs: Vec<String>,
-    ask_options: Option<&Vec<String>>,
-) -> Result<Vec<String>> {
+fn resolve_mentions(store: &Store, refs: Vec<String>, has_ask: bool) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for reference in refs {
         let reference = reference.trim().trim_start_matches('@');
@@ -173,7 +184,7 @@ fn resolve_mentions(
             out.push(target);
         }
     }
-    if ask_options.is_some_and(|opts| !opts.is_empty()) && !out.iter().any(|m| m == OWNER_AUTHOR) {
+    if has_ask && !out.iter().any(|m| m == OWNER_AUTHOR) {
         out.push(OWNER_AUTHOR.to_owned());
     }
     Ok(out)

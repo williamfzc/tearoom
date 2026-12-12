@@ -3,6 +3,7 @@
 use super::agent::resolve_agent_command;
 use super::{author, open_store, parse, parse_seq, print_json, refuse_worker, require, split_refs};
 use crate::collab::follow_up;
+use crate::collab::validate_ask_object;
 use crate::collab::wake_payload::check_payload;
 use crate::collab::wake_records::project_open_wakes;
 use crate::collab::wake_validation::validate_wake_clause;
@@ -210,8 +211,11 @@ pub(super) fn json_form_content(
         .get("mentions")
         .and_then(Value::as_array)
         .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(OWNER_AUTHOR)));
-    if map.contains_key("ask") && !addresses_owner {
-        bail!("an ask must address @owner in mentions");
+    if let Some(ask) = map.get("ask") {
+        if !addresses_owner {
+            bail!("an ask must address @owner in mentions");
+        }
+        validate_ask_object(ask).map_err(|e| anyhow!("invalid ask: {e}"))?;
     }
     if map.contains_key("wake") {
         let wake = normalized_wake(store, project, author, &map)?;

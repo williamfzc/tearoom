@@ -240,6 +240,7 @@ pub trait WorkerRuntime {
     fn submit_worker(&self, address: &str, prompt: &str) -> Result<PromptResult>;
     fn diagnostic_tail(&self, address: &str) -> Result<Option<String>>;
     fn stop_worker(&self, address: &str) -> Result<()>;
+    fn remove_worker(&self, address: &str) -> Result<()>;
 }
 
 #[cfg(test)]

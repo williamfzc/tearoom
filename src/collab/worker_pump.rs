@@ -8,6 +8,7 @@ use super::worker_runtime::{
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct WorkerPump {
@@ -15,6 +16,7 @@ pub struct WorkerPump {
     source: Option<Box<dyn WorkerEventSource>>,
     trackers: HashMap<String, WorkerEventTracker>,
     notified_blocks: HashMap<String, (u64, String)>,
+    startup_unknown: HashMap<String, (String, Instant)>,
     missed: bool,
     last_disconnect: Option<String>,
 }
@@ -56,6 +58,7 @@ impl WorkerPump {
                 }
             }
             Err(error) => {
+                self.startup_unknown.clear();
                 self.last_disconnect = Some(format!("{error:#}"));
                 self.source = None;
                 self.missed = true;
@@ -120,6 +123,21 @@ impl WorkerPump {
         self.notified_blocks.remove(worker_id);
     }
 
+    pub fn startup_stalled(&mut self, worker_id: &str, address: &str, now: Instant) -> bool {
+        let entry = self
+            .startup_unknown
+            .entry(worker_id.to_owned())
+            .or_insert_with(|| (address.to_owned(), now));
+        if entry.0 != address {
+            *entry = (address.to_owned(), now);
+        }
+        now.duration_since(entry.1) >= Duration::from_secs(20)
+    }
+
+    pub fn clear_startup_unknown(&mut self, worker_id: &str) {
+        self.startup_unknown.remove(worker_id);
+    }
+
     fn observe_snapshot(&mut self, snapshot: &Value) {
         for terminal in snapshot["terminals"].as_array().into_iter().flatten() {
             let Some(address) = terminal["address"].as_str() else {
@@ -143,9 +161,19 @@ impl WorkerPump {
             || event["type"].as_str() == Some("missed")
         {
             self.missed = true;
+            self.startup_unknown.clear();
         }
         let params = event.get("params").unwrap_or(event);
         if let Some(address) = params["terminal"].as_str() {
+            if params["type"].as_str() == Some("status") {
+                let state = params["data"]["status"]["state"]
+                    .as_str()
+                    .or_else(|| params["data"]["state"].as_str());
+                if state.is_some_and(|state| state != "unknown") {
+                    self.startup_unknown
+                        .retain(|_, (tracked, _)| tracked != address);
+                }
+            }
             self.trackers
                 .entry(address.to_owned())
                 .or_default()
@@ -164,6 +192,77 @@ mod tests {
     use crate::core::WorkerState;
     use crate::store::{workers::WorkerSpawn, Store};
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn startup_unknown_requires_continuous_observations_on_same_terminal() {
+        let mut pump = WorkerPump::default();
+        let now = Instant::now();
+        assert!(!pump.startup_stalled("w", "t1", now));
+        assert!(!pump.startup_stalled("w", "t1", now + Duration::from_secs(19)));
+        assert!(pump.startup_stalled("w", "t1", now + Duration::from_secs(20)));
+        assert!(!pump.startup_stalled("w", "t2", now + Duration::from_secs(21)));
+        pump.clear_startup_unknown("w");
+        assert!(!pump.startup_stalled("w", "t2", now + Duration::from_secs(42)));
+        pump.observe(&json!({"params": {"type": "status", "terminal": "t2", "data": {"status": {"state": "working"}}}}));
+        assert!(!pump.startup_stalled("w", "t2", now + Duration::from_secs(63)));
+    }
+
+    #[test]
+    fn dispatcher_warns_once_without_settling_or_stopping_unknown_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let bot = store.create_bot("Lead", &["mock".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Build", "", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["mock".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "build".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "stall-pump".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&worker.id).unwrap());
+        store
+            .bind_worker_launch(&worker.id, "t-stall", None)
+            .unwrap();
+        let dispatcher = Dispatcher {
+            store,
+            runtime: StubRuntime::new("t-stall", "unknown"),
+        };
+        let mut pump = WorkerPump::default();
+        pump.startup_unknown.insert(
+            worker.id.clone(),
+            ("t-stall".into(), Instant::now() - Duration::from_secs(21)),
+        );
+        dispatcher.pump(&mut pump).unwrap();
+        dispatcher.pump(&mut pump).unwrap();
+        assert_eq!(
+            dispatcher
+                .store
+                .get_worker(&worker.id)
+                .unwrap()
+                .unwrap()
+                .state,
+            WorkerState::Launching
+        );
+        assert!(dispatcher.runtime.stopped.borrow().is_empty());
+        assert_eq!(
+            dispatcher
+                .store
+                .inbox(&project.id, &bot.id, false)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
 
     struct EmptySource;
     impl WorkerEventSource for EmptySource {
@@ -234,6 +333,10 @@ mod tests {
         fn stop_worker(&self, address: &str) -> Result<()> {
             self.stopped.borrow_mut().push(address.to_owned());
             self.live.set(false);
+            Ok(())
+        }
+
+        fn remove_worker(&self, _address: &str) -> Result<()> {
             Ok(())
         }
     }

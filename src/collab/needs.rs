@@ -3,7 +3,7 @@
 //! A pure view over caller-supplied rows plus one panel-state lookup; it
 //! reads nothing itself, and the CLI and desktop faces are its only callers.
 
-use crate::core::{Task, Worker, WorkerState};
+use crate::core::{Task, Worker};
 use crate::store::knocks::BotMailbox;
 use crate::store::task_knocks::TaskBotMailbox;
 use serde_json::{json, Value};
@@ -17,9 +17,8 @@ pub struct TaskThreads<'a> {
 }
 
 /// Why a Task needs its owner: the Task's open asks, a live `blocked` or
-/// `error` terminal on each active Worker or `(Task, Bot)` side-thread, each
-/// `unconfirmed`/`lost` run without a recorded stop request, and each open
-/// Task side-thread mailbox with non-empty `attention` text. `panel_state`
+/// `error` terminal on each active Worker or `(Task, Bot)` side-thread, and
+/// each open Task side-thread mailbox with non-empty `attention` text. `panel_state`
 /// maps a panel name to its observed `hc` state; an unobserved panel raises
 /// nothing — no Needs you derived from silence (docs/domain/open-questions.md).
 pub fn task_reasons<'a>(
@@ -30,16 +29,7 @@ pub fn task_reasons<'a>(
 ) -> Vec<Value> {
     let mut reasons: Vec<Value> = asks.iter().map(ask_reason).collect();
     for worker in workers {
-        if !worker.stop_requested
-            && matches!(worker.state, WorkerState::Unconfirmed | WorkerState::Lost)
-        {
-            reasons.push(json!({
-                "reason": "attention",
-                "worker": worker.id,
-                "task": worker.task_id,
-                "state": worker.state.as_str(),
-            }));
-        } else if worker.state.active() {
+        if worker.state.active() {
             if let Some(state) = panel_state(&worker.panel).filter(|s| is_live_block(s)) {
                 reasons.push(json!({"reason":"blocked","worker":worker.id,"state":state}));
             }
@@ -138,7 +128,7 @@ fn is_live_block(state: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::TaskStatus;
+    use crate::core::{TaskStatus, WorkerState};
     use serde_json::json;
     use std::collections::BTreeMap;
 
@@ -268,21 +258,33 @@ mod tests {
     }
 
     #[test]
-    fn lost_and_unconfirmed_workers_need_review() {
+    fn historical_uncertain_workers_do_not_need_owner_attention() {
         let mut stopped = worker("w3", "t1", WorkerState::Unconfirmed);
         stopped.stop_requested = true;
         let workers = [
             worker("w1", "t1", WorkerState::Lost),
             worker("w2", "t1", WorkerState::Unconfirmed),
             stopped,
+            worker("w4", "t1", WorkerState::Running),
+            worker("w5", "t1", WorkerState::Done),
         ];
-        assert_eq!(
-            task_reasons(&[], &workers, TaskThreads::default(), nothing),
-            vec![
-                json!({"reason":"attention","worker":"w1","task":"t1","state":"lost"}),
-                json!({"reason":"attention","worker":"w2","task":"t1","state":"unconfirmed"}),
-            ]
+        let live = states(&[("panel-w1", "blocked"), ("panel-w2", "error")]);
+        assert!(
+            task_reasons(&[], &workers, TaskThreads::default(), |panel| live
+                .get(panel)
+                .map(String::as_str))
+            .is_empty()
         );
+        assert!(project_reasons(
+            &[],
+            &[],
+            &[],
+            &[task("t1")],
+            &workers,
+            TaskThreads::default(),
+            |panel| live.get(panel).map(String::as_str)
+        )
+        .is_empty());
     }
 
     #[test]

@@ -38,6 +38,7 @@ use crate::core::{Worker, WorkerState};
 use crate::store::Store;
 use anyhow::{Context, Result};
 use serde_json::Value;
+use std::time::Instant;
 
 pub use wake_runtime::WakeRunRow;
 pub use wake_sync::WakeScheduler;
@@ -133,13 +134,18 @@ impl<R: WorkerRuntime> Dispatcher<R> {
 
     fn advance_launch(&self, worker: &Worker, events: &mut WorkerPump) -> Result<()> {
         let reference = worker.hc_address.as_deref().unwrap_or(&worker.panel);
-        match self.runtime.facts(reference, &worker.id, &worker.task_id)? {
+        let facts = self.runtime.facts(reference, &worker.id, &worker.task_id);
+        if facts.is_err() {
+            events.clear_startup_unknown(&worker.id);
+        }
+        match facts? {
             WorkerFacts::Live {
                 address,
                 state,
                 activity,
                 turn,
             } => {
+                self.observe_startup(worker, &address, &state, events)?;
                 if worker.hc_address.is_none() {
                     self.store.bind_worker_launch(&worker.id, &address, None)?;
                 }
@@ -165,18 +171,39 @@ impl<R: WorkerRuntime> Dispatcher<R> {
             }
             WorkerFacts::Finished {
                 exit_code, signal, ..
-            } => self.settle_exit(worker, reference, exit_code, signal),
+            } => {
+                events.clear_startup_unknown(&worker.id);
+                self.settle_exit(worker, reference, exit_code, signal)
+            }
             WorkerFacts::Missing if start_timeout(worker) => {
+                events.clear_startup_unknown(&worker.id);
+                let tail = self
+                    .runtime
+                    .diagnostic_tail(reference)
+                    .ok()
+                    .flatten()
+                    .map(|text| {
+                        text.chars()
+                            .rev()
+                            .take(4096)
+                            .collect::<String>()
+                            .chars()
+                            .rev()
+                            .collect::<String>()
+                    });
                 let settled = self.store.settle_worker(
                     &worker.id,
                     WorkerState::Unconfirmed,
                     None,
                     None,
-                    None,
+                    tail.as_deref(),
                 )?;
                 self.teardown(&settled)
             }
-            WorkerFacts::Missing => Ok(()),
+            WorkerFacts::Missing => {
+                events.clear_startup_unknown(&worker.id);
+                Ok(())
+            }
         }
     }
 
@@ -232,7 +259,26 @@ impl<R: WorkerRuntime> Dispatcher<R> {
             return self.settle(worker, WorkerState::Lost, None, None, None);
         };
         let exit_settled = uses_prompt_placeholder(&worker.command);
-        match self.runtime.facts(address, &worker.id, &worker.task_id)? {
+        let facts = self.runtime.facts(address, &worker.id, &worker.task_id);
+        if facts.is_err() {
+            events.clear_startup_unknown(&worker.id);
+        }
+        let facts = facts?;
+        if let WorkerFacts::Live {
+            address: observed,
+            state,
+            ..
+        } = &facts
+        {
+            if !exit_settled && !events.observed_working(address) {
+                self.observe_startup(worker, observed, state, events)?;
+            } else {
+                events.clear_startup_unknown(&worker.id);
+            }
+        } else {
+            events.clear_startup_unknown(&worker.id);
+        }
+        match facts {
             WorkerFacts::Live {
                 address,
                 state,
@@ -284,6 +330,22 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         }
     }
 
+    fn observe_startup(
+        &self,
+        worker: &Worker,
+        address: &str,
+        state: &str,
+        events: &mut WorkerPump,
+    ) -> Result<()> {
+        if state != "unknown" {
+            events.clear_startup_unknown(&worker.id);
+        } else if events.startup_stalled(&worker.id, address, Instant::now()) {
+            self.store
+                .record_worker_startup_stall(&worker.id, address)?;
+        }
+        Ok(())
+    }
+
     fn notify_blocked(
         &self,
         worker: &Worker,
@@ -332,9 +394,33 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         signal: Option<i32>,
         diagnostic: Option<&str>,
     ) -> Result<()> {
-        let worker = self
-            .store
-            .settle_worker(&worker.id, state, code, signal, diagnostic)?;
+        let tail = if diagnostic.is_none()
+            && matches!(state, WorkerState::Unconfirmed | WorkerState::Lost)
+        {
+            let reference = worker.hc_address.as_deref().unwrap_or(&worker.panel);
+            self.runtime
+                .diagnostic_tail(reference)
+                .ok()
+                .flatten()
+                .map(|text| {
+                    text.chars()
+                        .rev()
+                        .take(4096)
+                        .collect::<String>()
+                        .chars()
+                        .rev()
+                        .collect::<String>()
+                })
+        } else {
+            None
+        };
+        let worker = self.store.settle_worker(
+            &worker.id,
+            state,
+            code,
+            signal,
+            diagnostic.or(tail.as_deref()),
+        )?;
         if worker.state != WorkerState::Unconfirmed {
             self.teardown(&worker)?;
         }
@@ -346,10 +432,15 @@ impl<R: WorkerRuntime> Dispatcher<R> {
             return Ok(());
         }
         let reference = worker.hc_address.as_deref().unwrap_or(&worker.panel);
-        if let WorkerFacts::Live { address, .. } =
-            self.runtime.facts(reference, &worker.id, &worker.task_id)?
-        {
-            self.runtime.stop_worker(&address)?;
+        match self.runtime.facts(reference, &worker.id, &worker.task_id)? {
+            WorkerFacts::Live { address, .. } => {
+                self.runtime.stop_worker(&address)?;
+                self.runtime.remove_worker(&address)?;
+            }
+            WorkerFacts::Finished { address, .. } => {
+                self.runtime.remove_worker(&address)?;
+            }
+            WorkerFacts::Missing => {}
         }
         self.store.mark_worker_cleaned(&worker.id)
     }
@@ -413,9 +504,101 @@ mod tests {
         }
     }
 
+    #[test]
+    fn uncertain_settlement_bounds_tail_and_tolerates_read_failure() {
+        struct Runtime {
+            missing: bool,
+        }
+        impl WorkerRuntime for Runtime {
+            fn subscribe_worker_events(&self, _: &Value) -> Result<Option<WorkerSubscription>> {
+                Ok(None)
+            }
+            fn launch_worker(
+                &self,
+                _: &WorkerLaunch,
+            ) -> std::result::Result<WorkerReceipt, WorkerLaunchFailure> {
+                unreachable!()
+            }
+            fn facts(&self, _: &str, _: &str, _: &str) -> Result<WorkerFacts> {
+                if self.missing {
+                    Ok(WorkerFacts::Missing)
+                } else {
+                    Ok(WorkerFacts::Live {
+                        address: "t1".into(),
+                        state: "unknown".into(),
+                        activity: None,
+                        turn: Some(0),
+                    })
+                }
+            }
+            fn submit_worker(&self, _: &str, _: &str) -> Result<PromptResult> {
+                unreachable!()
+            }
+            fn diagnostic_tail(&self, _: &str) -> Result<Option<String>> {
+                if self.missing {
+                    anyhow::bail!("terminal read failed")
+                }
+                Ok(Some(format!("{}tail", "界".repeat(5000))))
+            }
+            fn stop_worker(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn remove_worker(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+        for (missing, ending) in [(false, WorkerState::Unconfirmed), (true, WorkerState::Lost)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open_or_init(dir.path()).unwrap();
+            store.allow_all_worker_commands_for_tests();
+            let project = store.create_project("Ops", &[]).unwrap();
+            let task = store.create_task(&project.id, "Run", "", &[]).unwrap();
+            let worker = store
+                .spawn_worker(&WorkerSpawn {
+                    task: task.id.clone(),
+                    command: vec!["mock".into()],
+                    cwd: dir.path().display().to_string(),
+                    prompt: "run".into(),
+                    caller_project_id: None,
+                    caller_task_id: None,
+                    caller_bot_id: None,
+                    idempotency_key: "tail".into(),
+                })
+                .unwrap();
+            assert!(store.claim_worker_launch(&worker.id).unwrap());
+            store
+                .set_worker_running(&worker.id, Some("t1"), Some(0), 1)
+                .unwrap();
+            let dispatcher = Dispatcher {
+                store,
+                runtime: Runtime { missing },
+            };
+            dispatcher.pump(&mut WorkerPump::default()).unwrap();
+            let settled = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+            assert_eq!(settled.state, ending);
+            let records = dispatcher.store.read_task(&task.id, 0, None).unwrap();
+            let done: Value = records
+                .iter()
+                .filter_map(|r| serde_json::from_str(r.content.get()).ok())
+                .find(|v: &Value| v["type"] == "worker_done")
+                .unwrap();
+            if missing {
+                assert!(settled.diagnostic_tail.is_none());
+                assert!(done.get("diagnostic_tail").is_none());
+            } else {
+                let tail = settled.diagnostic_tail.as_deref().unwrap();
+                assert_eq!(tail.chars().count(), 4096);
+                assert!(tail.ends_with("tail"));
+                assert_eq!(done["diagnostic_tail"], tail);
+            }
+        }
+    }
+
     struct ExitSettledRuntime {
         launched: RefCell<Vec<Vec<String>>>,
         exited: Cell<bool>,
+        stopped: RefCell<Vec<String>>,
+        removed: RefCell<Vec<String>>,
     }
 
     impl WorkerRuntime for ExitSettledRuntime {
@@ -457,7 +640,12 @@ mod tests {
         fn diagnostic_tail(&self, _: &str) -> Result<Option<String>> {
             Ok(None)
         }
-        fn stop_worker(&self, _: &str) -> Result<()> {
+        fn stop_worker(&self, address: &str) -> Result<()> {
+            self.stopped.borrow_mut().push(address.to_owned());
+            Ok(())
+        }
+        fn remove_worker(&self, address: &str) -> Result<()> {
+            self.removed.borrow_mut().push(address.to_owned());
             Ok(())
         }
     }
@@ -489,6 +677,8 @@ mod tests {
             runtime: ExitSettledRuntime {
                 launched: RefCell::new(Vec::new()),
                 exited: Cell::new(false),
+                stopped: RefCell::new(Vec::new()),
+                removed: RefCell::new(Vec::new()),
             },
         };
         let mut pump = WorkerPump::default();
@@ -527,6 +717,9 @@ mod tests {
         let settled = dispatcher.store.get_worker(&spawned.id).unwrap().unwrap();
         assert_eq!(settled.state, WorkerState::Done);
         assert!(settled.result_seq.is_some());
+        assert!(settled.cleaned_up);
+        assert!(dispatcher.runtime.stopped.borrow().is_empty());
+        assert_eq!(dispatcher.runtime.removed.borrow().as_slice(), ["t-exit"]);
     }
 
     #[test]
@@ -576,6 +769,7 @@ mod tests {
             store: Store,
             worker_id: String,
             stopped: Cell<bool>,
+            removed: Cell<bool>,
         }
         impl WorkerRuntime for RacingStopRuntime {
             fn subscribe_worker_events(&self, _: &Value) -> Result<Option<WorkerSubscription>> {
@@ -607,6 +801,10 @@ mod tests {
                 self.stopped.set(true);
                 Ok(())
             }
+            fn remove_worker(&self, _: &str) -> Result<()> {
+                self.removed.set(true);
+                Ok(())
+            }
         }
 
         let dir = tempfile::tempdir().unwrap();
@@ -632,6 +830,7 @@ mod tests {
                 store: Store::open_or_init(dir.path()).unwrap(),
                 worker_id: worker.id.clone(),
                 stopped: Cell::new(false),
+                removed: Cell::new(false),
             },
         };
         let mut pump = WorkerPump::default();
@@ -640,5 +839,199 @@ mod tests {
         assert_eq!(settled.state, WorkerState::Canceled);
         assert!(settled.cleaned_up);
         assert!(dispatcher.runtime.stopped.get());
+        assert!(dispatcher.runtime.removed.get());
+    }
+
+    struct TeardownRuntime {
+        facts: RefCell<WorkerFacts>,
+        fail_remove_once: Cell<bool>,
+        stopped: RefCell<Vec<String>>,
+        removed: RefCell<Vec<String>>,
+    }
+
+    impl WorkerRuntime for TeardownRuntime {
+        fn subscribe_worker_events(&self, _: &Value) -> Result<Option<WorkerSubscription>> {
+            Ok(None)
+        }
+        fn launch_worker(
+            &self,
+            _: &WorkerLaunch,
+        ) -> std::result::Result<WorkerReceipt, WorkerLaunchFailure> {
+            unreachable!()
+        }
+        fn facts(&self, _: &str, _: &str, _: &str) -> Result<WorkerFacts> {
+            Ok(self.facts.borrow().clone())
+        }
+        fn submit_worker(&self, _: &str, _: &str) -> Result<PromptResult> {
+            unreachable!()
+        }
+        fn diagnostic_tail(&self, _: &str) -> Result<Option<String>> {
+            Ok(None)
+        }
+        fn stop_worker(&self, address: &str) -> Result<()> {
+            self.stopped.borrow_mut().push(address.to_owned());
+            Ok(())
+        }
+        fn remove_worker(&self, address: &str) -> Result<()> {
+            self.removed.borrow_mut().push(address.to_owned());
+            if self.fail_remove_once.replace(false) {
+                anyhow::bail!("terminal is still live");
+            }
+            *self.facts.borrow_mut() = WorkerFacts::Missing;
+            Ok(())
+        }
+    }
+
+    fn spawn_running_worker(
+        store: &Store,
+        dir: &std::path::Path,
+        address: &str,
+        started_ms: i64,
+    ) -> (String, Worker) {
+        store.allow_all_worker_commands_for_tests();
+        let project = store.create_project("Ops", &[]).unwrap();
+        let task = store.create_task(&project.id, "Cleanup", "", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["mock".into()],
+                cwd: dir.display().to_string(),
+                prompt: "work".into(),
+                caller_project_id: None,
+                caller_task_id: None,
+                caller_bot_id: None,
+                idempotency_key: format!("td-{address}"),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&worker.id).unwrap());
+        store
+            .set_worker_running(&worker.id, Some(address), Some(0), started_ms)
+            .unwrap();
+        (task.id, worker)
+    }
+
+    #[test]
+    fn teardown_on_live_worker_kills_removes_and_retries_if_still_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let (_, worker) = spawn_running_worker(&store, dir.path(), "t-live", 1_000);
+        store.stop_worker(&worker.id, "cancel").unwrap();
+
+        let dispatcher = Dispatcher {
+            store,
+            runtime: TeardownRuntime {
+                facts: RefCell::new(WorkerFacts::Live {
+                    address: "t-live".into(),
+                    state: "working".into(),
+                    activity: None,
+                    turn: Some(1),
+                }),
+                fail_remove_once: Cell::new(true),
+                stopped: RefCell::new(Vec::new()),
+                removed: RefCell::new(Vec::new()),
+            },
+        };
+        let mut pump = WorkerPump::default();
+        // First tick kills, attempts rm, and leaves cleaned_up=false when rm reports still live.
+        assert!(dispatcher.pump(&mut pump).is_err());
+        let after_first = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+        assert_eq!(after_first.state, WorkerState::Canceled);
+        assert!(!after_first.cleaned_up);
+        assert_eq!(dispatcher.runtime.stopped.borrow().as_slice(), ["t-live"]);
+        assert_eq!(dispatcher.runtime.removed.borrow().as_slice(), ["t-live"]);
+
+        // Once hc reports the terminal finished, the next tick removes it without re-killing.
+        *dispatcher.runtime.facts.borrow_mut() = WorkerFacts::Finished {
+            address: "t-live".into(),
+            exit_code: None,
+            signal: Some(15),
+        };
+        dispatcher.pump(&mut pump).unwrap();
+        let after_second = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+        assert!(after_second.cleaned_up);
+        assert_eq!(dispatcher.runtime.stopped.borrow().as_slice(), ["t-live"]);
+        assert_eq!(
+            dispatcher.runtime.removed.borrow().as_slice(),
+            ["t-live", "t-live"]
+        );
+    }
+
+    #[test]
+    fn teardown_on_finished_worker_removes_without_killing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let (_, worker) = spawn_running_worker(&store, dir.path(), "t-fin", 1_000);
+        store.report_worker(&worker.id, "done", "rep-1").unwrap();
+
+        let dispatcher = Dispatcher {
+            store,
+            runtime: TeardownRuntime {
+                facts: RefCell::new(WorkerFacts::Finished {
+                    address: "t-fin".into(),
+                    exit_code: Some(0),
+                    signal: None,
+                }),
+                fail_remove_once: Cell::new(false),
+                stopped: RefCell::new(Vec::new()),
+                removed: RefCell::new(Vec::new()),
+            },
+        };
+        dispatcher.pump(&mut WorkerPump::default()).unwrap();
+        let settled = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+        assert_eq!(settled.state, WorkerState::Done);
+        assert!(settled.cleaned_up);
+        assert!(dispatcher.runtime.stopped.borrow().is_empty());
+        assert_eq!(dispatcher.runtime.removed.borrow().as_slice(), ["t-fin"]);
+    }
+
+    #[test]
+    fn unconfirmed_worker_retains_terminal_until_explicit_stop_or_task_closure() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        // started_ms=1 triggers start_timeout so the live unknown Worker settles Unconfirmed.
+        let (task_id, worker) = spawn_running_worker(&store, dir.path(), "t-unconf", 1);
+
+        let dispatcher = Dispatcher {
+            store,
+            runtime: TeardownRuntime {
+                facts: RefCell::new(WorkerFacts::Live {
+                    address: "t-unconf".into(),
+                    state: "unknown".into(),
+                    activity: None,
+                    turn: Some(0),
+                }),
+                fail_remove_once: Cell::new(false),
+                stopped: RefCell::new(Vec::new()),
+                removed: RefCell::new(Vec::new()),
+            },
+        };
+        let mut pump = WorkerPump::default();
+        dispatcher.pump(&mut pump).unwrap();
+        dispatcher.pump(&mut pump).unwrap();
+
+        // While the Task is open and no stop was requested, the terminal stays intact.
+        let unconfirmed = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+        assert_eq!(unconfirmed.state, WorkerState::Unconfirmed);
+        assert!(!unconfirmed.cleaned_up);
+        assert!(dispatcher.runtime.stopped.borrow().is_empty());
+        assert!(dispatcher.runtime.removed.borrow().is_empty());
+
+        // Closing the Task (or explicit worker stop) requests stop and tears down on next tick.
+        dispatcher
+            .store
+            .transition_task(
+                &task_id,
+                crate::core::TaskStatus::Delivered,
+                "closed",
+                crate::core::OWNER_AUTHOR,
+                "",
+            )
+            .unwrap();
+        dispatcher.pump(&mut pump).unwrap();
+        let cleaned = dispatcher.store.get_worker(&worker.id).unwrap().unwrap();
+        assert_eq!(cleaned.state, WorkerState::Unconfirmed);
+        assert!(cleaned.cleaned_up);
+        assert_eq!(dispatcher.runtime.stopped.borrow().as_slice(), ["t-unconf"]);
+        assert_eq!(dispatcher.runtime.removed.borrow().as_slice(), ["t-unconf"]);
     }
 }
