@@ -221,7 +221,7 @@ fn validate_author(
     }
 }
 
-fn read_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Record> {
+pub(super) fn read_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Record> {
     let content: String = row.get(4)?;
     Ok(Record {
         scope_id: row.get(0)?,

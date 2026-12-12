@@ -16,12 +16,11 @@ mod wakes;
 mod worker_policy;
 mod workers;
 
-use crate::collab::runtime::HcRuntime;
-use crate::collab::workspace_label;
+use crate::collab::{runtime::HcRuntime, workspace_label};
 use crate::core::{OWNER_AUTHOR, RUNTIME_AUTHOR};
 use crate::hc::HcClient;
 use crate::store::Store;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, ensure, Result};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -134,37 +133,57 @@ pub(super) fn split_refs(raw: &str) -> Vec<String> {
         .collect()
 }
 pub(super) fn require(value: &str, flag: &str) -> Result<()> {
-    if value.trim().is_empty() {
-        bail!("{flag} is required")
-    } else {
-        Ok(())
-    }
+    ensure!(!value.trim().is_empty(), "{flag} is required");
+    Ok(())
 }
 pub(super) fn parse_seq(raw: &str) -> Result<u64> {
     if raw.is_empty() {
-        Ok(0)
-    } else {
-        raw.trim_start_matches('e')
-            .parse()
-            .map_err(|_| anyhow!("invalid sequence"))
+        return Ok(0);
     }
+    raw.trim_start_matches('e')
+        .parse()
+        .map_err(|_| anyhow!("invalid sequence"))
 }
 pub(super) fn parse_tail(raw: &str) -> Result<Option<usize>> {
     if raw.is_empty() {
-        Ok(None)
-    } else {
-        raw.parse()
-            .map(Some)
-            .map_err(|_| anyhow!("invalid --tail count"))
+        return Ok(None);
     }
+    raw.parse()
+        .map(Some)
+        .map_err(|_| anyhow!("invalid --tail count"))
 }
 
 /// An environment value that is set and not blank; a blank one counts as unset.
-fn env(name: &str) -> Option<String> {
+pub(super) fn env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
+pub(super) fn parse_ack_up_to(actor: &str, raw: Option<&str>) -> Result<Option<u64>> {
+    let Some(raw) = raw else { return Ok(None) };
+    let seq = raw.parse::<u64>().unwrap_or(0);
+    ensure!(seq > 0, "--ack-up-to must be a positive inbox sequence");
+    ensure!(
+        actor != OWNER_AUTHOR,
+        "--ack-up-to requires a Bot actor (--as or TEAROOM_ACTOR)"
+    );
+    Ok(Some(seq))
+}
+
+pub(super) fn print_record_with_ack(
+    store: &Store,
+    actor: &str,
+    record: &crate::core::Record,
+    ack: Option<(&str, u64)>,
+) -> Result<()> {
+    let Some((project, up_to)) = ack else {
+        return print_json(record);
+    };
+    let mut value = serde_json::to_value(record)?;
+    value["acknowledged"] = serde_json::json!(store.ack_inbox(project, actor, up_to)?);
+    print_json(&value)
 }
 
 /// Sign writes as an explicit author, the managed Bot, or the owner.
@@ -197,9 +216,7 @@ pub(super) fn worker_identity() -> Option<(String, String)> {
 /// A Worker may read anything and write only what its own Task allows; every
 /// other mutation is refused here, naming what it was refused for.
 pub(super) fn refuse_worker(action: &str) -> Result<()> {
-    if env("TEAROOM_WORKER").is_some() {
-        bail!("a Worker may not {action}");
-    }
+    ensure!(env("TEAROOM_WORKER").is_none(), "a Worker may not {action}");
     Ok(())
 }
 

@@ -3293,3 +3293,283 @@ fn worker_policy_show_surfaces_active_quota_cooldowns_and_recommended_agent() {
         .unwrap()
         .contains("usage limit"));
 }
+
+#[test]
+fn project_send_ack_up_to_acknowledges_inbox_atomically_and_validates_early() {
+    use tearoom::core::{AppendRequest, OWNER_AUTHOR};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, _task, bot) = seed(root);
+
+    // Seed two owner messages addressing Bot (inbox_seq 1, 2) without needing a live service.
+    let store = tearoom::store::Store::open(root.join("workspace")).unwrap();
+    for (idx, body) in [(1, "first"), (2, "second")] {
+        store
+            .append_project(
+                &project,
+                AppendRequest {
+                    author: OWNER_AUTHOR,
+                    content: &serde_json::json!({"text": body, "mentions": [&bot]}).to_string(),
+                    idempotency_key: &format!("seed-{idx}"),
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+    }
+
+    // Invalid --ack-up-to 0 and owner actor fail before writing any Record.
+    let before_count: i64 = db(root)
+        .query_row(
+            "SELECT COUNT(*) FROM project_records WHERE project_id=?1",
+            [&project],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let bad_zero = run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--as",
+            &bot,
+            "--text",
+            "nope",
+            "--ack-up-to",
+            "0",
+        ],
+    );
+    assert!(!bad_zero.status.success());
+    let bad_owner = run(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--as",
+            "owner",
+            "--text",
+            "nope",
+            "--ack-up-to",
+            "1",
+        ],
+    );
+    assert!(!bad_owner.status.success());
+    let after_failed: i64 = db(root)
+        .query_row(
+            "SELECT COUNT(*) FROM project_records WHERE project_id=?1",
+            [&project],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(before_count, after_failed);
+
+    // Partial ack via --as + --text.
+    let first_reply = ok(
+        root,
+        &[
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--as",
+            &bot,
+            "--text",
+            "handled first",
+            "--ack-up-to",
+            "1",
+        ],
+    );
+    assert_eq!(first_reply["acknowledged"], 1);
+    let remaining_out = run(
+        root,
+        &["project", "inbox", "--project", &project, "--bot", &bot],
+    );
+    let remaining: Vec<Value> = String::from_utf8_lossy(&remaining_out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["inbox_seq"], 2);
+
+    // Remaining ack via TEAROOM_ACTOR + --json.
+    let second_out = cli(root)
+        .env("TEAROOM_ACTOR", &bot)
+        .args([
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--json",
+            r#"{"text":"handled second"}"#,
+            "--ack-up-to",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        second_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second_out.stderr)
+    );
+    let second_reply: Value = serde_json::from_slice(&second_out.stdout).unwrap();
+    assert_eq!(second_reply["acknowledged"], 1);
+    let empty_out = run(
+        root,
+        &["project", "inbox", "--project", &project, "--bot", &bot],
+    );
+    assert!(String::from_utf8_lossy(&empty_out.stdout).trim().is_empty());
+}
+
+#[test]
+fn task_note_ack_up_to_uses_env_flag_or_direct_project_and_blocks_workers() {
+    use tearoom::core::{AppendRequest, OWNER_AUTHOR};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (_project, task, bot) = seed(root);
+
+    let store = tearoom::store::Store::open(root.join("workspace")).unwrap();
+    let direct_project = store.bot_direct_project(&bot).unwrap().unwrap();
+
+    // Seed two Task comment notifications in Bot's Direct Project inbox (inbox_seq 1, 2).
+    for (idx, body) in [(1, "please check"), (2, "follow up")] {
+        store
+            .append_task_comment(
+                &task,
+                AppendRequest {
+                    author: OWNER_AUTHOR,
+                    content: &serde_json::json!({"text": body, "mentions": [&bot]}).to_string(),
+                    idempotency_key: &format!("note-{idx}"),
+                    allow_runtime_author: false,
+                },
+                std::slice::from_ref(&bot),
+            )
+            .unwrap();
+    }
+    let unread = store.inbox(&direct_project, &bot, false).unwrap();
+    assert_eq!(unread.len(), 2);
+
+    // --project without --ack-up-to is refused.
+    let bad_proj = run(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task,
+            "--as",
+            &bot,
+            "--project",
+            &direct_project,
+            "--text",
+            "bad",
+        ],
+    );
+    assert!(!bad_proj.status.success());
+
+    // Ack seq 1 using TEAROOM_PROJECT + TEAROOM_ACTOR.
+    let first_out = cli(root)
+        .env("TEAROOM_ACTOR", &bot)
+        .env("TEAROOM_PROJECT", &direct_project)
+        .args([
+            "task",
+            "note",
+            "--task",
+            &task,
+            "--text",
+            "ack 1 via env",
+            "--ack-up-to",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        first_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first_out.stderr)
+    );
+    let first_json: Value = serde_json::from_slice(&first_out.stdout).unwrap();
+    assert_eq!(first_json["acknowledged"], 1);
+    assert_eq!(store.inbox(&direct_project, &bot, false).unwrap().len(), 1);
+
+    // Ack seq 2 using explicit --as + fallback to Direct Project (no --project / TEAROOM_PROJECT).
+    let second_json = ok(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task,
+            "--as",
+            &bot,
+            "--text",
+            "ack 2 via direct project",
+            "--ack-up-to",
+            "2",
+        ],
+    );
+    assert_eq!(second_json["acknowledged"], 1);
+    assert!(store
+        .inbox(&direct_project, &bot, false)
+        .unwrap()
+        .is_empty());
+
+    // Ack seq 3 using explicit --project + --as.
+    store
+        .append_task_comment(
+            &task,
+            AppendRequest {
+                author: OWNER_AUTHOR,
+                content: &serde_json::json!({"text": "one more", "mentions": [&bot]}).to_string(),
+                idempotency_key: "note-3",
+                allow_runtime_author: false,
+            },
+            std::slice::from_ref(&bot),
+        )
+        .unwrap();
+    let third_json = ok(
+        root,
+        &[
+            "task",
+            "note",
+            "--task",
+            &task,
+            "--as",
+            &bot,
+            "--project",
+            &direct_project,
+            "--text",
+            "ack 3 via flag",
+            "--ack-up-to",
+            "3",
+        ],
+    );
+    assert_eq!(third_json["acknowledged"], 1);
+    assert!(store
+        .inbox(&direct_project, &bot, false)
+        .unwrap()
+        .is_empty());
+
+    // A Worker may not pass --ack-up-to.
+    let worker_bad = cli(root)
+        .env("TEAROOM_WORKER", "w-fake")
+        .env("TEAROOM_TASK", &task)
+        .args([
+            "task",
+            "note",
+            "--task",
+            &task,
+            "--text",
+            "worker note",
+            "--ack-up-to",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert!(!worker_bad.status.success());
+    assert!(String::from_utf8_lossy(&worker_bad.stderr).contains("Worker may not pass --ack-up-to"));
+}
