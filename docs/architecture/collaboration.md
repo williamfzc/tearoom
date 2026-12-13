@@ -92,13 +92,16 @@ knocks**:
    holds unread items (`acked_at IS NULL`) and no knock is in flight, the
    service ensures the matching `(Project, Bot)` `hc` session is running and
    ready, then injects [one aggregated doorbell](../../src/collab/doorbell.rs)
-   with the unread counts and the inbox and acknowledgment commands. Whenever
-   unread items include Task comments, Task handoffs, Task wakes, or Worker
-   callbacks, the doorbell additionally instructs the Bot to reply on each
-   referenced Task via `task note --task <task>` (never mixing Task replies into
-   Direct Chat), record rework back on the existing Task instead of creating
-   duplicates, and prefer delegating heavier coding/research work to a Worker in
-   the Task's workspace. A new session also gets a reminder to read its role and
+   with the unread counts and the inbox and acknowledgment commands. The
+   doorbell carries per-knock facts only: up to three unread items inline
+   (when nothing is truncated the Bot handles them without `project inbox`
+   and acknowledges with `--ack-up-to` on its reply), plus short notes for
+   blocked Workers and Task handoffs. Steady-state rules (reply on the Task via
+   `task note`, record rework on the existing Task, delegate heavy work, check
+   Worker policy) live once in the generated Bot guide (`AGENTS.md` /
+   `CLAUDE.md`), so a warm session does not accumulate one copy per knock. The
+   optional Worktree preference rides only on session start and Task handoffs.
+   A new session also gets a reminder to read its role and
    [recover ongoing work from Tasks](#resume-from-tasks).
 4. **Backoff and budget instead of per-message `unknown` adjudication.**
    Each retry asks the Bot to read the current mailbox:

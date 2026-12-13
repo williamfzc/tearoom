@@ -338,18 +338,21 @@ mod tests {
         assert!(!second.contains("Session start:"));
         assert!(second.contains("- inbox_seq=4 kind=wake ref_id=4: summary"));
         assert!(second.contains("--ack-up-to 4"));
-        let with_worktree = doorbell(&box_of(1), &[item(5, "message")], false, true);
-        assert!(with_worktree.contains("Worktree preference is enabled"));
-        assert!(with_worktree.contains("task update --task <task> --workspace <worktree-path>"));
+        // Worktree preference rides on session start and Task handoffs only.
+        let warm_message = doorbell(&box_of(1), &[item(5, "message")], false, true);
+        assert!(!warm_message.contains("Worktree preference is enabled"));
+        let cold_message = doorbell(&box_of(1), &[item(5, "message")], true, true);
+        assert!(cold_message.contains("Worktree preference is enabled"));
+        let mut handoff = item(5, "message");
+        handoff.source_key = "task_assignment:task-1:1".into();
+        let warm_handoff = doorbell(&box_of(1), &[handoff], false, true);
+        assert!(warm_handoff.contains("Worktree preference is enabled"));
+        assert!(warm_handoff.contains("task update --task <task> --workspace <worktree-path>"));
         for prompt in [&first, &second] {
             assert!(prompt.contains("\"$TEAROOM_CLI\" project inbox --project proj-1 --bot bot-1"));
             assert!(prompt.contains("without running project inbox or project read"));
             assert!(prompt.contains("highest contiguous handled inbox_seq"));
-            assert!(prompt.contains("\"$TEAROOM_CLI\" worker policy show"));
-            assert!(prompt.contains("create or take the Task, then start it"));
-            assert!(prompt.contains("explicitly asks to record it for later or defer it"));
             assert!(!prompt.contains("saving a Plan"));
-            assert!(!prompt.contains("Task items are in this inbox"));
         }
 
         let many = vec![
@@ -374,13 +377,15 @@ mod tests {
         worker_item.source_key = "worker:w-123".into();
         worker_item.ref_id = "w-123".into();
 
+        // Steady-state rules live in the generated Bot guide, never per knock:
+        // a warm session must not accumulate one copy per doorbell.
         for task_item in [task_note_item, task_handoff_item, worker_item] {
             let prompt = doorbell(&box_of(1), &[task_item], false, false);
-            assert!(prompt.contains("Task items are in this inbox"));
-            assert!(prompt.contains("task note --task <task> --text"));
-            assert!(prompt.contains("never mix Task replies into Direct Chat"));
-            assert!(prompt.contains("record new requirements back on that Task's comments"));
-            assert!(prompt.contains("worker spawn --task <task>"));
+            assert!(!prompt.contains("Task items are in this inbox"));
+            assert!(!prompt.contains("task show/read"));
+            assert!(!prompt.contains("worker policy show"));
+            assert!(!prompt.contains("progress intent"));
+            assert!(prompt.contains("--ack-up-to"));
         }
     }
 

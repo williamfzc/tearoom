@@ -4,7 +4,7 @@ title: Event restraint, watch boundaries, and restart recovery in Orca
 description: Source-verified takeaways from stablyai/orca@d51f3e10 on waking restraint, read-only watch streams vs execution proof, and restart-recovery boundaries, plus what Tearoom keeps and refuses.
 resource: docs/architecture/index.md
 tags: [lesson, events, watch, recovery, orca]
-timestamp: 2026-12-06
+timestamp: 2026-12-13
 ---
 
 # Event restraint, watch boundaries, and restart recovery in Orca
@@ -134,9 +134,14 @@ over `hc`.
 ### Refused in Tearoom, with reopening conditions
 
 - **Pushing full payloads through wake hooks (whole-offer → pointer downgrade):**
-  Refused because Record + `bot_inbox` + short `[TEAROOM HOOK]` avoids
-  three-layer custody reconciliation. Reopen only if `project inbox` CLI
-  round-trips become a measured Bot-turn latency bottleneck.
+  Partly adopted (recorded 2026-12-13). The doorbell inlines up to three unread items
+  (bounded characters) read from durable Records, so a small complete batch
+  skips the `project inbox` round trip; larger or truncated batches still point
+  to `project inbox`. Still refused: delivery custody for pushed bodies. The
+  inline preview is a convenience copy; `bot_inbox` + ack stays the only
+  delivery truth, so no three-layer custody reconciliation is needed. Reopen
+  only if Bots act on previews without acknowledging, or larger inline batches
+  are measured to save Bot turns.
 - **Global passive external event watchers (`BotPrWaker`-style):** Refused;
   future external watches should compile into one-shot `wake` Records with
   `until` and `run`/`when` gates. Reopen only if a multi-target external feed

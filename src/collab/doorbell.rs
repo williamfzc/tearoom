@@ -1,4 +1,6 @@
 //! Doorbell prompt formatting for unified Bot Project sessions.
+//! Carries per-knock facts only; steady-state rules live in the generated
+//! Bot guide (`bot_home.rs`), which the Agent loads every turn.
 use crate::store::{inbox::InboxItem, knocks::BotMailbox, Store};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -10,18 +12,10 @@ const MAX_ITEM_PREVIEW_CHARS: usize = 500;
 /// Maximum total sanitized characters across all inline preview items.
 const MAX_TOTAL_PREVIEW_CHARS: usize = 1500;
 
-/// Reminder appended to doorbell hooks: Worker admission is policy-owned.
-const WORKER_POLICY_HINT: &str =
-    "Check \"$TEAROOM_CLI\" worker policy show for allowed Agents and models before spawning a Worker; never bypass that policy.";
-
-/// Optional prompt injected when the owner enables Worktree preference in Settings.
+/// Optional prompt injected when the owner enables Worktree preference in
+/// Settings: on session start and on Task handoffs, where it applies.
 const WORKTREE_PROMPT_HINT: &str =
     "Worktree preference is enabled: for Git repository Tasks, create a dedicated git worktree and branch for the Task first, then bind it with \"$TEAROOM_CLI\" task update --task <task> --workspace <worktree-path> so all work and Workers on that Task share it.\n";
-
-/// Task routing and delegation guidance injected whenever Task items appear in a Bot's inbox.
-const TASK_ROUTING_HINT: &str =
-    "Task items are in this inbox: inspect each referenced Task with \"$TEAROOM_CLI\" task show/read --task <task> and reply on that Task via \"$TEAROOM_CLI\" task note --task <task> --text \"...\" (never mix Task replies into Direct Chat).\n\
-     For rework on an existing Task, record new requirements back on that Task's comments (reopen it if closed) instead of opening duplicate Tasks, and prefer delegating heavier coding or research work to a Worker (\"$TEAROOM_CLI\" worker spawn --task <task> ...) in the Task's workspace to keep this warm session light.\n";
 
 /// Guidance injected when one or more Workers are blocked/errored on a terminal prompt.
 const WORKER_BLOCKED_HINT: &str =
@@ -47,17 +41,6 @@ pub(super) fn format_kind_counts<'a>(kinds: impl IntoIterator<Item = &'a str>) -
         .collect();
     parts.extend(counts.into_iter().map(|(k, n)| label(k, n)));
     parts.join(", ")
-}
-
-fn has_task_items(items: &[InboxItem]) -> bool {
-    items.iter().any(|item| {
-        item.kind == "worker_blocked"
-            || item.ref_id.starts_with("task:")
-            || item.source_key.starts_with("task_")
-            || item.source_key.starts_with("worker:")
-            || item.source_key.starts_with("worker_blocked:")
-            || item.summary.starts_with("Task #")
-    })
 }
 
 fn sanitize_preview(raw: &str) -> String {
@@ -243,26 +226,21 @@ pub(super) fn project_doorbell_with_store(
     } else {
         ""
     };
-    let task_guidance = if has_task_items(items) {
-        TASK_ROUTING_HINT
-    } else {
-        ""
-    };
     let blocked_guidance = if items.iter().any(|item| item.kind == "worker_blocked") {
         WORKER_BLOCKED_HINT
     } else {
         ""
     };
-    let handoff = if items
+    let has_handoff = items
         .iter()
-        .any(|item| item.source_key.starts_with("task_assignment:"))
-    {
+        .any(|item| item.source_key.starts_with("task_assignment:"));
+    let handoff = if has_handoff {
         "For each Task handoff, check that the Task is still open and assigned to you. Begin the work or delegate to a Worker before acknowledging it.\n"
     } else {
         ""
     };
     let (p, b) = (&m.project_id, &m.bot_id);
-    let worktree = if worktree_prompt {
+    let worktree = if worktree_prompt && (first || has_handoff) {
         WORKTREE_PROMPT_HINT
     } else {
         ""
@@ -287,13 +265,10 @@ pub(super) fn project_doorbell_with_store(
         .max()
         .map_or_else(|| "INBOX_SEQ".to_owned(), |s| s.to_string());
     format!(
-        "[TEAROOM HOOK] {} unread {word} in this Project{tail}\n{startup}{task_guidance}{blocked_guidance}{handoff}{preview_section}\
-If a request carries research, fix, implementation, or other progress intent, create or take the Task, then start it yourself or delegate to a Worker. Leave a Task in To do only when the request explicitly asks to record it for later or defer it.\n\
-{policy}\n\
+        "[TEAROOM HOOK] {} unread {word} in this Project{tail}\n{startup}{blocked_guidance}{handoff}{preview_section}\
 {worktree}\
 After handling the work and recording any Task progress or result, acknowledge the highest contiguous handled inbox_seq — either inline on your final reply with --ack-up-to {ack_seq} (on project send / task note) or via \"$TEAROOM_CLI\" project inbox ack --project {p} --bot {b} --up-to {ack_seq} — then end your turn.",
         m.unread,
-        policy = WORKER_POLICY_HINT,
     )
 }
 

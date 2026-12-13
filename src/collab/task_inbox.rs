@@ -140,16 +140,11 @@ mod tests {
         assert_eq!(rt.status(&t1_panel).unwrap(), PanelStatus::Missing);
         assert_eq!(rt.status(&t2_panel).unwrap(), PanelStatus::Missing);
 
-        // Tick 2 knocks the single warm Direct panel with Task routing guidance.
+        // Tick 2 knocks the single warm Direct panel with the Task items inline.
         pump.tick(&store, &rt, 2_000, 1_800_000).unwrap();
         assert_eq!(rt.submitted.borrow().len(), 1);
         assert_eq!(rt.submitted.borrow()[0].0, direct_panel);
-        assert!(rt.submitted.borrow()[0]
-            .1
-            .contains("Task items are in this inbox"));
-        assert!(rt.submitted.borrow()[0]
-            .1
-            .contains("task note --task <task>"));
+        assert!(rt.submitted.borrow()[0].1.contains("ref_id=task:"));
         store.ack_inbox(&direct, &bot.id, 3).unwrap();
 
         // Closing Task #1 and deleting Task #2 leave the Bot's shared Direct Chat warm terminal live.
