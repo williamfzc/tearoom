@@ -24,8 +24,8 @@
   --btn-primary-bg: #EBEBEB;
   --btn-primary-hover: #FFFFFF;
   --btn-primary-ink: #141414;
-  --accent: #529CCA;
-  --accent-soft: rgba(82, 156, 202, 0.14);
+  --accent: #78A860;
+  --accent-soft: rgba(120, 168, 96, 0.14);
   --warn: #E2A93B;
   --warn-bg: rgba(226, 169, 59, 0.11);
   --ok: #4DAB7A;
@@ -69,8 +69,8 @@
   --btn-primary-bg: #262626;
   --btn-primary-hover: #3B3B3B;
   --btn-primary-ink: #FFFFFF;
-  --accent: #2383E2;
-  --accent-soft: rgba(35, 131, 226, 0.10);
+  --accent: #4D7C3D;
+  --accent-soft: rgba(77, 124, 61, 0.10);
   --warn: #B4690E;
   --warn-bg: rgba(180, 105, 14, 0.09);
   --ok: #2B8A57;

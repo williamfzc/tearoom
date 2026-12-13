@@ -346,6 +346,6 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
 - **`theme.toml`** is an optional workspace configuration file holding
   `appearance` (`system` | `light` | `dark`), `theme` (`celadon` — retained as
   the default compatibility config key name while the visual palette is
-  untinted monochrome neutral with a restrained steel-blue micro-accent; legacy
+  untinted monochrome neutral with a restrained tea-green micro-accent; legacy
   preset names normalize to `celadon`), and optional `[dark]` / `[light]` CSS
   token overrides.
