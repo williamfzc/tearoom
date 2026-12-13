@@ -22,7 +22,8 @@ def cli(*args):
 
 def worker(mode):
     files = Path(os.environ["TEAROOM_TASK_FILES"])
-    (files / "started").write_text("yes")
+    with (files / "started").open("a") as starts:
+        starts.write(f"{os.environ['TEAROOM_WORKER']}\n")
     if mode == "recovery-first":
         while not (files / "release-first").exists():
             time.sleep(0.05)

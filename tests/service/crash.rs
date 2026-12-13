@@ -143,36 +143,30 @@ fn worker_launch_intent_survives_a_service_killed_before_hc_reply() {
     });
 
     sb.success(&["service", "start"]);
-    sb.wait_for("worker launch reconciled", || {
-        matches!(
-            sb.workers(&task)[0]["state"].as_str(),
-            Some("done" | "unconfirmed")
-        )
+    sb.wait_for("worker settled and terminal cleaned up", || {
+        let workers = sb.workers(&task);
+        workers
+            .first()
+            .is_some_and(|worker| worker["state"] == "done" && worker["cleaned_up"] == true)
     });
-    let history = json(&sb.success(&[
-        "hc",
-        "ls",
-        "--all",
-        "--label",
-        &format!("tearoom.worker={worker}"),
-        "--json",
-    ]));
-    let instances: Vec<_> = history["terminals"].as_array().unwrap().iter().collect();
-    assert_eq!(instances.len(), 1, "{instances:?}");
-    assert_eq!(instances[0]["address"], original_address);
+    let starts = sb.home.join("tasks").join(&task).join("files/started");
+    assert_eq!(fs::read_to_string(starts).unwrap(), format!("{worker}\n"));
+    let settled = &sb.workers(&task)[0];
+    assert_eq!(settled["hc_address"], original_address);
     let records = jsonl(&sb.success(&["task", "read", "--task", &task]));
-    assert_eq!(
-        records
-            .iter()
-            .filter(|r| r["content"]["type"] == "worker_spawn")
-            .count(),
-        1
-    );
-    assert_eq!(
-        records
-            .iter()
-            .filter(|r| r["content"]["type"] == "worker_done")
-            .count(),
-        1
-    );
+    let only = |kind: &str| {
+        let mut matching = records.iter().filter(|r| r["content"]["type"] == kind);
+        let record = matching
+            .next()
+            .unwrap_or_else(|| panic!("missing {kind}: {records:?}"));
+        assert!(matching.next().is_none(), "duplicate {kind}: {records:?}");
+        record
+    };
+    only("worker_spawn");
+    let report = only("worker_report");
+    assert_eq!(report["content"]["worker_id"], worker);
+    assert_eq!(report["content"]["text"], "verified artifact");
+    let done = only("worker_done");
+    assert_eq!(done["content"]["result_seq"], report["seq"]);
+    assert_eq!(done["content"]["text"], "verified artifact");
 }
