@@ -156,19 +156,18 @@ async fn one_tap_invitation_pairs_once_and_revokes_access() {
         send("/api/pair", json!({"token":token})).await.0,
         StatusCode::UNAUTHORIZED
     );
-    assert_eq!(
-        call(
-            app.clone(),
-            "/api/session",
-            "phone.example",
-            None,
-            None,
-            Some(cookie)
-        )
-        .await
-        .2["paired"],
-        true
-    );
+    let session = call(
+        app.clone(),
+        "/api/session",
+        "phone.example",
+        None,
+        None,
+        Some(cookie),
+    )
+    .await
+    .2;
+    assert_eq!(session["paired"], true);
+    assert_eq!(session["capabilities"]["terminal"], false);
     let response = app
         .clone()
         .oneshot(

@@ -128,7 +128,7 @@ fn paired(state: &RemoteState, headers: &HeaderMap) -> bool {
 
 async fn session(State(state): State<RemoteState>, headers: HeaderMap) -> Json<Value> {
     Json(
-        json!({ "paired": paired(&state, &headers), "mode": "remote", "host": state.lock().pairing.as_ref().map(|pairing| pairing.origin.clone()), "capabilities": { "openFiles": false, "localRemoteControl": false } }),
+        json!({ "paired": paired(&state, &headers), "mode": "remote", "host": state.lock().pairing.as_ref().map(|pairing| pairing.origin.clone()), "capabilities": { "openFiles": false, "localRemoteControl": false, "terminal": false } }),
     )
 }
 

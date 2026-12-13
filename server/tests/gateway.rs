@@ -1,6 +1,7 @@
 //! Integration tests for the headless HTTP, SSE, WS, and pairing gateway.
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -77,6 +78,73 @@ async fn invite_expiration_and_single_use_replay_are_rejected() {
     assert!(store.redeem_invite_at(&valid_token, None, 1006).is_err());
     assert!(store.revoke_device(&dev_id).unwrap());
     assert_eq!(store.authenticate_at(&raw_dev, 1007).unwrap(), None);
+}
+
+#[tokio::test]
+async fn browser_sessions_on_one_host_survive_pairing_and_logout_on_another_port() {
+    let mut cookies = Vec::new();
+    let mut apps = Vec::new();
+    for port in [7761, 7762] {
+        let host = format!("127.0.0.1:{port}");
+        let origin = format!("http://{host}");
+        let store = Arc::new(PairingStore::open_memory().unwrap());
+        let (_, token, _) = store.create_invite("phone", 120).unwrap();
+        let state = GatewayState::new(store, Default::default(), &origin, None, None).unwrap();
+        let app = router(state);
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/api/pair")
+                    .header(header::HOST, &host)
+                    .header(header::ORIGIN, &origin)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"token":token}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = res.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        cookies.push(cookie.to_owned());
+        apps.push((app, host, origin));
+    }
+    for (app, host, origin) in apps {
+        let jar = cookies.join("; ");
+        let session = app
+            .clone()
+            .oneshot(
+                Request::get("/api/session")
+                    .header(header::HOST, &host)
+                    .header(header::COOKIE, &jar)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let info = json_body(session).await;
+        assert_eq!(info["paired"], true);
+        assert_eq!(info["capabilities"]["terminal"], true);
+        let logout = app
+            .oneshot(
+                Request::post("/api/logout")
+                    .header(header::HOST, host)
+                    .header(header::ORIGIN, origin)
+                    .header(header::COOKIE, &jar)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cleared = logout.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert_eq!(
+            cleared.split_once('=').unwrap().0,
+            cookies.remove(0).split_once('=').unwrap().0
+        );
+    }
 }
 
 #[tokio::test]
@@ -199,6 +267,39 @@ async fn csrf_cookie_auth_revocation_and_desktop_command_refusal() {
     assert_eq!(snap.status(), StatusCode::OK);
     assert_eq!(json_body(snap).await["initialized"], json!(false));
 
+    // The browser sends Base64 JSON. The Store limit applies to decoded bytes.
+    let store = Store::open_or_init(dir.path()).unwrap();
+    let project = store.create_project("Uploads", &[]).unwrap();
+    let limit = tearoom::store::attachments::MAX_ATTACHMENT_BYTES;
+    for size in [limit, limit + 1] {
+        let payload = json!({
+            "project": project.id, "name": "example.bin", "mime": "application/octet-stream",
+            "data": STANDARD.encode(vec![0; size])
+        });
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/rpc/project_attachment_upload")
+                    .header(header::HOST, "127.0.0.1:7761")
+                    .header(header::ORIGIN, "http://127.0.0.1:7761")
+                    .header(header::COOKIE, &cookie_pair)
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        if size == limit {
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(json_body(response).await["size"], size);
+        } else {
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert!(json_body(response).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("exceeds"));
+        }
+    }
+
     // Desktop-only commands are refused.
     for cmd in ["project_files_open", "remote_start"] {
         let refused = app
@@ -261,17 +362,19 @@ async fn csrf_cookie_auth_revocation_and_desktop_command_refusal() {
 #[tokio::test]
 async fn bearer_auth_ws_ticket_single_use_and_sse_revision_bump() {
     let dir = tempfile::tempdir().unwrap();
-    let (state, pairings) = test_state(dir.path());
-    let watcher = spawn_change_watcher(state.clone());
-
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let app = router(GatewayState {
-        allowed_hosts: vec![addr.to_string()],
-        allowed_origins: vec![format!("http://{addr}")],
-        advertise: format!("http://{addr}"),
-        ..state
-    });
+    let pairings = Arc::new(PairingStore::open(dir.path()).unwrap());
+    let state = GatewayState::new(
+        pairings.clone(),
+        dir.path().to_owned(),
+        &format!("http://{addr}"),
+        None,
+        None,
+    )
+    .unwrap();
+    let watcher = spawn_change_watcher(state.clone());
+    let app = router(state);
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });

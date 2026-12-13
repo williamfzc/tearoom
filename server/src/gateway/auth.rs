@@ -42,6 +42,7 @@ pub struct GatewayState {
     pub allowed_hosts: Vec<String>,
     pub allowed_origins: Vec<String>,
     pub secure_cookie: bool,
+    cookie_name: String,
     pub ws_tickets: Arc<Mutex<HashMap<[u8; 32], WsTicket>>>,
     pub events_tx: broadcast::Sender<u64>,
     pub revision: Arc<AtomicU64>,
@@ -82,6 +83,7 @@ impl GatewayState {
             allowed_hosts,
             allowed_origins,
             secure_cookie: url.scheme() == "https",
+            cookie_name: cookie_name(&url),
             ws_tickets: Arc::new(Mutex::new(HashMap::new())),
             events_tx,
             revision: Arc::new(AtomicU64::new(1)),
@@ -177,7 +179,7 @@ pub async fn require_auth(
 }
 
 pub fn authenticate_headers(state: &GatewayState, headers: &HeaderMap) -> Option<String> {
-    let token = bearer_token(headers).or_else(|| cookie_token(headers, state.secure_cookie))?;
+    let token = bearer_token(headers).or_else(|| cookie_token(headers, &state.cookie_name))?;
     state.pairings.authenticate(token).ok().flatten()
 }
 
@@ -188,7 +190,7 @@ pub async fn session(State(state): State<GatewayState>, headers: HeaderMap) -> J
         "deviceId": device_id,
         "host": state.advertise,
         "mode": "remote",
-        "capabilities": { "openFiles": false, "localRemoteControl": false }
+        "capabilities": { "openFiles": false, "localRemoteControl": false, "terminal": true }
     }))
 }
 
@@ -219,7 +221,7 @@ pub async fn pair(
         Some(&device_id),
         &device_token,
         DEVICE_COOKIE_AGE_SECS,
-        state.secure_cookie,
+        &state,
     ))
 }
 
@@ -227,7 +229,7 @@ pub async fn logout(State(state): State<GatewayState>, headers: HeaderMap) -> Re
     if let Some(device_id) = authenticate_headers(&state, &headers) {
         let _ = state.pairings.revoke_device(&device_id);
     }
-    set_cookie_response(false, None, "", 0, state.secure_cookie)
+    set_cookie_response(false, None, "", 0, &state)
 }
 
 pub async fn ws_ticket(
@@ -256,16 +258,17 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     (!token.is_empty()).then_some(token)
 }
 
-fn cookie_name(secure: bool) -> &'static str {
-    if secure {
-        HTTPS_COOKIE
-    } else {
-        HTTP_COOKIE
+// Cookies ignore ports. Keep the usual HTTP and HTTPS names for existing pairings.
+fn cookie_name(url: &Url) -> String {
+    let https = url.scheme() == "https";
+    let base = if https { HTTPS_COOKIE } else { HTTP_COOKIE };
+    match (https, url.port_or_known_default()) {
+        (false, Some(7761)) | (true, Some(443)) | (_, None) => base.to_owned(),
+        (_, Some(port)) => format!("{base}_{port}"),
     }
 }
 
-fn cookie_token(headers: &HeaderMap, secure: bool) -> Option<&str> {
-    let target = cookie_name(secure);
+fn cookie_token<'a>(headers: &'a HeaderMap, target: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -280,10 +283,10 @@ fn set_cookie_response(
     device_id: Option<&str>,
     value: &str,
     age: u64,
-    secure: bool,
+    state: &GatewayState,
 ) -> Response {
-    let name = cookie_name(secure);
-    let secure_attr = if secure { "; Secure" } else { "" };
+    let name = &state.cookie_name;
+    let secure_attr = if state.secure_cookie { "; Secure" } else { "" };
     let cookie =
         format!("{name}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure_attr}");
     (

@@ -16,10 +16,11 @@ use axum::routing::{get, post};
 use axum::Router;
 
 const DEFAULT_BODY_LIMIT: usize = 1024 * 1024;
-const UPLOAD_BODY_LIMIT: usize = 16 * 1024 * 1024;
+// Base64 expands each three bytes to four. The remaining budget covers JSON metadata.
+const UPLOAD_BODY_LIMIT: usize =
+    tearoom::store::attachments::MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 + DEFAULT_BODY_LIMIT;
 
-/// Shared desktop RPC routes. The caller must apply its own authentication and boundary.
-pub fn desktop_rpc_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+fn upload_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route(
             "/api/rpc/project_attachment_upload",
@@ -30,7 +31,11 @@ pub fn desktop_rpc_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(|body| rpc::dispatch_upload(Path("task_attachment_upload".to_owned()), body)),
         )
         .layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT))
-        .route("/api/rpc/{command}", post(rpc::desktop_dispatch))
+}
+
+/// Shared desktop RPC routes. The caller must apply its own authentication and boundary.
+pub fn desktop_rpc_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    upload_routes().route("/api/rpc/{command}", post(rpc::desktop_dispatch))
 }
 
 /// Serve the same bundle as the headless gateway under the caller's boundary.
@@ -43,19 +48,7 @@ pub fn ui_routes<S: Clone + Send + Sync + 'static>(state: GatewayState) -> Route
 }
 
 pub fn router(state: GatewayState) -> Router {
-    let rpc_uploads = Router::new()
-        .route(
-            "/api/rpc/project_attachment_upload",
-            post(|body| rpc::dispatch_upload(Path("project_attachment_upload".to_owned()), body)),
-        )
-        .route(
-            "/api/rpc/task_attachment_upload",
-            post(|body| rpc::dispatch_upload(Path("task_attachment_upload".to_owned()), body)),
-        )
-        .layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT));
-
-    let protected = Router::new()
-        .merge(rpc_uploads)
+    let protected = upload_routes()
         .route("/api/rpc/{command}", post(rpc::dispatch))
         .route("/api/events", get(events::sse_events))
         .route("/api/ws-ticket", post(ws_ticket))
