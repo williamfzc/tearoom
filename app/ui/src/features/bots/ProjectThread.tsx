@@ -248,7 +248,7 @@ const Record = memo(function Record({ record, openAsk, onFocusAsk, entering, pro
 
 function Attention({ session, project, name, onTerminal, act }: { session: BotSession; project: string; name: string; onTerminal?: ProjectThreadProps["onTerminal"]; act(fn: () => Promise<unknown>): Promise<boolean> }) {
   const confirm = useConfirm();
-  const terminal = <button type="button" data-drawer-trigger className={session.live ? "primary" : "secondary"} onClick={() => onTerminal?.(project, session.bot, name)}>Open terminal</button>;
+  const terminal = onTerminal && <button type="button" data-drawer-trigger className={session.live ? "primary" : "secondary"} onClick={() => onTerminal?.(project, session.bot, name)}>Open terminal</button>;
   const restart = <button type="button" className="secondary" onClick={async () => {
     if (await confirm({ title: `Restart @${name}’s session?`, message: "It will start again automatically when there is unread work.", confirmLabel: "Fresh restart", danger: true })) {
       void act(() => transport.projectRestart({ project, bot: session.bot, confirm: true }));

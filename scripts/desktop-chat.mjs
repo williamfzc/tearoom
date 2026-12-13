@@ -56,7 +56,7 @@ async function runScenario(browser, { name, body, options = {} }) {
         } catch {}
         return { appearance: "system", theme: "celadon" };
       })(),
-      workerPolicy: { defaultAgent: "pi", allowCustomCommand: false, agents: { pi: { allowed: true, model: null } } },
+      workerPolicy: { defaultAgent: "pi", priority: ["pi"], allowCustomCommand: false, agents: { pi: { allowed: true, model: null } } },
       // Mirrors app/src/remote/mod.rs RemoteState: one invite plus one session.
       // suppressConnected lets a test hold the renderer's status stale until cancel.
       remote: { origin: null, connected: false, suppressConnected: false },
@@ -1598,23 +1598,24 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
     await page.locator("#workspace-view .wake-row .task-row-main").evaluate((node) => node.getBoundingClientRect().width >= 120));
 
   await page.evaluate(async ([did, bid]) => {
-    window.__MOCK__.ask(did, "Keep the question in the transcript scroll.", ["Yes", "No"]);
+    window.__MOCK__.ask(did, "Keep the question above the composer.", ["Yes", "No"]);
     await window.__TAURI_INTERNALS__.invoke("project_send", { project: did, as: bid, text: "First reply aligned at canvas left" });
     await window.__TAURI_INTERNALS__.invoke("project_send", { project: did, as: bid, text: "Second reply for minimap alignment check" });
   }, [directId, botId]);
   await page.locator("#rail-bots .rail-bot-item").first().click();
-  await page.waitForSelector(".thread-questions");
-  check("Direct Chat and its open questions share the transcript scroll and hide minimap on short threads", await page.evaluate(() => {
+  await page.waitForSelector(".ask-dock");
+  check("Direct Chat anchors questions to the composer and hides the minimap on short threads", await page.evaluate(() => {
     const view = document.getElementById("workspace-view");
     const records = document.querySelector(".thread-records");
-    const questions = document.querySelector(".thread-questions");
+    const askDock = document.querySelector(".ask-dock");
+    const composerDock = document.querySelector(".composer-dock");
     const title = document.querySelector("#workspace-view .room-title")?.getBoundingClientRect();
     const record = document.querySelector("#workspace-view .record-card:not(.is-owner)")?.getBoundingClientRect();
     const minimapCount = document.querySelectorAll("#workspace-view .thread-minimap").length;
     return getComputedStyle(view).overflow === "hidden"
       && getComputedStyle(records).overflowY === "auto"
-      && questions.parentElement === records
-      && !["auto", "scroll"].includes(getComputedStyle(questions).overflowY)
+      && askDock.parentElement === composerDock
+      && !["auto", "scroll"].includes(getComputedStyle(askDock).overflowY)
       && minimapCount === 0
       && typeof record?.left === "number"
       && Math.abs(record.left - title.left) <= 2;
@@ -1659,6 +1660,12 @@ scenario("Bot session reset and workspace runtime recovery", async (page, check)
     && (await page.locator(".runtime-status-card[data-runtime='hc']").textContent()).includes("Reachable")
     && (await page.locator(".runtime-recovery [role='alert']").textContent()).includes("cleanup failed"));
 
+  const disclosure = page.locator(".runtime-recovery-details summary");
+  await disclosure.click();
+  await page.locator("#workspace-notice [data-action='open-runtime-recovery']").click();
+  await page.waitForSelector(".runtime-recovery-details[open]");
+  check("the error shortcut reopens and focuses the visible runtime disclosure",
+    await disclosure.evaluate((node) => node === document.activeElement && node.getBoundingClientRect().bottom <= innerHeight));
   await page.getByRole("button", { name: "Restart service", exact: true }).click();
   await page.waitForFunction(() => window.__STATE__.calls.some((call) => call.cmd === "service_restart"));
   check("Restart service is wired to the runtime IPC surface",
@@ -1676,6 +1683,8 @@ scenario("Bot session reset and workspace runtime recovery", async (page, check)
 
 scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboard focus", async (page, check) => {
   await openWorkspace(page);
+  await page.locator("#mobile-nav-toggle").click();
+  await page.locator("#rail-scroll .rail-group").first().hover();
   await page.locator("#add-bot-btn").click();
   await page.waitForSelector("#modal-host:not([hidden]) .onboarding-card");
 
@@ -1706,6 +1715,7 @@ scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboar
     await page.evaluate(() => JSON.stringify(window.__STATE__.bots[0].command)
       === JSON.stringify(["late-agent", "--profile", "safe", "--model", "late-model"])));
 
+  await page.locator("#mobile-nav-toggle").click();
   await page.locator("#workspace-settings-button").click();
   await page.waitForSelector("#workspace-view .workspace-settings h1");
   check("global Settings is reachable from the workspace rail",
@@ -1794,9 +1804,11 @@ scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboar
     await page.locator("#workspace-view .workspace-settings [data-select-name='appearance']").getAttribute("data-value") === "light");
 
   // Narrow-viewport Task keyboard focus round-trip at the same 760x620 size.
+  await page.locator("#mobile-nav-toggle").click();
+  await page.locator("#rail-scroll .rail-group").last().hover();
   await createZeroBotProject(page, "Design Review");
   await createTask(page, "Review the desktop handoff", "Verify keyboard focus round-trip.");
-  const row = page.locator("#workspace-view .task-row").filter({ hasText: "Review the desktop handoff" });
+  const row = page.locator("#workspace-view .task-row").filter({ hasText: "Review the desktop handoff" }).locator(".task-row-hit");
   await page.getByRole("button", { name: "Close Task" }).press("Escape");
   await row.press("Enter");
   const close = page.getByRole("dialog", { name: "Review the desktop handoff" }).getByRole("button", { name: "Close Task" });

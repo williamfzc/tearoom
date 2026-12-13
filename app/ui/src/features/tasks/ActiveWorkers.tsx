@@ -18,7 +18,7 @@ const contentOf = (record?: RecordDto): Content => !record || typeof record.cont
 
 export function ActiveWorkers({ task, workers, onTerminal }: {
   task: TaskSummary | TaskDetail; workers: WorkerDto[];
-  onTerminal(workerId: string, label: string): void;
+  onTerminal?(workerId: string, label: string): void;
   mutate?(operation: () => Promise<unknown>): Promise<boolean>;
 }) {
   const active = workers.filter((worker) => ACTIVE_STATES.has(worker.state));
@@ -34,7 +34,8 @@ export function ActiveWorkers({ task, workers, onTerminal }: {
   return <section className="active-workers is-needs">
     <div className="needs-strip active-worker-needs">
       <div className="needs-strip-info"><span className="needs-strip-text">Needs you · {label}</span></div>
-      <button className="secondary" type="button" data-drawer-trigger onClick={() => onTerminal(blockedId, `${agent} · ${blockedId}`)}>Open terminal</button>
+      {onTerminal ? <button className="secondary" type="button" data-drawer-trigger onClick={() => onTerminal(blockedId, `${agent} · ${blockedId}`)}>Open terminal</button>
+        : <span>Open the terminal on the desktop.</span>}
     </div>
   </section>;
 }
@@ -47,7 +48,7 @@ function settledDotTone(ending: string): string {
 
 export function TaskWorkers({ workers, records, onTerminal, mutate }: {
   workers: WorkerDto[]; records: RecordDto[];
-  onTerminal(workerId: string, label: string): void;
+  onTerminal?(workerId: string, label: string): void;
   mutate(operation: () => Promise<unknown>): Promise<boolean>;
 }) {
   if (!workers.length) return <section className="worker-list"><p className="muted timeline-empty">No Workers yet.</p></section>;
@@ -72,24 +73,26 @@ export function TaskWorkers({ workers, records, onTerminal, mutate }: {
       const firstPromptLine = prompt.split("\n").map((line) => line.trim()).find(Boolean) || "";
       const liveActivity = (worker.panelActivity || "").trim()
         || (worker.state === "launching" ? "Launching…" : worker.state === "pending" ? "Queued" : "");
-      return <div className="active-worker-row is-clickable" key={worker.id} data-worker-id={worker.id}>
+      const details = <>
+        <span className="worker-row-meta">
+          <span className={`live-dot ${worker.state === "running" ? "is-working" : "is-waking"}`} role="img" aria-label={worker.state} />
+          <span className="active-worker-name" title={worker.id}>{agent}</span>
+          {model && <span className="worker-model" title={model}>{model}</span>}
+          <span className="worker-meta-seq">{worker.prompt_seq ? `e${worker.prompt_seq}` : ""}</span>
+          {worker.started_ms != null && <LiveTime since={worker.started_ms} className="worker-duration" />}
+          {onTerminal && <Icon name="terminal" size={13} className="direct-cue" />}
+        </span>
+        <span className="worker-row-lines">
+          <span className="active-worker-goal active-worker-summary" title={prompt || undefined}>{firstPromptLine || worker.id}</span>
+          {(liveActivity || worker.panelActivityTrail?.length) && <LiveActivityStream trail={worker.panelActivityTrail} detail={liveActivity} compact />}
+        </span>
+      </>;
+      return <div className={`active-worker-row${onTerminal ? " is-clickable" : ""}`} key={worker.id} data-worker-id={worker.id}>
         <div className="worker-row-head">
-          <button type="button" data-drawer-trigger className="worker-row-trigger"
+          {onTerminal ? <button type="button" data-drawer-trigger className="worker-row-trigger"
             aria-label={`Open ${agent} worker terminal`} title={`Open ${agent} worker terminal`}
-            onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}>
-            <span className="worker-row-meta">
-              <span className={`live-dot ${worker.state === "running" ? "is-working" : "is-waking"}`} role="img" aria-label={worker.state} />
-              <span className="active-worker-name" title={worker.id}>{agent}</span>
-              {model && <span className="worker-model" title={model}>{model}</span>}
-              <span className="worker-meta-seq">{worker.prompt_seq ? `e${worker.prompt_seq}` : ""}</span>
-              {worker.started_ms != null && <LiveTime since={worker.started_ms} className="worker-duration" />}
-              <Icon name="terminal" size={13} className="direct-cue" />
-            </span>
-            <span className="worker-row-lines">
-              <span className="active-worker-goal active-worker-summary" title={prompt || undefined}>{firstPromptLine || worker.id}</span>
-              {(liveActivity || worker.panelActivityTrail?.length) && <LiveActivityStream trail={worker.panelActivityTrail} detail={liveActivity} compact />}
-            </span>
-          </button>
+            onClick={() => onTerminal(worker.id, `${agent} · ${worker.id}`)}>{details}</button>
+            : <div className="worker-row-trigger">{details}</div>}
           <span className="worker-row-actions">
             <button className="danger-btn" type="button" disabled={worker.stop_requested}
               onClick={() => void mutate(() => transport.workerStop({ worker: worker.id }))}>Stop</button>

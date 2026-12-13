@@ -53,7 +53,7 @@ test("inspection loads on demand and only offers cleanup for orphan workers", { 
   await page.getByText('Orphan worker terminated.').waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.find(([cmd]) => cmd === 'runtime_cleanup_orphan')), ['runtime_cleanup_orphan', {address:'orphan'}]);
   await page.getByRole('button', { name: 'Clear finished' }).click();
-  await page.getByText('Finished records cleared.').waitFor();
+  await page.getByText('Cleared 2 finished records in this workspace.').waitFor();
   assert.ok(await page.evaluate(() => window.calls.some(([cmd]) => cmd === 'runtime_cleanup_finished')));
   const before = await page.evaluate(() => window.calls.length);
   await page.getByRole('button', { name: 'Refresh' }).click();

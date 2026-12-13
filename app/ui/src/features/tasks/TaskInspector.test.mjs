@@ -15,6 +15,7 @@ let TaskBotThreads;
 let TaskHeading;
 let TaskMeta;
 let TaskOverview;
+let ActiveWorkers;
 let TaskWorkers;
 let TaskWaitStrip;
 
@@ -49,7 +50,7 @@ before(async () => {
   ({ TaskBotThreads, TaskHeading } = await server.ssrLoadModule("/src/features/tasks/TaskInspector.tsx"));
   ({ TaskMeta } = await server.ssrLoadModule("/src/features/tasks/TaskMeta.tsx"));
   ({ TaskOverview } = await server.ssrLoadModule("/src/features/tasks/TaskDetailSections.tsx"));
-  ({ TaskWorkers } = await server.ssrLoadModule("/src/features/tasks/ActiveWorkers.tsx"));
+  ({ ActiveWorkers, TaskWorkers } = await server.ssrLoadModule("/src/features/tasks/ActiveWorkers.tsx"));
   ({ TaskWaitStrip } = await server.ssrLoadModule("/src/features/tasks/TaskWaitStrip.tsx"));
 });
 
@@ -185,4 +186,14 @@ test("Direct Manipulation: active TaskWorkers body opens terminal directly and k
   assert.match(waitHtml, /<button type="button" data-drawer-trigger="true" class="wait-strip-head is-clickable"[^>]*aria-label="Open Wait terminal"[\s\S]*?live-dot is-working[\s\S]*?class="direct-cue"/);
   assert.doesNotMatch(waitHtml, /terminal-trigger/);
   assert.match(waitHtml, />Run now<\/button><button type="button" class="secondary">Cancel wait<\/button>/);
+});
+
+test("desktop pairing keeps blocked Worker status and Stop without a terminal action", () => {
+  const workers = [{ id: "w-9", state: "running", panelStatus: "blocked", command: ["pi"] }];
+  const banner = renderToStaticMarkup(React.createElement(ActiveWorkers, { task: { needsYou: [] }, workers }));
+  const rows = renderToStaticMarkup(React.createElement(TaskWorkers, { workers, records: [], mutate: noopAsync }));
+  assert.match(banner, /Blocked terminal/);
+  assert.match(banner, /on the desktop/);
+  assert.match(rows, />Stop<\/button>/);
+  assert.doesNotMatch(banner + rows, /data-drawer-trigger|direct-cue/);
 });

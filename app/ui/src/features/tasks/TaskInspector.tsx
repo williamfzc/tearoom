@@ -24,7 +24,7 @@ export interface TaskInspectorProps {
   tasks: TaskSummary[]; onTask(id: string): void; waitingWake?: ProjectWake | null;
   records: RecordDto[]; workers: WorkerDto[]; onClose(): void;
   activeFile?: string | null; onOpenFile?(target: PreviewTarget): void;
-  onTerminal(workerId: string, label: string): void;
+  onTerminal?(workerId: string, label: string): void;
   onBotTerminal?(projectId: string, botId: string, label: string): void;
   onWakeTerminal?(project: string, seq: number, occurrence: number): void;
   onDelete(taskId: string): Promise<void>;

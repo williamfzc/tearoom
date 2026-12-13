@@ -20,7 +20,7 @@ function StatusCard({ name, label, state, detail, tone }: {
   </div>;
 }
 
-export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<void> | void }) {
+export function RuntimeRecovery({ openRequest, onRecovered }: { openRequest?: number; onRecovered?: () => Promise<void> | void }) {
   const [status, setStatus] = useState<RuntimeStatus>();
   const [failure, setFailure] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -42,13 +42,21 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
     if (expanded) void refresh();
   }, [expanded, refresh]);
 
-  async function operate(action: () => Promise<unknown>, success: string) {
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!openRequest) return;
+    setExpanded(true);
+    disclosure.current?.querySelector("summary")?.focus();
+    disclosure.current?.scrollIntoView({ block: "start" });
+  }, [openRequest]);
+
+  async function operate<T>(action: () => Promise<T>, success: string | ((result: T) => string)) {
     setBusy(true);
     setFeedback("");
     try {
-      await action();
+      const result = await action();
       setArmed(false);
-      setFeedback(success);
+      setFeedback(typeof success === "string" ? success : success(result));
       await refresh();
       await onRecovered?.();
     } catch (error) { setFeedback(errorText(error)); }
@@ -65,7 +73,7 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
       <h2 className="settings-section-title">Runtime &amp; recovery</h2>
       <p className="settings-section-desc">Local delivery service and hc terminal runtime.</p>
     </header>
-    <details className="settings-disclosure runtime-recovery-details" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <details ref={disclosure} className="settings-disclosure runtime-recovery-details" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary><Icon name="chevron" size={13} className="disclosure-chevron" />Inspect runtime status{summaryNote}</summary>
       <div className="settings-subpanel">
         <button type="button" className="secondary" disabled={busy} onClick={() => void refresh()}>Refresh</button>
@@ -90,7 +98,8 @@ export function RuntimeRecovery({ onRecovered }: { onRecovered?: () => Promise<v
                 await refresh();
                 throw new Error(`Cleared ${result.removed}; ${result.errors.join("; ")}`);
               }
-            }, "Finished records cleared.")}>Clear finished</button>}
+              return result.removed;
+            }, (count) => `Cleared ${count} finished records in this workspace.`)} title="Clear finished records in this workspace">Clear finished</button>}
         </div>}
         {status?.hc?.sessions && <ul className="runtime-sessions" aria-label="Runtime sessions">
           {status.hc.sessions.filter((session) => session.kind !== "external").map((session) => <li key={session.address}>

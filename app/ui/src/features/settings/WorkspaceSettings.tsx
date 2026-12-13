@@ -21,6 +21,7 @@ interface WorkspaceSettingsProps {
   path: string;
   agents?: AgentDto[];
   policy?: WorkerPolicy;
+  recoveryRequest?: number;
   onSave?: (policy: WorkerPolicy) => Promise<{ policy?: WorkerPolicy } | void>;
   onRecovered?: () => void | Promise<void>;
 }
@@ -30,7 +31,7 @@ const SETTINGS_SECTIONS = [
   { id: "settings-agents", label: "Workers / Agents", icon: "cpu" },
   { id: "settings-advanced", label: "Advanced", icon: "pulse" },
 ] as const;
-export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, onSave, onRecovered }: WorkspaceSettingsProps) {
+export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, recoveryRequest, onSave, onRecovered }: WorkspaceSettingsProps) {
   const [sendMode, setPreferredSendMode] = useState(sendModePreference());
   const [sendModeFeedback, setSendModeFeedback] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
@@ -114,7 +115,7 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
             {transport.capabilities.localRemoteControl ? <RemoteAccess /> : <RemoteSessionInfo />}
           </div>
           <div id="settings-agents"><WorkerAccess initialAgents={agents} policy={policy || DEFAULT_POLICY} onSave={onSave} /></div>
-          <div id="settings-advanced"><RuntimeRecovery onRecovered={onRecovered} /></div>
+          <div id="settings-advanced" onFocus={() => setActiveSection("settings-advanced")}><RuntimeRecovery openRequest={recoveryRequest} onRecovered={onRecovered} /></div>
         </div>
       </div>
     </>

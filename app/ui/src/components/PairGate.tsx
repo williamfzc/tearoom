@@ -14,6 +14,7 @@ function extractToken(raw: string): string {
 
 export function RemoteRoot() {
   const [status, setStatus] = useState<"checking" | "paired" | "unpaired">("checking");
+  const [terminalAccess, setTerminalAccess] = useState(false);
   const [host, setHost] = useState(location.origin);
   const [notice, setNotice] = useState("");
   const [input, setInput] = useState("");
@@ -32,6 +33,7 @@ export function RemoteRoot() {
         }
         const info = await transport.getSession();
         if (!active) return;
+        setTerminalAccess(info.capabilities?.terminal === true);
         if (info.host) setHost(info.host);
         setStatus(info.paired ? "paired" : "unpaired");
       } catch (error) {
@@ -49,7 +51,7 @@ export function RemoteRoot() {
     return () => { active = false; off(); };
   }, []);
 
-  if (status === "paired") return <Shell />;
+  if (status === "paired") return <Shell terminalAccess={terminalAccess} />;
   if (status === "checking") {
     return (
       <main className="gate">
@@ -66,6 +68,9 @@ export function RemoteRoot() {
     setNotice("");
     try {
       await transport.redeemInvite(token);
+      const info = await transport.getSession();
+      if (!info.paired) throw new Error("Pairing could not be verified.");
+      setTerminalAccess(info.capabilities?.terminal === true);
       setInput("");
       setStatus("paired");
     } catch (error) {

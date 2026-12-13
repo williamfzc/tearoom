@@ -39,7 +39,7 @@ export function TaskDetailSections({ task, loading, links, records, workers, bot
   task: TaskDetail | TaskSummary; loading?: boolean; links: TaskLinkProps; records: RecordDto[]; workers: WorkerDto[];
   bots: BotSummary[]; onReply: (record: RecordDto) => void;
   onOpenFile?: (target: PreviewTarget) => void;
-  onTerminal(workerId: string, label: string): void;
+  onTerminal?(workerId: string, label: string): void;
   mutate(operation: () => Promise<unknown>): Promise<boolean>;
   renderFiles: () => ReactNode;
   pendingNotes?: Array<{ key: string; text: string; seq?: number }>;

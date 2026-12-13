@@ -30,7 +30,7 @@ export interface SessionInfo {
   deviceId?: string | null;
   host?: string;
   mode?: string;
-  capabilities?: Partial<WorkspaceCapabilities>;
+  capabilities?: Partial<WorkspaceCapabilities> & { terminal?: boolean };
 }
 
 const textEncoder = new TextEncoder();
