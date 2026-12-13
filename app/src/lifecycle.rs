@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, ExitRequestApi, Manager, Runtime, Window, WindowEvent};
-use tearoom::collab::runtime::{is_tearoom_terminal, should_stop_hc};
+use tearoom::collab::runtime::{is_workspace_or_service_terminal, should_stop_hc};
 use tearoom::hc::HcClient;
 use tearoom::store::Store;
 
@@ -49,12 +49,10 @@ impl QuitCoordinator {
     }
 
     pub fn on_exit_requested(&self) -> ExitDecision {
-        match self.state.compare_exchange(
-            IDLE,
-            CONFIRMING,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        ) {
+        match self
+            .state
+            .compare_exchange(IDLE, CONFIRMING, Ordering::SeqCst, Ordering::SeqCst)
+        {
             Ok(_) => ExitDecision::StartQuit,
             Err(EXITING) => ExitDecision::AllowExit,
             Err(_) => ExitDecision::AlreadyInProgress,
@@ -211,21 +209,19 @@ fn shutdown_background_services() {
 /// and stops `hc` itself only when zero non-Tearoom live terminals remain.
 /// Never autostarts `hc`.
 pub fn cleanup_hc_after_service_stop(client: &HcClient, workspace_label: Option<&str>) {
+    if workspace_label.is_none() {
+        return;
+    }
+    let owned = |term: &Value| is_workspace_or_service_terminal(term, workspace_label);
     let Some(mut live) = list_hc_terminals(client, false) else {
         return;
     };
     let deadline = Instant::now() + Duration::from_secs(1);
     let mut killed = false;
-    while live
-        .iter()
-        .any(|term| is_tearoom_terminal(term, workspace_label))
-    {
+    while live.iter().any(&owned) {
         if !killed && Instant::now() + Duration::from_millis(500) >= deadline {
             killed = true;
-            for term in live
-                .iter()
-                .filter(|term| is_tearoom_terminal(term, workspace_label))
-            {
+            for term in live.iter().filter(|term| owned(term)) {
                 if let Some(addr) = term["address"].as_str() {
                     let _ = client.call_existing(
                         "terminal.kill",
@@ -248,7 +244,7 @@ pub fn cleanup_hc_after_service_stop(client: &HcClient, workspace_label: Option<
     if let Some(all_terms) = list_hc_terminals(client, true) {
         for term in all_terms
             .iter()
-            .filter(|t| t["state"] == "finished" && is_tearoom_terminal(t, workspace_label))
+            .filter(|t| t["state"] == "finished" && owned(t))
         {
             if let Some(addr) = term["address"].as_str() {
                 let _ = client.call_existing("terminal.rm", json!({"terminal": addr}), HC_TIMEOUT);

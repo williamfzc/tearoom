@@ -9,22 +9,26 @@ use std::collections::BTreeSet;
 /// than an external user session (such as Herdr `herdr.space`/`herdr.tab` or
 /// an unlabeled `zsh`).
 pub fn is_tearoom_terminal(term: &Value, workspace_label: Option<&str>) -> bool {
-    let labels = &term["labels"];
-    if labels["tearoom.service"].as_str() == Some("global") {
-        return true;
-    }
-    if labels["tearoom.probe"].as_str() == Some("true") {
-        return true;
-    }
-    workspace_label.is_some_and(|ws| labels["tearoom.workspace"].as_str() == Some(ws))
+    is_workspace_or_service_terminal(term, workspace_label)
+        || term["labels"]["tearoom.probe"].as_str() == Some("true")
 }
 
-/// Returns true only when zero non-Tearoom live terminals remain in `hc`,
-/// making it safe to stop the shared `hc` daemon on Tearoom quit.
+/// Returns true only when the terminal carries this workspace's exact label.
+pub fn is_workspace_terminal(term: &Value, workspace_label: Option<&str>) -> bool {
+    workspace_label.is_some_and(|ws| term["labels"]["tearoom.workspace"].as_str() == Some(ws))
+}
+
+/// Returns true for this workspace's terminals and the shared Tearoom service.
+pub fn is_workspace_or_service_terminal(term: &Value, workspace_label: Option<&str>) -> bool {
+    is_workspace_terminal(term, workspace_label)
+        || term["labels"]["tearoom.service"].as_str() == Some("global")
+}
+
+/// Returns true only when no external or unscoped live terminals remain in `hc`.
 pub fn should_stop_hc(terminals: &[Value], workspace_label: Option<&str>) -> bool {
     !terminals.iter().any(|term| {
         let live = term["state"].as_str().is_none_or(|state| state == "live");
-        live && !is_tearoom_terminal(term, workspace_label)
+        live && !is_workspace_or_service_terminal(term, workspace_label)
     })
 }
 
@@ -125,6 +129,22 @@ mod tests {
             &json!({"name": "tr-bot", "labels": {"tearoom.workspace": "ws-main"}}),
             None
         ));
+        assert!(is_workspace_terminal(
+            &json!({"labels": {"tearoom.workspace": "ws-main"}}),
+            ws
+        ));
+        assert!(!is_workspace_terminal(
+            &json!({"labels": {"tearoom.workspace": "ws-other"}}),
+            ws
+        ));
+        assert!(!is_workspace_terminal(
+            &json!({"labels": {"tearoom.workspace": "ws-main"}}),
+            None
+        ));
+        assert!(!is_workspace_or_service_terminal(
+            &json!({"labels": {"tearoom.probe": "true"}}),
+            ws
+        ));
     }
 
     #[test]
@@ -133,15 +153,21 @@ mod tests {
         assert!(should_stop_hc(&[], ws));
         assert!(should_stop_hc(&[], None));
         assert!(should_stop_hc(
-            &[json!({"address": "t1", "name": "tearoom-service", "state": "live", "labels": {"tearoom.service": "global"}})],
+            &[
+                json!({"address": "t1", "name": "tearoom-service", "state": "live", "labels": {"tearoom.service": "global"}})
+            ],
             ws
         ));
         assert!(should_stop_hc(
-            &[json!({"address": "t2", "name": "zsh", "state": "finished", "labels": {"herdr.space": "s1"}})],
+            &[
+                json!({"address": "t2", "name": "zsh", "state": "finished", "labels": {"herdr.space": "s1"}})
+            ],
             ws
         ));
         assert!(!should_stop_hc(
-            &[json!({"address": "t8", "name": "zsh", "state": "live", "labels": {"herdr.space": "s1", "herdr.tab": "t1"}})],
+            &[
+                json!({"address": "t8", "name": "zsh", "state": "live", "labels": {"herdr.space": "s1", "herdr.tab": "t1"}})
+            ],
             ws
         ));
         assert!(!should_stop_hc(
@@ -149,7 +175,13 @@ mod tests {
             ws
         ));
         assert!(!should_stop_hc(
-            &[json!({"address": "t10", "name": "tr-bot", "state": "live", "labels": {"tearoom.workspace": "ws-other"}})],
+            &[
+                json!({"address": "t10", "name": "tr-bot", "state": "live", "labels": {"tearoom.workspace": "ws-other"}})
+            ],
+            ws
+        ));
+        assert!(!should_stop_hc(
+            &[json!({"address": "probe", "state": "live", "labels": {"tearoom.probe": "true"}})],
             ws
         ));
     }

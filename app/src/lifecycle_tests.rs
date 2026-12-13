@@ -71,7 +71,13 @@ fn active_worker_count_reads_isolated_store() {
 }
 
 #[cfg(unix)]
-fn mock_hc(replies: Vec<Value>) -> (tempfile::TempDir, HcClient, std::thread::JoinHandle<Vec<Value>>) {
+fn mock_hc(
+    replies: Vec<Value>,
+) -> (
+    tempfile::TempDir,
+    HcClient,
+    std::thread::JoinHandle<Vec<Value>>,
+) {
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("mock-hc.sock");
     let listener = UnixListener::bind(&sock).unwrap();
@@ -84,7 +90,10 @@ fn mock_hc(replies: Vec<Value>) -> (tempfile::TempDir, HcClient, std::thread::Jo
                 match listener.accept() {
                     Ok((stream, _)) => break stream,
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(Instant::now() < deadline, "mock_hc timed out waiting for client call");
+                        assert!(
+                            Instant::now() < deadline,
+                            "mock_hc timed out waiting for client call"
+                        );
                         std::thread::sleep(Duration::from_millis(10));
                     }
                     Err(e) => panic!("mock_hc accept failed: {e}"),
@@ -121,7 +130,10 @@ fn cleanup_removes_finished_tearoom_records_and_stops_hc_when_empty() {
     ]);
     cleanup_hc_after_service_stop(&client, Some("ws-1"));
     let calls = server.join().unwrap();
-    let methods: Vec<&str> = calls.iter().map(|c| c["method"].as_str().unwrap()).collect();
+    let methods: Vec<&str> = calls
+        .iter()
+        .map(|c| c["method"].as_str().unwrap())
+        .collect();
     assert_eq!(
         methods,
         vec![
@@ -155,10 +167,18 @@ fn cleanup_leaves_shared_hc_running_when_herdr_terminal_is_live() {
     ]);
     cleanup_hc_after_service_stop(&client, Some("ws-1"));
     let calls = server.join().unwrap();
-    let methods: Vec<&str> = calls.iter().map(|c| c["method"].as_str().unwrap()).collect();
+    let methods: Vec<&str> = calls
+        .iter()
+        .map(|c| c["method"].as_str().unwrap())
+        .collect();
     assert_eq!(
         methods,
-        vec!["terminal.list", "terminal.list", "terminal.rm", "terminal.list"]
+        vec![
+            "terminal.list",
+            "terminal.list",
+            "terminal.rm",
+            "terminal.list"
+        ]
     );
     assert_eq!(calls[2]["params"]["terminal"], "t1");
 }

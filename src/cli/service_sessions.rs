@@ -95,11 +95,20 @@ pub(super) fn kill_orphan(address: &str) -> Result<Value> {
 }
 
 pub(super) fn clean_finished() -> Result<Value> {
+    let store = Store::open_default()?;
+    let workspace = workspace_label(store.root())?;
     let client = HcClient::from_env()?;
-    let terminals = list(&client, true)?;
+    clean_finished_for_workspace(&client, &workspace)
+}
+
+fn clean_finished_for_workspace(client: &HcClient, workspace: &str) -> Result<Value> {
+    let terminals = list(client, true)?;
     let mut removed = 0;
     let mut errors = Vec::new();
-    for terminal in terminals.iter().filter(|t| t["state"] == "finished") {
+    for terminal in terminals.iter().filter(|t| {
+        t["state"] == "finished"
+            && crate::collab::runtime::is_workspace_terminal(t, Some(workspace))
+    }) {
         let Some(address) = terminal["address"].as_str() else {
             continue;
         };
@@ -136,8 +145,7 @@ pub(super) fn clean_finished_tearoom(workspace_label: Option<&str>, wait_service
         return;
     };
     for terminal in terminals.iter().filter(|t| {
-        t["state"] == "finished"
-            && crate::collab::runtime::is_tearoom_terminal(t, workspace_label)
+        t["state"] == "finished" && crate::collab::runtime::is_tearoom_terminal(t, workspace_label)
     }) {
         if let Some(address) = terminal["address"].as_str() {
             let _ = client.call_existing("terminal.rm", json!({"terminal": address}), TIMEOUT);
@@ -188,5 +196,49 @@ mod tests {
             classify(&json!({"name":"tearoom-service"}), "workspace", &[])["kind"],
             "service"
         );
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    use std::thread;
+
+    #[test]
+    fn cleanup_finished_removes_only_finished_records_for_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("hc.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = thread::spawn(move || {
+            let mut calls = Vec::new();
+            for reply in [
+                json!({"jsonrpc":"2.0","id":1,"result":{"terminals":[
+                    {"address":"external","state":"finished","labels":{"herdr.space":"s1"}},
+                    {"address":"other-workspace","state":"finished","labels":{"tearoom.workspace":"ws-other"}},
+                    {"address":"current-workspace","state":"finished","labels":{"tearoom.workspace":"ws-current"}},
+                    {"address":"live-current","state":"live","labels":{"tearoom.workspace":"ws-current"}}
+                ]}}),
+                json!({"jsonrpc":"2.0","id":1,"result":{"removed":true}}),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                calls.push(serde_json::from_str::<Value>(&line).unwrap());
+                writeln!(stream, "{reply}").unwrap();
+            }
+            calls
+        });
+        let client = HcClient::new(socket);
+
+        let result = clean_finished_for_workspace(&client, "ws-current").unwrap();
+
+        assert_eq!(result["removed"], 1);
+        let calls = server.join().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["method"], "terminal.list");
+        assert_eq!(calls[1]["method"], "terminal.rm");
+        assert_eq!(calls[1]["params"]["terminal"], "current-workspace");
     }
 }

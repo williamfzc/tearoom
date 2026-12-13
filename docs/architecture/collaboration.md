@@ -3,7 +3,7 @@ type: architecture
 title: Project Bot sessions and unified mailbox push-hook delivery
 description: Model B unified Bot warm sessions (Direct Project session + parallel Workers), read-only mailboxes with explicit ack, aggregated doorbell push hooks, Task-based recovery, idle release, and local service.
 tags: [architecture, collaboration, hc, inbox, hooks]
-timestamp: 2026-12-12
+timestamp: 2026-12-13
 ---
 
 # Bot sessions and unified mailbox push-hook delivery
@@ -309,6 +309,10 @@ flowchart TD
   unrelated processes; automatic hc crash recovery remains a separate gap.
 
 ## State machine and invariants
+
+Manual [finished session cleanup](../reference/cli.md#service-agent-hc-and-skill)
+requires both a finished state and the exact workspace label. An address,
+terminal name or global service label alone never authorizes removal.
 
 The Bot mailbox, doorbell knock, and warm session lifecycle lives in
 `src/store/inbox.rs`, `src/store/knocks.rs`, and `src/collab/inbox.rs`:

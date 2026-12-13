@@ -175,7 +175,12 @@ fn start_hc_service_terminal() -> Result<bool> {
 }
 
 pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
-    let usage = "Usage: tearoom service <start|status|stop|restart|restart-hc|inbox|reset-knock>";
+    let usage = "Usage: tearoom service <start|status|stop|restart|restart-hc|cleanup-orphan|cleanup-finished|inbox|reset-knock>\n       \
+         tearoom service restart-hc --confirm\n       \
+         tearoom service cleanup-orphan --address <address>\n       \
+         tearoom service cleanup-finished\n       \
+         tearoom service inbox [--project <project> | --task <task>] [--bot <bot>]\n       \
+         tearoom service reset-knock (--project <project> | --task <task>) --bot <bot>";
     let Some((action, rest)) = args.split_first() else {
         bail!("{usage}")
     };
@@ -191,12 +196,7 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
         "inbox" | "reset-knock" => parse(rest, &["project", "task", "bot"], &[])?,
         _ => bail!("unknown service command {action:?}"),
     };
-    if parsed.help(
-        "Usage: tearoom service <start|status|stop|restart|restart-hc|inbox|reset-knock>\n       \
-         tearoom service restart-hc --confirm\n       \
-         tearoom service inbox [--project <project> | --task <task>] [--bot <bot>]\n       \
-         tearoom service reset-knock (--project <project> | --task <task>) --bot <bot>",
-    ) {
+    if parsed.help(usage) {
         return Ok(());
     }
     parsed.no_positional()?;
