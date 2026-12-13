@@ -4,7 +4,7 @@ title: Releasing the Tearoom binary
 description: The public artifact contract, installation checks, and rollback boundary for Tearoom binaries.
 resource: .github/workflows/release.yml
 tags: [runbook, release, artifacts, security, rollback]
-timestamp: 2026-11-14
+timestamp: 2026-12-12
 ---
 
 # Releasing the Tearoom binary
@@ -14,6 +14,10 @@ repository. A binary is not a secrecy boundary: it can be reverse-engineered,
 so it must contain no credentials, private endpoints, or other secrets.
 
 ## Artifacts
+
+The [release workflow](../../.github/workflows/release.yml) packages the
+`tearoom` CLI. Use the [source builds](building.md) for the desktop app
+and `tearoom-server`. Neither is included in the CLI archive.
 
 Each versioned release carries four platform archives, `SHA256SUMS`, and
 `tearoom_vX.Y.Z_sbom.spdx.json`. The supported targets are:

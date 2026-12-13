@@ -3,7 +3,7 @@ type: reference
 title: App contract
 description: Authoritative contract for the optional Tauri desktop window under the Format-6 Bot, Project, Task, and Worker model.
 tags: [reference, app, desktop, contract]
-timestamp: 2026-12-12
+timestamp: 2026-12-13
 ---
 
 # App contract
@@ -27,12 +27,21 @@ Leaving Settings cancels a pending invitation. A paired phone can reload
 without scanning again. The session lasts up to eight hours and ends when the
 desktop disconnects it, the browser logs out, or the desktop app exits.
 
-The phone can read Projects, Bot chats, and Task activity, send messages and
-Task notes, answer Decisions, and change Task status. Writes use the same local
-operations as desktop writes, including retry deduplication. Terminals, local
-files, Agent and Worker configuration, and runtime recovery remain desktop-only.
+The desktop-hosted browser can read conversations, reply to Decisions,
+update Tasks, upload attachments and preview Project or Task files. Its
+[allowed operations](../../server/src/gateway/rpc.rs) also include stopping
+Workers and cleaning up orphaned or finished sessions. It cannot attach a
+terminal, launch a Worker directly, change Bot commands or set a local Task
+workspace path.
 
-The listener stays off until pairing starts. **Use a custom HTTPS address**
+A phone or computer browser can also connect directly to a
+[headless server](../architecture/remote-servers.md). That endpoint has
+separate device pairing and supports live terminals. It does not require
+the desktop app. Pair each headless server separately. See the
+[session cookie rules](../architecture/remote-servers.md#pairing-authentication-and-security-boundary)
+for same-host ports and upgrades.
+
+The desktop listener stays off until pairing starts. **Use a custom HTTPS address**
 accepts an owner-managed HTTPS origin with a certificate trusted by the phone.
 Its proxy forwards to `http://127.0.0.1:7761` and preserves the public `Host`.
 For same-computer testing, the custom address also accepts
@@ -40,6 +49,13 @@ For same-computer testing, the custom address also accepts
 while using the phone view.
 
 ## Desktop behavior
+
+On macOS, closing the window hides it. **Open Tearoom** in the menu bar or
+reopening the app restores it. Desktop-hosted phone access remains available
+while the app and machine are running. **Quit Tearoom** or `⌘Q` ends that
+access and requests local service shutdown. The normal macOS app prompts
+when it detects active Workers. See the
+[quit lifecycle](../architecture/desktop-frontend.md#state-machine-and-invariants).
 
 The desktop is one minimalist work window that decouples **Projects** (pure
 Task workspaces) from **Bots** (direct conversational command centers):
@@ -233,14 +249,12 @@ composers have no native resize corner.
   (`--settings-control-w`). **Appearance** (`system`, `light`, `dark`) applies to the workspace
   and terminal and persists in `$TEAROOM_HOME/theme.toml` (which also accepts
   optional `[dark]` and `[light]` token overrides). **Workers / Agents** shows
-  the Agents currently allowed for Task and Wake execution. An **Advanced ·
-  Runtime & recovery** disclosure stays collapsed when healthy and expands
-  automatically on runtime errors; it reports live Tearoom service and hc
-  reachability/socket state, offers **Restart service**, and guards **Restart
-  hc core** behind an inline second confirmation warning that active terminals
-  will close. A
-  non-empty workspace `serviceError` also adds a **Runtime & recovery** shortcut
-  to the error notice. Opening Settings scans local CLIs; **+ Add Agent** opens
+  the Agents currently allowed for Task and Wake execution. Under **Advanced → Runtime & recovery**, expand **Inspect runtime
+  status** to load service and `hc` status. **Restart hc core** requires
+  a second confirmation. [Clear finished](cli.md#service-agent-hc-and-skill)
+  reports how many records it cleared in this workspace. The **Runtime &
+  recovery** shortcut on a service error expands the status panel directly.
+  Opening Settings scans local CLIs; **+ Add Agent** opens
   a single-select dropdown menu of detected Agents (selecting an Agent adds it
   immediately),
   and added rows can carry a forced model or be removed. These permissions do

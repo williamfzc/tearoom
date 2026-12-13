@@ -17,12 +17,12 @@ Remaining acceptance against this Format-6 layout lives in
 | Layer | Package or owner | Responsibility |
 |---|---|---|
 | Domain | `src/core.rs` | `Bot`, `Project`, `Task`, `TaskStatus`, `Worker`, `WorkerState`, and `Record` types; ID generation; tag normalization; known-author rules; content compaction and idempotency fingerprints |
-| Persistence | `src/store.rs`, `src/store/{bots,projects,tasks,workers,records,inbox_db,wake_db,wake_rows}.rs` | Single global workspace root, Format-6 hybrid Store (`tearoom.sqlite` `user_version = 6` + `bots/`, `projects/<id>/files/`, `tasks/<id>/files/`), atomic `tasks.status` + `bot_inbox` + audit Record transactions |
+| Persistence | `src/store.rs`, `src/store/{bots,projects,tasks,workers,records,inbox_db,wake_db,wake_rows}.rs` | One workspace root per deployment, Format-6 hybrid Store (`tearoom.sqlite` `user_version = 6` + `bots/`, `projects/<id>/files/`, `tasks/<id>/files/`), atomic `tasks.status` + `bot_inbox` + audit Record transactions |
 | Application | `src/collab.rs`, `src/collab/{bot_home,runtime,wakes,wake_*}.rs`, `src/collab/dispatch/{inbox,idle,workers,worker_*,wake_*}.rs` | Bot-home cwd file generation (`AGENTS.md`/`CLAUDE.md`), `(Project, Bot)` mailbox doorbell knocking & idle release, one-shot Worker lifecycle (spawn, instance-bound settlement, diagnostic tail, inbox callbacks, crash reconciliation), Wake scheduler |
 | Application | `src/mentions.rs` | Addressing parser and single owner of Bot-name validity |
 | Outside | `src/hc.rs`, `src/hc/{socket,attach}.rs` | Embedded `herdr-core` JSON-RPC client and framed PTY attach (no Project/Task semantics) |
 | Outside | `src/cli.rs`, `src/cli/{bots,projects,tasks,workers,service*}.rs`, `src/main.rs` | CLI parsing and JSON/JSONL output, single-workspace service control, process entry |
-| Outside | `server/src/workspace/`, `app/src/`, `app/ui/` | Shared workspace read/write/CLI-runner layer (`server/src/workspace/cli_runner.rs` is the single place desktop and headless server invoke the `tearoom` CLI) and optional desktop Tauri window (`app/src/` thin IPC proxy + `app/ui/` React renderer) |
+| Outside | `server/src/workspace/`, `server/src/gateway/`, `app/src/`, `app/ui/` | Shared workspace commands and CLI runner, [browser gateways](remote-servers.md), Tauri IPC and window lifecycle, and React renderer |
 
 ## Layer boundaries
 
@@ -37,7 +37,7 @@ Remaining acceptance against this Format-6 layout lives in
   depend on `collab`. Owns Bot-home generated files, `(Project, Bot)` mailbox
   doorbell knocking, one-shot Worker execution and settlement, Wake scheduling,
   and live `Needs you` aggregation.
-- **Outside (`cli/`, `app/`, `hc/`):** peer human and machine interfaces that
+- **Outside (`cli/`, `server/`, `app/`, `hc/`):** peer human and machine interfaces that
   own formatting and UI transport, never shared invariants. All
   invariant-bearing desktop mutations invoke the `tearoom` CLI so validation,
   service activation, and refusal wording keep one owner. `tearoom hc update`

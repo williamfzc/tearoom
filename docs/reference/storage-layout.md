@@ -22,6 +22,7 @@ overridable via `TEAROOM_HOME`.
 ```text
 ~/.tearoom/                           (or $TEAROOM_HOME)
   tearoom.sqlite                      SQLite (WAL, user_version = 6)
+  .serve-pairings.sqlite              Headless gateway invites and device grants, when used
   theme.toml                          Optional appearance/theme preset & token overrides
   bots/
     <bot_id>/
@@ -336,13 +337,12 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
 ## File contracts
 
 - **`bots/<bot_id>/{SOUL.md,MEMORY.md,memory/,AGENTS.md,CLAUDE.md}`** stay
-  plain Markdown files read natively by Bot sessions; Workers never access
-  them.
+  plain Markdown files for Bot sessions. Workers have no Bot home.
 - **`projects/<project_id>/files/`** holds project-wide specs and reference
   documents (`TEAROOM_PROJECT_FILES`).
 - **`tasks/<task_id>/files/`** holds task-scoped deliverables, logs,
-  screenshots, and `.html` walkthroughs (`TEAROOM_TASK_FILES`), serving as the
-  default `cwd` for Workers bound to that Task.
+  screenshots, and `.html` walkthroughs (`TEAROOM_TASK_FILES`). The
+  [Worker working directory](../domain/concepts.md#worker) is independent.
 - **`theme.toml`** is an optional workspace configuration file holding
   `appearance` (`system` | `light` | `dark`), `theme` (`celadon` — retained as
   the default compatibility config key name while the visual palette is

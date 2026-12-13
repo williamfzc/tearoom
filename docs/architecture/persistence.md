@@ -36,7 +36,9 @@ transactional state:
     `task_bot_knocks`, and `active_task_bot_panels` remain in the schema only
     for backward compatibility with pre-Model-B Format-6 databases.
 - There are no per-project `.tearoom` directories, no Room hierarchy tables,
-  no JSON sidecar state files, and no credential/admission files.
+  no JSON sidecar state files, and no device credentials in the domain Store.
+  The [headless pairing database](../reference/storage-layout.md#workspace-layout-format-6)
+  belongs to the gateway.
 
 ## Ownership
 

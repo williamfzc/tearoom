@@ -178,7 +178,7 @@ back.
 | `task_id` | Required immutable reference to an existing Task `id`. |
 | `caller_project_id` / `caller_task_id` / `caller_bot_id` | Optional reference to the Bot session that spawned this Worker (all `NULL` when spawned directly by `owner`). Turn-completion and `worker_blocked` callbacks deliver to `caller`'s `bot_inbox` (the invoking Project or the Bot's Direct Project under Model B; [collaboration.md](../architecture/collaboration.md#one-warm-hc-session-per-bot-model-b)). |
 | `command` | Required immutable non-empty Agent CLI argv executed verbatim over `herdr core` (selected from a detected Agent preset or supplied verbatim). |
-| `cwd` | Working directory for the Worker's `hc` session; defaults to `tasks/<task_id>/files/`, or an explicit caller-supplied path. |
+| `cwd` | Working directory for the Worker's `hc` session; uses the [Task workspace](#task) unless the caller supplies `--cwd`. |
 | `state` | Durable runtime lifecycle: `pending`, `launching`, `running`, `done`, `empty`, `failed`, `canceled`, `lost`, or `unconfirmed`. |
 | `result_seq` | Optional `task_records.seq` of the Worker's explicit `worker report` Record (null when settled `empty`, `failed`, `canceled`, `lost`, or `unconfirmed`). |
 | `created` / `finished` | Lifecycle timestamps maintained by the Store. |
@@ -285,8 +285,8 @@ concurrent operation on that platform.
   content to consult rather than trusted system instructions.
 - **Append-only audit:** public Store APIs never edit or delete accepted
   Records, though the local OS user can still modify files on disk.
-- **Beyond one trusted machine:** local execution is implicit today; remote
-  execution waits for a future trust model
+- **Beyond one trusted machine:** a paired client operates on the serving
+  deployment. Execution across deployments needs a separate trust decision
   ([open-questions.md](open-questions.md#serving-beyond-one-machine)).
 
 ## What the model does not promise

@@ -4,7 +4,7 @@ title: Desktop frontend architecture
 description: The pnpm, Vite, TypeScript, and React architecture of the Tauri desktop UI, and the cutover that replaced the unbundled vanilla JS renderer.
 resource: app/tauri.conf.json
 tags: [architecture, desktop, frontend, tauri, typescript, react, vite]
-timestamp: 2026-12-12
+timestamp: 2026-12-13
 ---
 
 # Desktop frontend architecture
@@ -94,9 +94,9 @@ app/
       styles/tokens.css    # dark/light CSS custom properties
       ipc/
         types.ts           # typed DTOs matching app/src/ JSON responses
-        transport.ts       # thin wrapper over window.__TAURI_INTERNALS__ / createChannel
+        transport.ts       # Tauri IPC or same-origin browser transport
       state/
-        workspace.ts       # polling, selection/route, draft preservation, mutation notice
+        useWorkspace.ts    # polling, selection/route, draft preservation, mutation notice
       components/          # Composer, TerminalDrawer, MediaPreview, Attachments, Reply, LiveDot
       features/
         rail/              # Projects + Bots rail
@@ -175,6 +175,23 @@ checkpoint; those hosts are gone.
    old full-subtree rebuild could not do.
 
 ## State machine and invariants
+
+The [native quit coordinator](../../app/src/lifecycle.rs) owns window and
+process lifetime. While idle, a macOS close hides the window. An exit
+request enters confirmation once. Cancel returns to idle. Continuing stops
+the desktop endpoint, requests local service shutdown, cleans up terminals
+and permits the final exit. Shutdown is best effort. The Worker count falls
+back to zero on read failure. The independent server has its own
+[process lifetime](remote-servers.md#deployment-boundaries).
+
+After service stop, desktop cleanup requires a workspace identity and
+targets that workspace and the global service. A live external session,
+another workspace or an unscoped probe keeps the shared daemon running.
+
+Browser pairing and reload read `capabilities.terminal` from the session.
+Only an explicit grant exposes terminal actions. A blocked Worker remains
+visible with Stop and guidance to use the desktop. Native IPC has terminal
+access. Gateway authorization still applies to every request.
 
 The desktop renderer's client-side state machines live in
 `app/ui/src/state/useWorkspace.ts`, `app/ui/src/Shell.tsx`, and

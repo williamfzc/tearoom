@@ -1,10 +1,10 @@
 ---
 type: runbook
 title: Building and testing
-description: Build the single Tearoom binary and run its verification suites.
+description: Build the CLI, desktop app and headless server and run their verification suites.
 resource: Makefile
 tags: [runbook, build, testing]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # Building and testing
@@ -50,6 +50,29 @@ is recorded by hand in the [evaluation set](../evaluations.md). The remaining
 ignored tests (`tests/cli_hc.rs`, `tests/hc_rpc.rs`, `tests/panel_attach.rs`)
 each start an isolated hc core; run them explicitly when validating that
 boundary.
+
+## Run a headless deployment
+
+Build both executables from the same checkout. The [gateway](../architecture/remote-servers.md)
+runs the CLI for workspace operations. Keep them together or set `TEAROOM_CLI`
+to the absolute path of the matching executable.
+
+```bash
+make cli server-build
+./target/debug/tearoom-server serve
+```
+
+In a second shell with the same account and `TEAROOM_HOME`, run
+`./target/debug/tearoom-server pair` and open the single-use link locally.
+For another device, configure a reachable
+[private endpoint](../architecture/remote-servers.md#pairing-authentication-and-security-boundary)
+before issuing the invite. Pair each deployment independently.
+
+For unattended use, supervise the foreground `serve` process with the host's
+service manager. Set the same home and executable paths at boot. After a
+restart, check `tearoom-server pair list`, reopen the paired browser and
+verify the expected workspace. The gateway supervises `tearoom service`
+when the Store exists. It cannot restart itself after the host reboots.
 
 ## Desktop development
 

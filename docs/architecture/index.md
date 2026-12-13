@@ -19,7 +19,7 @@ proof lives in [../evaluations.md](../evaluations.md).
 | [wakes.md](wakes.md) | Standing Wake Records that let a Bot park on a command or time and be woken with the result |
 | [persistence.md](persistence.md) | Single-workspace Format-6 SQLite + filesystem persistence, atomic `tasks.status` + audit Records, clean-break discipline |
 | [desktop-frontend.md](desktop-frontend.md) | `pnpm` + Vite + TypeScript + React desktop UI architecture and the clean-break cutover record |
-| [remote-servers.md](remote-servers.md) | Proposed Host-as-Workspace architecture for headless `tearoom serve`, HTTP/SSE/WS transport, persistent pairing, and multi-host desktop clients |
+| [remote-servers.md](remote-servers.md) | Deployment boundaries, headless `tearoom-server`, device pairing, multi-host clients, and the mesh acceptance test |
 | [status.md](status.md) | Sole implementation-gap source ([Format-6 cutover](status.md#format-6-cutover)) |
 
 ## Open-source references

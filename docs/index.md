@@ -3,7 +3,7 @@ type: index
 title: Tearoom knowledge base
 description: Entry point to Tearoom's product design, implementation status, contracts, and evidence.
 tags: [index]
-timestamp: 2026-12-05
+timestamp: 2026-12-12
 ---
 
 # Tearoom documentation
@@ -15,6 +15,7 @@ This index only routes readers.
 ## Source hierarchy
 
 - [product.md](product.md) — authoritative product facts
+- [Deployment and access](architecture/remote-servers.md) — current gateways and the server plus laptop design
 - [architecture/status.md](architecture/status.md#format-6-cutover) — sole implementation-gap source
 - [evaluations.md](evaluations.md) — executable proof and hand-run evidence
 - [reference/](reference/index.md) — machine-facing CLI, app, storage, and Agent contracts

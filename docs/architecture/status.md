@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-12
+timestamp: 2026-12-13
 ---
 
 # Implementation status
@@ -20,10 +20,9 @@ Bot, Project, Task, and Worker contracts. The desktop uses the same Store and
 CLI and presents Bots Direct Chat (upper rail + decoupled Settings modal),
 decoupled Projects (pure Task boards in the lower rail), and a Task Side Peek
 with Completion criteria, inline `Status`/`Assignees`/`Tags` controls, a
-conditional active-Worker bar, Decision cards, and a unified chronological
-Timeline.
+Workers tab, blocked-terminal callout, Decision cards and Timeline.
 
-| Boundary | Automated proof | Remaining acceptance |
+| Boundary | Automated coverage | Remaining acceptance |
 |---|---|---|
 | Store and CLI | Format gate, entity and Record contract, status and inbox transactions, caller-controlled replay | Real-Agent journey evidence |
 | Desktop | Tauri IPC integration and Chromium renderer scenarios for first run → focused Thread composer, rail hierarchy, inline Task links and peek focus return, historical chat records, timeline scrolling, asks/Wakes, Worker lifecycle, board disclosures, and terminal overlays | Native desktop and real-Agent journey evidence |
@@ -32,37 +31,72 @@ Timeline.
 | Wakes | Project clocks (`now`/`at`/`in`/`every`/`cron`+IANA `tz`), command lifecycle, isolated `worker` wakes with `notify` restraint, `pause`/`resume`/`trigger` controls, `tearoom wake` CLI, Task wait binding, and replaced-Wake regression coverage | Real-Agent wait, release, resume, and scheduled Worker routine walk |
 
 Automated checks and historical Format-5 evidence are indexed in
-[evaluations.md](../evaluations.md). S1–S10 require fresh Format-6 real-Agent runs.
+[evaluations.md](../evaluations.md). All ten stories remain open. The
+registry distinguishes individual live-Agent
+observations from complete Format-6 journeys. A shipped script can still fail
+on the current revision.
 
 ## Known open gaps
 
-- Real-Agent hand-run validation for the 2026-12-07 `herdr-core` compatibility
-  and Wake upgrades (`agy` turn-2 `done` knock, bundled `opencode` OSC 7501
-  plugin, custom `hc` `ready: quiet` template Bot, `{prompt}` custom CLI
-  Worker, and live `cron` + isolated `worker` Wake routine) remains open;
-  unit, Tauri IPC, and embedded-`hc` service integration proofs pass.
-- [Browser remote access](../reference/app.md#browser-remote-access) supports
-  direct local-network pairing and an optional custom HTTPS origin. Phase 1a
-  headless `tearoom-server` and unified `app/ui/` HTTP/SSE/WS browser access
-  ([remote-servers.md](remote-servers.md)) are shipped and verified on Debian
-  Linux x86_64; Phase 1b (phone responsive polish and retiring `app/remote/`),
-  physical phone acceptance, and Phases 2–3 (multi-host desktop clients) remain
-  open.
-- Linux service/runtime verification, automatic hc-server crash recovery,
-  detached child process cleanup, and signed/notarized desktop bundles remain
-  open. Confirmed manual hc restart is available through
-  `tearoom service restart-hc --confirm` and Settings → **Runtime & recovery**.
-- The [background macOS smoke check](../evaluations.md#hand-run-evidence)
-  provides partial native desktop evidence. Visible titlebar dragging and
-  traffic-light clearance, and the real Chinese IME candidate window, remain
-  open.
-- The [desktop frontend cutover](desktop-frontend.md) is complete: one React
-  renderer over the Vite bundle owns the shell, navigation, Project Board, Bot
-  page, Task sections, Settings, Terminal, and shared editor. The vanilla JS
-  modules, transition hosts, `app/ui/vendor/`, and `scripts/build-composer.mjs`
-  are deleted. Verification evidence and the current Ubuntu check failure
-  are recorded in [evaluations.md](../evaluations.md#hand-run-evidence).
-- The desktop polls full Record histories to derive open asks, including the
-  direct-chat ask counts in the Bot rail. Poll cost grows with Record count.
-  `task list --project` can use the Project and status index. A workspace-wide
-  status filter still scans Tasks. Reopen on a visibly slow workspace.
+### Runtime recovery
+
+Automatic `hc` crash recovery remains open. The service error shortcut
+opens [runtime status](../reference/app.md) for manual recovery. Confirmed
+restart is available through [service commands](../reference/cli.md#command-surface).
+
+### Server and laptop
+
+- **Access.** Both [browser endpoints](../reference/app.md#browser-remote-access)
+  serve the shared UI. [Transport](../../app/ui/src/ipc/transport.ts) selects
+  local IPC or a single browser origin. The native app cannot select a server.
+  There is no combined navigation, per-home draft routing or independent
+  reconnect in one client. Separate browser sessions can coexist under the
+  [pairing rules](remote-servers.md#pairing-authentication-and-security-boundary). See the
+  [two-origin decision](../domain/open-questions.md#browser-remote-access).
+- **Identity.** The [headless session](../../server/src/gateway/auth.rs)
+  exposes an address and device grant. Neither identifies the Store across
+  re-pairing or an address change. The [desktop pairing](../../app/src/remote/pairing.rs)
+  holds one temporary browser session. Prove workspace identity before
+  persisting [combined client state](remote-servers.md#deployment-boundaries).
+- **Remote controls.** Browser terminal actions follow gateway capabilities.
+  Other controls still need the same treatment. Compare Bot creation,
+  Worker policy changes and service restart in the shared UI against the
+  [desktop allowlist](../../server/src/gateway/rpc.rs). Keep enforcement
+  on the server.
+- **Collaboration.** There is no deployment-to-deployment message path.
+  [Membership and Task assignment](../../src/store/schema.rs) require local
+  Bot rows, [author checks](../../src/store/streams.rs) resolve local IDs and
+  [inbox delivery](../../src/store/inbox.rs) targets the same Store. The
+  [remote Bot proposal](remote-servers.md#a-project-with-a-remote-bot-proposal)
+  needs all three boundaries plus a peer authorization decision. The local
+  inbox requires a local Project foreign key, so B cannot insert a request
+  for A's Project directly. Resolve how B retains the request and correlates
+  the reply without copying the Project before extending the inbox.
+- **Attachments.** CLI writes require existing
+  [references](../reference/cli.md#command-surface) and lack an equivalent
+  local file upload command.
+- **Distribution.** The [release workflow](../../.github/workflows/release.yml)
+  packages the CLI only. The server and desktop require [source builds](../operations/building.md).
+  Signed and notarized desktop bundles remain open.
+
+### Verification still needed
+
+- Run the [server and laptop journey](remote-servers.md#proof-plan) on a
+  physical phone and two machines. The Debian gateway run and mobile
+  viewport checks cover parts only. The old `app/remote/` UI remains on
+  disk but [desktop pairing](../../app/src/remote/http.rs) serves the shared
+  bundle. Retire the unused path.
+- Native macOS acceptance still needs window close, menu-bar reopen,
+  Worker quit cancellation, shared daemon preservation, traffic-light
+  clearance, titlebar dragging and a real Chinese IME candidate window.
+- Verify unattended Linux service recovery and detached child cleanup in
+  addition to the recorded Debian gateway smoke test. Check turn-two
+  delivery for `agy`, the bundled OpenCode plugin and quiet custom templates.
+- Complete [S1–S10](../domain/user-stories.md) with real Agents. In particular,
+  verify distinct-CLI review, interruption and high-volume recovery, idle
+  release with a live Wake, and delivery after a fresh Bot session. Also
+  verify the [self-development journey](../product.md#completion-standard).
+  Scripted Agents cannot establish these outcomes.
+- The desktop derives open asks from Record histories. Measure long-running
+  workspaces before aggregating multiple homes. Workspace-wide status
+  filtering still scans Tasks.

@@ -3,7 +3,7 @@ type: architecture
 title: Workers
 description: Task-bound one-shot execution instances over herdr core — instantiation, instance-bound settlement, diagnostic tail, inbox callbacks, and crash recovery.
 tags: [architecture, worker, execution, hc, orchestration]
-timestamp: 2026-12-07
+timestamp: 2026-12-13
 ---
 
 # Workers
@@ -41,13 +41,12 @@ A **Worker** is a temporary, stateless, **one-shot** execution instance — like
 an instance created from a class — bound strictly to one **Task**:
 
 - Instantiated from an Agent CLI command (via a detected preset or explicit
-  argv), a `prompt`, and an optional `cwd` (default `tasks/<task-id>/files/`).
-- Runs in its own dedicated `hc` terminal with zero coupling to any Bot's
-  `MEMORY.md` or Project conversation.
+  argv), a `prompt`, and an optional [working directory](../domain/concepts.md#worker).
+- Runs in its own `hc` terminal without inheriting a Bot session or home.
 - Writes interim notes and one explicit `worker report` onto its bound **Task**.
 - On settlement, freezes its result (or records `empty` with a bounded
   diagnostic terminal snapshot for troubleshooting), atomically inserts one
-  callback entry into `caller`'s `bot_inbox`, and tears down its `hc` terminal.
+  callback entry for an eligible Bot caller, and tears down its `hc` terminal.
   Any follow-up fix or independent review spawns a fresh Worker reading Task
   history and `tasks/<id>/files/`.
 
@@ -75,10 +74,9 @@ tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --comma
   `claude -p`, `trae`, `freebuff`, custom model scripts); see
   [agent-integration.md](../reference/agent-integration.md#onboarding-custom-models-and-unsupported-clis).
 
-- **Caller binding:** when invoked inside a Bot's `(Project, Bot)` session
-  (`TEAROOM_PROJECT` + `TEAROOM_ACTOR` set), `caller` is recorded automatically
-  as `(project_id, bot_id)`. When invoked by the owner directly, `caller` is
-  `owner` (`caller_project_id = NULL`, `caller_bot_id = NULL`).
+- **Caller binding:** for a Bot, `TEAROOM_TASK` takes precedence over
+  `TEAROOM_PROJECT`. With neither set, the Bot's Direct Project is used.
+  Owner launches have no Bot caller. See [callback routing](../domain/concepts.md#worker).
 - **Task status guard & atomic transition:** `worker spawn` runs through the
   Store's single Task transition boundary:
   - Refuses closed Tasks (`delivered` or `canceled`).
@@ -115,8 +113,8 @@ Strict write guards on `TEAROOM_WORKER`:
   creating wakes, canceling other Workers, or calling `worker spawn` is refused
   (exit 1). Intra-turn parallelism uses the Agent's own subagents; cross-turn
   splits are returned to the Bot via `worker report`.
-- Because a Worker has no `bots/<id>/` home, concurrent Workers never contend
-  on `MEMORY.md`.
+- These guards apply to Tearoom operations. An Agent process still has
+  the OS user's filesystem permissions. Workers must leave Bot memory alone.
 
 ## Lifecycle and settlement
 
@@ -284,12 +282,15 @@ Invariants:
   settles `empty` with diagnostic tail separate from `result_seq`; non-zero
   exit preserves exit evidence; Task closure persists stop intent and cleans up
   terminals; slot caps queue cleanly.
-- **Crash recovery:** kill process after `worker spawn` intent before `hc` ack
+- **Crash recovery:** the [lost launch reply test](../../tests/service/crash.rs)
+  counts mock process starts independently of terminal retention and checks
+  that one report and settlement refer to the original Worker after restart.
+  Further failure cases include a crash before `hc` acknowledgement
   (`unconfirmed`, no duplicate launch), kill mid-prompt (no duplicate prompt),
   kill after settlement commit before terminal kill (callback preserved in
   `bot_inbox`, terminal swept on restart), concurrent `task status --set
   delivered` vs `worker spawn` serialized cleanly in SQLite.
-- **Process-level & real Agent (`make journeys` + S3/S4/S8):** tested with at
+- **Process-level & real Agent (`make journeys` + S3/S4/S8):** verify with at
   least two real Coding Agent CLIs covering cold start, parallel Workers,
   aggregated inbox callback, distinct-CLI review Worker, and zero leftover `hc`
   terminals.

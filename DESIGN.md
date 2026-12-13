@@ -132,6 +132,8 @@ All spacing derives from the 4px scale (`--space-1` through `--space-8`). Every 
 
 ## Component Guardrails & Explicit Refusals
 
+- **[Multi-deployment navigation](docs/product.md#deployment-and-access) (design target).** Keep the single-deployment rail unchanged. In a combined list, distinguish ambiguous names with quiet home labels. Show an unavailable home in text, including on touch screens. Keep the destination visible before a consequential action. Avoid a permanent host picker above each list.
+
 - **No decorative gradients, rainbow avatars, or colored button blocks:** Primary buttons, rails, Bot avatars, and headers stay within the restrained untinted neutral surface palette (`--btn-primary-bg`, `--surface`, `--hover`); never introduce decorative gradients, multi-color Bot rainbows, or large saturated brand blocks.
 - **No heavy card-in-card nesting:** Lists and task groups use `1px` hairlines (`--border`) instead of boxed drop-shadow cards.
 - **No ad-hoc pixel spacing:** Use `--space-*` and layout tokens from `tokens.css`; never invent one-off margins or paddings that break shared axes.

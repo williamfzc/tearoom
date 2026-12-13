@@ -13,10 +13,15 @@ Tearoom lets you coordinate **Claude Code**, **Codex**, **Pi**, **OpenCode**, **
 
 - **Four clean primitives:** **Bots** (long-lived collaborators with persistent memory), **Projects** (Task containers and workspaces), **Tasks** (concrete deliverables with explicit status, assignees, decisions, and an append-only timeline), and **Workers** (disposable one-shot execution runs).
 - **Persistent memory without runaway context:** each Bot owns a Markdown home (`~/.tearoom/bots/<id>/` with `SOUL.md`, `MEMORY.md`, and `memory/`) and runs a warm Direct Chat session alongside optional closable Side sessions.
-- **Isolated execution over embedded `herdr core`:** Bots (or you) spawn one-shot **Workers** bound to a single Task. Each Worker runs in its own PTY, writes results back to the Task, notifies its caller on completion, and tears down cleanly without mutating any Bot's memory.
-- **Desktop app, CLI, and remote browser access:** use the Tauri + React desktop app (`app/`), drive everything from the `tearoom` CLI with full intent parity, pair a phone on your LAN, or run the headless `tearoom-server` (`server/`) on an always-on Linux devbox.
+- **Isolated execution over embedded `herdr core`:** Bots (or you) spawn one-shot **Workers** bound to a single Task. Each Worker runs in its own PTY, writes results back to the Task, notifies its caller on completion, and has no Bot home. [Worker isolation](docs/architecture/workers.md#worker-prompt-envelope-and-write-rules) does not sandbox filesystem access.
+- **Desktop app, CLI, and remote browser access:** use the Tauri + React desktop app (`app/`), manage the workspace from the `tearoom` CLI, pair a phone on your LAN, or run the headless `tearoom-server` (`server/`) on an always-on Linux devbox.
 - **Scheduled Wakes:** attach one-shot, interval, `cron` (with IANA timezone), or command-triggered Wakes to Projects, Bots, or waiting Tasks.
 - **Local-first by design:** one single-user SQLite + Markdown workspace under `~/.tearoom` (overridable via `TEAROOM_HOME`), with no hosted backend required.
+
+Each deployment works independently today. A phone or computer browser can
+open each reachable [paired endpoint](docs/reference/app.md#browser-remote-access)
+separately. A combined view and direct Bot communication across deployments
+are [design targets](docs/product.md#deployment-and-access).
 
 ## Supported Agents
 
@@ -59,8 +64,10 @@ make app-dev
 Build the headless server (`tearoom-server`):
 
 ```sh
-make server-build
+make cli server-build
 ```
+
+See [server startup and pairing](docs/operations/building.md#run-a-headless-deployment) for the two-executable setup.
 
 > Prebuilt binaries for earlier pre-cutover releases are archived on [GitHub Releases](https://github.com/williamfzc/tearoom/releases) (see the [release runbook](docs/operations/releasing.md)). `main` uses Format-6 SQLite storage (`~/.tearoom`) and exits with code `4` if pointed at a pre-cutover workspace rather than silently migrating it — move `~/.tearoom` aside or set `TEAROOM_HOME` to a fresh directory.
 

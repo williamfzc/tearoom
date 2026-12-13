@@ -3,7 +3,7 @@ type: decision
 title: Open questions
 description: Settled architectural choices and unsettled design/runtime questions under the Bot, Project, Task, and Worker model, with reopening conditions.
 tags: [domain, decision, open]
-timestamp: 2026-12-09
+timestamp: 2026-12-13
 ---
 
 # Open questions
@@ -105,9 +105,20 @@ Dated cutover decisions live in [../log.md](../log.md).
 ## Browser remote access
 
 The [browser remote access contract](../reference/app.md#browser-remote-access)
-defines direct local-network pairing and owner-managed HTTPS. Reopen a hosted
-relay only if verified off-network use needs it and the design settles who can
-read workspace traffic and how the owner can revoke access.
+defines the shipped pairing modes. Keep [client connections](../architecture/remote-servers.md#deployment-boundaries)
+direct. Reopen forwarding or a dedicated relay only after a real off-network
+journey fails on the available private network and the design settles access
+and revocation at each hop.
+
+The [browser transport](../../app/ui/src/ipc/httpTransport.ts) uses same-origin
+cookies, relative RPC and event URLs, and the page host for terminals.
+The [loopback trial](../evaluations.md#hand-run-evidence) confirmed two
+independent tabs and one external client using two device grants. Chromium
+blocked a direct read of the other origin from a gateway page. How can one client
+reach two paired origins while retaining per-host authorization, origin
+checks and independent revocation? Test reads, writes, event reconnect and
+logout from one page against two live endpoints. Include a sleeping laptop.
+Keep separate direct browser links available until this passes.
 
 ## Shared Bot home memory across concurrent Projects
 
@@ -119,12 +130,12 @@ cross-Project writes corrupt memory.
 
 ## Serving beyond one machine
 
-Local execution is implicit today, so Bot and Worker definitions carry no
-placeholder `device` field. For running Tearoom on an always-on server and
-controlling multiple machines from one desktop client, see the proposed
-`Host-as-Workspace` design in
-[remote-servers.md](../architecture/remote-servers.md), which keeps each
-workspace self-contained per host and defers cross-machine federated Workers.
+[Deployment communication](../product.md#deployment-and-access) is in scope.
+Before accepting a message from another deployment, decide how peers identify
+and revoke each other, which conversation may receive it, how its source is
+shown, and how retries after a lost reply avoid duplicate Records. Pairing an
+owner's browser grants no peer authority. Bot and Worker definitions carry
+no placeholder `device` field.
 Reopen cross-machine Worker execution only with an explicit remote target,
 transport, remote `hc` boundary, and scoped callback trust model without
 reintroducing removed v1 bearer tokens.

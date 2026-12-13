@@ -1,88 +1,98 @@
 ---
 type: architecture
 title: Remote servers and multi-host clients
-description: Proposed Host-as-Workspace architecture for headless tearoom serve, direct-connect HTTP/SSE/WS transport, persistent multi-device pairing, and multi-host desktop aggregation.
-tags: [architecture, remote, server, multi-host, pairing, proposal]
-timestamp: 2026-12-10
+description: Deployment ownership, browser gateways, proposed multi-host clients, and the acceptance boundary for communication between deployments.
+tags: [architecture, remote, server, multi-host, pairing]
+timestamp: 2026-12-13
 ---
 
 # Remote servers and multi-host clients
 
-> **Status:** **Phase 1a shipped** (`tearoom-server` headless server + unified
-> `app/ui/` HTTP/SSE/WS transport, verified on Debian Linux x86_64). Phase 1b
-> (mobile narrow-screen polish and retiring `app/remote/`) and Phases 2–3
-> (desktop server switcher and multi-host rail) remain proposed and unshipped.
-> The desktop app's existing same-network phone view remains documented in
-> [status.md](status.md) and [../reference/app.md](../reference/app.md#browser-remote-access).
+## Deployment boundaries
 
-This document defines how Tearoom can run headlessly on an always-on server
-(`tearoom serve`), serve full workspace capabilities directly to phones and
-browsers over a private network, and let the desktop app aggregate multiple
-machines in one window without changing Tearoom's domain model.
-
-**Concept budget:** zero new domain entities. `Bot`, `Project`, `Task`,
-`Worker`, and `Record` ([../product.md](../product.md)) stay unchanged. A
-remote server is strictly an Outside-layer connection target (`Host`).
-
-## Problem and mental model (`Host-as-Workspace`)
-
-The target workflow is a developer laptop (e.g. a Mac) paired with one or more
-always-on remote development hosts (e.g. a Linux devbox):
-
-- A phone browser must be able to connect directly to the devbox with full
-  workspace and terminal functionality even when the laptop is asleep or closed.
-- The laptop desktop app must be able to use Bots, Projects, Tasks, and live
-  terminals on both the local machine and the devbox seamlessly from one UI.
-
-**Design choice: `Host-as-Workspace`.** Every machine running Tearoom owns an
-independent, complete Format-6 workspace (`tearoom.sqlite`, `bots/`,
-`projects/`, `tasks/`, Wakes, and its own `herdr-core` `hc` daemon):
+The [product target](../product.md#deployment-and-access) separates two
+connections. A client accesses a deployment. A deployment can also be a
+peer of another deployment. Only the first connection exists today
+([implementation status](status.md#known-open-gaps)).
 
 ```text
-Phone browser ──────────────────────────────────┐
-                                                ▼ (HTTP + SSE/WS, direct)
-Desktop app ──┬── Local IPC ──► [Local Mac]   (local Bots / Projects / Tasks)
-              └── HTTP + WS ──► [Devbox]      (devbox Bots / Projects / Tasks)
+Phone client   ──────► Server deployment ◄────── Laptop client
+      │                       │                         │
+      │                ↕ peer messages                  │
+      └──────────────► Laptop deployment ◄──────────────┘
 ```
 
-Strict locality boundary:
+Each remote client arrow requires its own pairing. Laptop access to its
+local deployment uses IPC. A peer connection carries collaboration messages
+only. Pairing a phone to the server grants no access to the laptop.
+Use an existing LAN or private network such as a VPN or Tailscale for
+reachability. A client that cannot reach a home shows it as unavailable.
+It must never redirect a write to a different deployment.
 
-- Every Bot, Project, Task, Worker, Agent CLI binary, provider login, repository,
-  and deliverable file belongs to **one host**.
-- There are no cross-host Projects, no credential copying between machines, and
-  no remote-mounted workspace filesystems.
+Each deployment owns its Store, Bot homes, Projects, Tasks, files, Agent
+credentials and local `hc` sessions. A computer may run both a client and a
+deployment. A phone can access an always-on server without a laptop in the
+path. A desktop-hosted endpoint still depends on that desktop running.
 
-## Headless server process topology (`tearoom serve`)
+Keep connection details outside the four domain entities. Identify a target
+by its home and immutable local ID. Display names, addresses and short
+numbers such as `#1` can coincide or change. Keep drafts, cached reads,
+pending writes, terminal attachments and reconnect state scoped to the
+same home. Removing one pairing must leave the others usable.
 
-On a remote host, `tearoom serve` runs as a single Rust server process supervised
-by `systemd` or `launchd`, backed by the local Format-6 Store and `hc` daemon:
+**First client milestone (proposal).** Start with the laptop's local IPC
+and one paired server. Bind the connection to a stable workspace identity
+at pairing. A changed address must prove continuity. If a different Store
+appears at the same address, block writes and require explicit pairing.
+Never replay a draft or queued action into the replacement. Test the
+[phone origin boundary](../domain/open-questions.md#browser-remote-access)
+before committing to combined navigation on the web.
 
-```text
-Clients (Desktop app / Phone browser)
-        │
-        │  HTTP JSON + SSE + terminal WS (private LAN / VPN / Tailscale / SSH -L)
-        ▼
-┌──────────────────────────────────────────────────────────┐
-│  Devbox: tearoom serve (headless Rust binary)            │
-│   ├─ Axum gateway (auth / HTTP API / SSE / WS / UI dist) │
-│   └─ Collaboration pump (inbox / Worker settle / Wakes)  │
-└──────────────┬─────────────────────────┬─────────────────┘
-               │ SQLite WAL              │ Local Unix socket
-               ▼                         ▼
-    ~/.tearoom/tearoom.sqlite     herdr-core (hc daemon)
-    bots/ projects/ tasks/         ├─ PTY: (Project, Bot)
-                                   └─ PTY: active Workers
-```
+[Peer trust and delivery](../domain/open-questions.md#serving-beyond-one-machine)
+remain open. No shared SQLite file, replicated Project, credential copying,
+or remote Worker launch is required for that exchange.
 
-Two structural invariants govern the server:
+### A Project with a remote Bot (proposal)
 
-1. **PTYs live in `hc`, not in HTTP or WebSocket connections.** Client
-   disconnects, laptop sleep, or `tearoom serve` restarts never kill running
-   Agent processes. Clients re-attach to live `hc` panels on reconnect.
-2. **Clients never touch remote SQLite or `hc` sockets directly.** Every remote
-   read, mutation, and terminal attach passes through the `tearoom serve`
-   gateway so CLI, desktop, and phone share one validation and idempotency
-   boundary.
+A Project lives on A and a participating Bot lives on B. Both deployments
+apply their own rules. A decides who may post in the Project. B decides
+whether to accept a request for its Bot. A remote membership references the
+Bot by home and immutable ID. It does not create a second runnable Bot on A.
+
+Limit the first exchange to one Project, one addressed Bot and text replies.
+Authorize that direction explicitly on both homes. Reject other Projects,
+Bot identities and revoked grants, including on retry. The grant conveys
+no terminal, file, Task assignment or Worker authority.
+
+1. A appends the original Record and durably records the intended delivery
+   together. Network I/O stays outside the Store transaction.
+2. B accepts the request once into its local inbox and wakes its Bot. Only
+   the addressed context crosses the link. The Bot's home and credentials
+   stay on B. Acceptance does not mean the Bot has answered.
+3. A retrieves the reply, checks the peer, Bot and original request, and
+   appends a new Record in Project order before acknowledging receipt.
+   The original Record stays immutable. A can initiate both exchanges
+   when B cannot open a connection back to A.
+
+A timeout leaves delivery unconfirmed. Resend only if the receiving home
+can deduplicate the original request ID. Otherwise keep the outcome unknown.
+If A is offline, B can retain a reply but cannot assign a Project sequence
+or declare it published. No client or other deployment silently takes over.
+Orca's [remote group questions](https://github.com/stablyai/orca/blob/dae57c77e6d586f590a0672b16699cefe21e62d3/src/main/bots/bot-group-remote.ts#L169-L179)
+carry the human's authority and are never resent. Tearoom must preserve
+the actual sender when a Bot initiates an exchange. Transport, peer
+authorization and recovery policy remain open.
+
+## Headless server process topology (`tearoom-server serve`)
+
+For startup and pairing, see [Run a headless deployment](../operations/building.md#run-a-headless-deployment).
+
+The headless gateway serves one workspace and supervises a separate local
+`tearoom service` process. The service drives inbox delivery, Worker settlement,
+and Wakes. The gateway and service use the local Store. The `hc` daemon owns
+the PTYs, so closing a browser leaves the underlying Agent running. Browser
+clients use the gateway for workspace operations and terminal attachment.
+They never open SQLite or the `hc` socket directly.
 
 ### Crate and layer extraction
 
@@ -112,15 +122,13 @@ with zero Tauri, GTK, or WebKit dependencies:
 
 ## Connection and transport layer
 
-Instead of building a custom multiplexed binary RPC protocol, `tearoom serve`
-uses three orthogonal standard channels suited for direct corporate LAN, VPN,
-Tailscale, or `ssh -L` port-forwarded connections:
+The [headless router](../../server/src/gateway/mod.rs) exposes three channels.
 
-| Channel | Mechanism | Responsibility |
-|---|---|---|
-| **Control & CRUD** | HTTP JSON API | Typed routes matching `app/ui/src/ipc/transport.ts` (~45 operations), carrying `idempotency_key` for safe retries and streaming file uploads/previews directly without single-socket size budgets. |
-| **Change doorbell** | SSE (`GET /api/events`) | Emits minimal invalidation hints (`revision` and affected entity IDs) strictly as a wake-up signal. Clients always hydrate authoritative state from snapshot/tail endpoints so reconnecting after arbitrary offline gaps heals in one request ([Orca event restraint](../lessons/orca-event-restraint.md)). |
-| **Live terminals** | Dedicated WebSocket (`/ws/terminal`) | Bridges directly to `src/hc/attach.rs` (`PanelStream`) over the local `hc` Unix socket. |
+| Channel | Responsibility |
+|---|---|
+| HTTP JSON (`/api/rpc/{command}`) | Workspace operations and attachment uploads. Retry semantics belong to each command. |
+| SSE (`GET /api/events`) | A revision signals clients to refresh authoritative state. It carries no entity IDs or durable messages. |
+| WebSocket (`/ws/terminal`) | Live terminal attachment via the local `hc` socket. |
 
 ### Terminal WebSocket bridge
 
@@ -128,7 +136,7 @@ Tailscale, or `ssh -L` port-forwarded connections:
 scrollback + ordered live VT bytes, plus `write`, `resize`, `focus`, and
 `detach`):
 
-- On WS upgrade, `tearoom serve` resolves the target `(project, bot)` or `worker`
+- On WS upgrade, `tearoom-server serve` resolves the target `(project, bot)` or `worker`
   panel and opens a `PanelStream`.
 - Binary WS frames carry raw VT output (server -> client) and keystrokes
   (client -> server). JSON text frames carry `resize(cols, rows)` and
@@ -142,80 +150,106 @@ scrollback + ordered live VT bytes, plus `write`, `resize`, `focus`, and
 
 ### Unified frontend transport
 
-Do not expand the standalone vanilla JS `app/remote/` prototype to feature
-parity. Instead:
-
-- Abstract `app/ui/src/ipc/transport.ts` behind a `WorkspaceTransport`
-  interface with two implementations: `TauriIpcTransport` (local desktop IPC)
-  and `HttpWsTransport` (HTTP + SSE + terminal WS).
-- Serve the built `app/ui/` bundle directly from `tearoom serve` so desktop
-  and phone browsers share one codebase, adding responsive narrow-screen layout
-  and touch terminal ergonomics (accessory keys and virtual-keyboard handling).
+The shared [transport](../../app/ui/src/ipc/transport.ts) uses local IPC in
+Tauri and same-origin HTTP in a browser. Both the desktop-hosted endpoint
+and the headless gateway serve the React bundle. Their permissions differ
+([browser access](../reference/app.md#browser-remote-access)).
 
 ## Pairing, authentication, and security boundary
 
 Exposing full Bot, Worker, and terminal operations grants OS-user
-shell-equivalent capability on the server host. Authentication evolves from
-`app/src/remote/pairing.rs` (currently one in-memory 8-hour browser session) to
-durable, per-device credentials:
+shell-equivalent capability on the server host. The headless gateway stores
+per-device credentials separately from the desktop's temporary phone session.
 
-1. **One-time invite (`tearoom pair`):** running `tearoom pair` on the server
-   (without restarting `tearoom serve`) generates a strong random single-use
-   invite token (2-minute TTL, stored only as a SHA-256 hash) and prints both a
+1. **One-time invite (`tearoom-server pair`):** running `tearoom-server pair` on the server
+   (without restarting `tearoom-server serve`) generates a strong random single-use
+   invite token (default 2-minute TTL, stored only as a SHA-256 hash) and prints both a
    pairing URL and a terminal ASCII QR code.
-2. **Redeem (`POST /api/pair`):** the desktop client or phone browser redeems
+2. **Redeem (`POST /api/pair`):** a computer or phone browser redeems
    the invite once. The invite is burned immediately and exchanged for a
    persistent, per-device token (stored hashed on disk with device label,
    creation time, and last-seen timestamp). Any device can be listed or revoked
-   immediately via `tearoom pair list` and `tearoom pair revoke <id>`.
+   immediately via `tearoom-server pair list` and `tearoom-server pair revoke <id>`.
 3. **Request & WS auth:**
    - Phone/browser clients use `HttpOnly; SameSite=Strict` session cookies paired
-     with `Host`/`Origin` validation against CSRF.
-   - Desktop clients send `Authorization: Bearer <device-token>` and exchange it
+     with `Host`/`Origin` validation against CSRF. Headless gateways name
+     cookies by advertised scheme and port so pairing or logging out on
+     one port preserves the other session. HTTP 7761 and HTTPS 443 retain
+     their original names. On other ports, pair again after upgrading and
+     revoke obsolete grants through `pair list` and `pair revoke`. Browsers
+     send matching cookies across ports. Use distinct hostnames when
+     services do not share trust.
+   - Bearer clients send `Authorization: Bearer <device-token>` and exchange it
      for a short-lived (30-second), single-use WebSocket ticket (`POST
      /api/ws-ticket`) before upgrading `/ws/terminal`, keeping long-lived tokens
      out of URLs and access logs.
 
-**Network binding defaults:** require explicit `--bind` and `--advertise`
-flags; default to loopback or private-network interfaces and refuse public-internet
-binds unless explicitly opted in. SSH port forwarding (`ssh -L`) and Tailscale /
-corporate HTTPS reverse proxies work with zero wire-protocol changes.
+**Network binding defaults.** [`tearoom-server serve`](../../server/src/main.rs)
+listens on `127.0.0.1:7761` by default. The advertised origin defaults to
+HTTP at the bind address. Use `--bind` to select a reachable interface or
+forward the loopback listener. Use `--advertise` when the client-facing
+origin differs. Addresses outside the server's loopback, private and
+link-local checks require `--allow-public`.
 
 ## Phased delivery
 
+These phases cover client access only. The peer exchange has a separate
+acceptance test below.
+
 | Phase | Scope | User-visible outcome |
 |---|---|---|
-| **Phase 1a: Headless `tearoom-server` + unified Web UI (shipped)** | Extracted Tauri-free `server/` crate (`tearoom-server`), HTTP RPC + SSE doorbell + `/ws/terminal` gateway, durable `.serve-pairings.sqlite` (`tearoom-server pair`), `TEAROOM_IDLE_SECS=0` 24/7 service mode, and `WorkspaceTransport` + `PairGate` in `app/ui/`. | Devbox runs 24/7 with zero Tauri/GTK deps; desktop browsers get full Tearoom + live `hc` terminal functionality directly against the devbox without needing the laptop awake. |
+| **Phase 1a: Headless `tearoom-server` + unified Web UI (shipped)** | Extracted Tauri-free `server/` crate (`tearoom-server`), HTTP RPC + SSE doorbell + `/ws/terminal` gateway, durable `.serve-pairings.sqlite` (`tearoom-server pair`), `TEAROOM_IDLE_SECS=0` 24/7 service mode, and shared transport and browser pairing in `app/ui/`. | Devbox runs 24/7 with zero Tauri/GTK deps; browsers can control the devbox and attach to live `hc` terminals while the laptop sleeps. |
 | **Phase 1b: Mobile polish & legacy cleanup (open)** | Responsive narrow-screen layout and touch terminal ergonomics in `app/ui/`, and retire standalone `app/remote/` prototype. | Phones get full unified `app/ui/` ergonomics over the same gateway. |
-| **Phase 2: Desktop server switcher** | Persist paired remote servers in the desktop client and add a host switcher (`Local` <-> `Devbox`) over `WorkspaceTransport`. Switching swaps the active transport and reloads snapshot. | Laptop desktop app seamlessly switches between local and devbox workspaces in one native window. |
-| **Phase 3: Desktop unified multi-host rail** | Refactor frontend state from one workspace to `Map<HostId, HostState>`, maintain concurrent host connections/SSE streams, qualify every route and selection by `(hostId, entityId)`, aggregate `Needs you` counts, and scope Agent/file capabilities per host. | One sidebar displays local and remote Projects/Bots side by side with unified `Needs you` visibility. Requires zero Phase-1 server changes. |
+| **Phase 2: Independent connections** | Pair each reachable deployment on phone and laptop. Isolate credentials, updates and failures per connection. | The phone can control either deployment and the laptop can reach the server. |
+| **Phase 3: Combined navigation** | Show home-qualified Bots, Projects and `Needs you` together on both clients. | Select the item directly. Ask for a destination when creating an item only if the current context leaves it ambiguous. |
 
 ## Refused in this design, with reopening conditions
 
-- **Cross-machine federated Workers** (e.g., a local Bot spawning a Worker on
-  the devbox, or mixed-host Projects): refused because it introduces remote
-  callback tokens, distributed file ownership, and dual-sided reconciliation.
-  Reopen only when a single Task routinely requires heterogeneous hardware
-  Workers inside one timeline.
-- **Hosted cloud relay and custom E2EE tunnels:** refused while direct corporate
-  VPN, LAN, Tailscale, or SSH port forwarding reaches the server port. Reopen
-  under the conditions in
-  [../domain/open-questions.md](../domain/open-questions.md#browser-remote-access).
+- **Multiple writers assigning Project sequence numbers** would conflict
+  with [single-home ownership](../product.md#deployment-and-access). Revisit
+  only if disconnected deployments must independently publish to one Project.
+- **Cross-machine Worker launches** remain deferred under the
+  [execution boundary](../domain/open-questions.md#serving-beyond-one-machine).
+- **Multi-hop routing, hosted relay and custom tunnels** are deferred under
+  the [network access decision](../domain/open-questions.md#browser-remote-access).
+- **Database replication and automatic home election** are out of scope.
+  Revisit only if the product requires another machine to take over writes
+  while a home is unavailable.
 - **Automated SSH binary deployment / remote upgrade engine** (Orca
-  `managed-server` style): refused because deploying a single static Rust binary
-  plus a `systemd` unit to a few devboxes is far simpler than remote install
-  locks, preflight probes, and rollback state machines. Reopen if managing
+  `managed-server` style): use the [host service manager](../operations/building.md#run-a-headless-deployment)
+  for a few machines. This avoids remote install locks, preflight probes
+  and rollback state machines. Reopen if managing
   dozens of ephemeral SSH hosts becomes routine.
 - **Expanding standalone vanilla JS `app/remote/` to full parity:** refused to
   avoid maintaining two frontends; unify on `app/ui/`.
 
 ## Proof plan
 
-When implementing each phase, verify at the boundary:
+**Server and laptop (design target).** Create Project `#1` on both. From
+the phone, post a different message to each. From the laptop client, reply
+in the server Project and verify the reply on the phone. Put the laptop to
+sleep. The phone can still post to the server and reach its Bots. A request
+for a laptop Bot stays visibly unresolved. A write aimed at the laptop must
+never land on the server's Project `#1`. Wake the laptop and verify both
+histories from the phone. Revoke one client grant, then replace the
+workspace at its old address. Verify the client cannot send an old draft
+to the replacement and the other connection still works.
+
+**Client-free round trip (design target).** Connect two independently running
+deployments A and B. Close the phone and computer clients. Have a Bot on A
+send a message to B and a Bot on B reply. Reopen a client and verify the
+origin and reply in the intended conversations, with no manual forwarding.
+Repeat with the same local Project number on each side. Disconnect B and
+verify that A remains usable and never reports an unconfirmed delivery as
+successful. Drop the acknowledgment after A stores a reply, then reconnect.
+Verify one reply in A's Project and no second Bot wake from replay. Repeat
+with the deployments' roles reversed.
+
+Client access checks:
 
 - **Headless build & service lifetime:** Linux binary compiles with zero Tauri/GTK
   dependencies and stays alive across idle intervals while preserving running
-  `hc` terminals across `tearoom serve` restarts.
+  `hc` terminals across `tearoom-server serve` restarts.
 - **Auth & CSRF:** expired or replayed invites fail; revoked device tokens reject
   both HTTP and active WS connections immediately; mismatched `Host`/`Origin`
   POSTs are refused; expired WS tickets fail upgrade.
@@ -223,7 +257,7 @@ When implementing each phase, verify at the boundary:
   SSE reconnects heal missed revisions via snapshot fetch; `/ws/terminal`
   delivers first paint, resize, input, and clean `detach()` without terminating
   the `hc` PTY.
-- **Multi-host UI (`make check-browser`):** Phase-2 switching and Phase-3
-  `Map<HostId, HostState>` routing never leak `(hostId, entityId)` state across
-  hosts, and one unreachable host degrades cleanly without blocking local or
-  other online hosts.
+- **Multi-host UI (planned).** Test identical names and IDs, an unsent
+  draft, delayed responses, reconnect and revocation on one host. Confirm
+  the other host's state and permissions are unchanged. Repeat the journey
+  with two live deployments. Controlled IPC alone cannot prove routing.

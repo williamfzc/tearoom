@@ -12,6 +12,8 @@ These ten journeys define how the owner, Bots, and Workers use Tearoom end to
 end. [product.md](../product.md) owns product scope and invariants; this
 document owns story triggers and observable acceptance criteria;
 [evaluations.md](../evaluations.md) owns proof status and hand-run evidence.
+The [two-deployment journeys](../architecture/remote-servers.md#proof-plan)
+extend these checks to client access and peer communication.
 
 ## S1: Set up and manage your team of Bots
 
@@ -33,7 +35,7 @@ names/configs, persistent homes, and editable `herdr core` launch commands.
   inside `bots/<id>/` pointing at `SOUL.md`, `MEMORY.md`, and Tearoom CLI
   conventions without overwriting `SOUL.md` or `MEMORY.md`.
 - Selecting a Bot in the desktop opens its **Direct Chat** with its own
-  **Settings** for Agent, Model, and Role. The Bot's identity and memory remain
+  **Settings** for Agent, launch command, and role. The Bot's identity and memory remain
   durable in its workspace home and are available through the CLI and stored files.
 - Changing launch fields affects only newly started `(Project, Bot)` sessions;
   missing or unavailable executables are reported clearly rather than silently
@@ -81,16 +83,19 @@ down cleanly, and reach recorded delivery with zero human relays.
   `worker spawn --task <t> (--agent <preset> | --command ...) --prompt "..."`
   atomically transitions a `todo` Task to `in_progress` (appending a
   `task_status` audit Record), launches a dedicated Worker `hc` session
-  (default `cwd` = `tasks/<id>/files/`, or explicit `--cwd`), and lets the
+  (see [Worker working directory](concepts.md#worker)), and lets the
   spawning Bot end its turn immediately.
-- The Worker runs with `TEAROOM_WORKER=<wid>` and `TEAROOM_TASK=<tid>`, never
-  reads or writes any Bot's `MEMORY.md`, places deliverables in
+- Observe that the Worker runs with `TEAROOM_WORKER=<wid>` and
+  `TEAROOM_TASK=<tid>`, leaves Bot memory alone under the
+  [Worker rules](../architecture/workers.md#worker-prompt-envelope-and-write-rules),
+  places deliverables in
   `tasks/<id>/files/`, and reports its result via `tearoom worker report`.
 - When the Worker finishes, Tearoom freezes its explicit report as `result_seq`
   (or settles honestly as `empty` with a raw diagnostic terminal tail if no
   report was written), appends a `tearoom`-authored `worker_done` Record,
-  enqueues one callback item into `caller`'s `bot_inbox` atomically, knocks on
-  `(Project, Bot)` with a push hook, and tears down the Worker terminal.
+  and tears down the Worker terminal. For an eligible Bot caller, settlement
+  atomically enqueues one [callback](concepts.md#worker) and delivery wakes
+  the calling Bot.
 - Recording `task status --set delivered` (or `canceled`) with evidence/reason
   updates `tasks.status` atomically with an audit Record, marks stop intent on
   active Workers, and refuses new spawns; inline previews in the desktop render

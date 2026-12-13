@@ -3,10 +3,21 @@ type: log
 title: Change log
 description: Dated record of product decisions and structural changes, newest first.
 tags: [log, history]
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # Change log
+
+## 2026-12-12 — Separate deployment communication from client access
+
+[Product scope](product.md#deployment-and-access) now includes communication
+between deployments, with one home per Project and per Bot. Phone and laptop
+clients connect directly to each home. Combined navigation replaces a
+mandatory server switcher. [Network reachability](domain/open-questions.md#browser-remote-access)
+stays outside Tearoom.
+The [acceptance test](architecture/remote-servers.md#proof-plan)
+requires a round trip with all clients closed. Cross-host execution remains
+a [separate decision](domain/open-questions.md#serving-beyond-one-machine).
 
 ## 2026-12-10 — Drop per-harness model and effort pickers in favor of direct launch commands
 

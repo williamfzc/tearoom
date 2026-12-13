@@ -4,7 +4,7 @@ title: CLI reference
 description: Authoritative command contract for the tearoom CLI under the Format-6 Bot, Project, Task, and Worker model.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-12-12
+timestamp: 2026-12-13
 ---
 
 # CLI reference
@@ -14,7 +14,7 @@ Implementation and desktop cutover status are tracked
 in [status.md](../architecture/status.md#format-6-cutover); executable proof
 belongs in [evaluations.md](../evaluations.md).
 
-Every command operates on the single user workspace (`~/.tearoom`, overridable
+Each CLI invocation targets one local workspace (`~/.tearoom`, overridable
 via `TEAROOM_HOME`). References (`--project`, `--task`) accept an immutable
 `id`, bare number `N`, quoted `'#N'` (avoid unquoted `#N` in shells), or unique
 title.
@@ -38,7 +38,7 @@ tearoom project show --project <project> [--observe]
 tearoom project delete --project <project> [--confirm]
 tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session | --stop]
 tearoom project new-session --project <project> --bot <bot> --confirm
-tearoom project send --project <project> --text <text> [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--idempotency-key <key>]
+tearoom project send --project <project> [--text <text>] [--attachment <json>...] [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--idempotency-key <key>]
 tearoom project send --project <project> --json <json> [--as <author>] [--follow-up] [--idempotency-key <key>]
 tearoom project read --project <project> [--after e<seq>] [--tail <n>]
 tearoom project inbox --project <project> [--bot <bot>] [--all]
@@ -51,7 +51,7 @@ tearoom task status --task <task> --set <todo|in_progress|waiting|delivered|canc
 tearoom task list [--project <project>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
 tearoom task show --task <task> [--observe]
 tearoom task delete --task <task> [--confirm]
-tearoom task note --task <task> --text <text> [--as <author>] [--to @<bot|owner>...] [--ask-option <label>... | --ask-json <json>] [--ask-action skip] [--quiet] [--follow-up] [--reply-to <seq>] [--idempotency-key <key>]
+tearoom task note --task <task> [--text <text>] [--attachment <json>...] [--as <author>] [--to @<bot|owner>...] [--ask-option <label>... | --ask-json <json>] [--ask-action skip] [--quiet] [--follow-up] [--reply-to <seq>] [--idempotency-key <key>]
 tearoom task read --task <task> [--after e<seq>] [--tail <n>]
 tearoom task queue <list|add|edit|remove|send-now|resume> [--task <task> | --id <id>] [...]
 tearoom task inbox --task <task> [--bot <bot>] [--all]
@@ -84,6 +84,8 @@ tearoom service status
 tearoom service stop
 tearoom service restart
 tearoom service restart-hc --confirm
+tearoom service cleanup-orphan --address <hc-address>
+tearoom service cleanup-finished
 tearoom service inbox [--project <project> | --task <task>] [--bot <bot>]
 tearoom service reset-knock (--project <project> | --task <task>) --bot <bot>
 
@@ -96,6 +98,11 @@ tearoom --version
 For writes that accept `--as`, the CLI resolves the author from `--as`, then
 `TEAROOM_ACTOR`, then the registered Bot home containing the current directory.
 Otherwise it uses `owner`.
+
+For `project send` in text mode and `task note`, supply text, attachments,
+or both. Each `--attachment` takes a JSON [file reference](../../src/store/attachments.rs)
+with `file`, `name`, `mime`, `size` and `sha256`. The file must already exist
+in the target's `files/` directory. Passing a path does not upload it.
 
 ## Bots
 
@@ -395,6 +402,12 @@ adds no entity and no side ledger:
   current workspace. Explicit `restart` / `restart-hc` may start the runtime
   even when `TEAROOM_HC_AUTOSTART=0`; ordinary write-triggered activation still
   honors that refusal.
+- `service cleanup-orphan --address <hc-address>` rechecks that the live
+  terminal is an orphan Worker in this workspace before terminating it.
+- `service cleanup-finished` and **Clear finished** remove only finished
+  records labeled for the current workspace. Missing workspace identity
+  prevents cleanup. The displayed `hc` totals cover the entire daemon, so
+  other finished records can remain after a successful cleanup.
 - `service restart-hc --confirm` first stops the service and its
   Tearoom-owned workspace terminals, then asks the embedded core to restart
   through `server.restart`; if no holder can hand the core back, explicit
