@@ -17,6 +17,7 @@ import { idempotency } from "../ipc/transport";
 import { beginComposerSubmit, followUpForKey, resolveComposerEnter, sameMentionNames, sendModePreference, syncComposerComposing } from "../state/sendMode";
 import type { AttachmentRef, BotSummary, RecordDto } from "../ipc/types";
 import { Attachments, type AttachmentHandle, type AttachmentState } from "./Attachments";
+import { resolveEffectiveReplyTarget, type EffectiveReplyTarget } from "./askState";
 import { Icon } from "./Icon";
 import { replyTarget, type ReplyTarget } from "./Reply";
 
@@ -31,6 +32,7 @@ export interface ComposerProps {
   scope: "project" | "task"; id: string; storageKey: string; name: string;
   formClass: string; rowClass: string; ariaLabel: string; submitLabel: string; placeholder: string;
   candidates: BotSummary[];
+  defaultAskReply?: ReplyTarget | null;
   recipients(names: Set<string>, reply: ReplyTarget | null): string[] | undefined;
   send(payload: ComposerSend, clear: () => void, button: HTMLButtonElement): Promise<void>;
   description?: ReactNode;
@@ -56,6 +58,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const mentionListRef = useRef<HTMLUListElement | null>(null);
   const submittingRef = useRef(false);
   const [failure, setFailure] = useState(() => failures.get(props.storageKey));
+  const [dismissedAsk, setDismissedAsk] = useState<{ key: string; seq: number } | null>(null);
+  const dismissedAskSeq = dismissedAsk?.key === props.storageKey ? dismissedAsk.seq : null;
+  const effectiveReply = resolveEffectiveReplyTarget({
+    manualReply: draft.reply,
+    defaultAskReply: props.defaultAskReply ?? null,
+    dismissedAskSeq,
+  });
   const namesRef = useRef(new Set<string>());
   const [attachments, setAttachments] = useState<AttachmentState>({ total: 0, ready: 0, waiting: 0 });
   const candidatesRef = useRef(props.candidates);
@@ -164,8 +173,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       return;
     }
     if (!beginComposerSubmit(submittingRef, attachments.waiting)) return;
-    const to = props.recipients(names, draft.reply);
-    const replyTo = draft.reply?.seq;
+    const activeReply = effectiveReply?.target ?? null;
+    const to = props.recipients(names, activeReply);
+    const replyTo = activeReply?.seq;
     const signature = JSON.stringify([text, to, replyTo, attached]);
     const key = draft.signature === signature && draft.key ? draft.key : idempotency(`${props.scope}-send`);
     const saved = { text, doc: rawDoc, reply: draft.reply, key, signature };
@@ -211,7 +221,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const stopLabel = props.stopAction?.pending ? "Stopping…" : "Stop";
   return <form ref={(node) => { formRef.current = node; }} className={`${props.formClass}${busy ? " is-sending" : ""}`} onSubmit={(event) => void submit(event)}>
     {failure && <div role="alert">Message failed to send. Your new draft is preserved. <button type="button" disabled={busy} onClick={() => void retry()}>Retry failed message</button></div>}
-    {draft.reply && <div className="composer-reply"><span className="reply-target"><span className="reply-target-label">Replying to {draft.reply.author === "owner" ? "You" : `@${draft.reply.name}`}</span><span className="reply-target-excerpt">{draft.reply.excerpt || "Original message unavailable"}</span><button type="button" className="reply-target-cancel" aria-label="Cancel reply" onClick={() => { const next = { ...draft, reply: null }; setDraft(next); drafts.set(props.storageKey, next); }}><Icon name="close" size={13} /></button></span></div>}
+    {effectiveReply && <ComposerReplyBar reply={effectiveReply} onDismiss={() => {
+      if (effectiveReply.source === "manual") {
+        const next = { ...draft, reply: null };
+        setDraft(next);
+        drafts.set(props.storageKey, next);
+      } else {
+        setDismissedAsk({ key: props.storageKey, seq: effectiveReply.target.seq });
+      }
+    }} />}
     {editor && <div className="composer-entry" onKeyDown={(event) => {
       if (event.defaultPrevented || editor.isDestroyed) return;
       if (handleEnterKey(editor.view, event.nativeEvent, Date.now() - compositionEndedAtRef.current < 30)) event.preventDefault();
@@ -228,4 +246,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     </div>
   </form>;
 });
+
+export function ComposerReplyBar({ reply, onDismiss }: { reply: EffectiveReplyTarget; onDismiss(): void }) {
+  const { target, source } = reply;
+  const isAsk = source === "ask";
+  const label = isAsk
+    ? `Replying to Ask e${target.seq}`
+    : `Replying to ${target.author === "owner" ? "You" : `@${target.name}`}`;
+  const excerpt = target.excerpt || (isAsk ? "Answer in composer" : "Original message unavailable");
+  return (
+    <div className={`composer-reply${isAsk ? " is-ask" : ""}`} data-reply-source={source} data-reply-seq={target.seq}>
+      <span className="reply-target">
+        <span className="reply-target-label">{label}</span>
+        <span className="reply-target-excerpt">{excerpt}</span>
+        <button
+          type="button"
+          className="reply-target-cancel"
+          aria-label={isAsk ? `Dismiss Ask e${target.seq} reply` : "Cancel reply"}
+          title={isAsk ? "Send as normal message instead" : "Cancel reply"}
+          onClick={onDismiss}
+        >
+          <Icon name="close" size={13} />
+        </button>
+      </span>
+    </div>
+  );
+}
 

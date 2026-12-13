@@ -22,6 +22,7 @@ let BotStatus;
 let buildThreadTimeline;
 let buildMinimapTurns;
 let reconcilePendingMessages;
+let ComposerReplyBar;
 
 before(async () => {
   if (!globalThis.location) {
@@ -59,6 +60,7 @@ before(async () => {
   ));
   ({ BotStatus } = await server.ssrLoadModule("/src/features/bots/BotDirectPage.tsx"));
   ({ reconcilePendingMessages } = await server.ssrLoadModule("/src/state/sendMode.ts"));
+  ({ ComposerReplyBar } = await server.ssrLoadModule("/src/components/Composer.tsx"));
 });
 
 after(() => server.close());
@@ -402,5 +404,37 @@ test("ThreadRecords renders zero duplicate message when poll delivers attachment
   }));
   assert.equal((html.match(/data-seq="11"/g) || []).length, 1, "attachment record should render once");
   assert.equal(html.includes("is-pending"), false, "matched unsettled attachment-only pending item must not render");
+});
+
+test("ComposerReplyBar renders explicit dismissible Ask reply chip and distinguishes manual reply", () => {
+  const askHtml = renderToStaticMarkup(React.createElement(ComposerReplyBar, {
+    reply: {
+      source: "ask",
+      target: { seq: 42, author: "bot-1", name: "pi", excerpt: "Ship to staging first?" },
+    },
+    onDismiss: () => {},
+  }));
+  assert.match(askHtml, /class="composer-reply is-ask"/);
+  assert.match(askHtml, /data-reply-source="ask"/);
+  assert.match(askHtml, /data-reply-seq="42"/);
+  assert.match(askHtml, />Replying to Ask e42<\/span>/);
+  assert.match(askHtml, />Ship to staging first\?<\/span>/);
+  assert.match(askHtml, /aria-label="Dismiss Ask e42 reply"/);
+
+  const manualHtml = renderToStaticMarkup(React.createElement(ComposerReplyBar, {
+    reply: {
+      source: "manual",
+      target: { seq: 10, author: "bot-1", name: "pi", excerpt: "Earlier note" },
+    },
+    onDismiss: () => {},
+  }));
+  assert.match(manualHtml, /class="composer-reply"/);
+  assert.match(manualHtml, /data-reply-source="manual"/);
+  assert.match(manualHtml, />Replying to @pi<\/span>/);
+  assert.match(manualHtml, /aria-label="Cancel reply"/);
+
+  const threadSrc = readFileSync(fileURLToPath(new URL("./ProjectThread.tsx", import.meta.url)), "utf8");
+  assert.match(threadSrc, /defaultAskReply=\{defaultAskReply\}/);
+  assert.match(threadSrc, /activeSeq=\{activeAsk\?\.seq \?\? null\}/);
 });
 

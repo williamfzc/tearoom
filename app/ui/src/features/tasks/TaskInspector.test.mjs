@@ -197,3 +197,9 @@ test("desktop pairing keeps blocked Worker status and Stop without a terminal ac
   assert.match(rows, />Stop<\/button>/);
   assert.doesNotMatch(banner + rows, /data-drawer-trigger|direct-cue/);
 });
+
+test("TaskInspector binds Composer defaultAskReply to the latest open Ask", () => {
+  const src = readFileSync(fileURLToPath(new URL("./TaskInspector.tsx", import.meta.url)), "utf8");
+  assert.match(src, /resolveActiveOpenAsk\(task\.openAsks,\s*\{\s*defaultSide:\s*"last"\s*\}\)/);
+  assert.match(src, /defaultAskReply=\{defaultAskReply\}/);
+});

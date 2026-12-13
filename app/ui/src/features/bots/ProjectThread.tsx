@@ -11,7 +11,7 @@ import { Composer, type ComposerHandle } from "../../components/Composer";
 import { ComposerQueueTray, steerQueuedMessages } from "../../components/ComposerQueueTray";
 import { AttachmentLinks } from "../../components/Attachments";
 import { copyText, useContextMenu } from "../../components/ContextMenu";
-import { resolveAskOutcome } from "../../components/askState";
+import { askReplyTarget, resolveActiveAskIndex, resolveAskOutcome } from "../../components/askState";
 import { Icon } from "../../components/Icon";
 import { useConfirm } from "../../components/WorkspaceDialog";
 import { normalizeActivityTrail } from "../../components/LiveActivityStream";
@@ -24,6 +24,7 @@ import { nextStickState } from "./stickToBottom";
 import { pendingDisplayText, reconcilePendingMessages, reconcilePendingQueue, useSendMode, type PendingMessage, type PendingQueueEntry } from "../../state/sendMode";
 
 const EMPTY_QUEUE: QueuedMessageDto[] = [];
+const EMPTY_ASKS: OpenAsk[] = [];
 
 export interface ProjectThreadProps {
   project: ProjectDetail; loading?: boolean; records: RecordDto[]; bots: BotSummary[]; tasks?: TaskSummary[];
@@ -88,8 +89,9 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
   }
   const [pending, setPending] = useState<Array<PendingMessage & { at: string }>>([]);
   const [pendingQueue, setPendingQueue] = useState<PendingQueueEntry[]>([]);
-  const [selectedAskSeq, setSelectedAskSeq] = useState<number | null>(null);
+  const [askSelection, setAskSelection] = useState<{ seq: number | null; index: number }>({ seq: null, index: 0 });
   const [askDockExpanded, setAskDockExpanded] = useState(true);
+  const openAsks = project.openAsks ?? EMPTY_ASKS;
   const queuedMessages = project.queuedMessages ?? EMPTY_QUEUE;
   useEffect(() => { setPendingQueue((items) => { const remaining = reconcilePendingQueue(items, queuedMessages, records); return remaining.length === items.length ? items : remaining; }); }, [queuedMessages, records]);
   const members = project.bots.map((id) => bots.find((bot) => bot.id === id) || { id, name: id } as BotSummary);
@@ -114,8 +116,14 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
     mutations.observe(el, { childList: true });
     return () => { resize.disconnect(); mutations.disconnect(); };
   }, []);
-  useLayoutEffect(() => { stick.current = true; anchored.current = false; lastScrollTop.current = 0; setSelectedAskSeq(null); setAskDockExpanded(true); }, [project.id]);
-  const focusAsk = useCallback((seq: number) => { setSelectedAskSeq(seq); setAskDockExpanded(true); }, []);
+  useLayoutEffect(() => { stick.current = true; anchored.current = false; lastScrollTop.current = 0; setAskSelection({ seq: null, index: 0 }); setAskDockExpanded(true); }, [project.id]);
+  const activeAskIndex = resolveActiveAskIndex(openAsks, askSelection.seq, askSelection.index);
+  const activeAsk = activeAskIndex >= 0 ? openAsks[activeAskIndex]! : null;
+  const selectAsk = useCallback((seq: number) => {
+    const idx = openAsks.findIndex((ask) => ask.seq === seq);
+    setAskSelection({ seq, index: idx >= 0 ? idx : 0 });
+  }, [openAsks]);
+  const focusAsk = useCallback((seq: number) => { selectAsk(seq); setAskDockExpanded(true); }, [selectAsk]);
   useLayoutEffect(() => {
     if (!anchored.current) {
       if (!records.length && !pending.length) return;
@@ -125,6 +133,7 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
   }, [project.id, records, pending.length]);
   const wakes = useMemo(() => new Map((project.openWakes || []).map((wake) => [wake.seq, wake])), [project.openWakes]);
   const recordMap = useMemo(() => new Map(records.map((record) => [record.seq, record])), [records]);
+  const defaultAskReply = useMemo(() => activeAsk ? askReplyTarget(activeAsk, names, recordMap.get(activeAsk.seq)) : null, [activeAsk, names, recordMap]);
   useEffect(() => { setPending((items) => { const remaining = reconcilePendingMessages(items, records); return remaining.length === items.length ? items : remaining; }); }, [records]);
   const timeline = buildThreadTimeline(records, project.openAsks);
   const visiblePending = useMemo(() => reconcilePendingMessages(pending, records), [pending, records]);
@@ -170,7 +179,7 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
       <ThreadMinimap items={turns} scrollRef={threadScrollRef} />
     </div>
     <div className="composer-dock">
-      <ThreadAskDock project={project.id} openAsks={project.openAsks || []} recordMap={recordMap} names={names} links={links} act={act} activeSeq={selectedAskSeq} onSelectSeq={setSelectedAskSeq} expanded={askDockExpanded} onExpandedChange={setAskDockExpanded} onJump={(seq) => jumpToRecord(threadScrollRef.current, seq)} />
+      <ThreadAskDock project={project.id} openAsks={openAsks} recordMap={recordMap} names={names} links={links} act={act} activeSeq={activeAsk?.seq ?? null} onSelectSeq={selectAsk} expanded={askDockExpanded} onExpandedChange={setAskDockExpanded} onJump={(seq) => jumpToRecord(threadScrollRef.current, seq)} />
       <WorkingStrip sessions={activeSessions} names={names} projectId={project.id} onTerminal={onTerminal} />
       <ComposerQueueTray
         scope="project"
@@ -184,7 +193,7 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
         onCancel={(item) => act(() => transport.queueCancel({ scopeType: "project", id: item.id }))}
         onResume={() => act(() => transport.queueResume({ scopeType: "project", scopeId: project.id }))}
       />
-      <Composer ref={composer} scope="project" id={project.id} storageKey={`project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} stopAction={multiBot ? undefined : stopAction} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={<span className="composer-hint">{hint}</span>} onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined} send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
+      <Composer ref={composer} scope="project" id={project.id} storageKey={`project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} defaultAskReply={defaultAskReply} stopAction={multiBot ? undefined : stopAction} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={<span className="composer-hint">{hint}</span>} onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined} send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
         const targetBots = to?.length ? to : members[0] ? [members[0].id] : [];
         onError?.(null);
         if (!followUp && targetBots.some((id) => workingBotIds.has(id))) {
