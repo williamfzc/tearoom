@@ -4,7 +4,7 @@ title: Releasing the Tearoom binary
 description: The public artifact contract, installation checks, and rollback boundary for Tearoom binaries.
 resource: .github/workflows/release.yml
 tags: [runbook, release, artifacts, security, rollback]
-timestamp: 2026-12-12
+timestamp: 2026-12-14
 ---
 
 # Releasing the Tearoom binary
@@ -16,21 +16,37 @@ so it must contain no credentials, private endpoints, or other secrets.
 ## Artifacts
 
 The [release workflow](../../.github/workflows/release.yml) packages the
-`tearoom` CLI. Use the [source builds](building.md) for the desktop app
-and `tearoom-server`. Neither is included in the CLI archive.
+`tearoom` CLI and the self-contained macOS desktop app (`Tearoom.app` inside a
+`.dmg`). Use the [source builds](building.md) for Linux desktop builds and
+`tearoom-server`.
 
-Each versioned release carries four platform archives, `SHA256SUMS`, and
-`tearoom_vX.Y.Z_sbom.spdx.json`. The supported targets are:
+Each versioned release carries four CLI platform archives, two macOS desktop
+DMG installers, `SHA256SUMS`, and `tearoom_vX.Y.Z_sbom.spdx.json`:
 
 ```text
-darwin-amd64  darwin-arm64  linux-amd64  linux-arm64
+tearoom_vX.Y.Z_darwin_amd64.tar.gz   tearoom_vX.Y.Z_darwin_arm64.tar.gz
+tearoom_vX.Y.Z_linux_amd64.tar.gz    tearoom_vX.Y.Z_linux_arm64.tar.gz
+Tearoom_vX.Y.Z_darwin_amd64.dmg      Tearoom_vX.Y.Z_darwin_arm64.dmg
 ```
 
-Each archive contains the binary, root `LICENSE`, and deterministic
-`THIRD_PARTY_NOTICES`. The notices and SPDX document come from the Cargo
-dependency graph. Missing license text fails packaging. Windows is not
-supported for concurrent workspace access: its current lock implementation
-does not provide a safe cross-process primitive.
+Each CLI archive contains the `tearoom` binary, root `LICENSE`, and
+deterministic `THIRD_PARTY_NOTICES`. Each macOS `.dmg` contains an ad-hoc
+signed `Tearoom.app` (bundling both `tearoom-app` and the matching `tearoom`
+CLI under `Tearoom.app/Contents/MacOS/`, plus `LICENSE` and
+`THIRD_PARTY_NOTICES` under `Contents/Resources/`) alongside an `/Applications`
+symlink so desktop users do not need a separate CLI or toolchain install. The
+notices and SPDX document come from the Cargo dependency graph. Missing license
+text fails packaging. Windows is not supported for concurrent workspace access:
+its current lock implementation does not provide a safe cross-process primitive.
+
+Because macOS `.dmg` releases are ad-hoc signed (not Apple-notarized), macOS
+Gatekeeper may block a direct browser download on first launch. Use
+[`install.sh`](../../install.sh) (`--desktop` or `--all`), or clear quarantine
+after dragging `Tearoom.app` to `/Applications`:
+
+```bash
+xattr -cr /Applications/Tearoom.app
+```
 
 The binary reports its build identity and storage compatibility:
 
@@ -40,8 +56,22 @@ tearoom version=<version> commit=<sha> store-format=6
 
 ## Install a pinned release
 
-Select a release tag and the archive for your host. For example, on macOS
-ARM64, download both the archive and checksums from the same release:
+For one-line installation with automatic `SHA256SUMS` verification (and macOS
+quarantine handling for the ad-hoc signed desktop app), use
+[`install.sh`](../../install.sh):
+
+```bash
+# CLI only (macOS / Linux)
+curl -fsSL https://raw.githubusercontent.com/williamfzc/tearoom/main/install.sh | sh -s -- --version vX.Y.Z
+
+# macOS Desktop app (bundles tearoom CLI inside Tearoom.app)
+curl -fsSL https://raw.githubusercontent.com/williamfzc/tearoom/main/install.sh | sh -s -- --version vX.Y.Z --desktop
+
+# Both CLI in PATH and macOS Desktop app
+curl -fsSL https://raw.githubusercontent.com/williamfzc/tearoom/main/install.sh | sh -s -- --version vX.Y.Z --all
+```
+
+Or download and verify the archive manually (for example, on macOS ARM64):
 
 ```bash
 version=vX.Y.Z
@@ -78,10 +108,12 @@ draft and its assets before deciding how to recover. Release immutability can
 be enabled in GitHub repository settings; without it, a repository maintainer
 can modify or delete release assets. No R2 credentials are needed.
 
-The local entry points are `make release-target`, `make package`,
-`make package-check`, and `make release-check`. `release-target` builds an
-archive and Cargo metadata; `package` assembles four targets and writes
-checksums and SPDX. `package-check` compares two assembled directories.
+The local entry points are `make release-target`, `make release-desktop`,
+`make package`, `make package-check`, and `make release-check`.
+`release-target` builds a CLI archive and Cargo metadata; `release-desktop`
+builds a self-contained macOS `.dmg` with `tearoom` bundled inside
+`Tearoom.app`; `package` assembles all four CLI targets and two macOS DMGs and
+writes checksums and SPDX. `package-check` compares two assembled directories.
 Treat a release as complete only after the tagged workflow and downloaded
 artifact verification succeed. The tagged `v0.2.0` run (2026-11-14) proved
 the workflow end to end; the evidence row lives in

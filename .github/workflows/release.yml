@@ -82,8 +82,48 @@ jobs:
           path: dist/one/*
           if-no-files-found: error
 
+  build-desktop:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-amd64
+            runner: macos-15-intel
+            triple: x86_64-apple-darwin
+          - target: darwin-arm64
+            runner: macos-15
+            triple: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build macOS desktop DMG with bundled CLI
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: |
+          make release-desktop RELEASE_TAG="$GITHUB_REF_NAME" RELEASE_COMMIT="$GITHUB_SHA" RELEASE_DIR=dist/desktop RELEASE_TARGET="$RELEASE_TARGET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-desktop-${{ matrix.target }}
+          path: dist/desktop/*
+          if-no-files-found: error
+
   release:
-    needs: build
+    needs: [build, build-desktop]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

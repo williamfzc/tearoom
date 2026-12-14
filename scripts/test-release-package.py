@@ -37,6 +37,11 @@ def archive(directory, target, payload_target=None):
     (directory / f"metadata-{target}.json").write_text(json.dumps(metadata), encoding="utf-8")
 
 
+def desktop_dmgs(directory):
+    for arch in ("amd64", "arm64"):
+        (directory / f"Tearoom_v1.2.3_darwin_{arch}.dmg").write_bytes(b"dmg-fixture-" + arch.encode("ascii"))
+
+
 def invoke(command, directory):
     return subprocess.run(
         [str(SCRIPT), command, "--tag", "v1.2.3", "--commit", "abc123", "--source-date-epoch", "0", "--output", str(directory)],
@@ -112,6 +117,7 @@ class ReleaseAssemblyTests(unittest.TestCase):
             directory = pathlib.Path(temp)
             for target in TARGETS:
                 archive(directory, target)
+            desktop_dmgs(directory)
             self.assertEqual(invoke("assemble", directory).returncode, 0)
             self.assertEqual(invoke("check", directory).returncode, 0)
             manifest_bytes = (directory / "SHA256SUMS").read_bytes()
@@ -120,11 +126,22 @@ class ReleaseAssemblyTests(unittest.TestCase):
             (directory / "tearoom_v1.2.3_linux_arm64.tar.gz").write_bytes(b"corrupt")
             self.assertNotEqual(invoke("check", directory).returncode, 0)
 
+    def test_missing_desktop_dmg_is_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            for target in TARGETS:
+                archive(directory, target)
+            (directory / "Tearoom_v1.2.3_darwin_arm64.dmg").write_bytes(b"dmg-fixture")
+            result = invoke("assemble", directory)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("missing desktop DMG", result.stderr)
+
     def test_wrong_architecture_is_refused(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = pathlib.Path(temp)
             for target in TARGETS:
                 archive(directory, target, "darwin-arm64" if target == "darwin-amd64" else None)
+            desktop_dmgs(directory)
             result = invoke("assemble", directory)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("wrong binary architecture", result.stderr)
@@ -141,6 +158,7 @@ class ReleaseAssemblyTests(unittest.TestCase):
                 directory = pathlib.Path(temp)
                 for target in TARGETS:
                     archive(directory, target)
+                desktop_dmgs(directory)
                 self.assertEqual(invoke("assemble", directory).returncode, 0)
                 sums = directory / "SHA256SUMS"
                 lines = sums.read_text(encoding="utf-8").splitlines(keepends=True)
@@ -152,9 +170,18 @@ class ReleaseAssemblyTests(unittest.TestCase):
             directory = pathlib.Path(temp)
             for target in TARGETS:
                 archive(directory, target)
+            desktop_dmgs(directory)
             self.assertEqual(invoke("assemble", directory).returncode, 0)
             (directory / "unexpected.tar.gz").write_bytes(b"extra")
             self.assertNotEqual(invoke("check", directory).returncode, 0)
+
+    def test_install_script_syntax_and_help(self):
+        script = ROOT / "install.sh"
+        self.assertEqual(subprocess.run(["sh", "-n", str(script)], check=False).returncode, 0)
+        help_res = subprocess.run(["sh", str(script), "--help"], capture_output=True, text=True, check=False)
+        self.assertEqual(help_res.returncode, 0)
+        self.assertIn("--desktop", help_res.stdout)
+        self.assertIn("--version", help_res.stdout)
 
 
 if __name__ == "__main__":

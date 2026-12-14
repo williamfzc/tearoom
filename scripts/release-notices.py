@@ -52,7 +52,7 @@ def main():
         (p for p in metadata["packages"] if p["id"] in active and p.get("source")),
         key=lambda p: (p["name"], p["version"]),
     )
-    entries, missing = [], []
+    entries, spdx_only, missing = [], [], []
     for package in packages:
         root = os.path.dirname(package["manifest_path"])
         names = sorted(
@@ -79,7 +79,10 @@ def main():
         if package.get("license_file") and package["license_file"] not in names:
             files.append((os.path.dirname(package["manifest_path"]), package["license_file"]))
         if not files:
-            missing.append(f'{package["name"]}@{package["version"]}')
+            if package.get("license"):
+                spdx_only.append((package["name"], package["version"], package["license"], package.get("repository") or ""))
+            else:
+                missing.append(f'{package["name"]}@{package["version"]}')
         for file_root, name in sorted(set(files)):
             entries.append((package["name"], package["version"], file_root, name))
         if package["name"] == "herdr-core":
@@ -98,7 +101,12 @@ def main():
         with open(os.path.join(root, filename), "rb") as stream:
             out.write(stream.read())
         out.write(b"\n\n")
-    print(f"release: third-party notices: crates={len(packages)}, license-files={len(entries)}", file=sys.stderr)
+    for name, version, expr, repo in spdx_only:
+        out.write(f"Crate: {name}@{version}\nLicense (SPDX): {expr}\n".encode())
+        if repo:
+            out.write(f"Repository: {repo}\n".encode())
+        out.write(b"--------------------------------\n\n")
+    print(f"release: third-party notices: crates={len(packages)}, license-files={len(entries)}, spdx-only={len(spdx_only)}", file=sys.stderr)
 
 
 if __name__ == "__main__":

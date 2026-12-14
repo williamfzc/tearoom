@@ -25,7 +25,9 @@ Tearoom lets you coordinate **Claude Code**, **OpenAI Codex**, **OpenCode**, **P
 - **Four clean primitives:** **Bots** (long-lived collaborators with persistent memory), **Projects** (Task containers and workspaces), **Tasks** (concrete deliverables with explicit status, assignees, decisions, and an append-only timeline), and **Workers** (disposable one-shot execution runs).
 - **Persistent memory without runaway context:** each Bot owns a Markdown home (`~/.tearoom/bots/<id>/` with `SOUL.md`, `MEMORY.md`, and `memory/`) and runs a warm Direct Chat session alongside optional closable Side sessions.
 - **Isolated execution over embedded `herdr-core`:** Bots (or you) spawn one-shot **Workers** bound to a single Task. Each Worker runs in its own persistent PTY, writes results back to the Task, notifies its caller on completion, and has no Bot home. ([Worker isolation](docs/architecture/workers.md#worker-prompt-envelope-and-write-rules) does not sandbox filesystem access.)
-- **Desktop app, CLI, and remote browser access:** use the Tauri + React desktop app (`app/`), manage the workspace from the `tearoom` CLI, pair a phone on your LAN, or run the headless `tearoom-server` (`server/`) on an always-on Linux devbox.
+- **Two faces over one workspace — Desktop App & CLI:**
+  - **Desktop App (`Tearoom.app`):** visual workspace for humans — Project Task boards, `Needs you` Decisions, Bot Direct Chat, split-view live terminals, and LAN phone pairing (plus headless `tearoom-server` for always-on Linux devboxes).
+  - **CLI (`tearoom`):** works standalone without a GUI and **can be handed directly to any Agent as a shared Task board** — Agents read/claim Tasks, post progress to the timeline, raise Decisions, and spawn Workers through `tearoom` over the same `~/.tearoom` store.
 - **Scheduled Wakes:** attach one-shot, interval, `cron` (with IANA timezone), or command-triggered Wakes to Projects, Bots, or waiting Tasks.
 - **Local-first by design:** one single-user SQLite + Markdown workspace under `~/.tearoom` (overridable via `TEAROOM_HOME`), with no hosted backend required.
 
@@ -81,14 +83,34 @@ See [agent-integration.md](docs/reference/agent-integration.md) for per-Agent la
 
 ## Quick Start
 
-### Prerequisites
+### Install prebuilt release (no Rust/Zig/Node required)
 
-- **Rust & Cargo** ([rustup](https://www.rust-lang.org/tools/install)) and **Zig 0.16** ([ziglang.org](https://ziglang.org/download/)) for building the CLI and embedded `herdr-core`
-- **Node.js 24+** and **pnpm** (only needed for the desktop app or `tearoom-server` UI bundle)
+Tearoom ships as both a **CLI** (`tearoom`, which you can also give directly to Agents as a shared Task board) and a self-contained **macOS Desktop App** (`Tearoom.app`, which bundles the matching `tearoom` CLI and embedded `herdr-core` runtime inside the app):
+
+```sh
+# CLI only (macOS / Linux) — great for terminal workflows or giving Agents a shared board
+curl -fsSL https://raw.githubusercontent.com/williamfzc/tearoom/main/install.sh | sh
+
+# macOS Desktop App only — self-contained Tearoom.app in /Applications (clears Gatekeeper quarantine)
+curl -fsSL https://raw.githubusercontent.com/williamfzc/tearoom/main/install.sh | sh -s -- --desktop
+
+# macOS: install both CLI (in PATH) and Desktop App
+curl -fsSL https://raw.githubusercontent.com/williamfzc/tearoom/main/install.sh | sh -s -- --all
+```
+
+You can also download `Tearoom_<version>_darwin_<arm64|amd64>.dmg` directly from [GitHub Releases](https://github.com/williamfzc/tearoom/releases) and drag `Tearoom.app` to `/Applications`. Because releases are ad-hoc signed (not Apple-notarized), clear quarantine once after a browser download:
+
+```sh
+xattr -cr /Applications/Tearoom.app
+```
+
+> You only need at least one Coding Agent CLI (`claude`, `codex`, `opencode`, `pi`, `agy`, etc.) installed on your machine. Note that prebuilt macOS `.dmg` installers start from the next tagged Format-6 release; `v0.4.0` and earlier are pre-cutover CLI-only releases (see the [release runbook](docs/operations/releasing.md)).
 
 ### Build from source
 
-`main` runs the current Format-6 model (**Bot, Project, Task, Worker**). Build from source until the next tagged release is published:
+Prerequisites: **Rust & Cargo** ([rustup](https://www.rust-lang.org/tools/install)), **Zig 0.16** ([ziglang.org](https://ziglang.org/download/)), and **Node.js 24+ / pnpm** (for the desktop app or `tearoom-server` UI bundle).
+
+`main` runs the current Format-6 model (**Bot, Project, Task, Worker**):
 
 ```sh
 git clone https://github.com/williamfzc/tearoom.git

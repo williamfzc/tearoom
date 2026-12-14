@@ -9,7 +9,7 @@ RELEASE_TAG ?= v0.0.0-dev
 RELEASE_DIR ?= dist/releases/$(RELEASE_TAG)
 RELEASE_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 RELEASE_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
-.PHONY: all build cli server-build server-test server-fmt server-vet frontend-install frontend-typecheck frontend-test frontend-build app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-check
+.PHONY: all build cli server-build server-test server-fmt server-vet frontend-install frontend-typecheck frontend-test frontend-build app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-desktop release-check
 
 all: build
 
@@ -129,6 +129,9 @@ check: fmt vet frontend-test test server-test app-test journeys target-room targ
 # Each target must be built on a matching native runner, then assembled.
 release-target:
 	./scripts/release-package.sh build-target --tag "$(RELEASE_TAG)" --output "$(RELEASE_DIR)" --target "$(RELEASE_TARGET)" --cargo "$(CARGO)" --commit "$(RELEASE_COMMIT)" --source-date-epoch "$(RELEASE_SOURCE_DATE_EPOCH)"
+
+release-desktop:
+	./scripts/release-package.sh build-desktop --tag "$(RELEASE_TAG)" --output "$(RELEASE_DIR)" --target "$(RELEASE_TARGET)" --cargo "$(CARGO)" --pnpm "$(PNPM)" --commit "$(RELEASE_COMMIT)" --source-date-epoch "$(RELEASE_SOURCE_DATE_EPOCH)"
 
 package:
 	./scripts/release-package.sh assemble --tag "$(RELEASE_TAG)" --output "$(RELEASE_DIR)" --commit "$(RELEASE_COMMIT)" --source-date-epoch "$(RELEASE_SOURCE_DATE_EPOCH)"
