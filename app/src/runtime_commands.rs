@@ -1,6 +1,6 @@
 //! Thin Tauri IPC adapter for runtime status and recovery commands.
 use serde_json::Value;
-use tearoom_server::workspace::runtime_commands as ws;
+use tearoom::workspace::runtime_commands as ws;
 
 #[tauri::command]
 pub async fn runtime_status() -> Result<Value, String> {

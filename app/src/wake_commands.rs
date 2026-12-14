@@ -1,6 +1,6 @@
 //! Thin Tauri IPC adapter for Wake commands.
 use serde_json::Value;
-use tearoom_server::workspace::wake_commands as ws;
+use tearoom::workspace::wake_commands as ws;
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]

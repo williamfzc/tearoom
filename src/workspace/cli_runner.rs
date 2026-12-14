@@ -221,7 +221,7 @@ pub fn last_cli_json(stdout: &[u8]) -> Option<Value> {
 
 pub fn parse_send_values(values: &[String]) -> Result<Vec<String>> {
     parse_mentions_with(values, |value| {
-        tearoom::mentions::parse_send_mentions(value, true)
+        crate::mentions::parse_send_mentions(value, true)
     })
 }
 

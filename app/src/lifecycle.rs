@@ -196,7 +196,7 @@ fn confirm_stop_workers(_message: &str) -> bool {
 }
 
 fn shutdown_background_services() {
-    let _ = tearoom_server::workspace::cli_runner::run_checked(&["service", "stop"]);
+    let _ = tearoom::workspace::cli_runner::run_checked(&["service", "stop"]);
     let workspace_label = Store::workspace_root()
         .ok()
         .and_then(|root| tearoom::collab::workspace_label(&root).ok());

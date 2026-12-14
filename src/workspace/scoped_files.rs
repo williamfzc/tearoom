@@ -1,5 +1,6 @@
 //! Scoped Project and Task file uploads, previews, and local folder opens.
 use super::dashboard::cached_store;
+use crate::store::Store;
 use anyhow::{bail, Context, Result};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -8,7 +9,6 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use tearoom::store::Store;
 
 pub async fn project_attachment_upload(
     project: String,
@@ -19,7 +19,7 @@ pub async fn project_attachment_upload(
     blocking(move || {
         let store = cached_store(&Store::workspace_root()?)?;
         let project = store.resolve_project(&project)?;
-        let reference = tearoom::store::attachments::save(
+        let reference = crate::store::attachments::save(
             &store.project_files_dir(&project.id),
             &name,
             &mime,
@@ -39,12 +39,8 @@ pub async fn task_attachment_upload(
     blocking(move || {
         let store = cached_store(&Store::workspace_root()?)?;
         let task = store.resolve_task(&task)?;
-        let reference = tearoom::store::attachments::save(
-            &store.task_files_dir(&task.id),
-            &name,
-            &mime,
-            &data,
-        )?;
+        let reference =
+            crate::store::attachments::save(&store.task_files_dir(&task.id), &name, &mime, &data)?;
         Ok(serde_json::to_value(reference)?)
     })
     .await
@@ -197,7 +193,7 @@ fn preview_directory(
         .unwrap_or("");
     let media = preview_type(&ext.to_ascii_lowercase());
     if name.starts_with("attachment-") && supplied_mime.is_some() {
-        let limit = tearoom::store::attachments::MAX_ATTACHMENT_BYTES as u64;
+        let limit = crate::store::attachments::MAX_ATTACHMENT_BYTES as u64;
         let (kind, mime) = match media {
             Some(("image", mime, _)) if mime != "image/svg+xml" => ("image", mime),
             _ => ("download", "application/octet-stream"),

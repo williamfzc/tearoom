@@ -1,13 +1,13 @@
 //! Task card and active-Wake projections for `workspace_snapshot`.
 //! Keeps `dashboard.rs` focused on workspace-level Bot and Project assembly.
+use crate::collab::needs::{task_reasons, TaskThreads};
+use crate::collab::wake_records::project_open_wakes;
+use crate::core::{Bot, Project, Record, Task, Worker};
+use crate::store::wake_rows::WakeRunRow;
+use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use tearoom::collab::needs::{task_reasons, TaskThreads};
-use tearoom::collab::wake_records::project_open_wakes;
-use tearoom::core::{Bot, Project, Record, Task, Worker};
-use tearoom::store::wake_rows::WakeRunRow;
-use tearoom::store::Store;
 
 pub(super) fn task_card(
     store: &Store,
@@ -25,7 +25,7 @@ pub(super) fn task_card(
         .cloned()
         .collect::<Vec<_>>();
     let workspace_dir = store.task_workspace_dir(task);
-    let workspace_branch = tearoom::store::task_workspace::git_branch(&workspace_dir);
+    let workspace_branch = crate::store::task_workspace::git_branch(&workspace_dir);
     let active = own.iter().filter(|w| w.state.active()).count();
     let open_asks = if task.status.is_closed() {
         &[][..]
@@ -47,7 +47,7 @@ pub(super) fn task_card(
         "tags": task.tags, "assignees": task.assignees, "openAsks": open_asks,
         "created": task.created, "updated": task.updated,
         "filesDir": store.task_files_dir(&task.id),
-        "joinRecipe": tearoom::collab::task_join_recipe(store.root(), task.number, &task.id),
+        "joinRecipe": crate::collab::task_join_recipe(store.root(), task.number, &task.id),
         "workers": {
             "active": active, "settled": own.len() - active,
             "pending": own.iter().filter(|w| w.state.as_str() == "pending").count(),

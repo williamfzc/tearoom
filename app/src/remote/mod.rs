@@ -101,9 +101,7 @@ impl RemoteState {
         remote.stop();
         let invitation = Self::invite(remote, pairing)?;
         let router = http::router(self.clone(), gateway.clone());
-        remote.watcher = Some(tearoom_server::gateway::events::spawn_change_watcher(
-            gateway,
-        ));
+        remote.watcher = Some(tearoom::gateway::events::spawn_change_watcher(gateway));
         remote.address = Some(address);
         remote.server = Some(async_runtime::spawn(async move {
             if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
@@ -154,11 +152,11 @@ impl RemoteState {
     }
 }
 
-fn gateway_state(origin: &str) -> Result<tearoom_server::gateway::auth::GatewayState, String> {
-    let pairings = tearoom_server::gateway::pairing_store::PairingStore::open_memory()
+fn gateway_state(origin: &str) -> Result<tearoom::gateway::auth::GatewayState, String> {
+    let pairings = tearoom::gateway::pairing_store::PairingStore::open_memory()
         .map_err(|error| error.to_string())?;
     let root = tearoom::store::Store::workspace_root().map_err(|error| error.to_string())?;
-    tearoom_server::gateway::auth::GatewayState::new(Arc::new(pairings), root, origin, None, None)
+    tearoom::gateway::auth::GatewayState::new(Arc::new(pairings), root, origin, None, None)
         .map_err(|error| error.to_string())
 }
 

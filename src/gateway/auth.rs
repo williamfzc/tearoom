@@ -172,7 +172,7 @@ pub async fn require_auth(
         }
         None => api_error(
             StatusCode::UNAUTHORIZED,
-            "Pair this client with `tearoom-server pair` first.",
+            "Pair this client with `tearoom server pair` first.",
         )
         .into_response(),
     }

@@ -2,20 +2,19 @@ CARGO   ?= cargo
 BIN     := bin
 RUST_MANIFEST := Cargo.toml
 APP_MANIFEST := app/Cargo.toml
-SERVER_MANIFEST := server/Cargo.toml
 TAURI_CLI_VERSION := 2.12.6
 PNPM ?= pnpm
 RELEASE_TAG ?= v0.0.0-dev
 RELEASE_DIR ?= dist/releases/$(RELEASE_TAG)
 RELEASE_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 RELEASE_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
-.PHONY: all build cli server-build server-test server-fmt server-vet frontend-install frontend-typecheck frontend-test frontend-build app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-desktop release-check
+.PHONY: all build cli frontend-install frontend-typecheck frontend-test frontend-build app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-desktop release-check
 
 all: build
 
 build: cli
 
-cli:
+cli: frontend-build
 	$(CARGO) build --locked --manifest-path $(RUST_MANIFEST)
 	mkdir -p $(BIN)
 	# macOS kills an ad-hoc signed binary overwritten in place; replace by
@@ -23,7 +22,7 @@ cli:
 	cp target/debug/tearoom $(BIN)/.tearoom.tmp
 	mv -f $(BIN)/.tearoom.tmp $(BIN)/tearoom
 
-test:
+test: cli frontend-build
 	$(CARGO) test --locked --manifest-path $(RUST_MANIFEST)
 
 # Process-level story journeys (docs/evaluations.md): the built
@@ -47,18 +46,6 @@ frontend-test: frontend-install
 
 frontend-build: frontend-typecheck
 	$(PNPM) --dir app/ui build
-
-server-build: frontend-build
-	$(CARGO) build --locked --manifest-path $(SERVER_MANIFEST)
-
-server-test: cli frontend-build
-	$(CARGO) test --locked --manifest-path $(SERVER_MANIFEST)
-
-server-fmt:
-	$(CARGO) fmt --manifest-path $(SERVER_MANIFEST) -- --check
-
-server-vet: frontend-build
-	$(CARGO) clippy --locked --manifest-path $(SERVER_MANIFEST) --all-targets -- -D warnings
 
 # The desktop app is an Outside face over the same Store; build its UI first.
 app-build: frontend-build
@@ -110,10 +97,10 @@ desktop-chat:
 
 check-browser: desktop-chat
 
-fmt: app-fmt server-fmt
+fmt: app-fmt
 	$(CARGO) fmt --manifest-path $(RUST_MANIFEST) -- --check
 
-vet: app-vet server-vet
+vet: app-vet frontend-build
 	$(CARGO) clippy --locked --manifest-path $(RUST_MANIFEST) --all-targets -- -D warnings
 
 # Documentation rot is silent: a moved file leaves a link that still looks fine in
@@ -124,11 +111,11 @@ docs:
 release-test:
 	python3 scripts/test-release-package.py
 
-check: fmt vet frontend-test test server-test app-test journeys target-room target-replay check-evals line-budget docs release-test
+check: fmt vet frontend-test test app-test journeys target-room target-replay check-evals line-budget docs release-test
 
 # Each target must be built on a matching native runner, then assembled.
 release-target:
-	./scripts/release-package.sh build-target --tag "$(RELEASE_TAG)" --output "$(RELEASE_DIR)" --target "$(RELEASE_TARGET)" --cargo "$(CARGO)" --commit "$(RELEASE_COMMIT)" --source-date-epoch "$(RELEASE_SOURCE_DATE_EPOCH)"
+	./scripts/release-package.sh build-target --tag "$(RELEASE_TAG)" --output "$(RELEASE_DIR)" --target "$(RELEASE_TARGET)" --cargo "$(CARGO)" --pnpm "$(PNPM)" --commit "$(RELEASE_COMMIT)" --source-date-epoch "$(RELEASE_SOURCE_DATE_EPOCH)"
 
 release-desktop:
 	./scripts/release-package.sh build-desktop --tag "$(RELEASE_TAG)" --output "$(RELEASE_DIR)" --target "$(RELEASE_TARGET)" --cargo "$(CARGO)" --pnpm "$(PNPM)" --commit "$(RELEASE_COMMIT)" --source-date-epoch "$(RELEASE_SOURCE_DATE_EPOCH)"

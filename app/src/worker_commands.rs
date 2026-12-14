@@ -1,7 +1,7 @@
 //! Thin Tauri IPC adapter for Worker lifecycle and policy commands.
 use serde_json::Value;
 use tearoom::store::worker_policy::WorkerPolicy;
-use tearoom_server::workspace::worker_commands as ws;
+use tearoom::workspace::worker_commands as ws;
 
 #[tauri::command]
 pub async fn worker_spawn(

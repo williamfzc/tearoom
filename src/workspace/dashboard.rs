@@ -2,15 +2,15 @@
 //! Store rows remain canonical; joins live-derived counts via `needs`.
 use super::blocked_panels::{panel_activities, panel_error, panel_states};
 use super::dashboard_cards::{running_wakes_json, task_card};
+use crate::collab::needs::{project_reasons, TaskThreads};
+use crate::collab::{panel_name, project_open_asks, task_open_asks};
+use crate::core::{Project, Task, Worker};
+use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use tearoom::collab::needs::{project_reasons, TaskThreads};
-use tearoom::collab::{panel_name, project_open_asks, task_open_asks};
-use tearoom::core::{Project, Task, Worker};
-use tearoom::store::Store;
 
 pub async fn workspace_snapshot() -> Result<Value, String> {
     tokio::task::spawn_blocking(|| snapshot_json().map_err(|e| format!("{e:#}")))
@@ -24,7 +24,7 @@ pub async fn theme_update(
 ) -> Result<Value, String> {
     tokio::task::spawn_blocking(move || {
         let root = Store::workspace_root()?;
-        let cfg = tearoom::store::theme::update_theme_config(
+        let cfg = crate::store::theme::update_theme_config(
             &root,
             appearance.as_deref(),
             theme.as_deref(),
@@ -76,8 +76,8 @@ pub(crate) fn snapshot_json_at(root: &Path) -> Result<Value> {
             "initialized": false, "home": root, "serviceError": null,
             "bots": [], "projects": [], "runningWakes": [],
             "workspaceTags": [],
-            "theme": tearoom::store::theme::read_theme_config(root),
-            "workerPolicy": tearoom::store::worker_policy::WorkerPolicy::default()
+            "theme": crate::store::theme::read_theme_config(root),
+            "workerPolicy": crate::store::worker_policy::WorkerPolicy::default()
         }));
     }
     let store = cached_store(root)?;
@@ -120,14 +120,14 @@ pub(crate) fn snapshot_json_at(root: &Path) -> Result<Value> {
     Ok(json!({
         "initialized": true, "home": store.root(), "serviceError": service_err,
         "workspaceTags": tags, "workerPolicy": store.worker_policy()?,
-        "theme": tearoom::store::theme::read_theme_config(store.root()),
+        "theme": crate::store::theme::read_theme_config(store.root()),
         "bots": bot_json, "projects": project_json, "runningWakes": running_wakes
     }))
 }
 
 fn bot_card(
     store: &Store,
-    b: &tearoom::core::Bot,
+    b: &crate::core::Bot,
     members: usize,
     active: usize,
     panels: (&BTreeMap<String, String>, &BTreeMap<String, String>),
@@ -201,7 +201,7 @@ fn service_error(root: &Path) -> Option<String> {
 }
 
 fn service_state_error(root: &Path) -> Option<String> {
-    let state_path = tearoom::collab::service_dir()
+    let state_path = crate::collab::service_dir()
         .ok()?
         .join("service-state.json");
     let state: Value = serde_json::from_slice(&std::fs::read(state_path).ok()?).ok()?;
@@ -284,7 +284,7 @@ fn project_card(
         "bots": project.bots, "created": project.created,
         "filesDir": store.project_files_dir(&project.id),
         "needsYou": needs,
-        "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id),
+        "joinRecipe": crate::collab::join_recipe(store.root(), project.number, &project.id),
         "counts": {
             "needsYou": needs.len(), "activeWorkers": active_workers,
             "todo": own.iter().filter(|t| t.status.as_str() == "todo").count(),
@@ -300,8 +300,8 @@ fn project_card(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tearoom::core::AppendRequest;
-    use tearoom::store::wake_rows::WakeRunRow;
+    use crate::core::AppendRequest;
+    use crate::store::wake_rows::WakeRunRow;
 
     #[test]
     fn service_state_error_matches_current_workspace_only() {
@@ -492,7 +492,7 @@ mod tests {
         store
             .transition_task(
                 &delivered.id,
-                tearoom::core::TaskStatus::Delivered,
+                crate::core::TaskStatus::Delivered,
                 "Done",
                 &bot.id,
                 "",
@@ -501,7 +501,7 @@ mod tests {
         store
             .transition_task(
                 &canceled.id,
-                tearoom::core::TaskStatus::Canceled,
+                crate::core::TaskStatus::Canceled,
                 "Dropped",
                 &bot.id,
                 "",
@@ -510,7 +510,7 @@ mod tests {
         store
             .transition_task(
                 &waiting.id,
-                tearoom::core::TaskStatus::Waiting,
+                crate::core::TaskStatus::Waiting,
                 "Need approval",
                 &bot.id,
                 "",

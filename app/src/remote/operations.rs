@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use tearoom::collab::{project_open_asks, task_open_asks};
 use tearoom::core::Record;
 use tearoom::store::Store;
-use tearoom_server::workspace::{dashboard::cached_store, project_commands, task_commands};
+use tearoom::workspace::{dashboard::cached_store, project_commands, task_commands};
 
 const RECORD_TAIL: usize = 200;
 const MAX_KEY_BYTES: usize = 128;

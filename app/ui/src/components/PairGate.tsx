@@ -89,7 +89,7 @@ export function RemoteRoot() {
         </p>
         <p className="helper-text">
           Scan the QR code or open the pairing link from Remote access in the desktop app.
-          On a headless server, run <code className="mono">tearoom-server pair</code>. You can also paste the link or token below.
+          On a headless server, run <code className="mono">tearoom server pair</code>. You can also paste the link or token below.
         </p>
         <input className="text-input mono" type="password" name="invite_token" aria-label="Invite link or token"
           placeholder="Invite link or token" value={input} onChange={(e) => setInput(e.target.value)} autoFocus required />

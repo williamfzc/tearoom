@@ -3,12 +3,12 @@ use super::blocked_panels::{panel_activities, panel_activity_trails, panel_state
 use super::cli_runner::{cli_json, push_opt};
 use super::dashboard::cached_store;
 use super::scoped_files::task_preview_files;
+use crate::collab::needs::{task_reasons, TaskThreads};
+use crate::store::staged_queue::QueueScope;
+use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use tearoom::collab::needs::{task_reasons, TaskThreads};
-use tearoom::store::staged_queue::QueueScope;
-use tearoom::store::Store;
 
 #[allow(clippy::too_many_arguments)]
 pub async fn task_create(
@@ -219,7 +219,7 @@ fn detail_in(store: &Store, reference: &str, states: &BTreeMap<String, String>) 
     let asks = if task.status.is_closed() {
         Vec::new()
     } else {
-        tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?)
+        crate::collab::task_open_asks(&store.read_task(&task.id, 0, None)?)
     };
     let bot_sessions = task
         .assignees
@@ -228,7 +228,7 @@ fn detail_in(store: &Store, reference: &str, states: &BTreeMap<String, String>) 
             let direct_id = store.bot_direct_project(bot).ok().flatten();
             let panel = direct_id
                 .as_deref()
-                .and_then(|did| tearoom::collab::panel_name(store.root(), did, bot).ok());
+                .and_then(|did| crate::collab::panel_name(store.root(), did, bot).ok());
             let mailbox = direct_id
                 .as_deref()
                 .and_then(|did| store.bot_mailboxes(Some(did)).ok())
@@ -252,13 +252,13 @@ fn detail_in(store: &Store, reference: &str, states: &BTreeMap<String, String>) 
     let mut out = serde_json::to_value(&task)?;
     let workspace_dir = store.task_workspace_dir(&task);
     out["workspaceDir"] = json!(&workspace_dir);
-    out["workspaceBranch"] = json!(tearoom::store::task_workspace::git_branch(&workspace_dir));
+    out["workspaceBranch"] = json!(crate::store::task_workspace::git_branch(&workspace_dir));
     out["filesDir"] = json!(store.task_files_dir(&task.id));
     out["files"] = json!(task_preview_files(store, &task.id));
     out["botSessions"] = json!(bot_sessions);
     out["queuedMessages"] = json!(store.list_staged_messages(QueueScope::Task, &task.id)?);
     out["openAsks"] = json!(asks);
-    out["joinRecipe"] = json!(tearoom::collab::task_join_recipe(
+    out["joinRecipe"] = json!(crate::collab::task_join_recipe(
         store.root(),
         task.number,
         &task.id
@@ -267,7 +267,7 @@ fn detail_in(store: &Store, reference: &str, states: &BTreeMap<String, String>) 
         let project = store.resolve_project(&task.project_id)?;
         let records = store.read_project(&project.id, 0, None)?;
         let runs = store.list_wake_runs(Some(&project.id))?;
-        tearoom::collab::dispatch::open_wake_entries(&records, &runs, &project.bots)
+        crate::collab::dispatch::open_wake_entries(&records, &runs, &project.bots)
             .into_iter()
             .find(|entry| entry["seq"].as_u64() == Some(seq))
     } else {
@@ -297,7 +297,7 @@ fn push_many(args: &mut Vec<String>, flag: &str, values: Option<Vec<String>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tearoom::core::{AppendRequest, TaskStatus, OWNER_AUTHOR};
+    use crate::core::{AppendRequest, TaskStatus, OWNER_AUTHOR};
 
     #[test]
     fn closed_task_detail_suppresses_open_asks_and_needs_you() {

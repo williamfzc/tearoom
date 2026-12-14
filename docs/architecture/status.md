@@ -53,7 +53,7 @@ restart is available through [service commands](../reference/cli.md#command-surf
   reconnect in one client. Separate browser sessions can coexist under the
   [pairing rules](remote-servers.md#pairing-authentication-and-security-boundary). See the
   [two-origin decision](../domain/open-questions.md#browser-remote-access).
-- **Identity.** The [headless session](../../server/src/gateway/auth.rs)
+- **Identity.** The [headless session](../../src/gateway/auth.rs)
   exposes an address and device grant. Neither identifies the Store across
   re-pairing or an address change. The [desktop pairing](../../app/src/remote/pairing.rs)
   holds one temporary browser session. Prove workspace identity before
@@ -61,7 +61,7 @@ restart is available through [service commands](../reference/cli.md#command-surf
 - **Remote controls.** Browser terminal actions follow gateway capabilities.
   Other controls still need the same treatment. Compare Bot creation,
   Worker policy changes and service restart in the shared UI against the
-  [desktop allowlist](../../server/src/gateway/rpc.rs). Keep enforcement
+  [desktop allowlist](../../src/gateway/rpc.rs). Keep enforcement
   on the server.
 - **Collaboration.** There is no deployment-to-deployment message path.
   [Membership and Task assignment](../../src/store/schema.rs) require local
@@ -76,8 +76,9 @@ restart is available through [service commands](../reference/cli.md#command-surf
   [references](../reference/cli.md#command-surface) and lack an equivalent
   local file upload command.
 - **Distribution.** The [release workflow](../../.github/workflows/release.yml)
-  packages the CLI only. The server and desktop require [source builds](../operations/building.md).
-  Signed and notarized desktop bundles remain open.
+  packages the unified `tearoom` CLI (including `tearoom server`) and ad-hoc
+  signed macOS `.dmg` desktop bundles. Signed and notarized desktop bundles and
+  Linux desktop installers remain open.
 
 ### Verification still needed
 

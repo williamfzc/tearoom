@@ -4,7 +4,7 @@ title: CLI reference
 description: Authoritative command contract for the tearoom CLI under the Format-6 Bot, Project, Task, and Worker model.
 resource: src/cli.rs
 tags: [reference, cli, contract]
-timestamp: 2026-12-13
+timestamp: 2026-12-15
 ---
 
 # CLI reference
@@ -78,6 +78,11 @@ tearoom wake trigger --project <project> --seq <seq>
 tearoom wake cancel --project <project> --seq <seq>
 
 tearoom agent probe (--command <program> [--arg <arg>...] | --bot <bot>) [--timeout-secs <n>] [--cwd <dir>]
+
+tearoom server serve [--bind <ip:port>] [--advertise <origin>] [--ui-dir <path>] [--allow-public]
+tearoom server pair [--label <name>] [--advertise <origin>] [--ttl <secs>]
+tearoom server pair list [--json]
+tearoom server pair revoke <device-id>
 
 tearoom service start
 tearoom service status

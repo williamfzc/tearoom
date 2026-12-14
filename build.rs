@@ -1,4 +1,4 @@
-//! Generates an embedded asset lookup table from `../app/dist` when built.
+//! Generates an embedded asset lookup table from `app/dist` when built.
 use std::env;
 use std::fs::{self, File};
 use std::io::Write;
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let dist = manifest.join("../app/dist");
+    let dist = manifest.join("app/dist");
     println!("cargo:rerun-if-changed={}", dist.display());
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));

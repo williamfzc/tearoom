@@ -1,6 +1,6 @@
 //! Thin Tauri IPC adapter for local Agent CLI and template discovery.
 use serde_json::Value;
-use tearoom_server::workspace::agent_discovery as ws;
+use tearoom::workspace::agent_discovery as ws;
 
 #[tauri::command]
 pub async fn available_agents() -> Result<Value, String> {

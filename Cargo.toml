@@ -9,23 +9,33 @@ keywords = ["herdr-core", "ai-agents", "multi-agent", "coding-agent", "local-fir
 
 [dependencies]
 anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 fs2 = "0.4"
+futures-util = "0.3"
+getrandom = "0.4"
 hex = "0.4"
+qrcode = { version = "0.14", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
 tempfile = "3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
 libc = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 unicode-general-category = "0.6"
+url = "2"
 
 herdr-core = { git = "https://github.com/herdrdev/herdr-core.git", rev = "7edc5dfbe3f54ac23ad22313ce32f552f219ff44" }
 
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+tower = { version = "0.5", features = ["util"] }
+
 [workspace]
-members = ["app", "server"]
+members = ["app"]
 
 [profile.dev.package.libsqlite3-sys]
 opt-level = 2

@@ -6,6 +6,7 @@ mod bots;
 mod project_write;
 mod projects;
 mod queue;
+mod server;
 mod service;
 mod skill;
 mod task_session;
@@ -35,6 +36,7 @@ Everyday work:\n\
   wake      create, list, pause, trigger, or cancel Project Wakes\n\n\
 Runtime and recovery:\n\
   agent     probe CLI readiness over embedded hc\n\
+  server    run the headless Web UI gateway or manage device pairings\n\
   service   manage the local collaboration service and inbox\n\
   hc        inspect or manage embedded terminals\n\
   skill     print the Agent guide or OSC status adapters\n\n\
@@ -79,28 +81,27 @@ fn execute(args: &[String]) -> Result<()> {
         print!("{HELP}");
         return Ok(());
     };
-    if matches!(command.as_str(), "--help" | "-h") {
-        print!("{HELP}");
-        return Ok(());
-    }
-    if command == "--version" {
-        println!(
-            "tearoom version={} commit={} store-format=6",
-            option_env!("TEAROOM_BUILD_VERSION").unwrap_or("dev"),
-            option_env!("TEAROOM_BUILD_COMMIT").unwrap_or("unknown")
-        );
-        return Ok(());
-    }
-    if matches!(command.as_str(), "skill" | "--skill") {
-        return skill::skill_command(rest);
-    }
     match command.as_str() {
+        "--help" | "-h" => {
+            print!("{HELP}");
+            Ok(())
+        }
+        "--version" => {
+            println!(
+                "tearoom version={} commit={} store-format=6",
+                option_env!("TEAROOM_BUILD_VERSION").unwrap_or("dev"),
+                option_env!("TEAROOM_BUILD_COMMIT").unwrap_or("unknown")
+            );
+            Ok(())
+        }
+        "skill" | "--skill" => skill::skill_command(rest),
         "agent" => agent::agent_command(rest),
         "bot" => bots::bot_command(rest),
         "project" => projects::project_command(rest),
         "task" => tasks::task_command(rest),
         "wake" => wakes::wake_command(rest),
         "worker" => workers::worker_command(rest),
+        "server" => server::server_command(rest),
         "service" => service::service_command(rest),
         "__service" => service::run_service(),
         "room" | "send" | "read" => {
@@ -138,19 +139,21 @@ pub(super) fn require(value: &str, flag: &str) -> Result<()> {
 }
 pub(super) fn parse_seq(raw: &str) -> Result<u64> {
     if raw.is_empty() {
-        return Ok(0);
+        Ok(0)
+    } else {
+        raw.trim_start_matches('e')
+            .parse()
+            .map_err(|_| anyhow!("invalid sequence"))
     }
-    raw.trim_start_matches('e')
-        .parse()
-        .map_err(|_| anyhow!("invalid sequence"))
 }
 pub(super) fn parse_tail(raw: &str) -> Result<Option<usize>> {
     if raw.is_empty() {
-        return Ok(None);
+        Ok(None)
+    } else {
+        raw.parse()
+            .map(Some)
+            .map_err(|_| anyhow!("invalid --tail count"))
     }
-    raw.parse()
-        .map(Some)
-        .map_err(|_| anyhow!("invalid --tail count"))
 }
 
 /// An environment value that is set and not blank; a blank one counts as unset.
@@ -208,9 +211,7 @@ pub(super) fn author(store: &Store, flag: Option<&str>) -> Result<String> {
 
 /// The Worker this process runs as, if any: its id and the Task it is bound to.
 pub(super) fn worker_identity() -> Option<(String, String)> {
-    let id = env("TEAROOM_WORKER")?;
-    let task = env("TEAROOM_TASK")?;
-    Some((id, task))
+    Some((env("TEAROOM_WORKER")?, env("TEAROOM_TASK")?))
 }
 
 /// A Worker may read anything and write only what its own Task allows; every
@@ -236,44 +237,34 @@ pub(super) fn parse(args: &[String], values: &[&str], switches: &[&str]) -> Resu
         let arg = &args[i];
         if arg == "--" && !literal {
             literal = true;
-            i += 1;
-            continue;
-        }
-        if literal || !arg.starts_with('-') || arg == "-" {
+        } else if literal || !arg.starts_with('-') || arg == "-" {
             out.positional.push(arg.clone());
-            i += 1;
-            continue;
-        }
-        if matches!(arg.as_str(), "--help" | "-h") {
+        } else if matches!(arg.as_str(), "--help" | "-h") {
             out.switches.insert("help".into());
-            i += 1;
-            continue;
-        }
-        let flag = arg
-            .strip_prefix("--")
-            .ok_or_else(|| anyhow!("unknown flag {arg:?}"))?;
-        let (name, inline) = flag
-            .split_once('=')
-            .map_or((flag, None), |(n, v)| (n, Some(v.to_owned())));
-        if switches.contains(&name) && inline.is_none() {
-            out.switches.insert(name.to_owned());
-            i += 1;
-            continue;
-        }
-        if !values.contains(&name) {
-            bail!("unknown flag --{name}")
-        }
-        let value = match inline {
-            Some(v) => v,
-            None => {
-                i += 1;
-                args.get(i)
-                    .ok_or_else(|| anyhow!("--{name} requires a value"))?
-                    .clone()
+        } else {
+            let flag = arg
+                .strip_prefix("--")
+                .ok_or_else(|| anyhow!("unknown flag {arg:?}"))?;
+            let (name, inline) = flag
+                .split_once('=')
+                .map_or((flag, None), |(n, v)| (n, Some(v.to_owned())));
+            if switches.contains(&name) && inline.is_none() {
+                out.switches.insert(name.to_owned());
+            } else {
+                ensure!(values.contains(&name), "unknown flag --{name}");
+                let value = match inline {
+                    Some(v) => v,
+                    None => {
+                        i += 1;
+                        args.get(i)
+                            .ok_or_else(|| anyhow!("--{name} requires a value"))?
+                            .clone()
+                    }
+                };
+                out.values.insert(name.to_owned(), value.clone());
+                out.repeated.entry(name.to_owned()).or_default().push(value);
             }
-        };
-        out.values.insert(name.to_owned(), value.clone());
-        out.repeated.entry(name.to_owned()).or_default().push(value);
+        }
         i += 1;
     }
     Ok(out)
@@ -284,17 +275,17 @@ impl Args {
         self.values.get(name).map(String::as_str).unwrap_or("")
     }
     pub fn help(&self, usage: &str) -> bool {
-        if self.switches.contains("help") {
-            println!("{usage}");
-            true
-        } else {
-            false
-        }
+        self.switches
+            .contains("help")
+            .then(|| println!("{usage}"))
+            .is_some()
     }
     pub fn no_positional(&self) -> Result<()> {
-        if let Some(first) = self.positional.first() {
-            bail!("unexpected argument {first:?}");
-        }
+        ensure!(
+            self.positional.is_empty(),
+            "unexpected argument {:?}",
+            self.positional[0]
+        );
         Ok(())
     }
 }

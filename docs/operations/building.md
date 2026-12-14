@@ -4,7 +4,7 @@ title: Building and testing
 description: Build the CLI, desktop app and headless server and run their verification suites.
 resource: Makefile
 tags: [runbook, build, testing]
-timestamp: 2026-12-12
+timestamp: 2026-12-15
 ---
 
 # Building and testing
@@ -20,11 +20,9 @@ when needed. The release workflow pins the Rust toolchain version; build with
 the same version when reproducing release artifacts.
 
 ```bash
-make build          # bin/tearoom
-make cli            # the shipped binary, built fresh
-make server-build   # tearoom-server headless binary with app/dist/ embedded
-make server-test    # tearoom-server workspace + HTTP/SSE/WS gateway tests
-make test           # unit and independent-process concurrency tests
+make build          # bin/tearoom (with app/dist/ embedded for `tearoom server`)
+make cli            # the shipped binary, built fresh with embedded Web UI
+make test           # unit, workspace, gateway, and independent-process concurrency tests
 make journeys       # S9 and S10 at process level, with a mock Agent
 make target-room    # E1: the Format-6 entity contract through the shipped binary
 make target-replay  # E2: replay across real processes, no read progress
@@ -53,24 +51,24 @@ boundary.
 
 ## Run a headless deployment
 
-Build both executables from the same checkout. The [gateway](../architecture/remote-servers.md)
-runs the CLI for workspace operations. Keep them together or set `TEAROOM_CLI`
-to the absolute path of the matching executable.
+The single `tearoom` binary includes the headless Web UI gateway (`tearoom server`).
+When built via `make cli` (or installed from a tagged release), `app/dist/` is
+embedded directly in `tearoom`.
 
 ```bash
-make cli server-build
-./target/debug/tearoom-server serve
+make cli
+./bin/tearoom server serve
 ```
 
 In a second shell with the same account and `TEAROOM_HOME`, run
-`./target/debug/tearoom-server pair` and open the single-use link locally.
+`./bin/tearoom server pair` and open the single-use link locally.
 For another device, configure a reachable
 [private endpoint](../architecture/remote-servers.md#pairing-authentication-and-security-boundary)
 before issuing the invite. Pair each deployment independently.
 
 For unattended use, supervise the foreground `serve` process with the host's
 service manager. Set the same home and executable paths at boot. After a
-restart, check `tearoom-server pair list`, reopen the paired browser and
+restart, check `tearoom server pair list`, reopen the paired browser and
 verify the expected workspace. The gateway supervises `tearoom service`
 when the Store exists. It cannot restart itself after the host reboots.
 
@@ -128,7 +126,7 @@ runs `make check-browser` in a separate job.
 | Change | Smallest relevant check |
 |---|---|
 | Desktop chat or composer | `make check-browser` for mention tokens, IME-safe Enter, multiline drafts, attachments, and focus across polls; `cargo test --locked --manifest-path app/Cargo.toml --test app_commands` for desktop command wiring |
-| Headless server, remote pairing, or web transport | `make server-test` for pairing, CSRF, RPC, SSE, and `/ws/terminal` contracts; drive headless Chromium (desktop `1280×800` and mobile `390×844` touch) against a live `tearoom-server` for end-to-end UI and real-Agent flows |
+| Headless server, remote pairing, or web transport | `cargo test --locked --test gateway` for pairing, CSRF, RPC, SSE, and `/ws/terminal` contracts; drive headless Chromium (desktop `1280×800` and mobile `390×844` touch) against a live `tearoom server serve` for end-to-end UI and real-Agent flows |
 | Dispatch decisions | `cargo test --locked --lib collab::dispatch` for the decisions and `make journeys` for the service carrying them out at process level |
 | Wakes, Task recovery, the firing envelope, or the Bot guide | `make journeys`; `cargo test --locked --test service known_gap_ -- --ignored` to watch a known gap fail |
 
@@ -138,17 +136,17 @@ Desktop and web verification follows three layers so routine agent and CI
 checks never steal desktop focus while keeping Chromium as the primary UI test
 harness:
 
-1. **Tier 1 — Rust IPC, workspace, and gateway contracts (`make app-test`, `make server-test`)**:
+1. **Tier 1 — Rust IPC, workspace, and gateway contracts (`make app-test`, `cargo test --locked --test gateway`)**:
    uses Tauri v2's `tauri::test::MockRuntime`
    ([`app_commands.rs`](../../app/tests/app_commands.rs)), `axum`/`tower` LAN
    pairing tests ([`app/src/remote/tests.rs`](../../app/src/remote/tests.rs)),
-   and headless server tests ([`gateway.rs`](../../server/tests/gateway.rs))
+   and headless server tests ([`gateway.rs`](../../tests/gateway.rs))
    covering HTTP RPC, pairing/CSRF, SSE `/api/events`, and `/ws/terminal`
    without spawning a GUI window.
-2. **Tier 2 — Headless Chromium for desktop and mobile (`make check-browser` and live `tearoom-server`)**:
+2. **Tier 2 — Headless Chromium for desktop and mobile (`make check-browser` and live `tearoom server`)**:
    Because `app/ui/` shares one frontend over `WorkspaceTransport`
    ([`transport.ts`](../../app/ui/src/ipc/transport.ts)) and the same
-   `tearoom-server::workspace` Rust layer as Tauri, headless Chromium is the
+   `tearoom::workspace` Rust layer as Tauri, headless Chromium is the
    default harness for both desktop and mobile UI/flow checks:
    - **Controlled UI checks (`make check-browser` / `node scripts/desktop-chat.mjs`)**:
      serves the production `app/dist/` bundle in headless Chromium with
@@ -158,8 +156,8 @@ harness:
      `TEAROOM_BROWSER_FILTER="<substring>"` for a focused subset; failures
      write a full-page `.png` screenshot and Playwright `.zip` trace under
      `target/browser-tests/`.
-   - **Live full-stack & real-Agent checks (Chromium + `tearoom-server`)**:
-     run `tearoom-server serve` against an isolated `TEAROOM_HOME` (local or
+   - **Live full-stack & real-Agent checks (Chromium + `tearoom server`)**:
+     run `tearoom server serve` against an isolated `TEAROOM_HOME` (local or
      remote host) and drive Playwright Chromium at desktop (`1280×800`) and
      mobile touch (`390×844`, `isMobile: true`, `hasTouch: true`) viewports
      through `#invite` pairing, real Agent turns, SSE live updates, and

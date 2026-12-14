@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use tauri::{ipc::Channel, State};
 use tearoom::hc::attach::{PanelEvent, PanelStream};
 use tearoom::hc::HcClient;
-pub use tearoom_server::workspace::terminal_target::WakeTarget;
-use tearoom_server::workspace::terminal_target::{panel_info as ws_panel_info, Target};
+pub use tearoom::workspace::terminal_target::WakeTarget;
+use tearoom::workspace::terminal_target::{panel_info as ws_panel_info, Target};
 
 #[derive(Default)]
 pub struct TerminalState {

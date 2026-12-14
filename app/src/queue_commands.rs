@@ -1,6 +1,6 @@
 //! Thin Tauri IPC adapter for staged queue mutations.
 use serde_json::Value;
-use tearoom_server::workspace::queue_commands as ws;
+use tearoom::workspace::queue_commands as ws;
 
 #[tauri::command]
 pub async fn queue_enqueue(

@@ -1,6 +1,6 @@
 //! Thin Tauri IPC adapter for Project reads and mutations.
 use serde_json::Value;
-use tearoom_server::workspace::project_commands as ws;
+use tearoom::workspace::project_commands as ws;
 
 #[tauri::command]
 pub async fn project_create(

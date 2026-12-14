@@ -1,4 +1,4 @@
-//! Tearoom desktop Tauri library: thin IPC adapter over `tearoom-server`.
+//! Tearoom desktop Tauri library: thin IPC adapter over `tearoom` workspace & gateway modules.
 #[cfg(all(not(debug_assertions), dev))]
 compile_error!(
     "release tearoom-app cannot disable `custom-protocol` (do not pass --no-default-features for release builds); without it, the binary embeds no frontend assets and loads devUrl (white screen)"

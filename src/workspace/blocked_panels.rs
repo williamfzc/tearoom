@@ -1,6 +1,8 @@
 //! Non-blocking cache of live Bot and Worker panel states and activity trails.
 //! Snapshot reads never wait on `hc`; a background watcher subscribes to `hc`
 //! events for real-time status/title updates and reconciles foreground info.
+use crate::collab::terminal_report;
+use crate::hc::{HcClient, HcError};
 use serde_json::{json, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
@@ -8,8 +10,6 @@ use std::hash::{Hash, Hasher};
 use std::io::ErrorKind;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tearoom::collab::terminal_report;
-use tearoom::hc::{HcClient, HcError};
 
 const MAX_TRAIL_ITEMS: usize = 4;
 

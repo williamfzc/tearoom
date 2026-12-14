@@ -3843,19 +3843,27 @@ name = "tearoom"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "axum",
  "base64 0.22.1",
  "chrono",
  "fs2",
+ "futures-util",
+ "getrandom 0.4.3",
  "herdr-core",
  "hex",
  "libc",
+ "qrcode",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
+ "tokio-tungstenite",
  "toml 0.8.23",
+ "tower",
  "unicode-general-category",
+ "url",
 ]
 
 [[package]]
@@ -3873,32 +3881,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tearoom",
- "tearoom-server",
  "tempfile",
  "tokio",
- "tower",
- "url",
-]
-
-[[package]]
-name = "tearoom-server"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.22.1",
- "chrono",
- "futures-util",
- "getrandom 0.4.3",
- "qrcode",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tearoom",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
  "tower",
  "url",
 ]

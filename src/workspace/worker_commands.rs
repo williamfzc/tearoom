@@ -2,9 +2,9 @@
 use super::blocked_panels::{panel_activities, panel_activity_trails, panel_states};
 use super::cli_runner::{cli_json, push_opt};
 use super::dashboard::cached_store;
+use crate::store::worker_policy::WorkerPolicy;
+use crate::store::Store;
 use serde_json::{json, Value};
-use tearoom::store::worker_policy::WorkerPolicy;
-use tearoom::store::Store;
 
 pub async fn worker_spawn(
     task: String,

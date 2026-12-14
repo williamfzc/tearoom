@@ -2,11 +2,11 @@
 use super::blocked_panels::{panel_activities, panel_activity_trails, panel_states};
 use super::cli_runner::{cli_json, parse_send_values, push_opt};
 use super::dashboard::cached_store;
+use crate::collab::needs::{project_reasons, TaskThreads};
+use crate::store::staged_queue::QueueScope;
+use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
-use tearoom::collab::needs::{project_reasons, TaskThreads};
-use tearoom::store::staged_queue::QueueScope;
-use tearoom::store::Store;
 
 pub async fn project_create(
     title: String,
@@ -223,14 +223,14 @@ pub(crate) fn detail_at(root: &std::path::Path, reference: &str) -> Result<Value
     let states = panel_states();
     let activities = panel_activities();
     let trails = panel_activity_trails();
-    let open_asks = tearoom::collab::project_open_asks(&records);
+    let open_asks = crate::collab::project_open_asks(&records);
     let runs = store.list_wake_runs(Some(&project.id))?;
-    let open_wakes = tearoom::collab::dispatch::open_wake_entries(&records, &runs, &project.bots);
+    let open_wakes = crate::collab::dispatch::open_wake_entries(&records, &runs, &project.bots);
     let bot_panels = project
         .bots
         .iter()
         .map(|bot| {
-            let panel = tearoom::collab::panel_name(store.root(), &project.id, bot).ok();
+            let panel = crate::collab::panel_name(store.root(), &project.id, bot).ok();
             (bot.clone(), panel)
         })
         .collect::<Vec<_>>();
@@ -252,7 +252,7 @@ pub(crate) fn detail_at(root: &std::path::Path, reference: &str) -> Result<Value
         .collect::<Vec<_>>();
     let mut all_asks = open_asks.clone();
     for task in &open_tasks {
-        for mut ask in tearoom::collab::task_open_asks(&store.read_task(&task.id, 0, None)?) {
+        for mut ask in crate::collab::task_open_asks(&store.read_task(&task.id, 0, None)?) {
             ask["task"] = json!(task.id);
             all_asks.push(ask);
         }
@@ -268,7 +268,7 @@ pub(crate) fn detail_at(root: &std::path::Path, reference: &str) -> Result<Value
     );
     let queued_messages = store.list_staged_messages(QueueScope::Project, &project.id)?;
     Ok(
-        json!({"id": project.id, "number": project.number, "title": project.title, "description": project.description, "bots": project.bots, "directBotId": project.direct_bot_id, "sideBotId": project.side_bot_id, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "queuedMessages": queued_messages, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": tearoom::collab::join_recipe(store.root(), project.number, &project.id)}),
+        json!({"id": project.id, "number": project.number, "title": project.title, "description": project.description, "bots": project.bots, "directBotId": project.direct_bot_id, "sideBotId": project.side_bot_id, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "queuedMessages": queued_messages, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": crate::collab::join_recipe(store.root(), project.number, &project.id)}),
     )
 }
 
@@ -283,7 +283,7 @@ fn push_many(args: &mut Vec<String>, flag: &str, values: Option<Vec<String>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tearoom::core::{AppendRequest, TaskStatus};
+    use crate::core::{AppendRequest, TaskStatus};
 
     #[test]
     fn project_detail_includes_description_and_excludes_closed_task_asks() {

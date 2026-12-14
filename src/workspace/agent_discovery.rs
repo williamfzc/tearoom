@@ -48,7 +48,7 @@ const AGENTS: &[AgentSpec] = &[
 
 pub async fn available_agents() -> Result<Value, String> {
     tokio::task::spawn_blocking(|| {
-        let templates = tearoom::collab::hc_templates::list_templates();
+        let templates = crate::collab::hc_templates::list_templates();
         let dirs = agent_search_dirs();
         let mut agents: Vec<Value> = AGENTS
             .iter()
@@ -126,7 +126,7 @@ pub async fn agent_probe(
         args.extend(["--arg".into(), arg]);
     }
     let probe_cwd = cwd.filter(|dir| !dir.trim().is_empty()).or_else(|| {
-        tearoom::store::Store::workspace_root()
+        crate::store::Store::workspace_root()
             .ok()
             .filter(|p| p.is_dir())
             .or_else(|| {
@@ -153,7 +153,7 @@ pub async fn hc_template_save(
     ready_quiet: bool,
 ) -> Result<Value, String> {
     tokio::task::spawn_blocking(move || {
-        let path = tearoom::collab::hc_templates::save_template(
+        let path = crate::collab::hc_templates::save_template(
             &name,
             &command,
             description.as_deref().unwrap_or(""),

@@ -1,5 +1,11 @@
-//! Headless Tearoom remote server binary (`tearoom-server`).
+//! Headless Tearoom remote server subcommand (`tearoom server`).
 //! Owns `serve` (HTTP/SSE/WS gateway) and `pair` (invite/list/revoke) CLI.
+use crate::gateway::auth::GatewayState;
+use crate::gateway::events::spawn_change_watcher;
+use crate::gateway::pairing_store::PairingStore;
+use crate::gateway::router;
+use crate::store::Store;
+use crate::workspace::cli_runner;
 use anyhow::{bail, Context, Result};
 use qrcode::{render::unicode, QrCode};
 use serde_json::json;
@@ -7,31 +13,20 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tearoom::store::Store;
-use tearoom_server::gateway::auth::GatewayState;
-use tearoom_server::gateway::events::spawn_change_watcher;
-use tearoom_server::gateway::pairing_store::PairingStore;
-use tearoom_server::gateway::router;
-use tearoom_server::workspace::cli_runner;
 use url::Url;
 
 const HELP: &str = "\
-tearoom-server — Headless Tearoom server and multi-device pairing
+tearoom server — Headless Tearoom Web UI gateway and multi-device pairing
 
 Usage:
-  tearoom-server serve [--bind <ip:port>] [--advertise <origin>] [--ui-dir <path>] [--allow-public]
-  tearoom-server pair [--label <name>] [--advertise <origin>] [--ttl <secs>]
-  tearoom-server pair list [--json]
-  tearoom-server pair revoke <device-id>
+  tearoom server serve [--bind <ip:port>] [--advertise <origin>] [--ui-dir <path>] [--allow-public]
+  tearoom server pair [--label <name>] [--advertise <origin>] [--ttl <secs>]
+  tearoom server pair list [--json]
+  tearoom server pair revoke <device-id>
 ";
 
-#[tokio::main]
-async fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Err(err) = run(&args).await {
-        eprintln!("{err:#}");
-        std::process::exit(1);
-    }
+pub(super) fn server_command(args: &[String]) -> Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run(args))
 }
 
 async fn run(args: &[String]) -> Result<()> {
@@ -116,7 +111,7 @@ async fn cmd_serve(args: &[String]) -> Result<()> {
     let _supervisor = spawn_service_supervisor(root.clone());
 
     eprintln!(
-        "tearoom-server listening on http://{bind_addr} (advertise={advertise}, workspace={})",
+        "tearoom server listening on http://{bind_addr} (advertise={advertise}, workspace={})",
         root.display()
     );
     axum::serve(listener, router(state))
@@ -157,7 +152,7 @@ fn cmd_pair(args: &[String]) -> Result<()> {
         Some("revoke") => {
             let id = args
                 .get(1)
-                .context("Usage: tearoom-server pair revoke <device-id>")?;
+                .context("Usage: tearoom server pair revoke <device-id>")?;
             if store.revoke_device(id)? {
                 println!("Revoked device {id}.");
                 Ok(())
@@ -199,7 +194,7 @@ fn cmd_pair(args: &[String]) -> Result<()> {
             let advertise = match advertise_raw {
                 Some(raw) => normalize_origin(&raw)?,
                 None => store.get_advertise()?.context(
-                    "no advertised origin recorded; pass --advertise <origin> or start `tearoom-server serve` first",
+                    "no advertised origin recorded; pass --advertise <origin> or start `tearoom server serve` first",
                 )?,
             };
             let (id, token, _exp) = store.create_invite(&label, ttl_secs)?;

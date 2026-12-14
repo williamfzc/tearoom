@@ -1,6 +1,6 @@
 //! Thin Tauri IPC adapter for scoped Project and Task file access.
 use serde_json::Value;
-use tearoom_server::workspace::scoped_files as ws;
+use tearoom::workspace::scoped_files as ws;
 
 #[tauri::command]
 pub async fn project_attachment_upload(

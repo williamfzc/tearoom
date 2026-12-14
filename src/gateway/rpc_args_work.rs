@@ -1,8 +1,8 @@
 //! Typed JSON request DTOs for Workers, Files, Panels, and Wakes in RPC gateway.
+use crate::store::worker_policy::WorkerPolicy;
 use crate::workspace::terminal_target::WakeTarget;
 use serde::Deserialize;
 use serde_json::Value;
-use tearoom::store::worker_policy::WorkerPolicy;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

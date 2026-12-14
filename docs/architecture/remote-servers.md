@@ -3,7 +3,7 @@ type: architecture
 title: Remote servers and multi-host clients
 description: Deployment ownership, browser gateways, proposed multi-host clients, and the acceptance boundary for communication between deployments.
 tags: [architecture, remote, server, multi-host, pairing]
-timestamp: 2026-12-13
+timestamp: 2026-12-15
 ---
 
 # Remote servers and multi-host clients
@@ -83,7 +83,7 @@ carry the human's authority and are never resent. Tearoom must preserve
 the actual sender when a Bot initiates an exchange. Transport, peer
 authorization and recovery policy remain open.
 
-## Headless server process topology (`tearoom-server serve`)
+## Headless server process topology (`tearoom server serve`)
 
 For startup and pairing, see [Run a headless deployment](../operations/building.md#run-a-headless-deployment).
 
@@ -96,25 +96,26 @@ They never open SQLite or the `hc` socket directly.
 
 ### Crate and layer extraction
 
-The workspace command handlers (`dashboard`, `bot_commands`, `project_commands`,
-`task_commands`, `worker_commands`, `wake_commands`, `runtime_commands`,
-`scoped_files`, `agent_discovery`, `blocked_panels`,
-`cli_runner`, and `terminal_target`) now live in the Tauri-free `server/`
-(`tearoom-server`) crate under `server/src/workspace/`, while `app/src/` delegates
-to them as a thin Tauri IPC adapter and the synchronous core `tearoom` crate
-remains free of `tokio`, `axum`, and Tauri.
+The Tauri-free workspace command handlers (`dashboard`, `bot_commands`,
+`project_commands`, `task_commands`, `worker_commands`, `wake_commands`,
+`runtime_commands`, `scoped_files`, `agent_discovery`, `blocked_panels`,
+`cli_runner`, and `terminal_target`) live under `src/workspace/`, and the HTTP/SSE/WS
+gateway lives under `src/gateway/`. `app/src/` delegates to them as a thin
+Tauri IPC adapter, while the core `core`, `store`, `collab`, and `hc` modules
+stay free of `tokio`, `axum`, and Tauri.
 
-Because `src/main.rs` reserves `tearoom serve` / `hold` / `--hc-launchd` for
-the embedded `herdr-core` daemon, the headless HTTP/SSE/WS gateway ships as the
-companion `tearoom-server` binary (`tearoom-server serve` and
-`tearoom-server pair`), statically cross-compilable for `x86_64-unknown-linux-musl`
-with zero Tauri, GTK, or WebKit dependencies:
+Because `src/main.rs` reserves top-level `tearoom serve` / `hold` /
+`--hc-launchd` for the embedded `herdr-core` daemon, the headless HTTP/SSE/WS
+gateway ships as the `tearoom server` subcommand (`tearoom server serve` and
+`tearoom server pair`) inside the single `tearoom` binary, statically
+cross-compilable for `x86_64-unknown-linux-musl` with zero Tauri, GTK, or
+WebKit dependencies:
 
-- `tearoom-server serve` embeds `app/dist/` via `server/build.rs` (or serves
+- `tearoom server serve` embeds `app/dist/` via `build.rs` (or serves
   `--ui-dir`), defaults `TEAROOM_IDLE_SECS=0` so `tearoom service` stays alive
   24/7 while resting Bot panels still release on idle, and supervises service
   liveness when `tearoom.sqlite` exists.
-- Linux `PATH`/shim Agent discovery in `server/src/workspace/cli_runner.rs`
+- Linux `PATH`/shim Agent discovery in `src/workspace/cli_runner.rs`
   includes `~/.local/bin`, `~/.cargo/bin`, `/usr/local/bin`, `/usr/bin`, and
   `/bin` without requiring a GUI login shell, and desktop-only actions
   (`*_files_open`, `remote_*`) are gated by `transport.capabilities` and
@@ -122,7 +123,7 @@ with zero Tauri, GTK, or WebKit dependencies:
 
 ## Connection and transport layer
 
-The [headless router](../../server/src/gateway/mod.rs) exposes three channels.
+The [headless router](../../src/gateway/mod.rs) exposes three channels.
 
 | Channel | Responsibility |
 |---|---|
@@ -136,7 +137,7 @@ The [headless router](../../server/src/gateway/mod.rs) exposes three channels.
 scrollback + ordered live VT bytes, plus `write`, `resize`, `focus`, and
 `detach`):
 
-- On WS upgrade, `tearoom-server serve` resolves the target `(project, bot)` or `worker`
+- On WS upgrade, `tearoom server serve` resolves the target `(project, bot)` or `worker`
   panel and opens a `PanelStream`.
 - Binary WS frames carry raw VT output (server -> client) and keystrokes
   (client -> server). JSON text frames carry `resize(cols, rows)` and
@@ -161,15 +162,15 @@ Exposing full Bot, Worker, and terminal operations grants OS-user
 shell-equivalent capability on the server host. The headless gateway stores
 per-device credentials separately from the desktop's temporary phone session.
 
-1. **One-time invite (`tearoom-server pair`):** running `tearoom-server pair` on the server
-   (without restarting `tearoom-server serve`) generates a strong random single-use
+1. **One-time invite (`tearoom server pair`):** running `tearoom server pair` on the server
+   (without restarting `tearoom server serve`) generates a strong random single-use
    invite token (default 2-minute TTL, stored only as a SHA-256 hash) and prints both a
    pairing URL and a terminal ASCII QR code.
 2. **Redeem (`POST /api/pair`):** a computer or phone browser redeems
    the invite once. The invite is burned immediately and exchanged for a
    persistent, per-device token (stored hashed on disk with device label,
    creation time, and last-seen timestamp). Any device can be listed or revoked
-   immediately via `tearoom-server pair list` and `tearoom-server pair revoke <id>`.
+   immediately via `tearoom server pair list` and `tearoom server pair revoke <id>`.
 3. **Request & WS auth:**
    - Phone/browser clients use `HttpOnly; SameSite=Strict` session cookies paired
      with `Host`/`Origin` validation against CSRF. Headless gateways name
@@ -184,7 +185,7 @@ per-device credentials separately from the desktop's temporary phone session.
      /api/ws-ticket`) before upgrading `/ws/terminal`, keeping long-lived tokens
      out of URLs and access logs.
 
-**Network binding defaults.** [`tearoom-server serve`](../../server/src/main.rs)
+**Network binding defaults.** [`tearoom server serve`](../../src/cli/server.rs)
 listens on `127.0.0.1:7761` by default. The advertised origin defaults to
 HTTP at the bind address. Use `--bind` to select a reachable interface or
 forward the loopback listener. Use `--advertise` when the client-facing
@@ -198,7 +199,7 @@ acceptance test below.
 
 | Phase | Scope | User-visible outcome |
 |---|---|---|
-| **Phase 1a: Headless `tearoom-server` + unified Web UI (shipped)** | Extracted Tauri-free `server/` crate (`tearoom-server`), HTTP RPC + SSE doorbell + `/ws/terminal` gateway, durable `.serve-pairings.sqlite` (`tearoom-server pair`), `TEAROOM_IDLE_SECS=0` 24/7 service mode, and shared transport and browser pairing in `app/ui/`. | Devbox runs 24/7 with zero Tauri/GTK deps; browsers can control the devbox and attach to live `hc` terminals while the laptop sleeps. |
+| **Phase 1a: Headless `tearoom server` + unified Web UI (shipped)** | Extracted Tauri-free `src/workspace/` & `src/gateway/` modules (folded into the unified `tearoom` binary as `tearoom server`), HTTP RPC + SSE doorbell + `/ws/terminal` gateway, durable `.serve-pairings.sqlite` (`tearoom server pair`), `TEAROOM_IDLE_SECS=0` 24/7 service mode, and shared transport and browser pairing in `app/ui/`. | Devbox runs 24/7 with zero Tauri/GTK deps; browsers can control the devbox and attach to live `hc` terminals while the laptop sleeps. |
 | **Phase 1b: Mobile polish & legacy cleanup (open)** | Responsive narrow-screen layout and touch terminal ergonomics in `app/ui/`, and retire standalone `app/remote/` prototype. | Phones get full unified `app/ui/` ergonomics over the same gateway. |
 | **Phase 2: Independent connections** | Pair each reachable deployment on phone and laptop. Isolate credentials, updates and failures per connection. | The phone can control either deployment and the laptop can reach the server. |
 | **Phase 3: Combined navigation** | Show home-qualified Bots, Projects and `Needs you` together on both clients. | Select the item directly. Ask for a destination when creating an item only if the current context leaves it ambiguous. |
@@ -249,7 +250,7 @@ Client access checks:
 
 - **Headless build & service lifetime:** Linux binary compiles with zero Tauri/GTK
   dependencies and stays alive across idle intervals while preserving running
-  `hc` terminals across `tearoom-server serve` restarts.
+  `hc` terminals across `tearoom server serve` restarts.
 - **Auth & CSRF:** expired or replayed invites fail; revoked device tokens reject
   both HTTP and active WS connections immediately; mismatched `Host`/`Origin`
   POSTs are refused; expired WS tickets fail upgrade.

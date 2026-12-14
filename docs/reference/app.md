@@ -29,7 +29,7 @@ desktop disconnects it, the browser logs out, or the desktop app exits.
 
 The desktop-hosted browser can read conversations, reply to Decisions,
 update Tasks, upload attachments and preview Project or Task files. Its
-[allowed operations](../../server/src/gateway/rpc.rs) also include stopping
+[allowed operations](../../src/gateway/rpc.rs) also include stopping
 Workers and cleaning up orphaned or finished sessions. It cannot attach a
 terminal, launch a Worker directly, change Bot commands or set a local Task
 workspace path.
@@ -297,7 +297,7 @@ composers have no native resize corner.
 
 Desktop reads (`Store::open` + `hc`) never start the collaboration service;
 all invariant-bearing mutations invoke the `tearoom` CLI via
-`server/src/workspace/cli_runner.rs` (proxied through `app/src/`) using
+`src/workspace/cli_runner.rs` (proxied through `app/src/`) using
 idempotency keys on retries and surfacing CLI refusals verbatim.
 
 - **Reads:** `workspace_snapshot` (bots with `directProjectId`, user Projects,

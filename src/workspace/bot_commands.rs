@@ -2,11 +2,11 @@
 use super::cli_runner::run_checked;
 use super::dashboard::cached_store;
 use super::scoped_files::scoped_dir;
+use crate::store::Store;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tearoom::store::Store;
 
 pub async fn bot_create(
     name: String,

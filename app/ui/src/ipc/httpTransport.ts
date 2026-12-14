@@ -1,5 +1,5 @@
 /**
- * Browser HTTP + SSE + WebSocket transport adapter for headless `tearoom-server`.
+ * Browser HTTP + SSE + WebSocket transport adapter for headless `tearoom server`.
  * Mirrors the typed WorkspaceTransport surface over cookie-authenticated routes.
  */
 import type { CommandArgs, CommandResult } from "./commands";

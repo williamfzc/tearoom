@@ -26,8 +26,8 @@ Tearoom lets you coordinate **Claude Code**, **OpenAI Codex**, **OpenCode**, **P
 - **Persistent memory without runaway context:** each Bot owns a Markdown home (`~/.tearoom/bots/<id>/` with `SOUL.md`, `MEMORY.md`, and `memory/`) and runs a warm Direct Chat session alongside optional closable Side sessions.
 - **Isolated execution over embedded `herdr-core`:** Bots (or you) spawn one-shot **Workers** bound to a single Task. Each Worker runs in its own persistent PTY, writes results back to the Task, notifies its caller on completion, and has no Bot home. ([Worker isolation](docs/architecture/workers.md#worker-prompt-envelope-and-write-rules) does not sandbox filesystem access.)
 - **Two faces over one workspace — Desktop App & CLI:**
-  - **Desktop App (`Tearoom.app`):** visual workspace for humans — Project Task boards, `Needs you` Decisions, Bot Direct Chat, split-view live terminals, and LAN phone pairing (plus headless `tearoom-server` for always-on Linux devboxes).
-  - **CLI (`tearoom`):** works standalone without a GUI and **can be handed directly to any Agent as a shared Task board** — Agents read/claim Tasks, post progress to the timeline, raise Decisions, and spawn Workers through `tearoom` over the same `~/.tearoom` store.
+  - **Desktop App (`Tearoom.app`):** visual workspace for humans — Project Task boards, `Needs you` Decisions, Bot Direct Chat, split-view live terminals, and LAN phone pairing.
+  - **CLI (`tearoom`):** works standalone without a GUI, **can be handed directly to any Agent as a shared Task board** (Agents read/claim Tasks, post progress to the timeline, raise Decisions, and spawn Workers), and includes the built-in Web UI gateway (`tearoom server serve` / `tearoom server pair`) for browser or always-on Linux devbox access.
 - **Scheduled Wakes:** attach one-shot, interval, `cron` (with IANA timezone), or command-triggered Wakes to Projects, Bots, or waiting Tasks.
 - **Local-first by design:** one single-user SQLite + Markdown workspace under `~/.tearoom` (overridable via `TEAROOM_HOME`), with no hosted backend required.
 
@@ -55,7 +55,7 @@ flowchart TB
 | **Runtime & PTYs** | Persistent background terminals (`terminal.run/send/read/kill`), framed `terminal.attach` streams, `events.subscribe` | Workspace-scoped ownership, crash reconciliation, idle release, and embedded `tearoom hc` passthrough |
 | **Agent Status & Templates** | OSC 7501 status protocol (`working`, `blocked`, `idle`, `done`, `error`) and `~/.config/herdr-core/templates/*.md` | Built-in presets, bundled Pi/OpenCode OSC 7501 hooks, `agent probe`, and live `Needs you` surfacing |
 | **Coordination & Memory** | — | Persistent Bot Markdown homes, Project Task boards, append-only Task timelines, owner Decisions, task-bound Worker callbacks, and Cron/Command Wakes |
-| **Interfaces** | Headless runtime (`hc` CLI) | Native Tauri desktop app, `tearoom` CLI, and headless `tearoom-server` with LAN/phone pairing |
+| **Interfaces** | Headless runtime (`hc` CLI) | Native Tauri desktop app and unified `tearoom` CLI (with built-in `tearoom server` Web UI gateway & LAN/phone pairing) |
 
 ## Supported Agents
 
@@ -108,7 +108,7 @@ xattr -cr /Applications/Tearoom.app
 
 ### Build from source
 
-Prerequisites: **Rust & Cargo** ([rustup](https://www.rust-lang.org/tools/install)), **Zig 0.16** ([ziglang.org](https://ziglang.org/download/)), and **Node.js 24+ / pnpm** (for the desktop app or `tearoom-server` UI bundle).
+Prerequisites: **Rust & Cargo** ([rustup](https://www.rust-lang.org/tools/install)), **Zig 0.16** ([ziglang.org](https://ziglang.org/download/)), and **Node.js 24+ / pnpm** (builds the embedded Web UI for `tearoom server` and the desktop app).
 
 `main` runs the current Format-6 model (**Bot, Project, Task, Worker**):
 
@@ -116,7 +116,8 @@ Prerequisites: **Rust & Cargo** ([rustup](https://www.rust-lang.org/tools/instal
 git clone https://github.com/williamfzc/tearoom.git
 cd tearoom
 
-# Install the CLI (`tearoom`)
+# Build the Web UI bundle and install the unified CLI (`tearoom`, including `tearoom server`)
+make frontend-build
 cargo install --path . --locked
 ```
 
@@ -126,13 +127,15 @@ Run the desktop app in development mode:
 make app-dev
 ```
 
-Build the headless server (`tearoom-server`):
+Run the built-in Web UI gateway from the CLI:
 
 ```sh
-make cli server-build
+tearoom server serve
+# In another shell, generate a single-use pairing URL / QR code:
+tearoom server pair
 ```
 
-See [server startup and pairing](docs/operations/building.md#run-a-headless-deployment) for the two-executable setup.
+See [server startup and pairing](docs/operations/building.md#run-a-headless-deployment) for details.
 
 > Prebuilt binaries for earlier pre-cutover releases are archived on [GitHub Releases](https://github.com/williamfzc/tearoom/releases) (see the [release runbook](docs/operations/releasing.md)). `main` uses Format-6 SQLite storage (`~/.tearoom`) and exits with code `4` if pointed at a pre-cutover workspace rather than silently migrating it — move `~/.tearoom` aside or set `TEAROOM_HOME` to a fresh directory.
 
@@ -169,7 +172,7 @@ make check-browser  # Playwright Chromium desktop renderer checks
 - [Domain concepts](docs/domain/concepts.md) — entity fields and boundary rules
 - [CLI reference](docs/reference/cli.md) — complete `tearoom` command contract
 - [Desktop app contract](docs/reference/app.md) — UI layers, Task side peek, terminal split view, and LAN phone access
-- [Remote servers](docs/architecture/remote-servers.md) — headless `tearoom-server` and Host-as-Workspace architecture
+- [Remote servers](docs/architecture/remote-servers.md) — headless `tearoom server` gateway and Host-as-Workspace architecture
 - [Agent integration](docs/reference/agent-integration.md) — Agent CLI setup, OSC 7501 readiness, and custom templates
 - [Implementation status](docs/architecture/status.md) — shipped boundaries and known open gaps
 - [Evaluations](docs/evaluations.md) — automated and hand-run proof registry

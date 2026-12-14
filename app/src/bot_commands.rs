@@ -1,6 +1,6 @@
 //! Thin Tauri IPC adapter for Bot CRUD and Bot-home file access.
 use serde_json::Value;
-use tearoom_server::workspace::bot_commands as ws;
+use tearoom::workspace::bot_commands as ws;
 
 #[tauri::command]
 pub async fn bot_create(

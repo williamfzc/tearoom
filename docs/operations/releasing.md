@@ -4,7 +4,7 @@ title: Releasing the Tearoom binary
 description: The public artifact contract, installation checks, and rollback boundary for Tearoom binaries.
 resource: .github/workflows/release.yml
 tags: [runbook, release, artifacts, security, rollback]
-timestamp: 2026-12-14
+timestamp: 2026-12-15
 ---
 
 # Releasing the Tearoom binary
@@ -16,9 +16,9 @@ so it must contain no credentials, private endpoints, or other secrets.
 ## Artifacts
 
 The [release workflow](../../.github/workflows/release.yml) packages the
-`tearoom` CLI and the self-contained macOS desktop app (`Tearoom.app` inside a
-`.dmg`). Use the [source builds](building.md) for Linux desktop builds and
-`tearoom-server`.
+`tearoom` CLI (including the built-in `tearoom server` Web UI gateway with
+embedded `app/dist/`) and the self-contained macOS desktop app (`Tearoom.app`
+inside a `.dmg`). Use the [source builds](building.md) for Linux desktop builds.
 
 Each versioned release carries four CLI platform archives, two macOS desktop
 DMG installers, `SHA256SUMS`, and `tearoom_vX.Y.Z_sbom.spdx.json`:

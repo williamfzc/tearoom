@@ -1,6 +1,6 @@
 //! Thin Tauri IPC adapter for Task reads and lifecycle operations.
 use serde_json::Value;
-use tearoom_server::workspace::task_commands as ws;
+use tearoom::workspace::task_commands as ws;
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]

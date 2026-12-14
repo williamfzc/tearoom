@@ -1,14 +1,14 @@
 //! Resolves a terminal target (Project Bot, Task Bot, Worker, or Wake)
 //! and verifies live `hc` label ownership before inspection or attachment.
 use super::dashboard::cached_store;
+use crate::collab::{panel_name, stable_label, terminal_report, workspace_label};
+use crate::hc::{HcClient, HcError};
+use crate::store::Store;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::ErrorKind;
 use std::time::Duration;
-use tearoom::collab::{panel_name, stable_label, terminal_report, workspace_label};
-use tearoom::hc::{HcClient, HcError};
-use tearoom::store::Store;
 
 pub struct Target {
     pub name: String,

@@ -9,7 +9,7 @@ use axum::{extract::Request, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Instant;
-use tearoom_server::gateway::{self, auth::GatewayState};
+use tearoom::gateway::{self, auth::GatewayState};
 
 const HTTPS_COOKIE: &str = "__Host-tearoom_remote";
 const LOCAL_COOKIE: &str = "tearoom_remote_local";

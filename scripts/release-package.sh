@@ -169,6 +169,12 @@ build_target() {
     [ ! -e "$output/metadata-$target.json" ] || { echo "release: refusing to overwrite metadata for $target" >&2; return 1; }
     work=$(mktemp -d "${TMPDIR:-/tmp}/tearoom-release.XXXXXX")
     trap 'rm -rf "$work"' EXIT HUP INT TERM
+    echo "release: building embedded Web UI"
+    "$pnpm_bin" --dir app/ui install --frozen-lockfile
+    "$pnpm_bin" --dir app/ui build
+    index_js=$(find app/dist/assets -maxdepth 1 -name 'index-*.js' -print | head -n 1)
+    [ -n "$index_js" ] || { echo "release: missing built app/dist/assets/index-*.js" >&2; return 1; }
+    index_js_name=${index_js##*/}
     "$cargo_bin" metadata --locked --format-version 1 --filter-platform "$triple" --manifest-path Cargo.toml > "$work/metadata.json"
     python3 scripts/release-notices.py "$work/metadata.json" > "$work/THIRD_PARTY_NOTICES"
     echo "release: building $target ($triple)"
@@ -176,6 +182,14 @@ build_target() {
         "$cargo_bin" build --locked --release --target "$triple" --target-dir "$work/target" --manifest-path Cargo.toml
     mkdir -p "$work/stage"
     cp "$work/target/$triple/release/tearoom" "$work/stage/tearoom"
+    python3 - "$work/stage/tearoom" "$index_js_name" <<'PY'
+import sys
+bin_path, index_js_name = sys.argv[1:]
+with open(bin_path, "rb") as stream:
+    data = stream.read()
+if index_js_name.encode("utf-8") not in data:
+    raise SystemExit(f"release: tearoom does not embed {index_js_name}")
+PY
     reported=$("$work/stage/tearoom" --version)
     [ "$reported" = "tearoom version=$tag commit=$commit store-format=6" ] || {
         echo "release: version proof failed: $reported" >&2; return 1;

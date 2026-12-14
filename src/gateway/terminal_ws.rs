@@ -1,5 +1,7 @@
 //! Dedicated per-connection WebSocket bridge over `hc` `PanelStream`.
 use super::auth::{api_error, GatewayState};
+use crate::hc::attach::{attach, PanelEvent, PanelStream};
+use crate::hc::HcClient;
 use crate::workspace::terminal_target::{Target, WakeTarget};
 use anyhow::{Context, Result};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -11,8 +13,6 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
-use tearoom::hc::attach::{attach, PanelEvent, PanelStream};
-use tearoom::hc::HcClient;
 use tokio::sync::mpsc;
 
 #[derive(Deserialize)]

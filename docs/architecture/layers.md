@@ -22,7 +22,7 @@ Remaining acceptance against this Format-6 layout lives in
 | Application | `src/mentions.rs` | Addressing parser and single owner of Bot-name validity |
 | Outside | `src/hc.rs`, `src/hc/{socket,attach}.rs` | Embedded `herdr-core` JSON-RPC client and framed PTY attach (no Project/Task semantics) |
 | Outside | `src/cli.rs`, `src/cli/{bots,projects,tasks,workers,service*}.rs`, `src/main.rs` | CLI parsing and JSON/JSONL output, single-workspace service control, process entry |
-| Outside | `server/src/workspace/`, `server/src/gateway/`, `app/src/`, `app/ui/` | Shared workspace commands and CLI runner, [browser gateways](remote-servers.md), Tauri IPC and window lifecycle, and React renderer |
+| Outside | `src/workspace/`, `src/gateway/`, `app/src/`, `app/ui/` | Shared workspace commands and CLI runner, [browser gateways](remote-servers.md), Tauri IPC and window lifecycle, and React renderer |
 
 ## Layer boundaries
 
@@ -37,7 +37,7 @@ Remaining acceptance against this Format-6 layout lives in
   depend on `collab`. Owns Bot-home generated files, `(Project, Bot)` mailbox
   doorbell knocking, one-shot Worker execution and settlement, Wake scheduling,
   and live `Needs you` aggregation.
-- **Outside (`cli/`, `server/`, `app/`, `hc/`):** peer human and machine interfaces that
+- **Outside (`cli/`, `gateway/`, `workspace/`, `app/`, `hc/`):** peer human and machine interfaces that
   own formatting and UI transport, never shared invariants. All
   invariant-bearing desktop mutations invoke the `tearoom` CLI so validation,
   service activation, and refusal wording keep one owner. `tearoom hc update`

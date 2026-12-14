@@ -18,7 +18,7 @@ use axum::Router;
 const DEFAULT_BODY_LIMIT: usize = 1024 * 1024;
 // Base64 expands each three bytes to four. The remaining budget covers JSON metadata.
 const UPLOAD_BODY_LIMIT: usize =
-    tearoom::store::attachments::MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 + DEFAULT_BODY_LIMIT;
+    crate::store::attachments::MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 + DEFAULT_BODY_LIMIT;
 
 fn upload_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()

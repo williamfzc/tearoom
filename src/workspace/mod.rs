@@ -1,4 +1,4 @@
-//! Tauri-free workspace command surface shared by `tearoom-app` and `tearoom-server`.
+//! Tauri-free workspace command surface shared by `tearoom-app` and `tearoom server`.
 //! Wraps Format-6 Store reads, CLI-backed mutations, and `hc` panel status probes.
 pub mod agent_discovery;
 pub mod blocked_panels;
