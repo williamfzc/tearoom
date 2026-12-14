@@ -1,46 +1,89 @@
-# Tearoom
+<div align="center">
+  <img src="app/icons/icon.png" alt="Tearoom logo" width="76" />
+  <h1>Tearoom</h1>
+  <p>
+    <strong>A local-first multi-agent workspace built on <a href="https://github.com/herdrdev/herdr-core">herdr-core</a> — persistent Bot memory, Project Task boards, isolated Workers, live terminals, and scheduled Wakes.</strong>
+  </p>
+  <p>
+    <a href="https://github.com/williamfzc/tearoom/actions/workflows/test.yml"><img src="https://github.com/williamfzc/tearoom/actions/workflows/test.yml/badge.svg" alt="Test" /></a>
+    <a href="docs/architecture/status.md"><img src="https://img.shields.io/badge/Status-Experimental%20(pre--1.0)-f59e0b" alt="Status: Experimental (pre-1.0)" /></a>
+    <a href="https://github.com/herdrdev/herdr-core"><img src="https://img.shields.io/badge/Powered%20by-herdr--core-18181b" alt="Powered by herdr-core" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  </p>
+</div>
 
-[![Test](https://github.com/williamfzc/tearoom/actions/workflows/test.yml/badge.svg)](https://github.com/williamfzc/tearoom/actions/workflows/test.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+> [!NOTE]
+> **Experimental / Active Development (pre-1.0):** Tearoom is still evolving rapidly. Storage formats, CLI flags, and UI workflows may change between commits before 1.0. See [status.md](docs/architecture/status.md) for current shipped boundaries and known gaps.
 
-**A local-first workspace for running a team of AI coding agents — with persistent Bot memory, Project Task boards, isolated Workers, live terminals, and scheduled Wakes.**
-
-Tearoom lets you coordinate **Claude Code**, **Codex**, **Pi**, **OpenCode**, **Antigravity CLI**, or any custom agent CLI from one desktop app, CLI, or headless browser server without copy-pasting context between chats.
+Tearoom lets you coordinate **Claude Code**, **OpenAI Codex**, **OpenCode**, **Pi**, **Antigravity CLI**, or any custom coding agent CLI from one desktop app, CLI, or headless browser server — without copy-pasting context between terminal tabs.
 
 ![Tearoom Project Board and Task Side Peek](docs/assets/desktop-board-peek.png)
+*Calm attention control: one `Needs you` Decision card surfaces the only call that needs your input, while `@planner`, `@reviewer`, and `@ops` keep Tasks moving and let you jump in with a click or `@mention`.*
 
 ## Why Tearoom
 
 - **Four clean primitives:** **Bots** (long-lived collaborators with persistent memory), **Projects** (Task containers and workspaces), **Tasks** (concrete deliverables with explicit status, assignees, decisions, and an append-only timeline), and **Workers** (disposable one-shot execution runs).
 - **Persistent memory without runaway context:** each Bot owns a Markdown home (`~/.tearoom/bots/<id>/` with `SOUL.md`, `MEMORY.md`, and `memory/`) and runs a warm Direct Chat session alongside optional closable Side sessions.
-- **Isolated execution over embedded `herdr core`:** Bots (or you) spawn one-shot **Workers** bound to a single Task. Each Worker runs in its own PTY, writes results back to the Task, notifies its caller on completion, and has no Bot home. [Worker isolation](docs/architecture/workers.md#worker-prompt-envelope-and-write-rules) does not sandbox filesystem access.
+- **Isolated execution over embedded `herdr-core`:** Bots (or you) spawn one-shot **Workers** bound to a single Task. Each Worker runs in its own persistent PTY, writes results back to the Task, notifies its caller on completion, and has no Bot home. ([Worker isolation](docs/architecture/workers.md#worker-prompt-envelope-and-write-rules) does not sandbox filesystem access.)
 - **Desktop app, CLI, and remote browser access:** use the Tauri + React desktop app (`app/`), manage the workspace from the `tearoom` CLI, pair a phone on your LAN, or run the headless `tearoom-server` (`server/`) on an always-on Linux devbox.
 - **Scheduled Wakes:** attach one-shot, interval, `cron` (with IANA timezone), or command-triggered Wakes to Projects, Bots, or waiting Tasks.
 - **Local-first by design:** one single-user SQLite + Markdown workspace under `~/.tearoom` (overridable via `TEAROOM_HOME`), with no hosted backend required.
 
-Each deployment works independently today. A phone or computer browser can
-open each reachable [paired endpoint](docs/reference/app.md#browser-remote-access)
-separately. A combined view and direct Bot communication across deployments
-are [design targets](docs/product.md#deployment-and-access).
+Each deployment works independently today. A phone or computer browser can open each reachable [paired endpoint](docs/reference/app.md#browser-remote-access) separately. A combined view and direct Bot communication across deployments are [design targets](docs/product.md#deployment-and-access).
+
+## Built on `herdr-core`
+
+Tearoom embeds [`herdr-core`](https://github.com/herdrdev/herdr-core) (`tearoom hc`) directly as its agent-native terminal runtime and builds a structured multi-agent collaboration layer on top of it:
+
+![Tearoom split-view live herdr-core Worker terminal](docs/assets/desktop-worker-terminal.png)
+*Split-view live embedded `herdr-core` (`hc`) Worker PTY attached alongside the Project Task board, with live OSC 7501 `working` status.*
+
+```mermaid
+flowchart TB
+    UI["Tearoom Clients<br/>Tauri Desktop · CLI · Remote Web / Phone"]
+    COLLAB["Tearoom Collaboration & Memory Plane<br/>Bots (SOUL.md / MEMORY.md) · Projects & Tasks · Needs-you Decisions · Workers · Wakes"]
+    HC["Embedded herdr-core (tearoom hc)<br/>Persistent PTYs · terminal.attach Wire Streams · events.subscribe · OSC 7501 · ~/.config/herdr-core/templates"]
+    AGENTS["Coding Agent CLIs<br/>Claude Code · Codex · OpenCode · Pi · Antigravity · Custom CLIs"]
+
+    UI --> COLLAB --> HC --> AGENTS
+```
+
+| Layer | Provided by embedded [`herdr-core`](https://github.com/herdrdev/herdr-core) | Added by **Tearoom** |
+|---|---|---|
+| **Runtime & PTYs** | Persistent background terminals (`terminal.run/send/read/kill`), framed `terminal.attach` streams, `events.subscribe` | Workspace-scoped ownership, crash reconciliation, idle release, and embedded `tearoom hc` passthrough |
+| **Agent Status & Templates** | OSC 7501 status protocol (`working`, `blocked`, `idle`, `done`, `error`) and `~/.config/herdr-core/templates/*.md` | Built-in presets, bundled Pi/OpenCode OSC 7501 hooks, `agent probe`, and live `Needs you` surfacing |
+| **Coordination & Memory** | — | Persistent Bot Markdown homes, Project Task boards, append-only Task timelines, owner Decisions, task-bound Worker callbacks, and Cron/Command Wakes |
+| **Interfaces** | Headless runtime (`hc` CLI) | Native Tauri desktop app, `tearoom` CLI, and headless `tearoom-server` with LAN/phone pairing |
 
 ## Supported Agents
 
-Tearoom executes each Bot or Worker's configured launch command verbatim inside an embedded `herdr core` (`tearoom hc`) PTY. Out-of-the-box presets and readiness integration cover:
+Tearoom executes each Bot or Worker's configured launch command verbatim inside an embedded `herdr-core` (`tearoom hc`) PTY, and automatically discovers native `~/.config/herdr-core/templates/*.md` agent templates (`ready: quiet` / `submit` / `paste_gap_ms`). Out-of-the-box presets and OSC 7501 readiness integration cover:
 
 - **Claude Code** (`claude`)
 - **OpenAI Codex** (`codex --no-daemon`)
-- **Pi** (`pi`, with bundled OSC 7501 status extension)
 - **OpenCode** (`opencode`, with bundled OSC 7501 plugin)
+- **Pi** (`pi`, with bundled OSC 7501 extension)
 - **Antigravity CLI** (`agy`)
-- **Any custom CLI** via explicit `--command` / `--arg` templates
+- **Any custom CLI** via explicit `--command` / `--arg` templates or native `herdr-core` templates
 
 See [agent-integration.md](docs/reference/agent-integration.md) for per-Agent launch flags, sandboxing, and OSC 7501 status details.
+
+## How It Works
+
+![Tearoom Bot Direct Chat with side sessions and inline Task links](docs/assets/desktop-bot-chat.png)
+*Natural human-in-the-loop collaboration: talk to `@planner` like a teammate while it coordinates `@reviewer`, `@ops`, and isolated Workers across `#1`, `#2`, and `#3`.*
+
+- **Bots** live under `~/.tearoom/bots/<id>/` (`SOUL.md`, `MEMORY.md`, `memory/`, and generated `AGENTS.md` / `CLAUDE.md`) and own a warm **Direct Chat** plus optional closable **Side sessions**.
+- **Projects** hold indexed **Tasks** and shared deliverables under `projects/<id>/files/`. User Projects require zero upfront Bot wiring.
+- **Tasks** track a title, completion criteria, tags, `assignees`, explicit status (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`), owner Decision asks, a `files/` directory, and an append-only timeline. Comments wake assigned Bots and `@`-mentioned Bots through their Direct inbox.
+- **Workers** are stateless `Agent CLI + Prompt + cwd` runs bound to one Task. They report back to the Task, enqueue a callback to their caller, and close their PTY on settlement.
+- **Needs you** is derived live (never stored as a stale flag) from three explicit signals: unresolved owner Decisions (`ask`), live `blocked`/`error` terminals (`blocked`), and runtime recovery items (`attention`).
 
 ## Quick Start
 
 ### Prerequisites
 
-- **Rust & Cargo** ([rustup](https://www.rust-lang.org/tools/install)) and **Zig 0.16** ([ziglang.org](https://ziglang.org/download/)) for building the CLI and embedded `herdr core`
+- **Rust & Cargo** ([rustup](https://www.rust-lang.org/tools/install)) and **Zig 0.16** ([ziglang.org](https://ziglang.org/download/)) for building the CLI and embedded `herdr-core`
 - **Node.js 24+** and **pnpm** (only needed for the desktop app or `tearoom-server` UI bundle)
 
 ### Build from source
@@ -91,16 +134,6 @@ tearoom worker spawn \
 tearoom task show --task 1 --observe
 ```
 
-## How It Works
-
-![Tearoom Bot Direct Chat with side sessions and inline Task links](docs/assets/desktop-bot-chat.png)
-
-- **Bots** live under `~/.tearoom/bots/<id>/` (`SOUL.md`, `MEMORY.md`, `memory/`, and generated `AGENTS.md` / `CLAUDE.md`) and own a warm **Direct Chat** plus optional closable **Side sessions**.
-- **Projects** hold indexed **Tasks** and shared deliverables under `projects/<id>/files/`. User Projects require zero upfront Bot wiring.
-- **Tasks** track a title, completion criteria, tags, `assignees`, explicit status (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`), owner Decision asks, a `files/` directory, and an append-only timeline. Comments wake assigned Bots and `@`-mentioned Bots through their Direct inbox.
-- **Workers** are stateless `Agent CLI + Prompt + cwd` runs bound to one Task. They report back to the Task, enqueue a callback to their caller, and close their PTY on settlement.
-- **Needs you** is derived live (never stored as a stale flag) from three explicit signals: unresolved owner Decisions (`ask`), live `blocked`/`error` terminals (`blocked`), and runtime recovery items (`attention`).
-
 ## Development & Verification
 
 ```sh
@@ -118,7 +151,7 @@ make check-browser  # Playwright Chromium desktop renderer checks
 - [Agent integration](docs/reference/agent-integration.md) — Agent CLI setup, OSC 7501 readiness, and custom templates
 - [Implementation status](docs/architecture/status.md) — shipped boundaries and known open gaps
 - [Evaluations](docs/evaluations.md) — automated and hand-run proof registry
-- [Open-source references](docs/architecture/index.md#open-source-references) — projects informing Tearoom's design
+- [Open-source references](docs/architecture/index.md#open-source-references) — projects informing Tearoom's design (including `herdr-core`)
 
 ## License
 

@@ -24,6 +24,12 @@ proof lives in [../evaluations.md](../evaluations.md).
 
 ## Open-source references
 
+- **`herdr-core`** is embedded directly (`tearoom hc`) as Tearoom's persistent
+  PTY runtime, framed `terminal.attach` transport, `events.subscribe` event
+  stream, OSC 7501 agent status protocol, and `~/.config/herdr-core/templates/`
+  template layer ([Collaboration](collaboration.md),
+  [Agent integration](../reference/agent-integration.md)).
+  [`herdr-core` source](https://github.com/herdrdev/herdr-core) · [Herdr](https://herdr.dev)
 - **Orca** informs the clean split between persistent Bots (control-plane
   coordinators with homes and memory), task-bound temporary one-shot Workers
   (with callback hand-back),
