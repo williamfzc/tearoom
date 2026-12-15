@@ -350,8 +350,8 @@ in the target's `files/` directory. Passing a path does not upload it.
   - Refused if called from inside a Worker process (`TEAROOM_WORKER` set).
 - `worker report [--worker <w>] --text <text>` records the Worker's explicit
   result on its bound Task (defaulting `--worker` from `TEAROOM_WORKER`, signing
-  as that Worker ID). Accepted only while `workers.state == 'running'`; refused
-  once settled or outside the bound Task.
+  as that Worker ID). The [Worker write rules](../architecture/workers.md#worker-prompt-envelope-and-write-rules)
+  define when a report can land, including during inline command launch.
 - `worker list` (JSONL) and `worker show --worker <w> [--observe]` (JSON)
   inspect Worker state, `result_seq`, optional `diagnostic_tail` (when settled
   without a report), `caller`, `cwd`, and observed `hc` terminal state.

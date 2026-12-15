@@ -57,14 +57,24 @@ pub(crate) fn append_tx(
     id: &str,
     req: AppendRequest<'_>,
 ) -> Result<Appended> {
-    let compact = escape_json(compact_json(req.content)?);
-    let fp = fingerprint(req.author, &compact);
     validate_author(
         tx,
         req.author,
         req.allow_runtime_author,
         (stream == Stream::Task).then_some(id),
     )?;
+    append_validated_tx(tx, stream, id, req)
+}
+
+/// Caller must validate the author and bound stream inside this transaction.
+pub(super) fn append_validated_tx(
+    tx: &Transaction<'_>,
+    stream: Stream,
+    id: &str,
+    req: AppendRequest<'_>,
+) -> Result<Appended> {
+    let compact = escape_json(compact_json(req.content)?);
+    let fp = fingerprint(req.author, &compact);
     if req.idempotency_key.is_empty() {
         return insert_tx(tx, stream, id, req.author, &compact, &fp, None);
     }

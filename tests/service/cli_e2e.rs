@@ -269,9 +269,14 @@ exit 2
     // Manual trigger runs even while paused and spawns an isolated Worker.
     sb.success(&["wake", "trigger", "--project", &project, "--seq", &seq_ok]);
     sb.wait_for("triggered healthy wake worker settled done", || {
-        jsonl(&sb.success(&["worker", "list"]))
+        let workers = jsonl(&sb.success(&["worker", "list"]));
+        if let Some(ended) = workers
             .iter()
-            .any(|w| w["state"] == "done")
+            .find(|worker| matches!(worker["state"].as_str(), Some("empty" | "failed")))
+        {
+            panic!("healthy wake Worker settled unexpectedly: {ended:#?}");
+        }
+        workers.iter().any(|worker| worker["state"] == "done")
     });
     let ok_worker = jsonl(&sb.success(&["worker", "list"]))
         .into_iter()

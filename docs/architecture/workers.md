@@ -107,8 +107,11 @@ The Worker's first prompt is a compact execution envelope:
 Strict write guards on `TEAROOM_WORKER`:
 
 - A Worker may write only to its own bound `task_id`, using `author =
-  <worker-id>`, and **only while `workers.state == 'running'`**. Once settled,
-  every subsequent write from that `worker_id` is refused (exit 1).
+  <worker-id>`. Writes are accepted while `workers.state == 'running'`; an
+  inline-prompt command containing `{prompt}` may also report while its state
+  is `launching`, because the process can report before the launch reply moves
+  it to `running`. Once settled, every subsequent write from that `worker_id`
+  is refused (exit 1).
 - Writing to any other Task, writing to any Project, mutating `tasks.status`,
   creating wakes, canceling other Workers, or calling `worker spawn` is refused
   (exit 1). Intra-turn parallelism uses the Agent's own subagents; cross-turn
@@ -261,8 +264,9 @@ Worker persistence and execution live in `src/store/workers.rs`,
 | `pending` | `Dispatcher::pump` | Task open, `!stop_requested`, task/workspace slot free, interactive `launching < 2` | CAS `launching` (`claim_worker_launch`), then `runtime.launch_worker` |
 | `launching` | `advance_launch` (`idle \| done`) | `!stop_requested`, `baseline_turn.is_some()` | CAS `running` (`set_worker_running` + `worker_started`), then `submit_worker` |
 | `launching` | `advance_launch` (concurrent `stop_requested`) | `set_worker_running` CAS misses and `stop_requested == true` | Settle `canceled` and `teardown` cleanly without error |
-| `running` | `report_worker` | `state == running` and `!stop_requested` | Append `worker_report` Record, update `result_seq` |
-| `running` | `advance_running` (`idle \| done` or exit) | Clean turn end / exit observed | Atomic `settle_worker` (`done`/`empty`/`failed`), enqueue caller callback, `teardown` |
+| `launching` | `report_worker` | Inline-prompt command and `!stop_requested` | Append `worker_report` Record and update `result_seq`; the launch reply still completes the transition to `running` |
+| `running` | `report_worker` | `!stop_requested` | Append `worker_report` Record, update `result_seq` |
+| `running` | `advance_running` (`idle \| done` or exit) | Clean turn end / exit observed | Atomic `settle_worker` re-reads `result_seq`; a successful exit is `done` if a report committed before settlement, otherwise `empty`; non-zero exit or signal is `failed` |
 | Any active | `stop_worker` or Task close | `stop_requested = 1` | Next tick settles `canceled` (clearing `result_seq`) and `teardown` |
 
 Invariants:
@@ -272,6 +276,8 @@ Invariants:
 - **I-WORKER-2 (Safety):** Once `stop_requested == true`, `report_worker` is refused so no orphan `worker_report` Record can land after cancellation intent.
 - **I-WORKER-3 (Liveness):** Concurrent `stop_requested` during `launching → running` converges cleanly to `canceled` + `cleaned_up = true` without aborting `Dispatcher::pump`.
 - **I-WORKER-4 (Safety):** `working → blocked → idle` never implicitly settles a Worker; only an armed `working → idle`/`done` edge or process exit settles it.
+- **I-WORKER-5 (Liveness):** Inline-prompt Workers may report while `launching`, covering a command that finishes before the `hc` launch reply; interactive Workers still require `running`.
+- **I-WORKER-6 (Safety):** Settlement makes its `done`/`empty` decision from `result_seq` read in the same transaction as `worker_done`; a stale Dispatcher snapshot cannot discard a committed report.
 
 ## Proof plan
 

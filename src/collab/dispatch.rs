@@ -101,7 +101,7 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         }
         match worker.state {
             WorkerState::Pending => {
-                let inline_prompt = uses_prompt_placeholder(&worker.command);
+                let inline_prompt = worker.uses_inline_prompt();
                 if !inline_prompt && *launching >= MAX_CONCURRENT_LAUNCHING {
                     return Ok(());
                 }
@@ -118,7 +118,7 @@ impl<R: WorkerRuntime> Dispatcher<R> {
     }
 
     fn launch(&self, worker: &Worker, label: &str) -> Result<bool> {
-        let inline_prompt = uses_prompt_placeholder(&worker.command);
+        let inline_prompt = worker.uses_inline_prompt();
         let command = if inline_prompt {
             let prompt = worker_prompt(&self.store, worker)?;
             substitute_prompt(&worker.command, &prompt)
@@ -290,7 +290,7 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         let Some(address) = worker.hc_address.as_deref() else {
             return self.settle(worker, WorkerState::Lost, None, None, None);
         };
-        let exit_settled = uses_prompt_placeholder(&worker.command);
+        let exit_settled = worker.uses_inline_prompt();
         let facts = self.runtime.facts(address, &worker.id, &worker.task_id);
         if facts.is_err() {
             events.clear_startup_unknown(&worker.id);
@@ -474,12 +474,6 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         }
         self.store.mark_worker_cleaned(&worker.id)
     }
-}
-
-/// True when a Worker command embeds `{prompt}` to launch directly with its
-/// brief and settle strictly on process exit without requiring OSC 7501.
-pub fn uses_prompt_placeholder(command: &[String]) -> bool {
-    command.iter().any(|arg| arg.contains("{prompt}"))
 }
 
 fn substitute_prompt(command: &[String], prompt: &str) -> Vec<String> {
@@ -769,7 +763,9 @@ mod tests {
         );
 
         dispatcher.runtime.exited.set(true);
-        dispatcher.pump(&mut pump).unwrap();
+        // The pump can list the Worker before its report commits and observe exit after.
+        assert!(running.result_seq.is_none());
+        dispatcher.advance_running(&running, &mut pump).unwrap();
         let settled = dispatcher.store.get_worker(&spawned.id).unwrap().unwrap();
         assert_eq!(settled.state, WorkerState::Done);
         assert!(settled.result_seq.is_some());

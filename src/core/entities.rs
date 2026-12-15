@@ -151,3 +151,11 @@ pub struct Worker {
     pub finished_ms: Option<i64>,
     pub cleaned_up: bool,
 }
+
+impl Worker {
+    /// Whether the command receives its execution brief in argv and starts
+    /// running immediately, without waiting for an interactive prompt submit.
+    pub fn uses_inline_prompt(&self) -> bool {
+        self.command.iter().any(|arg| arg.contains("{prompt}"))
+    }
+}

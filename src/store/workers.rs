@@ -4,7 +4,7 @@
 mod worker_signals;
 
 use super::inbox::validate_worker_caller_tx;
-use super::streams::{append_tx, content_tx, used_key_tx, Stream};
+use super::streams::{append_tx, append_validated_tx, content_tx, used_key_tx, Stream};
 use super::task_events::{worker_done_json, worker_spawn_json, TaskStatusMeta};
 use super::task_status::transition_task_tx;
 use super::tasks::resolve_task_tx;
@@ -161,7 +161,10 @@ impl Store {
                 seq
             }
             None => {
-                if worker.state != WorkerState::Running || worker.stop_requested {
+                let inline_launch =
+                    worker.state == WorkerState::Launching && worker.uses_inline_prompt();
+                if (worker.state != WorkerState::Running && !inline_launch) || worker.stop_requested
+                {
                     bail!(
                         "Worker {id} is {} and may no longer report",
                         if worker.stop_requested {
@@ -173,7 +176,7 @@ impl Store {
                 }
                 let report =
                     json!({"type": "worker_report", "worker_id": id, "text": text}).to_string();
-                append_tx(
+                append_validated_tx(
                     &tx,
                     Stream::Task,
                     &worker.task_id,
@@ -216,9 +219,13 @@ impl Store {
         }
         let ending = if worker.stop_requested {
             WorkerState::Canceled
+        } else if ending == WorkerState::Empty && worker.result_seq.is_some() {
+            // A report can commit between the pump snapshot and clean exit.
+            WorkerState::Done
         } else {
             ending
         };
+        let diagnostic = diagnostic.filter(|_| ending != WorkerState::Done);
         let now = Utc::now().timestamp_millis();
         let text = match worker.result_seq {
             Some(seq) => report_text_tx(&tx, &worker.task_id, seq)?,

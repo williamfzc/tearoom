@@ -533,4 +533,59 @@ mod tests {
             .unwrap();
         assert!(store.stop_worker(&finished.id, "late").is_err());
     }
+
+    #[test]
+    fn inline_prompt_worker_can_report_while_launch_reply_is_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Check", "", &[]).unwrap();
+
+        let inline = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["fake-cli".into(), "{prompt}".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "check".into(),
+                caller_project_id: None,
+                caller_task_id: None,
+                caller_bot_id: None,
+                idempotency_key: "inline-early-report".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&inline.id).unwrap());
+        store
+            .report_worker(&inline.id, "completed early", "early-report")
+            .unwrap();
+        assert!(store
+            .get_worker(&inline.id)
+            .unwrap()
+            .unwrap()
+            .result_seq
+            .is_some());
+        store
+            .set_worker_running(&inline.id, Some("hc://inline"), Some(1), 1_000)
+            .unwrap();
+
+        let interactive = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id,
+                command: vec!["pi".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "check".into(),
+                caller_project_id: None,
+                caller_task_id: None,
+                caller_bot_id: None,
+                idempotency_key: "interactive-report".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&interactive.id).unwrap());
+        assert!(store
+            .report_worker(&interactive.id, "too early", "early-report")
+            .is_err());
+    }
 }
