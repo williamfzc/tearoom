@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-13
+timestamp: 2026-12-15
 ---
 
 # Implementation status
@@ -27,7 +27,7 @@ Workers tab, blocked-terminal callout, Decision cards and Timeline.
 | Store and CLI | Format gate, entity and Record contract, status and inbox transactions, caller-controlled replay | Real-Agent journey evidence |
 | Desktop | Tauri IPC integration and Chromium renderer scenarios for first run → focused Thread composer, rail hierarchy, inline Task links and peek focus return, historical chat records, timeline scrolling, asks/Wakes, Worker lifecycle, board disclosures, and terminal overlays | Native desktop and real-Agent journey evidence |
 | Bot sessions | Mock Agents and embedded hc exercise aggregated knocks (including `done` resting sessions and opt-in `ready: quiet` templates via native `hc` env launch), explicit acknowledgment, crash recovery, idle release, and Task-based batch recovery | Real-Agent readiness (`agy`, `opencode`, custom `hc` templates) and multi-turn walks |
-| Workers | Mock Agents and embedded hc exercise one-shot report, `{prompt}` exit-settled custom CLI Workers, `--model` passthrough, the blocked boundary, and recovery across a lost launch reply | Real-Agent and distinct-CLI reviewer walks |
+| Workers | Mock Agents and embedded hc exercise one-shot report, `{prompt}` exit-settled custom CLI Workers, `--model` passthrough, the blocked boundary, and recovery across a lost launch reply | Unattended startup and distinct-CLI reviewer walks |
 | Wakes | Project clocks (`now`/`at`/`in`/`every`/`cron`+IANA `tz`), command lifecycle, isolated `worker` wakes with `notify` restraint, `pause`/`resume`/`trigger` controls, `tearoom wake` CLI, Task wait binding, and replaced-Wake regression coverage | Real-Agent wait, release, resume, and scheduled Worker routine walk |
 
 Automated checks and historical Format-5 evidence are indexed in
@@ -95,7 +95,7 @@ restart is available through [service commands](../reference/cli.md#command-surf
   delivery for `agy`, the bundled OpenCode plugin and quiet custom templates.
 - Complete [S1–S10](../domain/user-stories.md) with real Agents. In particular,
   verify distinct-CLI review, interruption and high-volume recovery, idle
-  release with a live Wake, and delivery after a fresh Bot session. Also
+  release with a live Wake, and fresh-session integration of a Worker batch. Also
   verify the [self-development journey](../product.md#completion-standard).
   Scripted Agents cannot establish these outcomes.
 - The desktop derives open asks from Record histories. Measure long-running
