@@ -29,7 +29,7 @@ pub(crate) fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&open, &status, &separator, &quit])?;
 
     let icon = Image::from_bytes(TRAY_ICON_BYTES)?;
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+    let builder = TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .tooltip("Tearoom")
         .menu(&menu)
@@ -50,9 +50,7 @@ pub(crate) fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
         });
 
     #[cfg(target_os = "macos")]
-    {
-        builder = builder.icon_as_template(true);
-    }
+    let builder = builder.icon_as_template(true);
 
     builder.build(app)?;
     Ok(())
