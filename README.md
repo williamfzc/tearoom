@@ -104,7 +104,7 @@ You can also download `Tearoom_<version>_darwin_<arm64|amd64>.dmg` directly from
 xattr -cr /Applications/Tearoom.app
 ```
 
-> You only need at least one Coding Agent CLI (`claude`, `codex`, `opencode`, `pi`, `agy`, etc.) installed on your machine. Note that prebuilt macOS `.dmg` installers start from the next tagged Format-6 release; `v0.4.0` and earlier are pre-cutover CLI-only releases (see the [release runbook](docs/operations/releasing.md)).
+> You only need at least one Coding Agent CLI (`claude`, `codex`, `opencode`, `pi`, `agy`, etc.) installed on your machine. Prebuilt macOS `.dmg` installers and unified `tearoom server` binaries start from `v0.5.0`; `v0.4.0` and earlier are pre-cutover CLI-only releases (see the [release runbook](docs/operations/releasing.md)).
 
 ### Build from source
 
