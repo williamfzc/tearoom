@@ -7,6 +7,7 @@ compile_error!(
 pub mod agent_discovery;
 pub mod bot_commands;
 pub mod dashboard;
+pub mod hosts;
 pub mod lifecycle;
 pub mod project_commands;
 pub mod queue_commands;
@@ -23,9 +24,9 @@ pub use desktop::handler;
 
 mod desktop {
     use super::{
-        agent_discovery, bot_commands, dashboard, lifecycle, project_commands, queue_commands,
-        remote, runtime_commands, scoped_files, task_commands, terminal, tray, wake_commands,
-        worker_commands,
+        agent_discovery, bot_commands, dashboard, hosts, lifecycle, project_commands,
+        queue_commands, remote, runtime_commands, scoped_files, task_commands, terminal, tray,
+        wake_commands, worker_commands,
     };
     use std::sync::Arc;
     use tauri::Manager;
@@ -68,6 +69,15 @@ mod desktop {
             remote::remote_start,
             remote::remote_cancel,
             remote::remote_stop,
+            hosts::host_list,
+            hosts::host_pair,
+            hosts::host_check,
+            hosts::host_remove,
+            hosts::host_rpc,
+            hosts::host_attach_panel,
+            hosts::host_terminal_write,
+            hosts::host_terminal_resize,
+            hosts::host_detach_panel,
             wake_commands::wake_create,
             wake_commands::wake_show,
             wake_commands::wake_pause,
@@ -106,6 +116,8 @@ mod desktop {
         let headless =
             std::env::var_os("TEAROOM_HEADLESS").is_some_and(|v| !v.is_empty() && v != "0");
         app.manage(Arc::new(super::terminal::TerminalState::new()));
+        app.manage(Arc::new(hosts::client::HostRuntime::new()));
+        app.manage(Arc::new(hosts::terminal::RemoteTerminalState::new()));
         app.manage(remote::RemoteState::default());
         app.manage(Arc::new(lifecycle::QuitCoordinator::new(headless)));
         if headless {
