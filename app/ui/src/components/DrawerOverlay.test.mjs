@@ -14,6 +14,8 @@ let resolveOutsidePointerDismiss;
 let DRAWER_KEEP_SELECTOR;
 let FilePreviewDrawer;
 let TerminalDrawer;
+let TerminalTouchBar;
+let TOUCH_TERMINAL_KEYS;
 let ActiveWorkers;
 let ProjectWakes;
 let BotSchedulesModal;
@@ -50,6 +52,7 @@ before(async () => {
   ({ resolveOutsidePointerDismiss, DRAWER_KEEP_SELECTOR } = await server.ssrLoadModule("/src/Shell.tsx"));
   ({ FilePreviewDrawer } = await server.ssrLoadModule("/src/components/MediaPreview.tsx"));
   ({ TerminalDrawer } = await server.ssrLoadModule("/src/components/TerminalDrawer.tsx"));
+  ({ TerminalTouchBar, TOUCH_TERMINAL_KEYS } = await server.ssrLoadModule("/src/components/TerminalTouchBar.tsx"));
   ({ ActiveWorkers } = await server.ssrLoadModule("/src/features/tasks/ActiveWorkers.tsx"));
   ({ ProjectWakes } = await server.ssrLoadModule("/src/features/projects/ProjectWakes.tsx"));
   ({ BotSchedulesModal } = await server.ssrLoadModule("/src/features/bots/BotSchedulesModal.tsx"));
@@ -181,4 +184,22 @@ test("Direct Manipulation: running ProjectWakes row and BotSchedulesModal status
   assert.match(schedulesHtml, /<button type="button" data-drawer-trigger="true" class="schedule-status is-clickable"[^>]*aria-label="Open Wake e8 terminal"[\s\S]*?live-dot is-working[\s\S]*?Running[\s\S]*?class="direct-cue"/);
   assert.doesNotMatch(schedulesHtml, /terminal-trigger/);
   assert.match(schedulesHtml, />Pause<\/button><button type="button" class="secondary">Run now<\/button><button type="button" class="secondary">Cancel<\/button>/);
+});
+
+test("Mobile touch terminal bar exposes Esc, Tab, Ctrl+C, arrows, Enter, and Paste", () => {
+  const byId = Object.fromEntries(TOUCH_TERMINAL_KEYS.map((k) => [k.id, k.data]));
+  assert.equal(byId.esc, "\x1b");
+  assert.equal(byId.tab, "\t");
+  assert.equal(byId["ctrl-c"], "\x03");
+  assert.equal(byId.up, "\x1b[A");
+  assert.equal(byId.down, "\x1b[B");
+  assert.equal(byId.left, "\x1b[D");
+  assert.equal(byId.right, "\x1b[C");
+  assert.equal(byId.enter, "\r");
+  const markup = renderToStaticMarkup(
+    React.createElement(TerminalTouchBar, { disabled: false, onSend: noop, onPaste: noop }),
+  );
+  assert.match(markup, /id="drawer-touch-keys"/);
+  assert.match(markup, /aria-label="Send Ctrl\+C"[^>]*>Ctrl\+C<\/button>/);
+  assert.match(markup, /aria-label="Paste from clipboard"[^>]*>Paste<\/button>/);
 });

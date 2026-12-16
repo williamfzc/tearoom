@@ -10,6 +10,7 @@ import type { PanelTarget, PanelStatus } from "../ipc/types";
 import { transport, type TerminalHandle } from "../ipc/transport";
 import { copyText, useContextMenu } from "./ContextMenu";
 import { Icon } from "./Icon";
+import { TerminalTouchBar } from "./TerminalTouchBar";
 
 export interface TerminalDrawerHandle {
   readonly open: boolean;
@@ -32,22 +33,15 @@ function terminalTheme() {
   return { background: bg, foreground: ink, cursor: ink };
 }
 
-function sameTarget(left: PanelTarget | null, right: PanelTarget) {
-  return Boolean(left && left.project === right.project && left.task === right.task && left.bot === right.bot
-    && left.worker === right.worker && left.wake?.seq === right.wake?.seq && left.wake?.occurrence === right.wake?.occurrence);
+function sameTarget(l: PanelTarget | null, r: PanelTarget) {
+  return Boolean(l && l.project === r.project && l.task === r.task && l.bot === r.bot
+    && l.worker === r.worker && l.wake?.seq === r.wake?.seq && l.wake?.occurrence === r.wake?.occurrence);
 }
-
 function statusTone(state: string): StatusTone {
-  if (state === "working") return "working";
-  if (state === "blocked" || state === "error") return "needs";
-  if (state === "idle" || state === "done") return "ready";
-  if (state === "connecting") return "waking";
-  return "off";
+  return state === "working" ? "working" : (state === "blocked" || state === "error") ? "needs"
+    : (state === "idle" || state === "done") ? "ready" : state === "connecting" ? "waking" : "off";
 }
-
-function errorText(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 interface DrawerProps { onModeChange?: (mode: "closed" | "split" | "full") => void }
 export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(function TerminalDrawer({ onModeChange }, ref) {
@@ -58,6 +52,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   const [emptyMessage, setEmptyMessage] = useState("");
   const [stopVisible, setStopVisible] = useState(false);
   const [actionDisabled, setActionDisabled] = useState(false);
+  const [attached, setAttached] = useState(false);
   const [full, setFull] = useState(false);
   const drawerRef = useRef<HTMLElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -72,11 +67,9 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   const attaching = useRef<number | null>(null);
 
   const clearViewer = useCallback(() => {
-    const attached = viewer.current;
-    if (attached !== null) {
-      viewer.current = null;
-      attached.close();
-    }
+    const current = viewer.current;
+    if (current !== null) { viewer.current = null; current.close(); }
+    setAttached(false);
     terminal.current?.dispose();
     terminal.current = null;
     fitAddon.current = null;
@@ -166,6 +159,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     });
     if (run !== generation.current || terminal.current !== instance) { handle.close(); return; }
     viewer.current = handle;
+    setAttached(true);
     instance.onData((text) => { if (viewer.current === handle) handle.write(text); });
     fit();
   }, [clearViewer, fit]);
@@ -227,11 +221,13 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
       if (!document.hidden) fit();
     };
     window.addEventListener("resize", fit);
+    window.visualViewport?.addEventListener("resize", fit);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       observer?.disconnect();
       appearance.disconnect();
       window.removeEventListener("resize", fit);
+      window.visualViewport?.removeEventListener("resize", fit);
       document.removeEventListener("visibilitychange", onVisibility);
       if (timer.current) clearTimeout(timer.current);
       clearViewer();
@@ -292,6 +288,11 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
         {emptyMessage ? <div className="drawer-empty">{emptyMessage}</div>
           : status.state === "connecting" && <div className="drawer-empty"><span className="inline-loading"><Icon name="spinner" size={14} className="spin-icon" />Connecting to terminal…</span></div>}
       </div>
+      {!emptyMessage && <TerminalTouchBar
+        disabled={!attached}
+        onSend={(data) => { viewer.current?.write(data); terminal.current?.focus(); }}
+        onPaste={async () => { try { const text = await navigator.clipboard.readText(); if (text) viewer.current?.write(text); } catch { /* clipboard unavailable */ } }}
+      />}
     </aside>
   );
 });

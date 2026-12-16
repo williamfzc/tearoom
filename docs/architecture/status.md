@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-15
+timestamp: 2026-12-16
 ---
 
 # Implementation status
@@ -53,11 +53,14 @@ restart is available through [service commands](../reference/cli.md#command-surf
   reconnect in one client. Separate browser sessions can coexist under the
   [pairing rules](remote-servers.md#pairing-authentication-and-security-boundary). See the
   [two-origin decision](../domain/open-questions.md#browser-remote-access).
-- **Identity.** The [headless session](../../src/gateway/auth.rs)
-  exposes an address and device grant. Neither identifies the Store across
-  re-pairing or an address change. The [desktop pairing](../../app/src/remote/pairing.rs)
-  holds one temporary browser session. Prove workspace identity before
-  persisting [combined client state](remote-servers.md#deployment-boundaries).
+- **Identity.** Each Store persists a stable `workspace_id` in
+  `workspace_settings` ([identity.rs](../../src/store/identity.rs)), and
+  authenticated `/api/session` and `/api/pair` responses in both the
+  [headless gateway](../../src/gateway/auth.rs) and
+  [desktop pairing](../../app/src/remote/http.rs) expose it. Multi-host
+  client continuity checks and persisted
+  [combined client state](remote-servers.md#deployment-boundaries) remain open
+  for Phase 2.
 - **Remote controls.** Browser terminal actions follow gateway capabilities.
   Other controls still need the same treatment. Compare Bot creation,
   Worker policy changes and service restart in the shared UI against the
@@ -84,9 +87,9 @@ restart is available through [service commands](../reference/cli.md#command-surf
 
 - Run the [server and laptop journey](remote-servers.md#proof-plan) on a
   physical phone and two machines. The Debian gateway run and mobile
-  viewport checks cover parts only. The old `app/remote/` UI remains on
-  disk but [desktop pairing](../../app/src/remote/http.rs) serves the shared
-  bundle. Retire the unused path.
+  viewport checks cover parts only. The legacy `app/remote/` prototype has been
+  retired and [desktop pairing](../../app/src/remote/http.rs) serves the shared
+  `app/ui/` bundle.
 - Native macOS acceptance still needs window close, menu-bar reopen,
   Worker quit cancellation, shared daemon preservation, traffic-light
   clearance, titlebar dragging and a real Chinese IME candidate window.

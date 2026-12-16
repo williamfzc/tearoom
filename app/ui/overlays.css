@@ -192,10 +192,10 @@ html, body, .app { overflow: hidden; }
 .bot-probe-row .helper-text { margin-top: 0; flex: 1 1 200px; min-width: 0; }
 .bot-probe-output { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-subtle); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.45; color: var(--muted); white-space: pre-wrap; word-break: break-word; max-height: 140px; overflow: auto; }
 @media (max-width: 768px) {
-  .side-peek.peek-overlay { inset: 0; width: 100%; border-left: 0; }
+  .side-peek.peek-overlay { inset: 0; width: 100%; height: 100dvh; border-left: 0; }
   .peek-bar-left > button { min-width: 44px; min-height: 44px; }
   .format-view[inert] { visibility: hidden; }
-  .side-drawer-layer { position: fixed; inset: 0; width: 100%; z-index: 25; }
+  .side-drawer-layer { position: fixed; inset: 0; width: 100%; height: 100dvh; z-index: 25; }
   .drawer { width: 100%; border-left: 0; }
   :root[data-platform="macos-desktop"] .drawer-head { padding-left: 84px; }
   :root[data-platform="macos-desktop"] .side-peek.peek-overlay .peek-bar { padding-left: 84px; }
@@ -233,6 +233,21 @@ html, body, .app { overflow: hidden; }
 .select-trigger-chevron { flex: none; color: var(--muted); transform: rotate(90deg); transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .select-trigger-chevron.is-open { transform: rotate(270deg); color: var(--ink); }
 .select-option-check { flex: none; color: var(--accent); }
+.drawer-touch-bar {
+  display: none; flex: none; align-items: center; gap: var(--space-1); overflow-x: auto;
+  padding: var(--space-2) var(--space-3) max(var(--space-2), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border); background: var(--sheet-bg); -webkit-overflow-scrolling: touch;
+}
+.drawer-touch-key {
+  flex: none; min-width: 40px; min-height: 36px; padding: 0 var(--space-2);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface);
+  color: var(--ink); font: 500 var(--text-xs)/1 var(--font-mono); cursor: pointer;
+}
+.drawer-touch-key:active:not(:disabled) { background: var(--active-tint); border-color: var(--border-strong); }
+.drawer-touch-key:disabled { opacity: 0.45; cursor: default; }
+@media (hover: none), (pointer: coarse), (max-width: 768px) {
+  .drawer-touch-bar { display: flex; }
+}
 @media (pointer: coarse) {
-  .drawer-close { min-width: 32px; min-height: 32px; }
+  .drawer-close { min-width: 44px; min-height: 44px; }
 }
