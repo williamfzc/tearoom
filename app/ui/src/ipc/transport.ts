@@ -4,6 +4,7 @@
  */
 import type { PanelTarget, TerminalEvent } from "./types";
 import type { CommandArgs, CommandResult } from "./commands";
+import { getActiveHost, notifyHostRegistryChanged, setActiveHost } from "./hosts";
 import {
   httpGetSession,
   httpLogout,
@@ -86,7 +87,17 @@ function call<K extends keyof CommandArgs>(
   command: K,
   ...args: Args<K> extends undefined ? [] : [args: Args<K>]
 ): Promise<Result<K>> {
-  if (isTauriRuntime()) return invoke(command, ...args);
+  if (isTauriRuntime()) {
+    const active = getActiveHost();
+    if (active.kind === "remote") {
+      return invoke("host_rpc", {
+        workspaceId: active.workspaceId,
+        command: String(command),
+        args: (args[0] ?? {}) as Record<string, unknown>,
+      }) as Promise<Result<K>>;
+    }
+    return invoke(command, ...args);
+  }
   return httpRpc(command, args[0] as Args<K>);
 }
 
@@ -112,30 +123,37 @@ async function tauriOpenTerminal(
       handlers.onClose(message.reason || "Detached");
     }
   });
-  const result = await invoke("attach_panel", { ...target, cols, rows, on });
+  const active = getActiveHost();
+  const isRemoteHost = active.kind === "remote";
+  const result = isRemoteHost
+    ? await invoke("host_attach_panel", { workspaceId: active.workspaceId, ...target, cols, rows, on })
+    : await invoke("attach_panel", { ...target, cols, rows, on });
+  const writeCmd = isRemoteHost ? "host_terminal_write" : "terminal_write";
+  const resizeCmd = isRemoteHost ? "host_terminal_resize" : "terminal_resize";
+  const detachCmd = isRemoteHost ? "host_detach_panel" : "detach_panel";
   if (closed) {
-    await invoke("detach_panel", { session: result.session }).catch(() => undefined);
+    await invoke(detachCmd, { session: result.session }).catch(() => undefined);
   } else {
     sessionId = result.session;
   }
   return {
     write(data) {
       if (closed || sessionId === null) return;
-      invoke("terminal_write", { session: sessionId, data: encodeBytes(data) }).catch((error: unknown) => {
+      invoke(writeCmd, { session: sessionId, data: encodeBytes(data) }).catch((error: unknown) => {
         if (!closed) handlers.onError?.(error instanceof Error ? error.message : String(error));
       });
     },
     resize(nextCols, nextRows) {
       if (closed || sessionId === null) return;
-      invoke("terminal_resize", { session: sessionId, cols: nextCols, rows: nextRows }).catch(() => undefined);
+      invoke(resizeCmd, { session: sessionId, cols: nextCols, rows: nextRows }).catch(() => undefined);
     },
     focus() {},
     close() {
       if (closed) return;
       closed = true;
-      const active = sessionId;
+      const activeSession = sessionId;
       sessionId = null;
-      if (active !== null) void invoke("detach_panel", { session: active }).catch(() => undefined);
+      if (activeSession !== null) void invoke(detachCmd, { session: activeSession }).catch(() => undefined);
     },
   };
 }
@@ -143,9 +161,28 @@ async function tauriOpenTerminal(
 export const transport = {
   get capabilities(): WorkspaceCapabilities {
     if (isTauriRuntime()) {
+      const active = getActiveHost();
+      if (active.kind === "remote") {
+        return { openFiles: false, localRemoteControl: false, isRemote: false, host: active.origin };
+      }
       return { openFiles: true, localRemoteControl: true, isRemote: false };
     }
-    return { openFiles: false, localRemoteControl: false, isRemote: true, host: location.origin };
+    return { openFiles: false, localRemoteControl: false, isRemote: true, host: typeof location !== "undefined" ? location.origin : undefined };
+  },
+  listHosts: () => (isTauriRuntime() ? invoke("host_list") : Promise.resolve([])),
+  pairHost: async (invite: string, label?: string) => {
+    const summary = await invoke("host_pair", { invite, label });
+    notifyHostRegistryChanged();
+    return summary;
+  },
+  checkHost: (workspaceId: string) => invoke("host_check", { workspaceId }),
+  removeHost: async (workspaceId: string) => {
+    await invoke("host_remove", { workspaceId });
+    const active = getActiveHost();
+    if (active.kind === "remote" && active.workspaceId === workspaceId) {
+      setActiveHost({ kind: "local" });
+    }
+    notifyHostRegistryChanged();
   },
   getSession: (): Promise<SessionInfo> =>
     isTauriRuntime()

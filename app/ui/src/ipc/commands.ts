@@ -63,6 +63,15 @@ export interface CommandArgs {
   remote_start: { origin?: string };
   remote_cancel: undefined;
   remote_stop: undefined;
+  host_list: undefined;
+  host_pair: { invite: string; label?: string };
+  host_check: { workspaceId: string };
+  host_remove: { workspaceId: string };
+  host_rpc: { workspaceId: string; command: string; args?: Record<string, unknown> };
+  host_attach_panel: PanelTarget & { workspaceId: string; cols: number; rows: number; on: ChannelRef<TerminalEvent> | string };
+  host_terminal_write: { session: number; data: string };
+  host_terminal_resize: { session: number; cols: number; rows: number };
+  host_detach_panel: { session: number };
   wake_create: {
     project: Id; text: string; task?: Id; to?: Id[];
     cron?: string; tz?: string; every?: number; inSecs?: number; at?: string; until?: string;
@@ -109,6 +118,15 @@ export interface CommandResult {
   remote_start: { url: string; qr: string; expiresIn: number };
   remote_cancel: void;
   remote_stop: void;
+  host_list: Array<{ workspaceId: string; label: string; origin: string; deviceId: string; pairedAt: string }>;
+  host_pair: { workspaceId: string; label: string; origin: string; deviceId: string; pairedAt: string };
+  host_check: { workspaceId: string; status: "online" | "offline" | "revoked" | "mismatch"; error?: string; observedWorkspaceId?: string };
+  host_remove: void;
+  host_rpc: unknown;
+  host_attach_panel: { session: number };
+  host_terminal_write: void;
+  host_terminal_resize: void;
+  host_detach_panel: void;
   panel_info: PanelStatus;
   attach_panel: { session: number; panel: string };
   terminal_write: void;

@@ -47,20 +47,23 @@ restart is available through [service commands](../reference/cli.md#command-surf
 ### Server and laptop
 
 - **Access.** Both [browser endpoints](../reference/app.md#browser-remote-access)
-  serve the shared UI. [Transport](../../app/ui/src/ipc/transport.ts) selects
-  local IPC or a single browser origin. The native app cannot select a server.
-  There is no combined navigation, per-home draft routing or independent
-  reconnect in one client. Separate browser sessions can coexist under the
-  [pairing rules](remote-servers.md#pairing-authentication-and-security-boundary). See the
-  [two-origin decision](../domain/open-questions.md#browser-remote-access).
+  serve the shared UI. The desktop app pairs and switches between local IPC and
+  remote `tearoom server` deployments via [hosts](../../app/src/hosts/mod.rs)
+  and [transport](../../app/ui/src/ipc/transport.ts) (routing RPC over Bearer
+  token and live terminals over `/api/ws-ticket` + WebSocket without loosening
+  WebView CSP). Combined multi-host navigation (Phase 3) and browser
+  multi-origin access remain open. Separate browser sessions can coexist under
+  the [pairing rules](remote-servers.md#pairing-authentication-and-security-boundary).
+  See the [two-origin decision](../domain/open-questions.md#browser-remote-access).
 - **Identity.** Each Store persists a stable `workspace_id` in
   `workspace_settings` ([identity.rs](../../src/store/identity.rs)), and
   authenticated `/api/session` and `/api/pair` responses in both the
   [headless gateway](../../src/gateway/auth.rs) and
-  [desktop pairing](../../app/src/remote/http.rs) expose it. Multi-host
-  client continuity checks and persisted
-  [combined client state](remote-servers.md#deployment-boundaries) remain open
-  for Phase 2.
+  [desktop pairing](../../app/src/remote/http.rs) expose it. The desktop
+  [host client](../../app/src/hosts/client.rs) pins `workspace_id` at pairing
+  and blocks RPC writes on mismatch or revocation. Persisted
+  [combined client state](remote-servers.md#deployment-boundaries) remains open
+  for Phase 3.
 - **Remote controls.** Browser terminal actions follow gateway capabilities.
   Other controls still need the same treatment. Compare Bot creation,
   Worker policy changes and service restart in the shared UI against the

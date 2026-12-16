@@ -9,13 +9,11 @@ import { Icon } from "../../components/Icon";
 import { Select } from "../../components/Select";
 import { RuntimeRecovery } from "./RuntimeRecovery";
 import { RemoteAccess } from "./RemoteAccess";
+import { RemoteServers } from "./RemoteServers";
 import { ThemeSettings } from "./ThemeSettings";
 const DEFAULT_POLICY: WorkerPolicy = {
-  defaultAgent: "pi",
-  priority: ["pi"],
-  allowCustomCommand: false,
-  worktreePrompt: false,
-  agents: { pi: { allowed: true, model: null } },
+  defaultAgent: "pi", priority: ["pi"], allowCustomCommand: false,
+  worktreePrompt: false, agents: { pi: { allowed: true, model: null } },
 };
 interface WorkspaceSettingsProps {
   path: string;
@@ -112,7 +110,7 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
             </div>
           </section>
           <div id="settings-remote">
-            {transport.capabilities.localRemoteControl ? <RemoteAccess /> : <RemoteSessionInfo />}
+            {transport.capabilities.isRemote ? <RemoteSessionInfo /> : <>{transport.capabilities.localRemoteControl && <RemoteAccess />}<RemoteServers /></>}
           </div>
           <div id="settings-agents"><WorkerAccess initialAgents={agents} policy={policy || DEFAULT_POLICY} onSave={onSave} /></div>
           <div id="settings-advanced" onFocus={() => setActiveSection("settings-advanced")}><RuntimeRecovery openRequest={recoveryRequest} onRecovered={onRecovered} /></div>

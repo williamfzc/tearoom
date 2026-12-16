@@ -5,6 +5,7 @@ import { Icon } from "../../components/Icon";
 import { useContextMenu } from "../../components/ContextMenu";
 import { useConfirm } from "../../components/WorkspaceDialog";
 import { transport } from "../../ipc/transport";
+import { HostSwitcher } from "./HostSwitcher";
 import { summarizeBot } from "../bots/botCommands";
 import { botLiveState } from "../../state/liveState";
 import { taskNeedsYou, taskProgress } from "../../state/taskProgress";
@@ -226,6 +227,7 @@ export function WorkspaceRail({ snapshot, selected, activeTaskId, agents, onNavi
           Tearoom
         </span>
       </header>
+      <HostSwitcher />
       <div id="rail-scroll" className="rail-scroll">
         <section className="rail-group" aria-label="Bots">
           <div className="rail-group-head">

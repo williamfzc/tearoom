@@ -2,6 +2,7 @@
 // Keeps route changes synchronous and publishes only the latest IPC read.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { transport } from "../ipc/transport";
+import { subscribeActiveHost } from "../ipc/hosts";
 import type { AgentDto, BotSummary, WorkspaceSnapshot } from "../ipc/types";
 import { syncThemeConfig, themeSyncEpoch } from "./appearance";
 import { readWorkspaceSelection, type ProjectRead, type TaskRead } from "./workspace-reads";
@@ -128,6 +129,21 @@ export function useWorkspace() {
         else void refresh();
       }, 150);
     });
+    const unsubscribeHost = subscribeActiveHost(() => {
+      sequence.current += 1;
+      pending.current = false;
+      dirty.current = false;
+      cachedAgents.current = [];
+      activeThreads.current = {};
+      setAgents([]);
+      setBotThreads({});
+      setSnapshot(undefined);
+      setProjectRead(null);
+      setTaskRead(null);
+      setReadError("");
+      applySelection(emptyRoute, null);
+      void refresh();
+    });
     const onVisibility = () => {
       if (!document.hidden && !pending.current) void refresh();
     };
@@ -150,6 +166,7 @@ export function useWorkspace() {
     return () => {
       alive = false;
       unsubscribe();
+      unsubscribeHost();
       document.removeEventListener("visibilitychange", onVisibility);
       if (debounce) clearTimeout(debounce);
       if (timer) clearTimeout(timer);
