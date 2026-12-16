@@ -56,7 +56,7 @@ other. See [deployment boundaries](architecture/remote-servers.md) and
 | Entity | Sole responsibility |
 |---|---|
 | **Bot** | A long-lived collaborator with an immutable `id`, an editable display `name`, a global home directory (`bots/<id>/`) holding its identity (`SOUL.md`) and cross-project memory (`MEMORY.md`, `memory/`), and a `herdr core` launch command. A Bot is free-floating across the workspace and operates through the `tearoom` CLI. |
-| **Project** | A top-level conversation space and Task container: an immutable `id`, a workspace-monotonic short `number` (`#1`, `#2`, ...), an editable title and optional description, an optional list of member Bots, a shared `files/` directory, and one append-only conversation Record stream. A zero-Bot user Project is a pure Task workspace; each Bot's implicit 1-Bot Project backs Direct Chat; a multi-Bot user Project is a group. |
+| **Project** | A top-level conversation space and Task container: an immutable `id`, a workspace-monotonic short `number` (`#1`, `#2`, ...), an editable title and optional description, an optional list of member Bots, a [shared folder](reference/storage-layout.md#file-contracts) organized by the owner and Agents, and one append-only conversation Record stream. A zero-Bot user Project is a pure Task workspace; each Bot's implicit 1-Bot Project backs Direct Chat; a multi-Bot user Project is a group. |
 | **Task** | One concrete deliverable belonging to a Project: an immutable `id`, a workspace-monotonic short `number`, an editable `title` and `description`, optional normalized `tags`, an explicit `status` (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`) with `status_note`, a task-scoped `files/` directory, and one append-only audit Record stream. |
 | **Worker** | A temporary, stateless, one-shot execution instance bound to one **Task**: instantiated from an Agent CLI command/preset, a `prompt`, an optional `cwd`, and a `caller` (`(project_id, bot_id)`, `(task_id, bot_id)`, or `owner`). Runs in its own `herdr core` session, has no Bot home, writes its result to the Task, notifies an eligible Bot caller, and tears down cleanly on settlement. |
 
@@ -367,8 +367,9 @@ Single-deployment collaboration requires journeys S1–S10 with real Agents
    parks on long commands or timers via Wakes, and resumes a waiting Task
    in a fresh session after idle release or restart.
 
-Cross-deployment communication requires a separate
-[client-free round trip](architecture/remote-servers.md#proof-plan).
+Cross-deployment operation and peer communication require journeys S11 and S12
+([user-stories.md](domain/user-stories.md#s11-operate-a-remote-tearoom-runtime-alongside-local-from-desktop-browser-or-cli),
+[remote-servers.md](architecture/remote-servers.md#proof-plan)).
 
 **Tearoom develops Tearoom.** From a single owner brief in the App, real Agents
 use Tearoom's CLI and diagnostics to investigate a Tearoom failure, coordinate

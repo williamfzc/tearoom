@@ -65,7 +65,7 @@ implicit direct Project (`direct_bot_id = <bot-id>`).
 
 | Field | Rule |
 |---|---|
-| `id` | Required, immutable identifier (`projects/<id>/files/`; `<slug>-<8hex>`). |
+| `id` | Required, immutable identifier (`projects/<id>/`; `<slug>-<8hex>`). |
 | `number` | Required, unique, immutable workspace-monotonic positive integer (`#1`, `#2`, ..., never reused on delete) for short CLI references. |
 | `title` | Required, editable human label (`project update --title`). Changing `title` never breaks references. |
 | `description` | Optional, editable Markdown overview (`project create/update --description`). |
@@ -84,8 +84,8 @@ Rules for Projects:
   default (pass `--quiet` for an unaddressed note). In a multi-Bot Project,
   only explicitly `--to @name` addressed Bots receive inbox entries. Names
   inside plain text stay text.
-- **Shared files:** each Project owns `projects/<id>/files/` for project-level
-  reference docs, specs, and shared context (`TEAROOM_PROJECT_FILES`).
+- **Shared folder:** the owner and Agents choose how to organize the
+  [Project directory](../reference/storage-layout.md#file-contracts).
 - **Open asks & wakes:** in a Project (including Bot Direct Chat), an open
   ask requires both `"mentions": ["owner"]` and an explicit `ask` JSON object
   (`{}` or `ask.options` / `ask.questions`). Plain `@owner` messages without an
@@ -299,6 +299,6 @@ forced repository or worktree binding.
 ## Related
 
 - [product.md](../product.md) — authoritative product scope
-- [user-stories.md](user-stories.md) — acceptance journeys S1–S10
+- [user-stories.md](user-stories.md) — acceptance journeys S1–S12
 - [open-questions.md](open-questions.md) — settled and open design questions
 - [storage-layout.md](../reference/storage-layout.md) — on-disk Format-6 layout

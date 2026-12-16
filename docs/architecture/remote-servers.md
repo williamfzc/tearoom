@@ -1,9 +1,9 @@
 ---
 type: architecture
 title: Remote servers and multi-host clients
-description: Deployment ownership, browser gateways, proposed multi-host clients, and the acceptance boundary for communication between deployments.
+description: Deployment ownership, browser gateways, desktop multi-host clients, continuity invariants, and the acceptance boundary for peer communication between deployments.
 tags: [architecture, remote, server, multi-host, pairing]
-timestamp: 2026-12-16
+timestamp: 2026-12-17
 ---
 
 # Remote servers and multi-host clients
@@ -40,11 +40,12 @@ numbers such as `#1` can coincide or change. Keep drafts, cached reads,
 pending writes, terminal attachments and reconnect state scoped to the
 same home. Removing one pairing must leave the others usable.
 
-**First client milestone (proposal).** Start with the laptop's local IPC
-and one paired server. Bind the connection to a stable workspace identity
-at pairing. A changed address must prove continuity. If a different Store
-appears at the same address, block writes and require explicit pairing.
-Never replay a draft or queued action into the replacement. Test the
+**Desktop multi-host client (shipped for desktop).** The laptop pairs its local
+IPC workspace alongside one or more remote `tearoom server` deployments, binding
+each connection to a stable `workspace_id` at pairing. A changed address must
+prove continuity; if a different Store appears at the same address (`409
+Conflict`), the server and client block writes and require explicit re-pairing,
+never replaying a draft or queued action into the replacement. Test the
 [phone origin boundary](../domain/open-questions.md#browser-remote-access)
 before committing to combined navigation on the web.
 
@@ -180,10 +181,32 @@ per-device credentials separately from the desktop's temporary phone session.
      revoke obsolete grants through `pair list` and `pair revoke`. Browsers
      send matching cookies across ports. Use distinct hostnames when
      services do not share trust.
-   - Bearer clients send `Authorization: Bearer <device-token>` and exchange it
-     for a short-lived (30-second), single-use WebSocket ticket (`POST
-     /api/ws-ticket`) before upgrading `/ws/terminal`, keeping long-lived tokens
-     out of URLs and access logs.
+   - Bearer clients redeem invites with `POST /api/pair` (`mode: "token"`),
+     send `Authorization: Bearer <device-token>` plus
+     `X-Tearoom-Workspace-Id: <workspace_id>` on every HTTP RPC, SSE, and
+     ticket request (returning `409 Conflict` with the observed `workspaceId`
+     if a different Store now sits at that address), and exchange the Bearer
+     token for a short-lived (30-second), single-use WebSocket ticket
+     (`POST /api/ws-ticket`) before upgrading `/ws/terminal`, keeping
+     long-lived tokens out of URLs and access logs. Active `/ws/terminal`
+     sessions re-check device validity and close with WebSocket code `4001`
+     (`Device revoked`) immediately upon revocation.
+
+### State machine and invariants
+
+- **Desktop continuity guard (`HostRuntime` in `app/src/hosts/client.rs`):**
+  each paired host's in-memory continuity state is `unverified`,
+  `Verified { origin }`, or `Mismatch { observed }`. Any `409 Conflict` from
+  HTTP RPC or `/api/ws-ticket` pins `Mismatch` and blocks subsequent writes and
+  terminal attaches until the user removes and re-pairs the host. Any `401` or
+  transport error clears cached `Verified` state so the next check re-proves
+  identity.
+- **Desktop directory status (`HostDirectoryEntry` in `app/ui/src/state/hostDirectory.ts`):**
+  each paired host transitions across `loading`, `online`, `offline`,
+  `revoked` (`401`), and `mismatch` (`409`). Only `online` hosts appear as
+  writable creation targets; `offline`, `revoked`, and `mismatch` hosts surface
+  status in plain text while leaving Local and other paired hosts unaffected.
+  Local desktop preferences (`theme_update`) always route to `local`.
 
 **Network binding defaults.** [`tearoom server serve`](../../src/cli/server.rs)
 listens on `127.0.0.1:7761` by default. The advertised origin defaults to
@@ -258,7 +281,7 @@ Client access checks:
   SSE reconnects heal missed revisions via snapshot fetch; `/ws/terminal`
   delivers first paint, resize, input, and clean `detach()` without terminating
   the `hc` PTY.
-- **Multi-host UI (planned).** Test identical names and IDs, an unsent
+- **Multi-host UI.** Test identical names and IDs, an unsent
   draft, delayed responses, reconnect and revocation on one host. Confirm
   the other host's state and permissions are unchanged. Repeat the journey
   with two live deployments. Controlled IPC alone cannot prove routing.

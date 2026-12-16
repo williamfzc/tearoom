@@ -1,9 +1,9 @@
 ---
 type: evaluations
 title: Evaluation set
-description: The ten acceptance journeys (S1–S10), staged proof (E1–E11), and supporting hand-run evidence.
+description: The twelve acceptance journeys (S1–S12), staged proof (E1–E13), and supporting hand-run evidence.
 tags: [evaluations, stories, testing, registry]
-timestamp: 2026-12-16
+timestamp: 2026-12-17
 ---
 
 # Evaluation set
@@ -12,10 +12,11 @@ This is the proof registry for [product.md](product.md). A story is `open`
 while any mapped evaluation is planned and `proven` only when every mapped
 evaluation ships. Evaluation status is `planned` or `shipped`.
 
-The ten acceptance journeys (S1–S10) are defined in
-[domain/user-stories.md](domain/user-stories.md); retired pre-cutover stories
-(the old 13-story map including Room-tree S9 and standalone silence-mediation
-S12) are recorded in [log.md](log.md).
+The twelve acceptance journeys (S1–S12) are defined in
+[domain/user-stories.md](domain/user-stories.md) (S1–S10 for single-deployment
+collaboration and S11–S12 for multi-runtime access and peer exchange); retired
+pre-cutover stories (the old 13-story map including Room-tree S9 and standalone
+silence-mediation S12) are recorded in [log.md](log.md).
 
 ## Staged proof
 
@@ -35,10 +36,12 @@ real-Agent acceptance require separate runs.
 
 ### Acceptance journeys
 
-S1–S10 close only on real Agent runs, and that evidence is recorded under
+S1–S12 close only on real Agent runs, and that evidence is recorded under
 [Hand-run evidence](#hand-run-evidence). S9 and S10 also run in `make check`
-(`make journeys`) with scripted Agents. Earlier Format-5 runs are recorded
-below as historical evidence.
+(`make journeys`) with scripted Agents, while S11 transport, pairing,
+continuity, and revocation boundaries are covered in `tests/gateway.rs` and
+`app/src/hosts/`. Earlier Format-5 runs are recorded below as historical
+evidence.
 
 ## Stories
 
@@ -54,6 +57,8 @@ below as historical evidence.
 | S8 | Orchestrate large batches of parallel Tasks and Workers cleanly | open | acceptance | [user-stories.md](domain/user-stories.md#s8-orchestrate-large-batches-of-parallel-tasks-and-workers-cleanly) |
 | S9 | Wait without holding a Bot session, then resume | open | acceptance | [user-stories.md](domain/user-stories.md#s9-wait-without-holding-a-bot-session-then-resume) |
 | S10 | A fresh Bot session resumes an open Task | open | acceptance | [user-stories.md](domain/user-stories.md#s10-a-fresh-bot-session-resumes-an-open-task) |
+| S11 | Operate a remote Tearoom runtime alongside local from desktop, browser, or CLI | open | acceptance | [user-stories.md](domain/user-stories.md#s11-operate-a-remote-tearoom-runtime-alongside-local-from-desktop-browser-or-cli) |
+| S12 | Collaborate across two Tearoom runtimes without a client in the path | open | acceptance | [user-stories.md](domain/user-stories.md#s12-collaborate-across-two-tearoom-runtimes-without-a-client-in-the-path) |
 
 ## Evaluations
 
@@ -70,6 +75,8 @@ below as historical evidence.
 | E9 | High-volume batch orchestration: one `(Project, Bot)` session fans out 20+ tagged Tasks and parallel one-shot Workers under slot caps (8/Task, 16/workspace), keeps Bot context free of Worker chatter, coalesces parallel callbacks into one `bot_inbox` knock, auto-reclaims settled Workers and idle Bot sessions, filters Tasks via indexed `tasks.status`, and surfaces only real `Needs you` exceptions | hand-run | — | planned |
 | E10 | Wakes ([spec](architecture/wakes.md)): a Bot parks on a long command or time, linked Task atomically binds `tasks.waiting_wake_seq` and moves `in_progress` → `waiting` → `in_progress` (with late replaced Wake unable to resume a newer wait), Bot session releases on idle while command runs, firing enqueues into `bot_inbox` and knocks a fresh `(Project, Bot)` session, restart/cancel/dormancy reconcile cleanly, and zero wake terminals remain | `make test` and `make journeys`, then a real-Agent hand-run | Format-6 process and mock-Agent coverage, real-Agent walk pending | planned |
 | E11 | [Task recovery](domain/user-stories.md#s10-a-fresh-bot-session-resumes-an-open-task): replace the Bot while a Task is waiting on two Workers, add a newer owner constraint, and verify the first result leaves the Task waiting and the last result leads to one delivery and acknowledgment | `make journeys`, then a real-Agent hand-run | [Scripted Task recovery](../tests/service/s10_task_recovery.rs). Real-Agent run pending. | planned |
+| E12 | [Remote runtime access](domain/user-stories.md#s11-operate-a-remote-tearoom-runtime-alongside-local-from-desktop-browser-or-cli): pair a local desktop app, phone browser, and CLI client with an always-on remote `tearoom server` runtime alongside Local, exercise combined navigation with identical Bot/Project names, live `/ws/terminal` attach/detach across laptop sleep, `workspace_id` replacement (`409`) and revocation (`401`) fail-closed guards, and a real remote Agent reply | `tests/gateway.rs`, `app/src/hosts/`, and two-machine + phone hand-run | [Gateway tests](../tests/gateway.rs), [Desktop host tests](../app/src/hosts/tests.rs). Physical phone + full CLI remote walk pending. | planned |
+| E13 | [Client-free peer round trip](domain/user-stories.md#s12-collaborate-across-two-tearoom-runtimes-without-a-client-in-the-path): connect two independent Tearoom runtimes A and B with clients closed, send an addressed message from A's Project to B's Bot, retrieve and append B's reply in A's Project order before acknowledging receipt, verify identical `#1` isolation, offline unconfirmed state, dropped-ack deduplication, and symmetry | hand-run | [Remote servers proof plan](architecture/remote-servers.md#proof-plan) | planned |
 
 `make journeys` also checks parts of E4, E6, E7, and E8 with the built CLI,
 isolated services, embedded hc, and scripted Agents. The
@@ -101,6 +108,8 @@ planned.
 | S8 | E1, E4, E9 |
 | S9 | E10 |
 | S10 | E11 |
+| S11 | E12 |
+| S12 | E13 |
 
 ## Evaluation → story
 
@@ -117,6 +126,8 @@ planned.
 | E9 | S8 |
 | E10 | S9 |
 | E11 | S10 |
+| E12 | S11 |
+| E13 | S12 |
 
 ## Hand-run evidence
 
@@ -129,6 +140,9 @@ stand-ins do not count as acceptance evidence.
 
 | Date | Evaluation | Cases | Outcome | Record |
 |---|---|---|---|---|
+| 2026-12-17 | S11 / E12 live two-machine Mac → Linux (`10.37.110.116:7761`) real Agent run | Pair from macOS to the deployed static `x86_64-unknown-linux-musl` `tearoom server serve` on `10.37.110.116:7761` (`workspace_id` pinned via `X-Tearoom-Workspace-Id`), send a Direct Chat request (`seq=5`: run `df -h /` and report hostname) to real `trae-116` (`traecli v0.223.0`, `DeepSeek-V4.1-Flash`), attach and detach `/ws/terminal` while `trae-116` is live, trigger `reset_knock` recovery after cold-start readiness attention, wait for real reply, and revoke test device via `/api/logout`. | Pairing, Bearer + `X-Tearoom-Workspace-Id` RPC, and `/ws/terminal` attach/detach succeeded (`3332` PTY bytes received, `hc` panel stayed live after detach). Cold-starting `traecli v0.223.0` took ~20s to report `idle`, tripping `bot_knocks` attention (`Agent has not reported that it is ready`) before readiness arrived; calling `reset_knock` once `idle` delivered the unread message immediately, and `trae-116` replied in `10.8s` (`seq=6`) with real `n37-110-116` hostname and `df -h /` output (`/dev/vda1`, 99G total / 89G used / 6.0G avail, 94%). Physical phone and native desktop window walk remain open. | [Remote servers](architecture/remote-servers.md), [Gateway auth](../src/gateway/auth.rs), [Terminal WS](../src/gateway/terminal_ws.rs) |
+| 2026-12-16 | Stage 3 desktop combined multi-host navigation + local Claude Code probe | Boot two isolated `bin/tearoom server serve` deployments on loopback (`127.0.0.1:17761` as Local and `127.0.0.1:17762` as Devbox), pair via real `tearoom server pair` (`workspace_id` pinned), register same-named Claude Code (`claude 2.1.348`) Bots `Ada` and Projects `#1 Core` on each, probe `claude --dangerously-skip-permissions` readiness via `tearoom agent probe`, drive the built `app/dist/` UI in Chromium across combined `Needs you` / `Bots` / `Projects` direct jumps, draft isolation across same-named Bots, unambiguous Task creation vs ambiguous Project creation, and Devbox gateway shutdown. | Combined rail merged Local and Devbox items with quiet home labels and zero host switcher; clicking `Needs you` / Bots / Projects jumped directly to each item's home; Local drafts stayed isolated from Devbox and survived round-trips; unambiguous `+ New Task` inside Devbox Core omitted the machine picker while ambiguous `+ New Project` asked and wrote only to Devbox SQLite; stopping Devbox surfaced `Devbox · Offline` in plain text while Local stayed usable; zero page errors across 5 inspected screenshots. `tearoom agent probe` confirmed local `claude 2.1.348` starts with `osc7501: true` (pausing on its interactive fullscreen-renderer prompt), while live upstream LLM API turns failed with `CONNECT tunnel failed, response 403` through the active shell `HTTPS_PROXY` (`sys-proxy-rd-relay.byted.org:8118`), leaving live Claude model reply verification blocked on network access. | [Host directory](../app/ui/src/state/hostDirectory.ts), [Workspace rail](../app/ui/src/features/rail/WorkspaceRail.tsx), [Browser suite](../scripts/desktop-chat.mjs) |
+| 2026-12-16 | Project folder UI | Created a zero-Bot Project in the Chrome desktop harness and clicked `⋯` → `Open folder`. Checked the menu screenshot and selected Project ID. | Correct Project requested, zero page errors. The desktop command test separately captured the opener path and checked attachment isolation. | [Board](../app/ui/src/features/projects/ProjectWorkspace.tsx), [desktop commands](../app/tests/app_commands.rs) |
 | 2026-12-16 | [v0.5.0](https://github.com/williamfzc/tearoom/releases/tag/v0.5.0) install | Fetch the public main installer, run `--all` into temporary directories on Apple Silicon, verify the app signature and both CLI identities, then create a Project in a new home. | Eight assets published after two hosted runner capacity cancellations and a successful retry. CLI and DMG checksums passed, both binaries identified commit `8a28cad` and Store format 6, and Project #1 was created. The Actions DMG launched into the macOS event loop, but window inspection returned `cgWindowNotFound`. Native UI remains unverified. | [Release run](https://github.com/williamfzc/tearoom/actions/runs/49572231035) |
 | 2026-12-15 | S1–S2, S5–S6 and S8 UI | Run the browser suite and a temporary 100-Task board probe. Create and rename a CLI Bot, change its command and recover an unread message. | 192 browser assertions passed across 12 scenarios. Five additional checks covered the first eight cards, expansion and search. The renamed Bot retained its ID. Browser IPC was controlled. Native desktop acceptance remains open. | [Desktop suite](../scripts/desktop-chat.mjs) |
 | 2026-12-15 | S3–S4 Bot-driven handoff | On the v0.5.0 candidate, use Codex gpt-6-luna for the lead (t2), builder (t3) and independent reviewer (t4) in Project Handoff, Task Double. | Default policy denied the initial custom command. The owner enabled Codex and requested the preset. Startup required dismissing hook review on all three terminals and retrying the Bot notification. Zero human result relays. The Bot read builder report e9, dispatched the reviewer, read its five-case PASS at e14 and delivered once at e17. Both callbacks were acknowledged and both terminals cleaned up. The Bot set in_progress itself. Distinct CLI review and unattended startup remain open. | [Worker contract](architecture/workers.md) |

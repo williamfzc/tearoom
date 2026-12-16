@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-16
+timestamp: 2026-12-17
 ---
 
 # Implementation status
@@ -31,7 +31,7 @@ Workers tab, blocked-terminal callout, Decision cards and Timeline.
 | Wakes | Project clocks (`now`/`at`/`in`/`every`/`cron`+IANA `tz`), command lifecycle, isolated `worker` wakes with `notify` restraint, `pause`/`resume`/`trigger` controls, `tearoom wake` CLI, Task wait binding, and replaced-Wake regression coverage | Real-Agent wait, release, resume, and scheduled Worker routine walk |
 
 Automated checks and historical Format-5 evidence are indexed in
-[evaluations.md](../evaluations.md). All ten stories remain open. The
+[evaluations.md](../evaluations.md). All twelve stories remain open. The
 registry distinguishes individual live-Agent
 observations from complete Format-6 journeys. A shipped script can still fail
 on the current revision.
@@ -56,7 +56,9 @@ restart is available through [service commands](../reference/cli.md#command-surf
   [WorkspaceRail.tsx](../../app/ui/src/features/rail/WorkspaceRail.tsx)) with
   direct item routing, home-scoped drafts/tabs/terminals, visible offline status,
   and ambiguity-only machine selection on creation. Browser multi-origin combined
-  navigation remains open. Separate browser sessions can coexist under the
+  navigation and a remote CLI client mode (driving a paired `tearoom server`
+  directly from local `tearoom` CLI under [S11](../domain/user-stories.md#s11-operate-a-remote-tearoom-runtime-alongside-local-from-desktop-browser-or-cli))
+  remain open. Separate browser sessions can coexist under the
   [pairing rules](remote-servers.md#pairing-authentication-and-security-boundary).
   See the [two-origin decision](../domain/open-questions.md#browser-remote-access).
 - **Identity.** Each Store persists a stable `workspace_id` in
@@ -103,7 +105,7 @@ restart is available through [service commands](../reference/cli.md#command-surf
 - Verify unattended Linux service recovery and detached child cleanup in
   addition to the recorded Debian gateway smoke test. Check turn-two
   delivery for `agy`, the bundled OpenCode plugin and quiet custom templates.
-- Complete [S1–S10](../domain/user-stories.md) with real Agents. In particular,
+- Complete [S1–S12](../domain/user-stories.md) with real Agents. In particular,
   verify distinct-CLI review, interruption and high-volume recovery, idle
   release with a live Wake, and fresh-session integration of a Worker batch. Also
   verify the [self-development journey](../product.md#completion-standard).

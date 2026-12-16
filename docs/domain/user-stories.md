@@ -1,19 +1,21 @@
 ---
 type: domain
 title: Collaboration journeys
-description: The ten user-facing journeys (S1–S10) and acceptance criteria for Bots, Projects, Tasks, Workers, push-hook delivery, Wakes, and Task recovery.
-tags: [user-stories, collaboration, acceptance]
-timestamp: 2026-12-12
+description: The twelve user-facing journeys (S1–S12) and acceptance criteria for Bots, Projects, Tasks, Workers, push-hook delivery, Wakes, Task recovery, and multi-runtime operation.
+tags: [user-stories, collaboration, acceptance, remote]
+timestamp: 2026-12-17
 ---
 
 # Collaboration journeys
 
-These ten journeys define how the owner, Bots, and Workers use Tearoom end to
-end. [product.md](../product.md) owns product scope and invariants; this
-document owns story triggers and observable acceptance criteria;
-[evaluations.md](../evaluations.md) owns proof status and hand-run evidence.
-The [two-deployment journeys](../architecture/remote-servers.md#proof-plan)
-extend these checks to client access and peer communication.
+These twelve journeys define how the owner, Bots, and Workers use Tearoom end
+to end: S1–S10 cover single-deployment collaboration, while S11–S12 extend them
+to operating remote Tearoom runtimes and peer runtime collaboration.
+[product.md](../product.md) owns product scope and invariants; this document
+owns story triggers and observable acceptance criteria;
+[evaluations.md](../evaluations.md) owns proof status and hand-run evidence;
+[remote-servers.md](../architecture/remote-servers.md) owns remote deployment
+architecture and transport contracts.
 
 ## S1: Set up and manage your team of Bots
 
@@ -67,8 +69,8 @@ per-Bot `hc` sessions.
   lightweight push-hook wake and pull full context via `tearoom project read`.
   A zero-Bot Project remains owner-managed until Bots are added.
 - From any Project session, a Bot can CRUD Tasks (`task create|update|status|list|show`)
-  and consult shared project context in `projects/<id>/files/`
-  (`TEAROOM_PROJECT_FILES`).
+  and use the [Task's Project folder](../reference/cli.md#projects) for shared
+  context, even when the Task arrives in Direct Chat.
 
 ## S3: Execute and deliver a Task through isolated Workers
 
@@ -261,3 +263,69 @@ and deliver without asking the owner to restate the work.
 - The Bot acknowledges handled inbox items after the Task activity records
   the progress or delivery. The journey succeeds with an empty history of
   dedicated Plan records.
+
+## S11: Operate a remote Tearoom runtime alongside local from desktop, browser, or CLI
+
+**When** the owner runs Tearoom on more than one machine — such as a local
+laptop plus an always-on Linux devbox running `tearoom server serve` — **they
+can** pair and operate the remote runtime from their local desktop app, phone
+browser, or CLI without mixing state, losing live terminals, or routing writes
+to the wrong machine ([remote-servers.md](../architecture/remote-servers.md)).
+
+**Accept when:**
+
+- **Explicit pairing with Store continuity:** running `tearoom server pair` on
+  the remote runtime produces a single-use, time-bounded invite. Redeeming it
+  from the local desktop app, a browser, or a bearer CLI client binds the
+  connection to the remote runtime's stable `workspace_id`. Replayed or expired
+  invites are refused; revoking a device (`tearoom server pair revoke`) fails
+  subsequent HTTP and active WebSocket traffic immediately (`401`) without
+  affecting other paired runtimes.
+- **Combined multi-runtime workspace without silent cross-routing:** the local
+  desktop rail merges Local and paired remote `Needs you`, Bots, and Projects
+  under quiet home labels (omitting redundant labels when unambiguous) with
+  home-scoped drafts, tabs, and terminal attachments. Identical Bot names or
+  Project `#1` numbers on two runtimes stay strictly isolated; creating a Task
+  inside a Project targets that Project's runtime without asking, while
+  ambiguous creation (such as a new Bot or Project when remote runtimes are
+  connected) asks which runtime owns it.
+- **Real remote Agent execution and live terminal control:** from the local
+  desktop app, phone browser, or CLI client, the owner can message a remote
+  Bot, observe its lifecycle state and SSE updates, attach to its live `hc`
+  terminal over `/ws/terminal` (including touch keybar controls on mobile),
+  intervene or retry delivery when needed, and close/detach or sleep the laptop
+  while the remote Agent and `hc` PTY keep running uninterrupted.
+- **Honest failure boundaries:** if a remote runtime goes offline, is revoked,
+  or is replaced by a different Store at the same address (`409` `workspace_id`
+  mismatch), the client surfaces the status clearly, blocks writes and draft
+  replays against the changed target, keeps Local and other paired runtimes
+  fully usable, and never silently falls back to another runtime.
+
+## S12: Collaborate across two Tearoom runtimes without a client in the path
+
+**When** a Project on runtime A needs input from a Bot whose home, credentials,
+and `hc` sessions live on an independent runtime B, **both runtimes can**
+exchange addressed collaboration messages directly as peers — even with all
+desktop and phone clients closed
+([A Project with a remote Bot](../architecture/remote-servers.md#a-project-with-a-remote-bot-proposal)).
+
+**Accept when:**
+
+- **Single-home ownership and minimal grant:** runtime A references B's Bot by
+  home and immutable ID without creating a runnable copy of B's Bot, copying
+  credentials, or sharing a SQLite database. Both runtimes explicitly authorize
+  the Project/Bot direction; unauthorized Projects, Bot identities, or revoked
+  grants are rejected (including on retry), and the grant conveys no terminal,
+  file, Task assignment, or Worker launch authority on B.
+- **Client-free durable round trip:** with all desktop and mobile clients
+  closed, a message (owner- or Bot-authored, preserving actual sender) on A's
+  Project durably records its delivery intent, is accepted once into B's local
+  inbox to wake B's Bot, and A retrieves and appends B's reply in A's Project
+  order before acknowledging receipt. Identical local Project numbers (such as
+  `#1` on both runtimes) never collide.
+- **Honest disconnect and deduplicated recovery:** if B is unreachable, A stays
+  usable and leaves delivery visibly unconfirmed rather than reporting success
+  or letting another runtime take over. If an acknowledgment is dropped after A
+  appends B's reply, reconnecting deduplicates cleanly so A records one reply
+  and triggers no duplicate Bot wake. The flow holds symmetrically with A and B
+  reversed.
