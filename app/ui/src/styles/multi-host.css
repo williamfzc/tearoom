@@ -71,3 +71,7 @@
 .wake-inline-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(110px, 1fr) minmax(110px, 1fr) minmax(110px, 1fr); gap: var(--space-2); }
 @media (max-width: 720px) { .wake-inline-fields { grid-template-columns: minmax(0, 1fr); } }
 @media (hover: none), (pointer: coarse) { .wake-add-btn { opacity: 1; } }
+.rail-bot-item.is-dragging, .rail-project-row.is-dragging { opacity: 0.45; }
+.rail-bot-item.is-drop-before, .rail-project-row.is-drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.rail-bot-item.is-drop-after, .rail-project-row.is-drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+body.is-rail-reordering, body.is-rail-reordering * { user-select: none; cursor: grabbing !important; }

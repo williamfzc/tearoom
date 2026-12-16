@@ -12,6 +12,8 @@ import { createServer } from "vite";
 let server;
 let WorkspaceRail;
 let ProjectRow;
+let applyRailOrder;
+let reorderKeys;
 
 before(async () => {
   server = await createServer({
@@ -22,6 +24,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   ({ WorkspaceRail, ProjectRow } = await server.ssrLoadModule("/src/features/rail/WorkspaceRail.tsx"));
+  ({ applyRailOrder, reorderKeys } = await server.ssrLoadModule("/src/features/rail/railOrder.ts"));
 });
 
 after(() => server.close());
@@ -234,4 +237,24 @@ test("ProjectRow supports Label grouping, retains done Tasks, and caps per-label
   assert.match(html, /data-rail-group="label:__untagged__"/);
   assert.match(html, /rail-task-item is-done/);
   assert.match(html, /\+1 more/);
+});
+
+test("rail ordering reorders keys cleanly, preserves unknown new items, and marks multi-item rows draggable", () => {
+  assert.deepEqual(reorderKeys(["a", "b", "c"], "c", "a", "before"), ["c", "a", "b"]);
+  assert.deepEqual(reorderKeys(["a", "b", "c"], "a", "b", "after"), ["b", "a", "c"]);
+  const ordered = applyRailOrder([{ key: "a" }, { key: "b" }, { key: "c" }], ["c", "stale", "a"]);
+  assert.deepEqual(ordered.map((x) => x.key), ["c", "a", "b"]);
+  const html = renderRail({
+    bots: [
+      { id: "b1", name: "Bot 1", openAskCount: 0, activeCount: 0 },
+      { id: "b2", name: "Bot 2", openAskCount: 0, activeCount: 0 },
+    ],
+    projects: [
+      { id: "p1", title: "Proj 1", tasks: [], counts: {} },
+      { id: "p2", title: "Proj 2", tasks: [], counts: {} },
+    ],
+  });
+  assert.match(html, /data-bot-id="b1"[^>]*data-rail-order-kind="bots"/);
+  assert.match(html, /class="rail-project-row" data-rail-order-kind="projects"/);
+  assert.match(html, /viewBox="100 100 824 824"/);
 });
