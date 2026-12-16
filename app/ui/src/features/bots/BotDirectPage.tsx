@@ -14,6 +14,8 @@ import { BotTabBar } from "./BotTabBar";
 import { ProjectThread } from "./ProjectThread";
 
 interface Props {
+  hostKey?: string;
+  hostLabel?: string;
   bot: BotSummary | null;
   activeThreadId?: string;
   onSelectThread?: (threadId: string) => void;
@@ -80,7 +82,7 @@ function BotMenu({ bot, showSchedules, feedback, onOpenTerminal, onOpenSchedules
 }
 
 export function BotDirectPage(props: Props) {
-  const { bot, activeThreadId, onSelectThread, directProject, loading, agents, records, tasks, onTerminal, onWakeTerminal, onTask, onOpenFile, onOpenSchedules, onOpenSettings, onAddBot, onRefresh, onError } = props;
+  const { hostKey = "local", hostLabel, bot, activeThreadId, onSelectThread, directProject, loading, agents, records, tasks, onTerminal, onWakeTerminal, onTask, onOpenFile, onOpenSchedules, onOpenSettings, onAddBot, onRefresh, onError } = props;
   const [feedback, setFeedback] = useState("");
   const [resetting, setResetting] = useState(false);
   const [stopping, setStopping] = useState<string | null>(null);
@@ -146,6 +148,7 @@ export function BotDirectPage(props: Props) {
     <header className="f6-head" data-tauri-drag-region="deep">
       <div className="f6-head-left">
         <h1 className="room-title">{bot.name}</h1>
+        {hostLabel && <span className="host-context-label">{hostLabel}</span>}
         <BotStatus bot={bot} thread={activeThread} project={directProject} onTerminal={openTerminal} />
         {summary && <span className="bot-model-badge" title={summary}>{summary}</span>}
       </div>
@@ -171,7 +174,7 @@ export function BotDirectPage(props: Props) {
       />
     )}
     <div className="bot-thread-host" data-bot-thread={bot.id} data-active-thread={threadId} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
-      <ProjectThread key={threadId} project={project} loading={loading} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} stopAction={threadId && (botSessionStoppable(session) || stopping === threadId) ? { onStop: () => void stopBot(), pending: Boolean(stopping) } : undefined} />
+      <ProjectThread key={`${hostKey}:${threadId}`} hostKey={hostKey} project={project} loading={loading} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} stopAction={threadId && (botSessionStoppable(session) || stopping === threadId) ? { onStop: () => void stopBot(), pending: Boolean(stopping) } : undefined} />
     </div>
   </section>;
 }

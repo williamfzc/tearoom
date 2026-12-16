@@ -35,8 +35,8 @@ type TaskTab = "activity" | "workers" | "files";
 const TABS: TaskTab[] = ["activity", "workers", "files"];
 const tabByTask = new Map<string, TaskTab>();
 
-export function TaskDetailSections({ task, loading, links, records, workers, bots, onReply, onOpenFile, onTerminal, mutate, renderFiles, pendingNotes = [] }: {
-  task: TaskDetail | TaskSummary; loading?: boolean; links: TaskLinkProps; records: RecordDto[]; workers: WorkerDto[];
+export function TaskDetailSections({ hostKey = "local", task, loading, links, records, workers, bots, onReply, onOpenFile, onTerminal, mutate, renderFiles, pendingNotes = [] }: {
+  hostKey?: string; task: TaskDetail | TaskSummary; loading?: boolean; links: TaskLinkProps; records: RecordDto[]; workers: WorkerDto[];
   bots: BotSummary[]; onReply: (record: RecordDto) => void;
   onOpenFile?: (target: PreviewTarget) => void;
   onTerminal?(workerId: string, label: string): void;
@@ -44,9 +44,10 @@ export function TaskDetailSections({ task, loading, links, records, workers, bot
   renderFiles: () => ReactNode;
   pendingNotes?: Array<{ key: string; text: string; seq?: number }>;
 }) {
-  const [selected, setSelected] = useState<TaskTab>(() => tabByTask.get(task.id) || "activity");
-  useEffect(() => { setSelected(tabByTask.get(task.id) || "activity"); }, [task.id]);
-  const select = (value: TaskTab) => { tabByTask.set(task.id, value); setSelected(value); };
+  const taskKey = `${hostKey}:${task.id}`;
+  const [selected, setSelected] = useState<TaskTab>(() => tabByTask.get(taskKey) || "activity");
+  useEffect(() => { setSelected(tabByTask.get(taskKey) || "activity"); }, [taskKey]);
+  const select = (value: TaskTab) => { tabByTask.set(taskKey, value); setSelected(value); };
   const fileCount = "files" in task ? task.files.filter(Boolean).length : 0;
   const activeWorkers = workers.filter((worker) => ["pending", "launching", "running"].includes(worker.state));
   const liveTone = activeWorkers.some((worker) => worker.state === "running") ? "working"
@@ -74,7 +75,7 @@ export function TaskDetailSections({ task, loading, links, records, workers, bot
         }}>{tab.label}{tab.tone && <span className={`live-dot is-${tab.tone} tab-live-dot`} aria-hidden="true" />}</button>)}</div>
     <div id="task-panel-0" className="task-tab-panel" role="tabpanel"
       aria-labelledby="task-tab-0" hidden={selected !== "activity"}>
-      <TaskTimeline task={task} loading={loading} links={links} records={records} bots={bots} onReply={onReply} onOpenFile={onOpenFile} />
+      <TaskTimeline hostKey={hostKey} task={task} loading={loading} links={links} records={records} bots={bots} onReply={onReply} onOpenFile={onOpenFile} />
       {pendingNotes.map((item) => <article className="timeline-item timeline-message is-owner is-pending" key={item.key} aria-live="polite"><span className="timeline-rail"><span className="timeline-avatar">Y</span></span><div className="timeline-content"><div className="timeline-head"><span className="timeline-author">You</span><span>{item.seq == null ? "Sending…" : "Sent · refreshing…"}</span></div><RichText text={item.text} {...links} className="timeline-body" /></div></article>)}
     </div>
     <div id="task-panel-1" className="task-tab-panel" role="tabpanel"

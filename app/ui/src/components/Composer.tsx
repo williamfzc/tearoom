@@ -13,6 +13,7 @@ import Mention from "@tiptap/extension-mention";
 import Paragraph from "@tiptap/extension-paragraph";
 import Placeholder from "@tiptap/extension-placeholder";
 import Text from "@tiptap/extension-text";
+import { subscribeHostRemoved } from "../ipc/hosts";
 import { idempotency } from "../ipc/transport";
 import { beginComposerSubmit, followUpForKey, resolveComposerEnter, sameMentionNames, sendModePreference, syncComposerComposing } from "../state/sendMode";
 import type { AttachmentRef, BotSummary, RecordDto } from "../ipc/types";
@@ -44,6 +45,11 @@ export interface ComposerProps {
 interface Draft { text: string; doc: JSONContent | null; reply: ReplyTarget | null; sending: boolean; key: string | null; signature: string | null }
 const drafts = new Map<string, Draft>();
 const failures = new Map<string, ComposerSend>();
+subscribeHostRemoved((workspaceId) => {
+  const prefix = `${workspaceId}:`;
+  for (const key of drafts.keys()) { if (key.startsWith(prefix)) drafts.delete(key); }
+  for (const key of failures.keys()) { if (key.startsWith(prefix)) failures.delete(key); }
+});
 const mentionPattern = /(?:^|[\s\p{Script=Han}\p{P}\p{S}])[@＠]([\p{L}\p{Nd}][\p{L}\p{Nd}_-]*)/gu;
 const plainDoc = (text: string): JSONContent => ({ type: "doc", content: [{ type: "paragraph", content: String(text).split("\n").flatMap((line, i) => [...(i ? [{ type: "hardBreak" }] : []), ...(line ? [{ type: "text", text: line }] : [])]) }] });
 const docText = (doc: JSONContent): string => {

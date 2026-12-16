@@ -60,6 +60,8 @@ async function runScenario(browser, { name, body, options = {} }) {
       // Mirrors app/src/remote/mod.rs RemoteState: one invite plus one session.
       // suppressConnected lets a test hold the renderer's status stale until cancel.
       remote: { origin: null, connected: false, suppressConnected: false },
+      remoteHosts: [],
+      remoteStores: new Map(),
     };
     const callbacks = new Map();
     let callbackSeq = 1;
@@ -348,6 +350,14 @@ async function runScenario(browser, { name, body, options = {} }) {
       noteTask(taskId, text, author = "owner", quiet = false) { addRecord("task", taskId, author, { text, quiet }); },
       stallNext(command, ms = 3500, message = "mutation refused") { state.stall = { command, ms, message }; },
       failNextSend() { state.failNextProjectSend = true; },
+      setRemoteHost(summary, store) {
+        state.remoteHosts = [...state.remoteHosts.filter((h) => h.workspaceId !== summary.workspaceId), summary];
+        state.remoteStores.set(summary.workspaceId, store);
+      },
+      setRemoteHostError(workspaceId, error) {
+        const store = state.remoteStores.get(workspaceId);
+        if (store) store.error = error;
+      },
     };
     window.__TAURI_INTERNALS__ = {
       transformCallback(fn) { const id = callbackSeq++; callbacks.set(id, fn); return id; },
@@ -357,6 +367,86 @@ async function runScenario(browser, { name, body, options = {} }) {
           const stall = state.stall; state.stall = null;
           await new Promise((r) => setTimeout(r, stall.ms));
           throw new Error(stall.message);
+        }
+        if (command === "host_list") return state.remoteHosts;
+        if (command === "host_pair") {
+          const store = state.remoteStores.get("ws-devbox");
+          if (!store) throw new Error("No fixture remote host registered.");
+          const summary = {
+            workspaceId: "ws-devbox",
+            label: args.label || "Devbox",
+            origin: "http://100.64.0.2:7761",
+            deviceId: "dev-1",
+            pairedAt: now(),
+          };
+          state.remoteHosts = [...state.remoteHosts.filter((h) => h.workspaceId !== summary.workspaceId), summary];
+          return summary;
+        }
+        if (command === "host_remove") {
+          state.remoteHosts = state.remoteHosts.filter((h) => h.workspaceId !== args.workspaceId);
+          state.remoteStores.delete(args.workspaceId);
+          return;
+        }
+        if (command === "host_check") {
+          const store = state.remoteStores.get(args.workspaceId);
+          if (!store) return { workspaceId: args.workspaceId, status: "offline", error: "Unknown host" };
+          if (store.error) return { workspaceId: args.workspaceId, status: "offline", error: store.error };
+          return { workspaceId: args.workspaceId, status: "online", observedWorkspaceId: args.workspaceId };
+        }
+        if (command === "host_rpc") {
+          const store = state.remoteStores.get(args.workspaceId);
+          if (!store) throw new Error(`Unknown remote server \`${args.workspaceId}\`.`);
+          if (store.error) throw new Error(store.error);
+          const sub = args.command;
+          const a = args.args || {};
+          if (sub === "workspace_snapshot") return store.snapshot;
+          if (sub === "available_agents") return { agents: store.agents || [] };
+          if (sub === "project_detail") {
+            const p = store.snapshot.projects.find((x) => x.id === a.project)
+              || store.directProjects?.find((x) => x.id === a.project);
+            return p ? { ...p, botSessions: p.botSessions || [], openAsks: p.openAsks || [], openWakes: p.openWakes || [], queuedMessages: [] } : null;
+          }
+          if (sub === "project_records") return { records: store.projectRecords?.[a.project] || [] };
+          if (sub === "task_detail") {
+            const t = store.snapshot.projects.flatMap((p) => p.tasks).find((x) => x.id === a.task);
+            return t ? { ...t, project_id: t.projectId, files: [], botSessions: [], queuedMessages: [] } : null;
+          }
+          if (sub === "task_records") return { records: store.taskRecords?.[a.task] || [] };
+          if (sub === "worker_list") return { workers: [] };
+          if (sub === "project_create") {
+            const id = `rproj-${store.snapshot.projects.length + 1}`;
+            const proj = {
+              id, number: store.snapshot.projects.length + 1, title: a.title, description: a.description || "",
+              bots: [], created: now(), projectDir: `/srv/${id}`, filesDir: `/srv/${id}/files`,
+              needsYou: [], joinRecipe: "", tasks: [],
+              counts: { needsYou: 0, activeWorkers: 0, todo: 0, inProgress: 0, waiting: 0, delivered: 0, canceled: 0 },
+            };
+            store.snapshot.projects.push(proj);
+            return { id };
+          }
+          if (sub === "task_create") {
+            const p = store.snapshot.projects.find((x) => x.id === a.project);
+            const id = `rtask-${(p?.tasks.length || 0) + 10}`;
+            const t = {
+              id, number: (p?.tasks.length || 0) + 10, projectId: a.project, title: a.title, description: a.description || "",
+              status: "todo", statusNote: null, tags: [], assignees: [], openAsks: [], created: now(), updated: now(),
+              filesDir: `/srv/tasks/${id}/files`, joinRecipe: "", workers: { active: 0, settled: 0 }, latestActivity: null, needsYou: [],
+            };
+            p?.tasks.push(t);
+            return { id };
+          }
+          if (sub === "bot_create") {
+            const id = `rbot-${store.snapshot.bots.length + 1}`;
+            const directProjectId = `rdirect-${id}`;
+            store.snapshot.bots.push({
+              id, name: a.name, command: a.command, directProjectId, home: `/srv/bots/${id}`,
+              purpose: a.soul || "", openAskCount: 0, unread: 0, attention: "", status: "idle", activeCount: 0,
+            });
+            store.directProjects ||= [];
+            store.directProjects.push({ id: directProjectId, number: 0, title: a.name, bots: [id], tasks: [], needsYou: [], counts: {} });
+            return { id };
+          }
+          return {};
         }
         if (command === "available_agents") {
           const unavailable = new Set(uninstalledAgents);
@@ -2383,6 +2473,139 @@ scenario("Desktop context menus replace browser default across workspace", async
   await page.locator("#side-peek:not([hidden])").waitFor();
   check("Open Task in context menu opens Task Side Peek",
     await page.locator("#peek-title").textContent() === "Inspect context menu");
+}, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
+
+scenario("Stage 3 multi-host combined navigation, direct jump, draft isolation, and contextual create", async (page, check) => {
+  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.evaluate(async () => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const localBot = await invoke("bot_create", { name: "Ada", command: ["claude"] });
+    const botState = window.__STATE__.bots.find((b) => b.id === localBot.id);
+    const localProj = await invoke("project_create", { title: "Core" });
+    window.__MOCK__.ask(botState.directProjectId, "Approve local plan?", ["Approve", "Hold"]);
+    window.__MOCK__.setRemoteHost(
+      { workspaceId: "ws-devbox", label: "Devbox", origin: "http://100.64.0.2:7761", deviceId: "dev-1", pairedAt: new Date().toISOString() },
+      {
+        agents: [{ id: "claude", name: "Claude Code", kind: "cli", installed: true, configured: true, command: ["claude"], readiness: "osc7501" }],
+        snapshot: {
+          initialized: true, home: "/srv/devbox/.tearoom", serviceError: null, workspaceTags: [],
+          workerPolicy: { defaultAgent: "claude", priority: ["claude"], allowCustomCommand: false, agents: { claude: { allowed: true, model: null } } },
+          bots: [{
+            id: localBot.id, name: "Ada", command: ["claude"], directProjectId: botState.directProjectId,
+            home: "/srv/devbox/bots/ada", purpose: "Remote lead", openAskCount: 0, unread: 0, attention: "", status: "idle", activeCount: 0,
+          }],
+          projects: [{
+            id: localProj.id, number: 1, title: "Core", description: "Remote Core", bots: [], created: new Date().toISOString(),
+            projectDir: "/srv/devbox/projects/1", filesDir: "/srv/devbox/projects/1/files",
+            needsYou: [{ reason: "ask", task: "rt-1" }], joinRecipe: "",
+            counts: { needsYou: 1, activeWorkers: 0, todo: 0, inProgress: 1, waiting: 0, delivered: 0, canceled: 0 },
+            tasks: [{
+              id: "rt-1", number: 1, projectId: localProj.id, title: "Ship release", description: "Verify prod",
+              status: "in_progress", statusNote: null, tags: [], assignees: [], created: new Date().toISOString(), updated: new Date().toISOString(),
+              filesDir: "/srv/devbox/tasks/1/files", joinRecipe: "", workers: { active: 0, settled: 0 }, latestActivity: null,
+              needsYou: [{ reason: "ask", seq: 1 }], openAsks: [{ seq: 1, author: localBot.id, text: "Ship to prod?", options: ["Ship"] }],
+            }],
+          }],
+        },
+        directProjects: [{ id: botState.directProjectId, number: 0, title: "Ada", bots: [localBot.id], tasks: [], needsYou: [], counts: {} }],
+        projectRecords: { [botState.directProjectId]: [{ scope_id: botState.directProjectId, seq: 1, author: localBot.id, at: new Date().toISOString(), content: { text: "Hello from Devbox Ada" } }] },
+        taskRecords: { "rt-1": [{ scope_id: "rt-1", seq: 1, author: localBot.id, at: new Date().toISOString(), content: { text: "Ship to prod?", ask: { options: ["Ship"] }, mentions: ["owner"] } }] },
+      },
+    );
+  });
+  // Pair Devbox through Settings -> Paired servers so host registry notifies cleanly.
+  await page.locator("#workspace-settings-button").click();
+  await page.locator("#remote-server-invite").waitFor();
+  await page.locator("#remote-server-label").fill("Devbox");
+  await page.locator("#remote-server-invite").fill("http://100.64.0.2:7761/#invite=mock-token");
+  await button(page, ["Connect"]).click();
+
+  // 1. Combined rail has no host switcher and merges Needs you, Bots, and Projects across Local and Devbox.
+  await page.locator("#rail-needs").waitFor();
+  check("no permanent host switcher rendered above combined rail",
+    (await page.locator("#host-switcher").count()) === 0);
+  check("combined Needs you lists both Local Bot ask and Devbox Task ask",
+    (await page.locator('#rail-needs [data-host-key="local"]').count()) === 1
+    && (await page.locator('#rail-needs [data-host-key="ws-devbox"]').count()) === 1);
+  check("combined Bots lists both same-ID Ada Bots with quiet host labels",
+    (await page.locator('#rail-bots [data-host-key="local"]').count()) === 1
+    && (await page.locator('#rail-bots [data-host-key="ws-devbox"]').count()) === 1);
+
+  // 2. Clicking Devbox Needs-you Task jumps directly to Devbox Project + Task Side Peek.
+  await page.locator('#rail-needs [data-host-key="ws-devbox"]').click();
+  await page.locator("#side-peek:not([hidden])").waitFor();
+  check("clicking Devbox Needs you item jumps directly to Devbox Task Side Peek",
+    (await page.locator("#peek-title").textContent()) === "Ship release"
+    && (await page.locator("#side-peek .host-context-label").textContent()) === "Devbox");
+  await page.keyboard.press("Escape");
+
+  // 3. Draft isolation across identical Bot IDs on Local vs Devbox.
+  await page.locator('#rail-needs [data-host-key="local"]').click();
+  const editor = page.locator('[name="project_message"]');
+  await editor.waitFor();
+  await editor.click();
+  await page.keyboard.type("Local-only unsent draft");
+  await page.locator('#rail-bots [data-host-key="ws-devbox"]').click();
+  await page.getByText("Hello from Devbox Ada", { exact: true }).waitFor();
+  check("Local draft does not leak into same-ID Bot on Devbox",
+    !(await editor.textContent()).includes("Local-only unsent draft")
+    && (await page.locator(".f6-head .host-context-label").textContent()) === "Devbox");
+  await page.locator('#rail-bots [data-host-key="local"]').click();
+  await page.getByText("Approve local plan?", { exact: true }).first().waitFor();
+  check("Local draft survives round-trip to Devbox and back",
+    (await editor.textContent()).includes("Local-only unsent draft"));
+
+  // 4. Unambiguous Task creation inside Devbox Project does NOT ask for a machine.
+  await page.locator('#rail-projects [data-project-id][data-host-key="ws-devbox"]').click();
+  await page.locator(".f6-head .host-context-label", { hasText: "Devbox" }).waitFor();
+  await button(page, ["\\+ New Task"]).click();
+  await page.locator("#task-composer").waitFor();
+  check("New Task inside Devbox Project omits machine picker and shows Devbox destination",
+    (await page.locator('#task-composer [name="host"]').count()) === 0
+    && (await page.locator("#task-composer").textContent()).includes("Destination: Devbox"));
+  await field(page, '#task-composer [name="title"]').fill("Devbox Task Two");
+  await button(page, ["Create Task"]).click();
+  await page.locator("#side-peek:not([hidden])").waitFor();
+  check("New Task inside Devbox Project creates on Devbox and opens Side Peek",
+    (await page.locator("#peek-title").textContent()) === "Devbox Task Two"
+    && (await page.locator("#side-peek .host-context-label").textContent()) === "Devbox");
+  await page.keyboard.press("Escape");
+
+  // 5. Ambiguous Project creation from combined rail asks for machine and creates on chosen host.
+  await page.locator("#add-project-btn").click();
+  await page.locator("#project-composer").waitFor();
+  check("New Project from combined rail asks for target machine",
+    (await page.locator('#project-composer [aria-label="Machine"]').count()) === 1);
+  await field(page, '#project-composer [name="title"]').fill("Devbox Ops");
+  await button(page, ["Create Project"]).click();
+  await page.locator(".project-title-trigger", { hasText: "Devbox Ops" }).waitFor();
+  check("New Project creates on Devbox and navigates directly to it",
+    (await page.locator(".f6-head .host-context-label").textContent()) === "Devbox");
+
+  // 6. Ambiguous Bot creation from Settings requires explicit machine selection first.
+  await page.locator("#workspace-settings-button").click();
+  await page.locator(".workspace-settings").waitFor();
+  await page.locator("#add-bot-btn").click();
+  await page.locator("#modal-host").waitFor();
+  check("New Bot from Settings asks which machine before loading agents",
+    (await page.locator("#modal-host").textContent()).includes("Choose which machine should host this Bot."));
+  await page.locator('#modal-host [aria-label="Machine"]').click();
+  await page.getByRole("option", { name: "Devbox" }).click();
+  await field(page, '#modal-host [name="bot_name"]').waitFor();
+  await field(page, '#modal-host [name="bot_name"]').fill("RemoteOps");
+  await button(page, ["Create Bot"]).click();
+  await page.locator(".f6-head .room-title", { hasText: "RemoteOps" }).waitFor();
+  check("New Bot created on Devbox navigates directly to Devbox Bot",
+    (await page.locator(".f6-head .host-context-label").textContent()) === "Devbox");
+
+  // 7. Unavailable remote host is shown in plain text in the rail while Local stays usable.
+  await page.evaluate(() => window.__MOCK__.setRemoteHostError("ws-devbox", "Cannot reach http://100.64.0.2:7761"));
+  await page.locator('#rail-projects [data-project-id][data-host-key="local"]').click();
+  await page.locator('[data-unavailable-host="ws-devbox"]').waitFor({ timeout: 8000 });
+  check("offline remote host renders visible text status in rail while Local stays usable",
+    (await page.locator('[data-unavailable-host="ws-devbox"]').textContent()).includes("Devbox")
+    && (await page.locator('[data-unavailable-host="ws-devbox"]').textContent()).includes("Offline")
+    && (await page.locator(".project-title-trigger").textContent()) === "Core");
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
 const selected = scenarioFilter

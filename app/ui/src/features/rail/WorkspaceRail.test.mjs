@@ -143,3 +143,48 @@ test("Bot row renders a single indicator per state (spinner only for working, am
   assert.match(needBot, /live-dot is-needs/);
   assert.doesNotMatch(needBot, /spin-icon/);
 });
+
+test("multi-host rail merges Needs you, Bots, Projects, and unavailable homes with no host switcher", () => {
+  const html = renderToStaticMarkup(React.createElement(WorkspaceRail, {
+    hosts: [
+      {
+        key: "local", kind: "local", label: "Local", status: "online",
+        snapshot: {
+          bots: [{ id: "bot-1", name: "Ada", openAskCount: 1, activeCount: 0 }],
+          projects: [{ id: "proj-1", title: "Core", tasks: [], counts: {} }],
+        },
+      },
+      {
+        key: "ws-devbox", kind: "remote", label: "Devbox", origin: "http://100.64.0.2:7761", status: "online",
+        snapshot: {
+          bots: [{ id: "bot-1", name: "Ada", openAskCount: 0, activeCount: 0 }],
+          projects: [{
+            id: "proj-1", title: "Core", counts: { needsYou: 1 },
+            tasks: [mkTask({ id: "t-9", number: 1, title: "Remote check", needsYou: [{ reason: "ask" }], openAsks: [{ seq: 1, text: "Go?" }] })],
+          }],
+        },
+      },
+      {
+        key: "ws-staging", kind: "remote", label: "Staging", origin: "http://100.64.0.3:7761", status: "offline",
+      },
+    ],
+    selectedHostKey: "ws-devbox",
+    selected: { kind: "project", id: "proj-1" },
+    agents: [],
+    onNavigate: () => {},
+    onCreate: () => {},
+  }));
+
+  assert.doesNotMatch(html, /host-switcher/);
+  const needsIdx = html.indexOf('aria-label="Needs you"');
+  const botsIdx = html.indexOf('aria-label="Bots"');
+  const projectsIdx = html.indexOf('aria-label="Projects"');
+  const unavailIdx = html.indexOf('aria-label="Unavailable servers"');
+  assert.ok(needsIdx > -1 && needsIdx < botsIdx && botsIdx < projectsIdx && projectsIdx < unavailIdx);
+  assert.match(html, /@Ada/);
+  assert.match(html, /#1 Remote check/);
+  assert.match(html, /class="rail-host-tag">Local<\/span>/);
+  assert.match(html, /class="rail-host-tag">Devbox<\/span>/);
+  assert.match(html, /Staging/);
+  assert.match(html, /Offline/);
+});

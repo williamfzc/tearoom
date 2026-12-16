@@ -4,7 +4,7 @@
  */
 import type { PanelTarget, TerminalEvent } from "./types";
 import type { CommandArgs, CommandResult } from "./commands";
-import { getActiveHost, notifyHostRegistryChanged, setActiveHost } from "./hosts";
+import { activeHostKey, getActiveHost, LOCAL_HOST_KEY, notifyHostRegistryChanged, notifyHostRemoved, setActiveHost, type HostKey } from "./hosts";
 import {
   httpGetSession,
   httpLogout,
@@ -83,15 +83,15 @@ export function createChannel<T>(onMessage?: (message: T) => void): Channel<T> |
   return { onmessage: onMessage ?? null };
 }
 
-function call<K extends keyof CommandArgs>(
+function callOnHost<K extends keyof CommandArgs>(
+  hostKey: HostKey,
   command: K,
   ...args: Args<K> extends undefined ? [] : [args: Args<K>]
 ): Promise<Result<K>> {
   if (isTauriRuntime()) {
-    const active = getActiveHost();
-    if (active.kind === "remote") {
+    if (hostKey !== LOCAL_HOST_KEY) {
       return invoke("host_rpc", {
-        workspaceId: active.workspaceId,
+        workspaceId: hostKey,
         command: String(command),
         args: (args[0] ?? {}) as Record<string, unknown>,
       }) as Promise<Result<K>>;
@@ -99,6 +99,13 @@ function call<K extends keyof CommandArgs>(
     return invoke(command, ...args);
   }
   return httpRpc(command, args[0] as Args<K>);
+}
+
+function call<K extends keyof CommandArgs>(
+  command: K,
+  ...args: Args<K> extends undefined ? [] : [args: Args<K>]
+): Promise<Result<K>> {
+  return callOnHost(activeHostKey(), command, ...args);
 }
 
 const encodeBytes = (data: string | Uint8Array) => {
@@ -112,6 +119,7 @@ async function tauriOpenTerminal(
   cols: number,
   rows: number,
   handlers: TerminalHandlers,
+  hostKey: HostKey = activeHostKey(),
 ): Promise<TerminalHandle> {
   let closed = false;
   let sessionId: number | null = null;
@@ -123,10 +131,9 @@ async function tauriOpenTerminal(
       handlers.onClose(message.reason || "Detached");
     }
   });
-  const active = getActiveHost();
-  const isRemoteHost = active.kind === "remote";
+  const isRemoteHost = hostKey !== LOCAL_HOST_KEY;
   const result = isRemoteHost
-    ? await invoke("host_attach_panel", { workspaceId: active.workspaceId, ...target, cols, rows, on })
+    ? await invoke("host_attach_panel", { workspaceId: hostKey, ...target, cols, rows, on })
     : await invoke("attach_panel", { ...target, cols, rows, on });
   const writeCmd = isRemoteHost ? "host_terminal_write" : "terminal_write";
   const resizeCmd = isRemoteHost ? "host_terminal_resize" : "terminal_resize";
@@ -182,8 +189,28 @@ export const transport = {
     if (active.kind === "remote" && active.workspaceId === workspaceId) {
       setActiveHost({ kind: "local" });
     }
+    notifyHostRemoved(workspaceId);
     notifyHostRegistryChanged();
   },
+  forHost: (hostKey: HostKey) => ({
+    snapshot: () => callOnHost(hostKey, "workspace_snapshot"),
+    agents: () => callOnHost(hostKey, "available_agents"),
+    agentProbe: (args: Args<"agent_probe">) => callOnHost(hostKey, "agent_probe", args),
+    hcTemplateSave: (args: Args<"hc_template_save">) => callOnHost(hostKey, "hc_template_save", args),
+    botCreate: (args: Args<"bot_create">) => callOnHost(hostKey, "bot_create", args),
+    projectCreate: (args: Args<"project_create">) => callOnHost(hostKey, "project_create", args),
+    projectDelete: (args: Args<"project_delete">) => callOnHost(hostKey, "project_delete", args),
+    projectNewSession: (args: Args<"project_new_session">) => callOnHost(hostKey, "project_new_session", args),
+    projectDetail: (args: Args<"project_detail">) => callOnHost(hostKey, "project_detail", args),
+    projectRecords: (args: Args<"project_records">) => callOnHost(hostKey, "project_records", args),
+    taskCreate: (args: Args<"task_create">) => callOnHost(hostKey, "task_create", args),
+    taskDetail: (args: Args<"task_detail">) => callOnHost(hostKey, "task_detail", args),
+    taskRecords: (args: Args<"task_records">) => callOnHost(hostKey, "task_records", args),
+    workerList: (args: Args<"worker_list">) => callOnHost(hostKey, "worker_list", args),
+    panelInfo: (args: PanelTarget & { includeContext?: boolean }) => callOnHost(hostKey, "panel_info", args),
+    openTerminal: (target: PanelTarget, cols: number, rows: number, handlers: TerminalHandlers): Promise<TerminalHandle> =>
+      isTauriRuntime() ? tauriOpenTerminal(target, cols, rows, handlers, hostKey) : httpOpenTerminal(target, cols, rows, handlers),
+  }),
   getSession: (): Promise<SessionInfo> =>
     isTauriRuntime()
       ? Promise.resolve({ paired: true, capabilities: { openFiles: true, localRemoteControl: true, isRemote: false } })
@@ -193,8 +220,8 @@ export const transport = {
   logout: (): Promise<void> => (isTauriRuntime() ? Promise.resolve() : httpLogout()),
   subscribeChanges: (onChange: (revision: number) => void): (() => void) =>
     isTauriRuntime() ? () => {} : httpSubscribeChanges(onChange),
-  openTerminal: (target: PanelTarget, cols: number, rows: number, handlers: TerminalHandlers): Promise<TerminalHandle> =>
-    isTauriRuntime() ? tauriOpenTerminal(target, cols, rows, handlers) : httpOpenTerminal(target, cols, rows, handlers),
+  openTerminal: (target: PanelTarget, cols: number, rows: number, handlers: TerminalHandlers, hostKey?: HostKey): Promise<TerminalHandle> =>
+    isTauriRuntime() ? tauriOpenTerminal(target, cols, rows, handlers, hostKey) : httpOpenTerminal(target, cols, rows, handlers),
   snapshot: () => call("workspace_snapshot"),
   themeUpdate: (args: Args<"theme_update">) => call("theme_update", args),
   agents: () => call("available_agents"),
@@ -235,7 +262,8 @@ export const transport = {
   taskAttachmentUpload: (args: Args<"task_attachment_upload">) => call("task_attachment_upload", args),
   projectFilePreview: (args: Args<"project_file_preview">) => call("project_file_preview", args),
   taskPreview: (args: Args<"task_file_preview">) => call("task_file_preview", args),
-  panelInfo: (args: PanelTarget & { includeContext?: boolean }) => call("panel_info", args),
+  panelInfo: (args: PanelTarget & { includeContext?: boolean }, hostKey?: HostKey) =>
+    callOnHost(hostKey ?? activeHostKey(), "panel_info", args),
   resetKnock: (args: Args<"reset_knock">) => call("reset_knock", args),
   runtimeStatus: () => call("runtime_status"),
   runtimeCleanupOrphan: (args: Args<"runtime_cleanup_orphan">) => call("runtime_cleanup_orphan", args),

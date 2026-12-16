@@ -18,6 +18,8 @@ interface BoardTask extends Omit<TaskSummary, "latestActivity"> {
   latestActivity?: (Omit<LatestActivity, "state"> & { state?: string }) | null;
 }
 interface Props {
+  hostKey?: string;
+  hostLabel?: string;
   project: ProjectSummary & { openWakes?: unknown[] };
   tasks: BoardTask[];
   bots: BotSummary[];
@@ -230,13 +232,14 @@ export function boardGroupPlan(tasks: BoardTask[], filters: Filters) {
   return { visible, idle, groups };
 }
 
-function TaskGroups({ project, tasks, bots, activeTaskId, filters, onTask, onTagClick, onRefresh, onError, onClear }: Props & {
+function TaskGroups({ hostKey = "local", hostLabel, project, tasks, bots, activeTaskId, filters, onTask, onTagClick, onRefresh, onError, onClear }: Props & {
   filters: Filters; onTagClick: (tag: string) => void; onClear: () => void;
 }) {
   const confirm = useConfirm();
   const { visible, idle, groups } = boardGroupPlan(tasks, filters);
   const deleteTask = async (task: BoardTask) => {
-    if (!await confirm({ title: `Delete Task #${task.number}?`, message: `“${task.title}” and its records will be permanently removed.`, confirmLabel: "Delete Task", danger: true })) return;
+    const scope = hostLabel ? `On ${hostLabel}: ` : "";
+    if (!await confirm({ title: `Delete Task #${task.number}?`, message: `${scope}“${task.title}” and its records will be permanently removed.`, confirmLabel: "Delete Task", danger: true })) return;
     onError?.(null);
     try { await transport.taskDelete({ task: task.id, confirm: true }); await onRefresh?.(); }
     catch (error) { onError?.(error); }
@@ -248,12 +251,13 @@ function TaskGroups({ project, tasks, bots, activeTaskId, filters, onTask, onTag
   // Changing the filter remounts the groups so the forced or remembered
   // disclosure state is re-applied; `groupKey` stays stable to keep memory.
   const filterKey = `${filters.query}|${filters.status}|${filters.tag}|${filters.needs}`;
+  const boardKey = `${hostKey}:${project.id}`;
   return <>
     {idle && <div className="empty-panel">
       <p className="muted">All clear — no active Tasks.</p>
     </div>}
     {groups.filter((group) => group.rows.length).map((group) => (
-      <TaskGroup key={`${project.id}:${group.key}:${filterKey}`} groupKey={`${project.id}:${group.key}`}
+      <TaskGroup key={`${boardKey}:${group.key}:${filterKey}`} groupKey={`${boardKey}:${group.key}`}
         label={group.label} rows={group.rows} bots={bots} activeTaskId={activeTaskId} activeTag={filters.tag}
         onTask={onTask} onTagClick={onTagClick} onDeleteTask={onRefresh ? deleteTask : undefined}
         defaultOpen={group.defaultOpen} forceOpen={group.forceOpen} />
@@ -262,11 +266,12 @@ function TaskGroups({ project, tasks, bots, activeTaskId, filters, onTask, onTag
 }
 
 export function ProjectBoard(props: Props) {
-  const { project, tasks, bots } = props;
-  const [filters, setFilters] = useState(boardFilters.get(project.id) || emptyFilters);
-  const update = (next: Filters) => { boardFilters.set(project.id, next); setFilters(next); };
+  const { hostKey = "local", project, tasks, bots } = props;
+  const boardKey = `${hostKey}:${project.id}`;
+  const [filters, setFilters] = useState(boardFilters.get(boardKey) || emptyFilters);
+  const update = (next: Filters) => { boardFilters.set(boardKey, next); setFilters(next); };
   const toggleTag = (tag: string) => update({ ...filters, tag: filters.tag === tag ? "all" : tag });
-  const clear = () => { boardFilters.delete(project.id); setFilters(emptyFilters); };
+  const clear = () => { boardFilters.delete(boardKey); setFilters(emptyFilters); };
   const hasActiveFilter = Boolean(filters.query.trim() || filters.status !== "all" || filters.tag !== "all" || filters.needs);
   return <section className="task-board">
     {(tasks.length >= 5 || hasActiveFilter) && <TaskFilters tasks={tasks} value={filters} update={update} />}

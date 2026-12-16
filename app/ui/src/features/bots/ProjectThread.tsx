@@ -27,7 +27,7 @@ const EMPTY_QUEUE: QueuedMessageDto[] = [];
 const EMPTY_ASKS: OpenAsk[] = [];
 
 export interface ProjectThreadProps {
-  project: ProjectDetail; loading?: boolean; records: RecordDto[]; bots: BotSummary[]; tasks?: TaskSummary[];
+  hostKey?: string; project: ProjectDetail; loading?: boolean; records: RecordDto[]; bots: BotSummary[]; tasks?: TaskSummary[];
   onTask?: (id: string) => void; onOpenFile?: (target: PreviewTarget) => void; onTerminal?: (project: string, bot: string, name: string) => void;
   onWakeTerminal?: (project: string, seq: number, occurrence: number) => void;
   onRefresh?: () => Promise<unknown> | unknown; onError?: (error: unknown | null) => void;
@@ -73,7 +73,7 @@ export function buildMinimapTurns(timeline: ThreadTimelineItem[], names: Map<str
   });
 }
 
-export function ProjectThread({ project, loading, records, bots, tasks = [], onTask, onOpenFile, onTerminal, onWakeTerminal, onRefresh, onError, stopAction }: ProjectThreadProps) {
+export function ProjectThread({ hostKey = "local", project, loading, records, bots, tasks = [], onTask, onOpenFile, onTerminal, onWakeTerminal, onRefresh, onError, stopAction }: ProjectThreadProps) {
   const composer = useRef<ComposerHandle>(null); const threadScrollRef = useRef<HTMLDivElement>(null);
   const flushingQueue = useRef(false);
   const stick = useRef(true); const lastScrollTop = useRef(0); const anchored = useRef(false);
@@ -193,7 +193,7 @@ export function ProjectThread({ project, loading, records, bots, tasks = [], onT
         onCancel={(item) => act(() => transport.queueCancel({ scopeType: "project", id: item.id }))}
         onResume={() => act(() => transport.queueResume({ scopeType: "project", scopeId: project.id }))}
       />
-      <Composer ref={composer} scope="project" id={project.id} storageKey={`project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} defaultAskReply={defaultAskReply} stopAction={multiBot ? undefined : stopAction} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={<span className="composer-hint">{hint}</span>} onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined} send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
+      <Composer ref={composer} scope="project" id={project.id} storageKey={`${hostKey}:project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} defaultAskReply={defaultAskReply} stopAction={multiBot ? undefined : stopAction} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={<span className="composer-hint">{hint}</span>} onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined} send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
         const targetBots = to?.length ? to : members[0] ? [members[0].id] : [];
         onError?.(null);
         if (!followUp && targetBots.some((id) => workingBotIds.has(id))) {

@@ -21,6 +21,7 @@ import { useConfirm } from "../../components/WorkspaceDialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 
 export interface TaskInspectorProps {
+  hostKey?: string; hostLabel?: string;
   task: TaskSummary | TaskDetail | null; loading?: boolean; projectId?: string; projectTitle?: string; bots: BotSummary[];
   tasks: TaskSummary[]; onTask(id: string): void; waitingWake?: ProjectWake | null;
   records: RecordDto[]; workers: WorkerDto[]; onClose(): void;
@@ -112,7 +113,7 @@ export function TaskHeading({ task, disabled, onSave }: {
 const EMPTY_QUEUE: QueuedMessageDto[] = [];
 
 export function TaskInspector(props: TaskInspectorProps): ReactNode {
-  const { task, loading, projectId, tasks, onTask, bots, waitingWake, records, workers, activeFile, onOpenFile, onClose, onTerminal, onBotTerminal, onWakeTerminal, onDelete, onRefresh, onError, projectTitle } = props;
+  const { hostKey = "local", hostLabel, task, loading, projectId, tasks, onTask, bots, waitingWake, records, workers, activeFile, onOpenFile, onClose, onTerminal, onBotTerminal, onWakeTerminal, onDelete, onRefresh, onError, projectTitle } = props;
   const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
@@ -191,12 +192,12 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
   const assign = (botId: string) => mutate(() => transport.taskUpdate({ task: task.id, assignBots: [botId] }));
   const files = <div className="task-files-content">{taskFiles.length ? <>{transport.capabilities.openFiles && <button className="secondary" type="button" onClick={() => transport.taskFilesOpen({ task: task.id }).catch(onError)}>Open folder</button>}{taskFiles.map((file) => <MediaPreview key={file} taskId={task.id} file={file} activeFile={activeFile} onOpenFile={onOpenFile} />)}</> : <p className="muted">No files yet.</p>}</div>;
   return <div className="peek-panel"><div className="peek-scroll">
-    <header className="peek-bar" data-tauri-drag-region="deep"><div className="peek-bar-left"><button className="icon-button" aria-label="Close Task" type="button" onClick={onClose}><Icon name="close" size={15} /></button>{projectTitle && <span className="peek-project">{projectTitle}</span>}<span className="f6-number">#{task.number || ""}</span></div>
+    <header className="peek-bar" data-tauri-drag-region="deep"><div className="peek-bar-left"><button className="icon-button" aria-label="Close Task" type="button" onClick={onClose}><Icon name="close" size={15} /></button>{hostLabel && <span className="host-context-label">{hostLabel}</span>}{projectTitle && <span className="peek-project">{projectTitle}</span>}<span className="f6-number">#{task.number || ""}</span></div>
       <div className="head-actions"><DropdownMenu.Root modal={false}><DropdownMenu.Trigger className="icon-button" aria-label="Task menu" title="Task menu"><Icon name="more" /></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={4}>
         <DropdownMenu.Item className="menu-item" onSelect={() => setEditing((value) => !value)}>Edit title &amp; criteria</DropdownMenu.Item>
         {!task.workspace?.trim() && <DropdownMenu.Item className="menu-item" onSelect={() => setEditingWorkspace(true)}>Set workspace…</DropdownMenu.Item>}
         <DropdownMenu.Separator className="menu-separator" />
-        <DropdownMenu.Item className="menu-item danger" onSelect={async () => { if (await confirm({ title: `Delete Task #${task.number}?`, message: `“${task.title}” and its records will be permanently removed.`, confirmLabel: "Delete Task", danger: true })) { await transport.taskDelete({ task: task.id, confirm: true }); await onDelete(task.id); } }}>Delete Task</DropdownMenu.Item>
+        <DropdownMenu.Item className="menu-item danger" onSelect={async () => { const scope = hostLabel ? `On ${hostLabel}: ` : ""; if (await confirm({ title: `Delete Task #${task.number}?`, message: `${scope}“${task.title}” and its records will be permanently removed.`, confirmLabel: "Delete Task", danger: true })) { await transport.taskDelete({ task: task.id, confirm: true }); await onDelete(task.id); } }}>Delete Task</DropdownMenu.Item>
       </DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
     </header>
     <div className="peek-hero"><TaskHeading key={task.id} task={task} disabled={editing} onSave={(title) => mutate(() => transport.taskUpdate({ task: task.id, title }))} />{editing && <form className="worker-form task-edit-form" onKeyDown={(event) => { if (event.key !== "Escape") return; event.preventDefault(); event.stopPropagation(); setEditing(false); }} onSubmit={async (event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); if (await mutate(() => transport.taskUpdate({ task: task.id, title: String(data.get("title")).trim(), description: String(data.get("description")) }))) setEditing(false); }}>
@@ -214,7 +215,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     <TaskWaitStrip projectId={projectId} waitingWake={waitingWake} bots={bots}
       onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
     <TaskBotThreads sessions={botSessions} bots={bots} onBotTerminal={onBotTerminal} />
-    <TaskDetailSections task={task} loading={loading} links={{ tasks, onTask }} records={records} workers={workers} bots={bots} onReply={onReply} onOpenFile={onOpenFile} onTerminal={onTerminal} mutate={mutate} renderFiles={() => files} pendingNotes={reconcilePendingMessages(pendingNotes.filter((item) => item.task === task.id), records).map((item) => ({ key: item.key, text: pendingDisplayText(item), seq: item.settledSeq }))} />
+    <TaskDetailSections hostKey={hostKey} task={task} loading={loading} links={{ tasks, onTask }} records={records} workers={workers} bots={bots} onReply={onReply} onOpenFile={onOpenFile} onTerminal={onTerminal} mutate={mutate} renderFiles={() => files} pendingNotes={reconcilePendingMessages(pendingNotes.filter((item) => item.task === task.id), records).map((item) => ({ key: item.key, text: pendingDisplayText(item), seq: item.settledSeq }))} />
   </div><div className="task-composer-dock">
     <ComposerQueueTray
       scope="task"
@@ -228,7 +229,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       onCancel={(item) => mutate(() => transport.queueCancel({ scopeType: "task", id: item.id }))}
       onResume={() => mutate(() => transport.queueResume({ scopeType: "task", scopeId: task.id }))}
     />
-    <Composer ref={composer} scope="task" id={task.id} storageKey={`task:${task.id}`} name="task_comment" formClass="task-comment-form" rowClass="task-comment-row" ariaLabel="Task comment" submitLabel="Send comment" placeholder="Write a comment…" candidates={bots} defaultAskReply={defaultAskReply} recipients={recipients}
+    <Composer ref={composer} scope="task" id={task.id} storageKey={`${hostKey}:task:${task.id}`} name="task_comment" formClass="task-comment-form" rowClass="task-comment-row" ariaLabel="Task comment" submitLabel="Send comment" placeholder="Write a comment…" candidates={bots} defaultAskReply={defaultAskReply} recipients={recipients}
       description={<span className="task-comment-hint" id={`task-comment-hint-${task.id}`}>{wakeHint}</span>}
       onChange={({ names }) => setTypedNames(names)}
       onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined}

@@ -17,6 +17,7 @@ const DEFAULT_POLICY: WorkerPolicy = {
 };
 interface WorkspaceSettingsProps {
   path: string;
+  hostLabel?: string;
   agents?: AgentDto[];
   policy?: WorkerPolicy;
   recoveryRequest?: number;
@@ -29,7 +30,7 @@ const SETTINGS_SECTIONS = [
   { id: "settings-agents", label: "Workers / Agents", icon: "cpu" },
   { id: "settings-advanced", label: "Advanced", icon: "pulse" },
 ] as const;
-export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, recoveryRequest, onSave, onRecovered }: WorkspaceSettingsProps) {
+export function WorkspaceSettings({ path, hostLabel, agents = [], policy = DEFAULT_POLICY, recoveryRequest, onSave, onRecovered }: WorkspaceSettingsProps) {
   const [sendMode, setPreferredSendMode] = useState(sendModePreference());
   const [sendModeFeedback, setSendModeFeedback] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
@@ -46,7 +47,7 @@ export function WorkspaceSettings({ path, agents = [], policy = DEFAULT_POLICY, 
   }
   return (
     <>
-      <header className="f6-head" data-tauri-drag-region="deep"><h1 className="room-title" tabIndex={-1}>Settings</h1></header>
+      <header className="f6-head" data-tauri-drag-region="deep"><div className="f6-head-left"><h1 className="room-title" tabIndex={-1}>Settings</h1>{hostLabel && <span className="host-context-label">{hostLabel}</span>}</div></header>
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
           {SETTINGS_SECTIONS.map((section) => (

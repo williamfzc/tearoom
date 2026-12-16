@@ -105,15 +105,3 @@ h2.settings-section-title { margin: 0; font-size: var(--text-md); font-weight: 6
 
 .remote-host-actions { display: flex; align-items: center; gap: var(--space-2); }
 .remote-pair-controls { display: grid; gap: var(--space-2); width: 100%; max-width: 360px; }
-.host-switcher {
-  display: flex; align-items: center; gap: 4px; padding: 0 var(--space-3) var(--space-2);
-  overflow-x: auto; flex: none;
-}
-.host-pill {
-  flex: none; padding: 3px 9px; border-radius: var(--radius-sm);
-  border: 1px solid var(--border); background: transparent; color: var(--muted);
-  font-size: var(--text-2xs); font-weight: 500; cursor: pointer; max-width: 128px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.host-pill:hover { background: var(--hover); color: var(--ink); }
-.host-pill.is-active { background: var(--active-tint); border-color: var(--border-strong); color: var(--ink); font-weight: 600; }

@@ -6,6 +6,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { activeHostKey, type HostKey } from "../ipc/hosts";
 import type { PanelTarget, PanelStatus } from "../ipc/types";
 import { transport, type TerminalHandle } from "../ipc/transport";
 import { copyText, useContextMenu } from "./ContextMenu";
@@ -14,11 +15,11 @@ import { TerminalTouchBar } from "./TerminalTouchBar";
 
 export interface TerminalDrawerHandle {
   readonly open: boolean;
-  show(target: PanelTarget, label: string): void;
+  show(target: PanelTarget, label: string, hostKey?: HostKey): void;
   close(): void;
 }
 
-type Session = { target: PanelTarget; label: string };
+type Session = { target: PanelTarget; label: string; hostKey: HostKey };
 type StatusTone = "working" | "needs" | "ready" | "waking" | "off";
 
 const DARK = { background: "#191919", foreground: "#EBEBEB", cursor: "#EBEBEB" };
@@ -33,9 +34,9 @@ function terminalTheme() {
   return { background: bg, foreground: ink, cursor: ink };
 }
 
-function sameTarget(l: PanelTarget | null, r: PanelTarget) {
-  return Boolean(l && l.project === r.project && l.task === r.task && l.bot === r.bot
-    && l.worker === r.worker && l.wake?.seq === r.wake?.seq && l.wake?.occurrence === r.wake?.occurrence);
+function sameTarget(l: Session | null, r: PanelTarget, hostKey: HostKey) {
+  return Boolean(l && l.hostKey === hostKey && l.target.project === r.project && l.target.task === r.task && l.target.bot === r.bot
+    && l.target.worker === r.worker && l.target.wake?.seq === r.wake?.seq && l.target.wake?.occurrence === r.wake?.occurrence);
 }
 function statusTone(state: string): StatusTone {
   return state === "working" ? "working" : (state === "blocked" || state === "error") ? "needs"
@@ -107,8 +108,8 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   }, [clearViewer]);
 
   const close = useCallback(() => hide(true), [hide]);
-  const show = useCallback((target: PanelTarget, label: string, reopen = false) => {
-    if (!reopen && sessionRef.current && sameTarget(targetRef.current, target)) {
+  const show = useCallback((target: PanelTarget, label: string, hostKey: HostKey = activeHostKey()) => {
+    if (sessionRef.current && sameTarget(sessionRef.current, target, hostKey)) {
       close();
       return;
     }
@@ -117,7 +118,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     const prior = sessionRef.current && drawer?.contains(active)
       ? previousFocus.current : active instanceof HTMLElement ? active : null;
     hide(false);
-    const next = { target, label };
+    const next: Session = { target, label, hostKey };
     targetRef.current = target;
     sessionRef.current = next;
     previousFocus.current = prior;
@@ -134,7 +135,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   useLayoutEffect(() => { onModeChange?.(session ? full ? "full" : "split" : "closed"); }, [session, full, onModeChange]);
   const setFullScreen = useCallback((next: boolean) => { setFull(next); fit(); }, [fit]);
 
-  const attach = useCallback(async (run: number, target: PanelTarget) => {
+  const attach = useCallback(async (run: number, target: PanelTarget, hostKey: HostKey) => {
     await new Promise<void>((resolve) => {
       const bound = setTimeout(resolve, 300);
       requestAnimationFrame(() => { clearTimeout(bound); resolve(); });
@@ -156,7 +157,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
         setStatus({ text: reason || "Detached", state: "" });
       },
       onError: (msg) => { if (run === generation.current && terminal.current === instance) setFeedback(msg); },
-    });
+    }, hostKey);
     if (run !== generation.current || terminal.current !== instance) { handle.close(); return; }
     viewer.current = handle;
     setAttached(true);
@@ -164,11 +165,11 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     fit();
   }, [clearViewer, fit]);
 
-  const refresh = useCallback(async (run: number, target: PanelTarget) => {
+  const refresh = useCallback(async (run: number, target: PanelTarget, hostKey: HostKey) => {
     if (run !== generation.current) return;
     try {
       if (!document.hidden) {
-        const info: PanelStatus = await transport.panelInfo({ ...target, includeContext: true });
+        const info: PanelStatus = await transport.panelInfo({ ...target, includeContext: true }, hostKey);
         if (run !== generation.current) return;
         setStatus({ text: info.live ? info.activity || info.status : "Not running", state: info.status });
         setStopVisible(Boolean(target.worker && info.live));
@@ -178,7 +179,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
         if (info.live && !terminal.current && attaching.current !== run) {
           attaching.current = run;
           try {
-            await attach(run, target);
+            await attach(run, target, hostKey);
           } catch (error: unknown) {
             if (run === generation.current) { clearViewer(); setFeedback(errorText(error)); }
           } finally {
@@ -194,14 +195,14 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     } catch (error) {
       if (run === generation.current) setFeedback(errorText(error));
     } finally {
-      if (run === generation.current) timer.current = setTimeout(() => void refresh(run, target), 2500);
+      if (run === generation.current) timer.current = setTimeout(() => void refresh(run, target, hostKey), 2500);
     }
   }, [attach, clearViewer]);
 
   useEffect(() => {
     if (!session) return;
     const run = generation.current;
-    void refresh(run, session.target);
+    void refresh(run, session.target, session.hostKey);
     return () => {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;

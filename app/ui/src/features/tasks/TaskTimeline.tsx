@@ -165,8 +165,8 @@ type TimelineEntry =
   | { type: "record"; record: RecordDto; dayLabel: string }
   | { type: "system"; records: RecordDto[]; dayLabel: string };
 
-export function TaskTimeline({ task, loading, links, records, bots, onReply, onOpenFile }: {
-  task: TaskSummary | TaskDetail; loading?: boolean; links: TaskLinkProps; records: RecordDto[]; bots: BotSummary[];
+export function TaskTimeline({ hostKey = "local", task, loading, links, records, bots, onReply, onOpenFile }: {
+  hostKey?: string; task: TaskSummary | TaskDetail; loading?: boolean; links: TaskLinkProps; records: RecordDto[]; bots: BotSummary[];
   onReply: (record: RecordDto) => void;
   onOpenFile?: (target: PreviewTarget) => void;
 }) {
@@ -175,13 +175,14 @@ export function TaskTimeline({ task, loading, links, records, bots, onReply, onO
   const maxSeq = activity.at(-1)?.seq ?? 0;
   const latestMaxSeqRef = useRef(maxSeq);
   latestMaxSeqRef.current = maxSeq;
-  const [baselineSeq, setBaselineSeq] = useState<number | null>(() => seenSeqByTask.get(task.id) ?? null);
+  const taskKey = `${hostKey}:${task.id}`;
+  const [baselineSeq, setBaselineSeq] = useState<number | null>(() => seenSeqByTask.get(taskKey) ?? null);
   useEffect(() => {
-    setBaselineSeq(seenSeqByTask.get(task.id) ?? null);
+    setBaselineSeq(seenSeqByTask.get(taskKey) ?? null);
     return () => {
-      seenSeqByTask.set(task.id, Math.max(seenSeqByTask.get(task.id) ?? 0, latestMaxSeqRef.current));
+      seenSeqByTask.set(taskKey, Math.max(seenSeqByTask.get(taskKey) ?? 0, latestMaxSeqRef.current));
     };
-  }, [task.id]);
+  }, [taskKey]);
   if (!activity.length) return <section className="timeline-section">{loading
     ? <div className="loading-skeleton" aria-label="Loading activity" role="status"><div className="skeleton-line is-short" /><div className="skeleton-line is-long" /><div className="skeleton-line is-med" /></div>
     : <p className="muted timeline-empty">No activity yet.</p>}</section>;

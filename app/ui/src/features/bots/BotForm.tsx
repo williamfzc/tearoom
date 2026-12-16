@@ -4,6 +4,7 @@
  */
 import { useState, type FormEvent } from "react";
 import { Select, type SelectGroup, type SelectOption } from "../../components/Select";
+import { activeHostKey, LOCAL_HOST_KEY, type HostKey } from "../../ipc/hosts";
 import { transport } from "../../ipc/transport";
 import type { AgentDto, BotSummary } from "../../ipc/types";
 import { formatCommandArgv, parseCommandArgv } from "../../presentation";
@@ -20,6 +21,7 @@ const readinessHints: Record<string, string> = {
 export interface BotFormProps {
   mode?: "create" | "edit";
   bot?: BotSummary | null;
+  hostKey?: HostKey;
   agents: AgentDto[];
   initialSoul?: string;
   submitLabel?: string;
@@ -31,7 +33,8 @@ export interface BotFormProps {
 
 const argvText = (raw: string) => { try { return parseCommandArgv(raw); } catch { return []; } };
 
-export function BotForm({ mode = "create", bot = null, agents, initialSoul = "", submitLabel = "Save", focusOnMount = true, onCancel, onSubmit, onDelete }: BotFormProps) {
+export function BotForm({ mode = "create", bot = null, hostKey, agents, initialSoul = "", submitLabel = "Save", focusOnMount = true, onCancel, onSubmit, onDelete }: BotFormProps) {
+  const targetHost = hostKey ?? activeHostKey();
   const parsed = mode === "edit" && bot ? parseBotCommand(bot.command, agents) : null;
   const preferred = mode === "create"
     ? agents.find((agent) => agent.installed && agent.configured) || agents.find((agent) => agent.installed)
@@ -72,7 +75,7 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
     setProbe("Probing via herdr-core…");
     setProbeOutput("");
     try {
-      const result = await transport.agentProbe({ command: argv, timeoutSecs: 6, ...(bot?.home ? { cwd: bot.home } : {}) });
+      const result = await transport.forHost(targetHost).agentProbe({ command: argv, timeoutSecs: 6, ...(bot?.home ? { cwd: bot.home } : {}) });
       setProbe(result?.recommendation || (result?.botReady ? "Ready for Bot knocks." : "Not Bot-ready."));
       setProbeOutput(!result?.botReady && result?.output ? result.output : "");
     } catch (reason) { setProbe(String(reason instanceof Error ? reason.message : reason)); setProbeOutput(""); }
@@ -84,7 +87,7 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
       let argv = parseCommandArgv(command);
       if (canOptIn && quietTemplate) {
         const templateName = templateNameFor(agent, argv);
-        await transport.hcTemplateSave({ name: templateName, command: formatCommandArgv(argv), description: agent?.name ? `${agent.name} (quiet readiness)` : "Custom CLI (quiet readiness)", readyQuiet: true });
+        await transport.forHost(targetHost).hcTemplateSave({ name: templateName, command: formatCommandArgv(argv), description: agent?.name ? `${agent.name} (quiet readiness)` : "Custom CLI (quiet readiness)", readyQuiet: true });
         argv = [templateName];
       }
       const result = await onSubmit({ name: name.trim() || selectedId, command: argv, soul: soul.trim() });
@@ -96,7 +99,7 @@ export function BotForm({ mode = "create", bot = null, agents, initialSoul = "",
     <div className="bot-fields-grid">
       <div className="bot-field"><label className="field-label" htmlFor="bot-agent-select">Agent</label>
         <Select id="bot-agent-select" className="text-input" name="bot_agent" aria-label="Agent" value={selectedId} aria-describedby="bot-agent-availability" options={agentSelectOptions(agents)} onChange={selectAgent} />
-        <span id="bot-agent-availability" className="helper-text" role="status" hidden={!agent || agent.installed}>{agent && !agent.installed ? "Not installed on this computer." : ""}</span>
+        <span id="bot-agent-availability" className="helper-text" role="status" hidden={!agent || agent.installed}>{agent && !agent.installed ? (targetHost === LOCAL_HOST_KEY ? "Not installed on this computer." : "Not installed on this server.") : ""}</span>
       </div>
       <label className="bot-field"><span className="field-label">Name</span>
         <input autoFocus={focusOnMount && Boolean(preferred)} className="text-input" name="bot_name" required autoComplete="off" spellCheck={false} placeholder="e.g. builder" aria-describedby="bot-name-hint" value={name} onChange={(event) => nameChange(event.target.value)} />

@@ -47,13 +47,17 @@ restart is available through [service commands](../reference/cli.md#command-surf
 ### Server and laptop
 
 - **Access.** Both [browser endpoints](../reference/app.md#browser-remote-access)
-  serve the shared UI. The desktop app pairs and switches between local IPC and
-  remote `tearoom server` deployments via [hosts](../../app/src/hosts/mod.rs)
-  and [transport](../../app/ui/src/ipc/transport.ts) (routing RPC over Bearer
-  token and live terminals over `/api/ws-ticket` + WebSocket without loosening
-  WebView CSP). Combined multi-host navigation (Phase 3) and browser
-  multi-origin access remain open. Separate browser sessions can coexist under
-  the [pairing rules](remote-servers.md#pairing-authentication-and-security-boundary).
+  serve the shared UI. The desktop app pairs remote `tearoom server` deployments
+  via [hosts](../../app/src/hosts/mod.rs) and
+  [transport](../../app/ui/src/ipc/transport.ts) (routing RPC over Bearer token
+  and live terminals over `/api/ws-ticket` + WebSocket without loosening WebView
+  CSP), and merges Local and paired servers into one combined rail of Bots,
+  Projects, and `Needs you` ([hostDirectory.ts](../../app/ui/src/state/hostDirectory.ts),
+  [WorkspaceRail.tsx](../../app/ui/src/features/rail/WorkspaceRail.tsx)) with
+  direct item routing, home-scoped drafts/tabs/terminals, visible offline status,
+  and ambiguity-only machine selection on creation. Browser multi-origin combined
+  navigation remains open. Separate browser sessions can coexist under the
+  [pairing rules](remote-servers.md#pairing-authentication-and-security-boundary).
   See the [two-origin decision](../domain/open-questions.md#browser-remote-access).
 - **Identity.** Each Store persists a stable `workspace_id` in
   `workspace_settings` ([identity.rs](../../src/store/identity.rs)), and
@@ -61,9 +65,9 @@ restart is available through [service commands](../reference/cli.md#command-surf
   [headless gateway](../../src/gateway/auth.rs) and
   [desktop pairing](../../app/src/remote/http.rs) expose it. The desktop
   [host client](../../app/src/hosts/client.rs) pins `workspace_id` at pairing
-  and blocks RPC writes on mismatch or revocation. Persisted
-  [combined client state](remote-servers.md#deployment-boundaries) remains open
-  for Phase 3.
+  and blocks RPC writes on mismatch or revocation, while desktop drafts, view
+  keys, and terminal sessions stay scoped to `(hostKey, id)` and purge on host
+  removal. Browser multi-origin state remains open.
 - **Remote controls.** Browser terminal actions follow gateway capabilities.
   Other controls still need the same treatment. Compare Bot creation,
   Worker policy changes and service restart in the shared UI against the

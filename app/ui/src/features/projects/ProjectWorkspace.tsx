@@ -10,6 +10,8 @@ import { ProjectBoard } from "./ProjectBoard";
 import type { BotSummary, ProjectDetail, ProjectSummary } from "../../ipc/types";
 
 interface Props {
+  hostKey?: string;
+  hostLabel?: string;
   project: ProjectSummary;
   detail?: ProjectDetail;
   bots: BotSummary[];
@@ -87,7 +89,7 @@ function ProjectDescriptionEditor({ project, description, onStopEdit, onRefresh,
     }} />;
 }
 
-function ProjectMenu({ project, hasDescription, onEditDescription, onDelete, onError }: Pick<Props, "project" | "onDelete" | "onError"> & { hasDescription: boolean; onEditDescription: () => void }) {
+function ProjectMenu({ project, hostLabel, hasDescription, onEditDescription, onDelete, onError }: Pick<Props, "project" | "hostLabel" | "onDelete" | "onError"> & { hasDescription: boolean; onEditDescription: () => void }) {
   const confirm = useConfirm();
   const skipCloseFocus = useRef(false);
   return <Dropdown.Root modal={false}>
@@ -104,7 +106,8 @@ function ProjectMenu({ project, hasDescription, onEditDescription, onDelete, onE
           <Dropdown.Separator className="menu-separator" />
         </>}
         <Dropdown.Item className="menu-item danger" onSelect={async () => {
-          if (!await confirm({ title: `Delete Project “${project.title}”?`, message: "All Tasks and records in this Project will be permanently removed.", confirmLabel: "Delete Project", danger: true })) return;
+          const scope = hostLabel ? `On ${hostLabel}: ` : "";
+          if (!await confirm({ title: `Delete Project “${project.title}”?`, message: `${scope}All Tasks and records in this Project will be permanently removed.`, confirmLabel: "Delete Project", danger: true })) return;
           try { await transport.projectDelete({ project: project.id, confirm: true }); await onDelete?.(); }
           catch (error) { onError?.(error); }
         }}>Delete Project</Dropdown.Item>
@@ -113,9 +116,9 @@ function ProjectMenu({ project, hasDescription, onEditDescription, onDelete, onE
   </Dropdown.Root>;
 }
 
-export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, onCreateTask, onWakeTerminal, onRefresh, onDelete, onError }: Props) {
+export function ProjectWorkspace({ hostKey = "local", hostLabel, project, detail, bots, activeTaskId, onTask, onCreateTask, onWakeTerminal, onRefresh, onDelete, onError }: Props) {
   const [editingDescription, setEditingDescription] = useState(false);
-  useEffect(() => { setEditingDescription(false); }, [project.id]);
+  useEffect(() => { setEditingDescription(false); }, [hostKey, project.id]);
   const description = (project.description ?? detail?.description ?? "").trim();
   const wakes = detail?.openWakes ?? [];
   const done = project.counts?.delivered ?? 0;
@@ -124,15 +127,16 @@ export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, 
     <header className="f6-head" data-tauri-drag-region="deep">
       <div className="f6-head-left">
         <ProjectHeading project={project} onRefresh={onRefresh} onError={onError} />
+        {hostLabel && <span className="host-context-label">{hostLabel}</span>}
         {total > 0 && <span className="project-progress" aria-label={`${done} of ${total} tasks done`}>{done}/{total} done</span>}
       </div>
       <div className="head-actions">
         <button type="button" className="primary" onClick={() => onCreateTask?.(project.id)}>+ New Task</button>
-        <ProjectMenu project={project} hasDescription={Boolean(description)} onEditDescription={() => setEditingDescription(true)} onDelete={onDelete} onError={onError} />
+        <ProjectMenu project={project} hostLabel={hostLabel} hasDescription={Boolean(description)} onEditDescription={() => setEditingDescription(true)} onDelete={onDelete} onError={onError} />
       </div>
     </header>
     {editingDescription
-      ? <ProjectDescriptionEditor key={project.id} project={project} description={description}
+      ? <ProjectDescriptionEditor key={`${hostKey}:${project.id}`} project={project} description={description}
           onStopEdit={() => setEditingDescription(false)} onRefresh={onRefresh} onError={onError} />
       : description
         ? <button type="button" className="project-description" title={`${description} — click to edit`}
@@ -140,7 +144,7 @@ export function ProjectWorkspace({ project, detail, bots, activeTaskId, onTask, 
             {description}
           </button>
         : null}
-    <ProjectBoard project={{ ...project, openWakes: wakes }} tasks={project.tasks} bots={bots}
+    <ProjectBoard hostKey={hostKey} hostLabel={hostLabel} project={{ ...project, openWakes: wakes }} tasks={project.tasks} bots={bots}
       activeTaskId={activeTaskId} onTask={onTask} onCreateTask={onCreateTask}
       onRefresh={onRefresh} onError={onError} />
     <ProjectWakes project={project.id} wakes={wakes} bots={bots} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />

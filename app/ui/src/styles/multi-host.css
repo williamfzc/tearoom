@@ -1,0 +1,35 @@
+/* Combined multi-host navigation styles in the Outside UI layer.
+ * Keeps single-deployment chrome untouched and distinguishes homes with quiet labels. */
+
+.rail-bot-head, .rail-need-head {
+  display: flex; align-items: baseline; gap: var(--space-2); min-width: 0;
+}
+.rail-bot-head .rail-bot-name, .rail-need-head .rail-item-title {
+  flex: 1; min-width: 0;
+}
+.rail-host-tag {
+  flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-2xs); font-weight: 500; color: var(--faint);
+}
+.rail-section-needs { color: var(--warn); }
+.rail-need-item { align-items: flex-start; padding: 7px var(--space-3); }
+.rail-need-item .live-dot { margin-top: 5px; flex: none; }
+.rail-need-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.rail-need-reason {
+  font-size: var(--text-2xs); color: var(--warn);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rail-unavailable-item { padding: 6px var(--space-3); color: var(--muted); }
+.rail-unavailable-meta {
+  flex: 1; min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2);
+}
+.rail-unavailable-status {
+  flex: none; font-size: var(--text-2xs); color: var(--faint); white-space: nowrap;
+}
+.host-context-label {
+  flex: none; font-size: var(--text-xs); font-weight: 500; color: var(--faint);
+  padding: 2px 7px; border-radius: var(--radius-sm); background: var(--surface-subtle);
+  max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.create-host-field { margin-bottom: var(--space-3); }
+.create-host-pending { display: grid; gap: var(--space-3); }

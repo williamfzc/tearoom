@@ -10,6 +10,7 @@ import "../overlays.css";
 import "./styles/task-peek.css";
 import "./styles/bot-tabs.css";
 import "./styles/ask-dock.css";
+import "./styles/multi-host.css";
 import "./styles/motion.css";
 import { Shell } from "./Shell";
 import { ContextMenuProvider } from "./components/ContextMenu";
