@@ -1,15 +1,17 @@
 /* Combined multi-host navigation styles in the Outside UI layer.
  * Keeps single-deployment chrome untouched and distinguishes homes with quiet labels. */
 
-.rail-bot-head, .rail-need-head {
+.rail-need-head {
   display: flex; align-items: baseline; gap: var(--space-2); min-width: 0;
 }
-.rail-bot-head .rail-bot-name, .rail-need-head .rail-item-title {
+.rail-need-head .rail-item-title {
   flex: 1; min-width: 0;
 }
+.rail-bot-indicators:empty { display: none; }
 .rail-host-tag {
-  flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--text-2xs); font-weight: 500; color: var(--faint);
+  flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-2xs); font-weight: 500; line-height: 1.2; color: var(--faint);
+  text-align: right; font-variant-numeric: tabular-nums;
 }
 .rail-section-needs { color: var(--warn); }
 .rail-need-item { align-items: flex-start; padding: 7px var(--space-3); }

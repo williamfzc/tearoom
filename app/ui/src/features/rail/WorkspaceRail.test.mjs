@@ -150,7 +150,10 @@ test("multi-host rail merges Needs you, Bots, Projects, and unavailable homes wi
       {
         key: "local", kind: "local", label: "Local", status: "online",
         snapshot: {
-          bots: [{ id: "bot-1", name: "Ada", openAskCount: 1, activeCount: 0 }],
+          bots: [
+            { id: "bot-1", name: "Ada", openAskCount: 1, activeCount: 0 },
+            { id: "bot-local-only", name: "LocalOnly", openAskCount: 0, activeCount: 0 },
+          ],
           projects: [{ id: "proj-1", title: "Core", tasks: [], counts: {} }],
         },
       },
@@ -185,6 +188,8 @@ test("multi-host rail merges Needs you, Bots, Projects, and unavailable homes wi
   assert.match(html, /#1 Remote check/);
   assert.match(html, /class="rail-host-tag">Local<\/span>/);
   assert.match(html, /class="rail-host-tag">Devbox<\/span>/);
+  const localOnlyRow = html.slice(html.indexOf('data-bot-id="bot-local-only"'), html.indexOf('data-bot-id="bot-1"', html.indexOf('data-bot-id="bot-local-only"')));
+  assert.doesNotMatch(localOnlyRow, /rail-host-tag/);
   assert.match(html, /Staging/);
   assert.match(html, /Offline/);
 });

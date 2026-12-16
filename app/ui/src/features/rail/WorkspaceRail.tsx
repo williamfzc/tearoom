@@ -165,14 +165,12 @@ function BotRow({ bot, hostKey, hostLabel, agents, current, onSelect, onTerminal
       ])}>
       <span className="rail-bot-avatar" aria-hidden="true">{initials(bot.name)}</span>
       <span className="rail-bot-meta">
-        <span className="rail-bot-head">
-          <span className="rail-bot-name">{bot.name}</span>
-          {hostLabel && <span className="rail-host-tag">{hostLabel}</span>}
-        </span>
+        <span className="rail-bot-name">{bot.name}</span>
         {bot.openAskCount > 0
           ? <span className="rail-bot-ask">{needsYouLabel("ask")} ({bot.openAskCount})</span>
           : live.live && <span className={`rail-bot-status is-${live.tone}`}>{statusText}</span>}
       </span>
+      {hostLabel && <span className="rail-host-tag">{hostLabel}</span>}
       <span className="rail-bot-indicators">
         {isNeeds
           ? <span className="live-dot is-needs" role="img" aria-label={bot.openAskCount > 0 ? needsYouLabel("ask") : live.label} title={statusText || live.label} />
@@ -244,9 +242,9 @@ export function WorkspaceRail({
               title="New Bot" onClick={() => onCreate("bot")}><Icon name="plus" size={14} /></button>
           </div>
           <div id="rail-bots" className="rail-list">
-            {combined.bots.map(({ key, hostKey, hostLabel, bot }) => <BotRow key={key} bot={bot}
+            {combined.bots.map(({ key, hostKey, hostLabel, bot, ambiguous }) => <BotRow key={key} bot={bot}
               hostKey={combined.isMultiHost ? hostKey : undefined}
-              hostLabel={combined.isMultiHost ? hostLabel : undefined}
+              hostLabel={combined.isMultiHost && (hostKey !== LOCAL_HOST_KEY || ambiguous) ? hostLabel : undefined}
               agents={agents}
               current={selectedHostKey === hostKey && selected.kind === "bot" && selected.id === bot.id}
               onSelect={() => onNavigate("bot", bot.id, hostKey)}
@@ -263,9 +261,9 @@ export function WorkspaceRail({
               title="New Project" onClick={() => onCreate("project")}><Icon name="plus" size={14} /></button>
           </div>
           <div id="rail-projects" className="rail-list">
-            {combined.projects.map(({ key, hostKey, hostLabel, project }) => <ProjectRow key={key} project={project}
+            {combined.projects.map(({ key, hostKey, hostLabel, project, ambiguous }) => <ProjectRow key={key} project={project}
               hostKey={combined.isMultiHost ? hostKey : undefined}
-              hostLabel={combined.isMultiHost ? hostLabel : undefined}
+              hostLabel={combined.isMultiHost && (hostKey !== LOCAL_HOST_KEY || ambiguous) ? hostLabel : undefined}
               current={selectedHostKey === hostKey && selected.kind === "project" && selected.id === project.id}
               activeTaskId={selectedHostKey === hostKey ? activeTaskId : null}
               expanded={isProjectExpanded(key, project)}
