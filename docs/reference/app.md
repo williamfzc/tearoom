@@ -67,7 +67,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
 - **Layer 0 (Project Task Board or Bot Direct Chat):**
   - Selecting a **Project** renders a pure single-row header (inline-editable
     title, `<done>/<total> done` progress counter when Tasks exist, `+ New task`,
-    `⋯` menu with `Add description` when empty and `Delete Project` — zero
+    `⋯` menu with `Add description` when empty, `Open folder` for the local
+    [Project folder](storage-layout.md#file-contracts), and `Delete Project` — zero
     `Chat` tabs and zero Bot badges), optional inline-editable Project
     description beneath the header,
     a quiet Task filter bar (search, single-chevron status select, tag

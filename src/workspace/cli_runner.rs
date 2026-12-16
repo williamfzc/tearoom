@@ -43,6 +43,7 @@ pub fn run(cli: &Path, args: &[impl AsRef<str>]) -> Result<Output> {
     for key in [
         "TEAROOM_ACTOR",
         "TEAROOM_PROJECT",
+        "TEAROOM_PROJECT_DIR",
         "TEAROOM_PROJECT_FILES",
         "TEAROOM_TASK",
         "TEAROOM_TASK_FILES",

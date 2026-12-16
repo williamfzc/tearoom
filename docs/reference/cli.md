@@ -146,7 +146,7 @@ in the target's `files/` directory. Passing a path does not upload it.
   Project with immutable `id`, monotonic `#number`, editable `title` and
   optional `description`, optional
   Bot roster (allowing pure Task Projects with zero explicit Bot members), and
-  `projects/<id>/files/`. If no workspace exists yet, this command initializes
+  a [shared folder](storage-layout.md#file-contracts). If no workspace exists yet, this command initializes
   the Format-6 store first; no Bot setup is required. Creates no hidden Tasks
   and wakes nobody.
 - `project update` edits `--title`, `--description`, and Bot membership (`--add-bot`,
@@ -158,7 +158,8 @@ in the target's `files/` directory. Passing a path does not upload it.
   counts. The reasons are the three defined in
   [product.md](../product.md#desktop-workspace) (`ask`, `blocked`,
   `attention`); listing derives them from Store rows only and never needs `hc`.
-- `project show --project <p> [--observe]` prints Project metadata, member
+- `project show --project <p> [--observe]` prints Project metadata,
+  `projectDir` (shared folder), `filesDir` (attachments), member
   Bots, `openAsks`, `openWakes`, per-Bot unread `bot_inbox` counts and knock
   status, `joinRecipe`, and (with `--observe`) live `hc` session states
   (`idle`, `working`, `done`, `blocked`, `error`, `unknown`, `not running`);
@@ -185,7 +186,7 @@ in the target's `files/` directory. Passing a path does not upload it.
   request. The command returns JSON for `--new-session` / `--stop` and human
   status lines for a plain restart.
 - `project delete --project <p> [--confirm]` removes the Project, its Tasks,
-  Records, `bot_inbox`, and `files/` directories (stopping active Workers/wakes
+  Records, `bot_inbox`, the entire Project folder and managed Task folders (stopping active Workers/wakes
   on the next tick); requires `--confirm`.
 - `project send` appends a Record to `project_records`:
   - `--to @<bot|owner>,...` resolves explicit `mentions` on write: each Bot
@@ -266,7 +267,8 @@ in the target's `files/` directory. Passing a path does not upload it.
   `status_note`, `workspace`, `workspaceDir` (resolved custom path or
   `<TEAROOM_HOME>/tasks/<id>`), optional `workspaceBranch`, `tags`, `assignees`,
   `botSessions` (reflecting each assigned Bot's Direct Project warm session),
-  `openAsks`, `filesDir`, `workers[]`, `joinRecipe` (the same workspace exports
+  `openAsks`, `projectDir` (owning Project folder), `filesDir` (Task files),
+  `workers[]`, `joinRecipe` (the same workspace exports
   as the Project recipe, then `tearoom task show --task '#<number>'`), and live
   `needs_you` reasons (`ask`, `blocked`, `attention` — the three sources defined
   in [product.md](../product.md#desktop-workspace)).

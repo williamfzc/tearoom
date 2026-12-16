@@ -188,7 +188,7 @@ impl Store {
     }
 
     /// Delete a Project with its Tasks, Records, mailbox rows, and wake runs
-    /// (foreign keys cascade) and with every files directory it owned.
+    /// (foreign keys cascade) and with its entire directory and owned Task directories.
     pub fn delete_project(&self, project_ref: &str) -> Result<Project> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -205,7 +205,7 @@ impl Store {
         tx.commit()?;
         drop(conn);
         let root = self.root();
-        for dir in std::iter::once(root.join("projects").join(&project.id))
+        for dir in std::iter::once(self.project_dir(&project.id))
             .chain(tasks.iter().map(|task| root.join("tasks").join(task)))
         {
             if dir.exists() {

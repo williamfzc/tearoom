@@ -45,6 +45,11 @@ case "$PROMPT" in
   *"Audit nightly diffs"*) ;;
   *) echo "prompt missing brief: $PROMPT" >&2; exit 3 ;;
 esac
+test -z "$TEAROOM_PROJECT"
+test "$TEAROOM_PROJECT_FILES" = "$TEAROOM_PROJECT_DIR/files"
+test "$TEAROOM_TASK_FILES" != "$TEAROOM_PROJECT_FILES"
+mkdir "$TEAROOM_PROJECT_DIR/audits"
+printf '%s' "$TEAROOM_TASK" > "$TEAROOM_PROJECT_DIR/audits/latest"
 "$TEAROOM_CLI" worker report --text "trae audit green"
 exit 0
 "#,
@@ -80,6 +85,13 @@ exit 7
             .iter()
             .any(|w| w["id"] == ok_id && w["state"] == "done")
     });
+
+    let audit = sb
+        .home
+        .join("projects")
+        .join(&project)
+        .join("audits/latest");
+    assert_eq!(fs::read_to_string(audit).unwrap(), task);
 
     let fail_spawn = json(&sb.success(&[
         "worker",
@@ -153,6 +165,9 @@ def cli(*args):
 
 project = os.environ["TEAROOM_PROJECT"]
 files = Path(os.environ["TEAROOM_PROJECT_FILES"])
+root = Path(os.environ["TEAROOM_PROJECT_DIR"])
+assert root == Path(os.environ["TEAROOM_HOME"]) / "projects" / project
+assert files == root / "files"
 for line in sys.stdin:
     if not line.strip():
         continue

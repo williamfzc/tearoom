@@ -135,7 +135,7 @@ impl Store {
         tx.commit()?;
         drop(conn);
         for pid in owned_ids {
-            let dir = self.root().join("projects").join(pid);
+            let dir = self.project_dir(&pid);
             if dir.exists() {
                 fs::remove_dir_all(dir)?;
             }

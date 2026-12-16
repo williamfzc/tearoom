@@ -32,8 +32,8 @@ overridable via `TEAROOM_HOME`.
       AGENTS.md                       Tearoom-generated cwd guide (replaced on update)
       CLAUDE.md                       Tearoom-generated cwd guide (replaced on update)
   projects/
-    <project_id>/
-      files/                          project-level shared specs and context
+    <project_id>/                     shared folder organized by the owner and Agents
+      files/                          Project attachments and shared files
   tasks/
     <task_id>/
       files/                          task-scoped deliverables, logs, screenshots, walkthroughs
@@ -338,8 +338,15 @@ with `&`, `<`, `>`, `\u2028`, and `\u2029` escaped.
 
 - **`bots/<bot_id>/{SOUL.md,MEMORY.md,memory/,AGENTS.md,CLAUDE.md}`** stay
   plain Markdown files for Bot sessions. Workers have no Bot home.
-- **`projects/<project_id>/files/`** holds project-wide specs and reference
-  documents (`TEAROOM_PROJECT_FILES`).
+- **`projects/<project_id>/`** is the shared Project folder. The owner and
+  Agents choose names and structure for notes, decisions, and other resources.
+  Tearoom creates only `files/` inside it. Attachment uploads and previews stay
+  scoped to that child. Renaming a Project preserves the whole folder. Deleting
+  the Project removes it, including user-created content.
+  Bot sessions receive their session Project's `TEAROOM_PROJECT_DIR` and
+  `TEAROOM_PROJECT_FILES` (the child). Workers receive both paths for the
+  Task's Project. For a Task from another Project, use
+  [task show](cli.md#tasks) to resolve its own Project folder.
 - **`tasks/<task_id>/files/`** holds task-scoped deliverables, logs,
   screenshots, and `.html` walkthroughs (`TEAROOM_TASK_FILES`). The
   [Worker working directory](../domain/concepts.md#worker) is independent.

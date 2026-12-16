@@ -128,7 +128,7 @@ fn delete(raw: &[String]) -> Result<()> {
     refuse_worker("delete Projects")?;
     require(a.get("project"), "--project")?;
     if !a.switches.contains("confirm") {
-        bail!("repeat with --confirm to delete Project")
+        bail!("repeat with --confirm to delete Project and its entire folder")
     }
     let store = open_store()?;
     let target = store.resolve_project(a.get("project"))?;

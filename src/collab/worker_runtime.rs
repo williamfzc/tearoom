@@ -18,6 +18,8 @@ pub struct WorkerSubscription {
 pub struct WorkerLaunch {
     pub worker_id: String,
     pub task_id: String,
+    pub project_dir: String,
+    pub project_files: String,
     pub panel: String,
     pub command: Vec<String>,
     pub cwd: String,

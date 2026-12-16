@@ -20,7 +20,7 @@ combines plain files for human/Agent-edited artifacts with one WAL-mode SQLite
 database (`tearoom.sqlite`, `PRAGMA user_version = 6`) for concurrent
 transactional state:
 
-- **Filesystem (`bots/<id>/`, `projects/<id>/files/`, `tasks/<id>/files/`):**
+- **Filesystem (`bots/<id>/`, `projects/<id>/`, `tasks/<id>/files/`):**
   Bot Markdown homes (`SOUL.md`, `MEMORY.md`, `memory/`, Tearoom-generated
   `AGENTS.md`/`CLAUDE.md`), Project shared reference directories, and per-Task
   artifact directories stay plain files so the owner, Bots, and Workers can
@@ -47,7 +47,7 @@ transactional state:
   known-author rules, content compaction, and idempotency fingerprints.
 - `src/store.rs` and `src/store/` own the workspace root, the Format-6
   `user_version` gate, `tearoom.sqlite` schema and WAL transactions, and
-  `bots/` / `projects/<id>/files/` / `tasks/<id>/files/` directory lifecycles.
+  `bots/` / `projects/<id>/` / `tasks/<id>/files/` directory lifecycles.
 - CLI, desktop, and collaboration layers depend on the Store seam, never on
   raw SQL queries outside Store APIs.
 

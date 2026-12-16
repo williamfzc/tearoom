@@ -29,7 +29,7 @@ environment through `herdr core`'s `terminal.run` `env` map (never wrapping
   `direct_project` (and legacy multi-Bot roster Projects keep one session per
   `(Project, Bot)` pair), with `TEAROOM_ACTOR=<bot-id>`,
   `TEAROOM_PROJECT=<project-id>`,
-  `TEAROOM_PROJECT_FILES=<workspace>/projects/<project-id>/files`, optional
+  [Project folder variables](../reference/storage-layout.md#file-contracts), optional
   `TEAROOM_HOME=<root>`, and `hc` labels `tearoom.workspace`, `tearoom.project`,
   and `tearoom.bot`.
 - **Task events route into the Bot's Direct Project mailbox (no `tr-t-*` cold

@@ -170,7 +170,7 @@ pub fn resolve_cwd(
 ) -> std::path::PathBuf {
     let files = match task_id {
         Some(id) => root.join("tasks").join(id).join("files"),
-        None => root.join("projects").join(project_id).join("files"),
+        None => crate::store::project_dir_at(root, project_id).join("files"),
     };
     match cwd {
         None => files,

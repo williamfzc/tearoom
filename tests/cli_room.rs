@@ -62,6 +62,75 @@ fn id(row: &Value) -> String {
 }
 
 #[test]
+fn project_folder_survives_rename_and_is_shared_by_task_lookups() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (project, task, bot) = seed(root);
+    let folder = root.join("workspace/projects").join(&project);
+    let show = || ok(root, &["project", "show", "--project", &project]);
+    let before = show();
+    assert_eq!(before["projectDir"], serde_json::json!(folder));
+    assert_eq!(before["filesDir"], serde_json::json!(folder.join("files")));
+    assert!(folder.join("files").is_dir());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    fs::create_dir(folder.join("My notes")).unwrap();
+    let note = folder.join("My notes/plan.md");
+    fs::write(&note, "shared").unwrap();
+    ok(
+        root,
+        &[
+            "project",
+            "update",
+            "--project",
+            &project,
+            "--title",
+            "Renamed",
+        ],
+    );
+    assert_eq!(show()["projectDir"], before["projectDir"]);
+    let custom = dir.path().join("Custom workspace");
+    fs::create_dir(&custom).unwrap();
+    ok(
+        root,
+        &[
+            "task",
+            "update",
+            "--task",
+            &task,
+            "--workspace",
+            custom.to_str().unwrap(),
+        ],
+    );
+    let bot_info = ok(root, &["bot", "show", "--bot", &bot]);
+    let direct = bot_info["directProjectId"].as_str().unwrap();
+    let output = cli(root)
+        .env("TEAROOM_ACTOR", &bot)
+        .env("TEAROOM_PROJECT", direct)
+        .env(
+            "TEAROOM_PROJECT_DIR",
+            root.join("workspace/projects").join(direct),
+        )
+        .args(["task", "show", "--task", &task])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let detail: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(detail["projectDir"], before["projectDir"]);
+    assert_eq!(detail["workspaceDir"], serde_json::json!(custom));
+    assert_eq!(fs::read_to_string(note).unwrap(), "shared");
+    let other = id(&ok(root, &["project", "create", "--title", "Other"]));
+    let other_dir = root.join("workspace/projects").join(&other);
+    assert!(!other_dir.join("My notes").exists());
+    ok(
+        root,
+        &["project", "delete", "--project", &project, "--confirm"],
+    );
+    assert!(!folder.exists());
+    assert!(custom.is_dir());
+    assert!(other_dir.is_dir());
+}
+
+#[test]
 fn bot_home_preserves_authorship_when_the_shell_drops_the_actor() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

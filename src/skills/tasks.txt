@@ -11,7 +11,10 @@ Projects & Records
   that Bot; `--to @owner` sends an update. Text containing `@name` is not
   addressing.
 - Put task scratch, logs, screenshots, and evidence in `$TEAROOM_TASK_FILES`.
-  Shared specifications belong in `$TEAROOM_PROJECT_FILES`.
+- Use `projectDir` from `tearoom task show --task <task>` or `tearoom project
+  show --project <project>` for shared notes and resources. Follow the existing
+  layout or organize it with the owner as needed. In Direct Chat the session's
+  `$TEAROOM_PROJECT_DIR` belongs to the chat, not the assigned Task's Project.
 
 Task lifecycle & handoffs
 - Handle a one-turn request in the conversation. Create a Task when work has

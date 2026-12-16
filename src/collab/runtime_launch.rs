@@ -13,19 +13,16 @@ impl HcRuntime {
         bot: &Bot,
         workspace_root: &Path,
     ) -> Result<()> {
+        let project_dir = crate::store::project_dir_at(workspace_root, project_id);
         let extra = [
             ("TEAROOM_WORKER", String::new()),
             ("TEAROOM_TASK", String::new()),
             ("TEAROOM_ACTOR", bot.id.clone()),
             ("TEAROOM_PROJECT", project_id.to_owned()),
+            ("TEAROOM_PROJECT_DIR", project_dir.display().to_string()),
             (
                 "TEAROOM_PROJECT_FILES",
-                workspace_root
-                    .join("projects")
-                    .join(project_id)
-                    .join("files")
-                    .display()
-                    .to_string(),
+                project_dir.join("files").display().to_string(),
             ),
             ("TEAROOM_HOME", workspace_root.display().to_string()),
         ];

@@ -34,7 +34,7 @@ use super::worker_pump::WorkerPump;
 use super::worker_runtime::{
     PromptResult, WorkerFacts, WorkerLaunch, WorkerLaunchFailure, WorkerRuntime,
 };
-use crate::core::{Worker, WorkerState};
+use crate::core::{Task, Worker, WorkerState};
 use crate::store::Store;
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -119,8 +119,9 @@ impl<R: WorkerRuntime> Dispatcher<R> {
 
     fn launch(&self, worker: &Worker, label: &str) -> Result<bool> {
         let inline_prompt = worker.uses_inline_prompt();
+        let task = self.store.resolve_task(&worker.task_id)?;
         let command = if inline_prompt {
-            let prompt = worker_prompt(&self.store, worker)?;
+            let prompt = worker_prompt(&self.store, worker, &task)?;
             substitute_prompt(&worker.command, &prompt)
         } else {
             worker.command.clone()
@@ -128,6 +129,16 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         let launch = WorkerLaunch {
             worker_id: worker.id.clone(),
             task_id: worker.task_id.clone(),
+            project_dir: self
+                .store
+                .project_dir(&task.project_id)
+                .display()
+                .to_string(),
+            project_files: self
+                .store
+                .project_files_dir(&task.project_id)
+                .display()
+                .to_string(),
             panel: worker.panel.clone(),
             command,
             cwd: worker.cwd.clone(),
@@ -249,7 +260,8 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         let Some(baseline) = baseline else {
             return self.settle(worker, WorkerState::Unconfirmed, None, None, None);
         };
-        let prompt = worker_prompt(&self.store, worker)?;
+        let task = self.store.resolve_task(&worker.task_id)?;
+        let prompt = worker_prompt(&self.store, worker, &task)?;
         // Commit the exact terminal and submit intent before writing the PTY.
         // An Agent can report before hc's reply, and restart may not resend.
         if let Err(err) = self.store.set_worker_running(
@@ -483,8 +495,7 @@ fn substitute_prompt(command: &[String], prompt: &str) -> Vec<String> {
         .collect()
 }
 
-fn worker_prompt(store: &Store, worker: &Worker) -> Result<String> {
-    let task = store.resolve_task(&worker.task_id)?;
+fn worker_prompt(store: &Store, worker: &Worker, task: &Task) -> Result<String> {
     let content = store
         .read_task(&worker.task_id, worker.prompt_seq.saturating_sub(1), None)?
         .into_iter()
@@ -495,7 +506,7 @@ fn worker_prompt(store: &Store, worker: &Worker) -> Result<String> {
         .as_str()
         .context("Worker prompt is missing")?;
     Ok(format!(
-        "You are a one-shot Tearoom Worker on Task #{} ({}). Use `\"$TEAROOM_CLI\" task show --task {}` for the Task description and `$TEAROOM_TASK_FILES` for its files. If you need recent context, use `\"$TEAROOM_CLI\" task read --task {} --tail 5` and widen only as needed. Keep reviewed files unchanged for a read-only assignment. Before ending, report results or blockers with `\"$TEAROOM_CLI\" worker report --text \"...\"`. If the caller says the launch wrapper records your output, return the result in the requested format.\n\nTask title: {}\n\nAssignment:\n{}",
+        "You are a one-shot Tearoom Worker on Task #{} ({}). Use `\"$TEAROOM_CLI\" task show --task {}` for the Task description, `$TEAROOM_TASK_FILES` for its files, and `$TEAROOM_PROJECT_DIR` for the owning Project's shared root (with `$TEAROOM_PROJECT_FILES` for shared attachments). If you need recent context, use `\"$TEAROOM_CLI\" task read --task {} --tail 5` and widen only as needed. Keep reviewed files unchanged for a read-only assignment. Before ending, report results or blockers with `\"$TEAROOM_CLI\" worker report --text \"...\"`. If the caller says the launch wrapper records your output, return the result in the requested format.\n\nTask title: {}\n\nAssignment:\n{}",
         task.number, task.id, task.id, task.id, task.title, brief,
     ))
 }

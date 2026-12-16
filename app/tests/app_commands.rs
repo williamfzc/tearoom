@@ -711,6 +711,50 @@ fn desktop_ipc_creates_a_project_before_bot_setup() {
 }
 
 #[test]
+fn desktop_opens_the_project_root_but_previews_only_attachments() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let sandbox = Sandbox::new();
+    let app = build_app();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let invoke = |command, args| invoke_json(&webview, command, args);
+    let created = invoke("project_create", json!({"title":"Shared notes"})).unwrap();
+    let project = identifier(&created);
+    let folder = sandbox.root.join("projects").join(project);
+    std::fs::write(folder.join("notes.txt"), "Project notes").unwrap();
+    assert!(invoke(
+        "project_file_preview",
+        json!({"project":project,"file":"notes.txt","mime":"text/plain"})
+    )
+    .is_err());
+
+    // Capture the native opener's argument without launching a file manager.
+    let opener = sandbox.temp.path().join(if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    });
+    std::fs::write(
+        &opener,
+        r#"#!/bin/sh
+printf '%s' "$1" > "$TEAROOM_HOME/opened"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    std::env::set_var("PATH", sandbox.temp.path());
+    let result = invoke("project_files_open", json!({"project":project}));
+    std::env::set_var("PATH", path);
+    result.unwrap();
+    let opened = std::fs::read_to_string(sandbox.root.join("opened")).unwrap();
+    assert_eq!(Path::new(&opened), folder.canonicalize().unwrap());
+}
+
+#[test]
 fn desktop_attachments_keep_bytes_and_scope_when_sending_without_text() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let _sandbox = Sandbox::new();

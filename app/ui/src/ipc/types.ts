@@ -44,6 +44,7 @@ export interface ProjectSummary {
   description?: string;
   bots: Id[];
   created: string;
+  projectDir: string;
   filesDir: string;
   needsYou: Need[];
   joinRecipe: string;

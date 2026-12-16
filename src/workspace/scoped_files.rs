@@ -69,7 +69,7 @@ pub async fn project_files_open(project: String) -> Result<(), String> {
     blocking(move || {
         let store = cached_store(&Store::workspace_root()?)?;
         let project = store.resolve_project(&project)?;
-        open(&scoped_dir(&store, &store.project_files_dir(&project.id))?)
+        open(&scoped_dir(&store, &store.project_dir(&project.id))?)
     })
     .await
 }
@@ -152,9 +152,9 @@ fn open(directory: &Path) -> Result<()> {
     let status = Command::new(opener)
         .arg(directory)
         .status()
-        .context("cannot open files folder")?;
+        .context("cannot open folder")?;
     if !status.success() {
-        bail!("open files folder failed with status {status}");
+        bail!("open folder failed with status {status}");
     }
     Ok(())
 }

@@ -36,6 +36,8 @@ impl WorkerRuntime for HcRuntime {
             [
                 ("TEAROOM_ACTOR", String::new()),
                 ("TEAROOM_PROJECT", String::new()),
+                ("TEAROOM_PROJECT_DIR", launch.project_dir.clone()),
+                ("TEAROOM_PROJECT_FILES", launch.project_files.clone()),
                 ("TEAROOM_HOME", launch.workspace.clone()),
                 ("TEAROOM_TASK", launch.task_id.clone()),
                 ("TEAROOM_TASK_FILES", launch.task_files.clone()),

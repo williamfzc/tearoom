@@ -76,7 +76,7 @@ See [agent-integration.md](docs/reference/agent-integration.md) for per-Agent la
 *Natural human-in-the-loop collaboration: talk to `@planner` like a teammate while it coordinates `@reviewer`, `@ops`, and isolated Workers across `#1`, `#2`, and `#3`.*
 
 - **Bots** live under `~/.tearoom/bots/<id>/` (`SOUL.md`, `MEMORY.md`, `memory/`, and generated `AGENTS.md` / `CLAUDE.md`) and own a warm **Direct Chat** plus optional closable **Side sessions**.
-- **Projects** hold indexed **Tasks** and shared deliverables under `projects/<id>/files/`. User Projects require zero upfront Bot wiring.
+- **Projects** hold indexed **Tasks** and a [shared folder](docs/reference/storage-layout.md#file-contracts) organized by the owner and Agents. User Projects require zero upfront Bot wiring.
 - **Tasks** track a title, completion criteria, tags, `assignees`, explicit status (`todo`, `in_progress`, `waiting`, `delivered`, `canceled`), owner Decision asks, a `files/` directory, and an append-only timeline. Comments wake assigned Bots and `@`-mentioned Bots through their Direct inbox.
 - **Workers** are stateless `Agent CLI + Prompt + cwd` runs bound to one Task. They report back to the Task, enqueue a callback to their caller, and close their PTY on settlement.
 - **Needs you** is derived live (never stored as a stale flag) from three explicit signals: unresolved owner Decisions (`ask`), live `blocked`/`error` terminals (`blocked`), and runtime recovery items (`attention`).

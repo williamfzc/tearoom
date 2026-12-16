@@ -267,9 +267,19 @@ pub(crate) fn detail_at(root: &std::path::Path, reference: &str) -> Result<Value
         |panel| states.get(panel).map(String::as_str),
     );
     let queued_messages = store.list_staged_messages(QueueScope::Project, &project.id)?;
-    Ok(
-        json!({"id": project.id, "number": project.number, "title": project.title, "description": project.description, "bots": project.bots, "directBotId": project.direct_bot_id, "sideBotId": project.side_bot_id, "created": project.created, "filesDir": store.project_files_dir(&project.id), "records": records, "recordCount": records.len(), "tasks": tasks, "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(), "botSessions": sessions, "botMailboxes": mailboxes, "queuedMessages": queued_messages, "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you, "joinRecipe": crate::collab::join_recipe(store.root(), project.number, &project.id)}),
-    )
+    Ok(json!({
+        "id": project.id, "number": project.number, "title": project.title,
+        "description": project.description, "bots": project.bots,
+        "directBotId": project.direct_bot_id, "sideBotId": project.side_bot_id,
+        "created": project.created,
+        "projectDir": store.project_dir(&project.id),
+        "filesDir": store.project_files_dir(&project.id),
+        "records": records, "recordCount": records.len(), "tasks": tasks,
+        "workers": workers.iter().filter(|w| tasks.iter().any(|t| t.id == w.task_id)).collect::<Vec<_>>(),
+        "botSessions": sessions, "botMailboxes": mailboxes, "queuedMessages": queued_messages,
+        "openAsks": open_asks, "openWakes": open_wakes, "needsYou": needs_you,
+        "joinRecipe": crate::collab::join_recipe(store.root(), project.number, &project.id),
+    }))
 }
 
 fn push_many(args: &mut Vec<String>, flag: &str, values: Option<Vec<String>>) {
@@ -338,6 +348,11 @@ mod tests {
             .unwrap();
 
         let detail = detail_at(dir.path(), &project.id).unwrap();
+        assert_eq!(detail["projectDir"], json!(store.project_dir(&project.id)));
+        assert_eq!(
+            detail["filesDir"],
+            json!(store.project_files_dir(&project.id))
+        );
         assert_eq!(detail["description"], "Core workspace routing");
         let needs = detail["needsYou"].as_array().unwrap();
         assert_eq!(needs.len(), 1);

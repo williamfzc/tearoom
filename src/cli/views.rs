@@ -118,6 +118,7 @@ pub(super) fn project_summary(
         "directBotId": project.direct_bot_id,
         "sideBotId": project.side_bot_id,
         "created": project.created,
+        "projectDir": store.project_dir(&project.id),
         "filesDir": store.project_files_dir(&project.id),
         "recordCount": records.len(),
         "latestSeq": records.last().map(|record| record.seq),
@@ -231,6 +232,7 @@ pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Va
     if let Some(branch) = crate::store::task_workspace::git_branch(&ws) {
         value["workspaceBranch"] = json!(branch);
     }
+    value["projectDir"] = json!(store.project_dir(&task.project_id));
     value["filesDir"] = json!(store.task_files_dir(&task.id));
     value["workers"] = serde_json::to_value(&workers)?;
     value["botSessions"] = json!(sessions);

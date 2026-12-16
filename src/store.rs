@@ -43,6 +43,10 @@ pub struct Store {
     conn: Arc<Mutex<Connection>>,
 }
 
+pub(crate) fn project_dir_at(root: &Path, id: &str) -> PathBuf {
+    root.join("projects").join(id)
+}
+
 impl Store {
     pub fn workspace_root() -> Result<PathBuf> {
         if let Some(home) = std::env::var_os("TEAROOM_HOME").filter(|v| !v.is_empty()) {
@@ -113,8 +117,11 @@ impl Store {
     pub fn db_path(&self) -> PathBuf {
         self.root.join("tearoom.sqlite")
     }
+    pub fn project_dir(&self, id: &str) -> PathBuf {
+        project_dir_at(self.root(), id)
+    }
     pub fn project_files_dir(&self, id: &str) -> PathBuf {
-        self.root.join("projects").join(id).join("files")
+        self.project_dir(id).join("files")
     }
     pub fn task_files_dir(&self, id: &str) -> PathBuf {
         self.root.join("tasks").join(id).join("files")
@@ -268,7 +275,7 @@ fn ensure_schema_extensions(conn: &mut Connection, root: &Path) -> Result<()> {
     }
     tx.commit()?;
     for project_id in created_dirs {
-        Store::ensure_dir(&root.join("projects").join(&project_id).join("files"))?;
+        Store::ensure_dir(&project_dir_at(root, &project_id).join("files"))?;
     }
     Ok(())
 }

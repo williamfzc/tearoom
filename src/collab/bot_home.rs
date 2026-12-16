@@ -65,7 +65,8 @@ fn generated_guide(bot: &Bot) -> String {
 - At the start of a new session, read `SOUL.md` in this directory for your role and boundaries before acting (and `MEMORY.md` when relevant).
 - In the commands below use `"$TEAROOM_CLI"` for `tearoom` to select the workspace's CLI binary.
 - When writing Records from outside this Bot home, pass `--as {id}` to keep authorship if the shell drops `TEAROOM_ACTOR`.
-- Keep task scratch and evidence in `$TEAROOM_TASK_FILES` and shared context in `$TEAROOM_PROJECT_FILES`.
+- Use `$TEAROOM_PROJECT_DIR` for this session's shared notes and resources. Follow the existing layout or organize it with the owner. Use `$TEAROOM_PROJECT_FILES` for attachments.
+- In Direct Chat, the session folder belongs to the chat. For a Task, use `projectDir` from `"$TEAROOM_CLI" task show --task <task>` for its Project and `filesDir` for Task evidence. For another Project, use `projectDir` from `"$TEAROOM_CLI" project show --project <project>`.
 
 ## Project mailbox
 - Your single Direct Project inbox (`tearoom project inbox --project <project>`) receives Direct Chat messages, Task handoffs (`task_assignment:<task>:<seq>`), Task comments (`task_note:<task>:<seq>`), Task wakes, and Worker completion callbacks (`worker:<id>`).
@@ -129,6 +130,9 @@ mod tests {
         );
         let agents = fs::read_to_string(home.join("AGENTS.md")).unwrap();
         assert!(agents.contains("TEAROOM_ACTOR=builder-12345678"));
+        assert!(agents.contains("TEAROOM_PROJECT_DIR"));
+        assert!(agents.contains("project show --project <project>"));
+        assert!(agents.contains("projectDir"));
         assert!(agents.contains("--as builder-12345678"));
         assert!(agents.contains("SOUL.md"));
         assert!(agents.contains("project inbox ack"));

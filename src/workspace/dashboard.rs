@@ -282,6 +282,7 @@ fn project_card(
         "id": project.id, "number": project.number, "title": project.title,
         "description": project.description,
         "bots": project.bots, "created": project.created,
+        "projectDir": store.project_dir(&project.id),
         "filesDir": store.project_files_dir(&project.id),
         "needsYou": needs,
         "joinRecipe": crate::collab::join_recipe(store.root(), project.number, &project.id),
