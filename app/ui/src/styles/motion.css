@@ -48,7 +48,44 @@ button:hover .direct-cue, button:focus-visible .direct-cue,
 .task-bot-row:hover .direct-cue { opacity: 1; color: var(--muted); }
 @media (hover: none), (pointer: coarse) { .direct-cue { opacity: 0.72; } }
 
+.bot-avatar { display: block; flex: none; border-radius: 50%; overflow: visible; }
+.bot-avatar-stack { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.bot-avatar-group { display: inline-flex; align-items: center; }
+.bot-avatar-group > .bot-avatar + .bot-avatar { margin-left: -4px; box-shadow: 0 0 0 1.5px var(--bg); }
+.bot-avatar-more { margin-left: 3px; font-size: var(--text-2xs); color: var(--faint); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.worker-count-chip {
+  font-size: var(--text-2xs); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 600;
+  color: var(--ink); background: var(--surface-subtle); padding: 0 5px; line-height: 16px; border-radius: 999px; flex: none;
+}
+.task-row-side > .task-signal-row {
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; overflow: visible; min-width: 0;
+}
+.task-signal-row > .task-live-text, .task-signal-row > .task-row-time, .task-signal-row > .needs-you-badge {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rail-task-actors { margin-left: auto; gap: 4px; }
+.rail-task-actors .worker-count-chip { background: var(--hover); padding: 0 4px; line-height: 15px; }
+.bot-orbit-g { transform-box: fill-box; transform-origin: center; }
+.bot-pebble-g { transform-box: fill-box; transform-origin: 50% 62%; }
+.bot-face-g { transform-box: fill-box; transform-origin: center; transition: transform 220ms var(--ease-out); }
+.bot-eyes-g { transform-box: fill-box; transform-origin: center; }
+
 @media (prefers-reduced-motion: no-preference) {
+  .rail-bot-item:hover .bot-eyes-g,
+  .rail-bot-item:focus-visible .bot-eyes-g,
+  .thread-empty:hover .bot-eyes-g,
+  .timeline-message:hover .bot-eyes-g { animation: bot-blink 340ms var(--ease-in-out) 1; }
+  .rail-bot-item:hover .bot-face-g,
+  .rail-bot-item:focus-visible .bot-face-g,
+  .thread-empty:hover .bot-face-g { transform: translateY(-0.7px); }
+  .bot-avatar.is-working .bot-orbit-g { animation: spin 1.6s linear infinite; }
+  .bot-avatar.is-working .bot-pebble-g { animation: bot-work-bob 0.95s var(--ease-in-out) infinite; animation-delay: var(--bot-phase, 0s); }
+  .bot-avatar.is-working .bot-face-g { animation: bot-think 1.9s var(--ease-in-out) infinite; animation-delay: var(--bot-phase, 0s); }
+  .bot-avatar.is-working .bot-eyes-g { animation: bot-idle-blink 4.2s var(--ease-in-out) infinite; animation-delay: var(--bot-phase, 0s); }
+  .bot-avatar.is-needs { animation: bot-needs-halo 2.2s var(--ease-in-out) infinite; }
+  .bot-avatar.is-needs .bot-pebble-g { animation: bot-needs-wiggle 2.2s var(--ease-in-out) infinite; animation-delay: var(--bot-phase, 0s); }
+  .bot-avatar.is-needs .bot-face-g { animation: bot-needs-look 2.2s var(--ease-in-out) infinite; animation-delay: var(--bot-phase, 0s); }
+
   .live-dot.is-working { animation: live-halo 1.7s var(--ease-in-out) infinite; }
   .live-dot.is-waking { animation: waking-breath 1.6s var(--ease-in-out) infinite; }
   .live-dot.is-needs { animation: warn-breath 2.8s var(--ease-in-out) infinite; }
@@ -89,6 +126,34 @@ button:hover .direct-cue, button:focus-visible .direct-cue,
   @keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
   @keyframes popover-in { from { opacity: 0; transform: translateY(-50%) translateX(4px); } to { opacity: 1; transform: translateY(-50%); } }
   @keyframes reply-flash { 0%, 30% { background: var(--active-tint); } 100% { background: transparent; } }
+  @keyframes bot-blink { 0%, 100% { transform: scaleY(1); } 45% { transform: scaleY(0.1); } }
+  @keyframes bot-idle-blink { 0%, 88%, 100% { transform: scaleY(1); } 93% { transform: scaleY(0.1); } }
+  @keyframes bot-work-bob {
+    0%, 100% { transform: translateY(0px) scale(1, 1); }
+    35% { transform: translateY(0.9px) scale(1.06, 0.93); }
+    70% { transform: translateY(-1.2px) scale(0.96, 1.05); }
+  }
+  @keyframes bot-think {
+    0%, 100% { transform: translate(0px, 0px) rotate(0deg); }
+    25% { transform: translate(2.8px, -0.9px) rotate(6deg); }
+    55% { transform: translate(-2.8px, -0.6px) rotate(-6deg); }
+    80% { transform: translate(1.2px, 0.5px) rotate(2deg); }
+  }
+  @keyframes bot-needs-wiggle {
+    0%, 58%, 100% { transform: translateY(0px) rotate(0deg); }
+    66% { transform: translateY(-1.5px) rotate(-14deg); }
+    76% { transform: translateY(-1.5px) rotate(13deg); }
+    86% { transform: translateY(-0.8px) rotate(-7deg); }
+    93% { transform: translateY(0px) rotate(3deg); }
+  }
+  @keyframes bot-needs-look {
+    0%, 58%, 100% { transform: translateY(0px); }
+    72% { transform: translateY(-1.1px); }
+  }
+  @keyframes bot-needs-halo {
+    0%, 100% { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--warn) 45%, transparent); }
+    50% { box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--warn) 16%, transparent); }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

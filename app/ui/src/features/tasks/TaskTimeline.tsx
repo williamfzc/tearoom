@@ -9,6 +9,7 @@ import { copyText, useContextMenu } from "../../components/ContextMenu";
 import { resolveAskOutcome } from "../../components/askState";
 import type { PreviewTarget } from "../../components/MediaPreview";
 import { Icon } from "../../components/Icon";
+import { BotAvatar } from "../../components/BotAvatar";
 import { jumpToRecord, ReplyReference } from "../../components/Reply";
 import { RichText, type TaskLinkProps } from "../../components/RichText";
 
@@ -109,7 +110,9 @@ const Message = memo(function Message({ record, bots, taskId, recordsById, onRep
       ]);
     }}>
     <span className="timeline-rail">
-      <span className="timeline-avatar" aria-hidden="true">{initials(who.replace(/^@/, ""))}</span>
+      {owner
+        ? <span className="timeline-avatar" aria-hidden="true">{initials(who.replace(/^@/, ""))}</span>
+        : <BotAvatar name={who.replace(/^@/, "")} size={22} className="timeline-avatar is-bot" />}
     </span>
     <div className="timeline-content">
       <div className="timeline-head">

@@ -102,7 +102,7 @@ export function BotDirectPage(props: Props) {
 
   const activeThread = bot.threads?.find((t) => t.id === threadId);
   const project: ProjectDetail = directProject || {
-    id: threadId, number: 0, title: activeThread?.title || bot.name, bots: [bot.id], created: "", filesDir: "", needsYou: [], joinRecipe: "",
+    id: threadId, number: 0, title: activeThread?.title || bot.name, bots: [bot.id], created: "", projectDir: "", filesDir: "", needsYou: [], joinRecipe: "",
     counts: { needsYou: 0, activeWorkers: 0, todo: 0, inProgress: 0, waiting: 0, delivered: 0, canceled: 0 }, tasks: [], botSessions: [],
   };
   const scheduleCount = threadId === bot.directProjectId ? (directProject?.openWakes?.length ?? 0) : 0;

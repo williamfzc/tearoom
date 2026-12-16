@@ -87,6 +87,7 @@
 .timeline-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: var(--text-xs); line-height: 1.45; }
 .timeline-author { font-weight: 600; color: var(--ink); }
 .timeline-avatar { width: 22px; height: 22px; border-radius: var(--radius-sm); display: inline-grid; place-items: center; background: var(--surface-subtle); color: var(--muted); font-size: 10px; font-weight: 600; box-shadow: 0 0 0 2px var(--sheet-bg); }
+.timeline-avatar.is-bot { background: none; border-radius: 50%; }
 .timeline-message.is-owner .timeline-avatar { border-radius: 50%; background: var(--btn-primary-bg); color: var(--btn-primary-ink); }
 .timeline-reply-action { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
 .timeline-message:hover .timeline-reply-action, .timeline-message:focus-within .timeline-reply-action, .timeline-reply-action:focus-visible { opacity: 1; }

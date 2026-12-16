@@ -4,7 +4,7 @@
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { botLiveState, deliveryHint } from "../../state/liveState";
-import { formatClockTime, formatFullTime, initials, wakeScheduleLabel } from "../../presentation";
+import { formatClockTime, formatFullTime, wakeScheduleLabel } from "../../presentation";
 import { idempotency, transport } from "../../ipc/transport";
 import type { AttachmentRef, BotSession, BotSummary, OpenAsk, ProjectDetail, QueuedMessageDto, RecordContent, RecordDto, TaskSummary } from "../../ipc/types";
 import { Composer, type ComposerHandle } from "../../components/Composer";
@@ -13,6 +13,7 @@ import { AttachmentLinks } from "../../components/Attachments";
 import { copyText, useContextMenu } from "../../components/ContextMenu";
 import { askReplyTarget, resolveActiveAskIndex, resolveAskOutcome } from "../../components/askState";
 import { Icon } from "../../components/Icon";
+import { BotAvatar } from "../../components/BotAvatar";
 import { useConfirm } from "../../components/WorkspaceDialog";
 import { normalizeActivityTrail } from "../../components/LiveActivityStream";
 import type { PreviewTarget } from "../../components/MediaPreview";
@@ -218,7 +219,7 @@ export function ThreadRecords({ timeline, visiblePending = [], loading, project,
   return <>
     {!timeline.length && !visiblePending.length && !(project.openAsks?.length) && (loading
       ? <div className="loading-skeleton" aria-label="Loading conversation" role="status"><div className="skeleton-line is-short" /><div className="skeleton-line is-long" /><div className="skeleton-line is-med" /></div>
-      : <div className="thread-empty"><span className="thread-empty-avatar">{members.length === 1 ? initials(members[0]!.name) : "T"}</span><h2 className="thread-empty-title">{members.length === 1 ? `@${members[0]!.name}` : "Your team"}</h2><p className="muted">Send a message to start.</p></div>)}
+      : <div className="thread-empty">{members.length === 1 ? <BotAvatar name={members[0]!.name} size={44} className="thread-empty-avatar is-bot" /> : <span className="thread-empty-avatar">T</span>}<h2 className="thread-empty-title">{members.length === 1 ? `@${members[0]!.name}` : "Your team"}</h2><p className="muted">Send a message to start.</p></div>)}
     {timeline.map((entry: ThreadTimelineItem) => <Record key={entry.record.seq} record={entry.record} openAsk={entry.kind === "ask" ? entry.ask : undefined} onFocusAsk={onFocusAsk} entering={Boolean(isEntering?.(entry.record.seq))} project={project.id} names={names} links={links} wakes={wakes} recordMap={recordMap} askOutcome={resolveAskOutcome(entry.record.seq, Array.from(recordMap.values()))} multiBot={multiBot} composer={composer} onOpenFile={onOpenFile} act={act} onWakeTerminal={onWakeTerminal} />)}
     {visiblePending.map((item: { key: string; text: string; attachmentCount?: number }) => <article key={item.key} className="record-card is-owner is-pending"><div className="record-head"><span className="record-author is-owner">You</span><span className="record-sending inline-loading is-compact"><Icon name="spinner" size={11} className="spin-icon" />Sending…</span></div><RichText className="record-text" text={pendingDisplayText(item)} {...links} /></article>)}
   </>;
