@@ -207,6 +207,7 @@ export const transport = {
     taskDetail: (args: Args<"task_detail">) => callOnHost(hostKey, "task_detail", args),
     taskRecords: (args: Args<"task_records">) => callOnHost(hostKey, "task_records", args),
     workerList: (args: Args<"worker_list">) => callOnHost(hostKey, "worker_list", args),
+    workerStop: (args: Args<"worker_stop">) => callOnHost(hostKey, "worker_stop", args),
     panelInfo: (args: PanelTarget & { includeContext?: boolean }) => callOnHost(hostKey, "panel_info", args),
     openTerminal: (target: PanelTarget, cols: number, rows: number, handlers: TerminalHandlers): Promise<TerminalHandle> =>
       isTauriRuntime() ? tauriOpenTerminal(target, cols, rows, handlers, hostKey) : httpOpenTerminal(target, cols, rows, handlers),

@@ -5,21 +5,18 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::broadcast;
 use url::Url;
 
 const HTTPS_COOKIE: &str = "__Host-tearoom_session";
 const HTTP_COOKIE: &str = "tearoom_session";
-const WS_TICKET_TTL: Duration = Duration::from_secs(30);
 const DEVICE_COOKIE_AGE_SECS: u64 = 365 * 24 * 60 * 60;
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -91,44 +88,8 @@ impl GatewayState {
         })
     }
 
-    pub fn issue_ws_ticket(&self, device_id: String) -> Result<String, ApiError> {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|_| {
-            api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "could not issue ws ticket",
-            )
-        })?;
-        let raw = URL_SAFE_NO_PAD.encode(bytes);
-        let hash: [u8; 32] = Sha256::digest(raw.as_bytes()).into();
-        let now = Instant::now();
-        let mut guard = self.ws_tickets.lock().unwrap_or_else(|e| e.into_inner());
-        guard.retain(|_, ticket| now < ticket.expires_at);
-        guard.insert(
-            hash,
-            WsTicket {
-                device_id,
-                expires_at: now + WS_TICKET_TTL,
-            },
-        );
-        Ok(raw)
-    }
-
     pub fn workspace_id(&self) -> Option<String> {
         crate::store::Store::workspace_id_at(&self.workspace_root)
-    }
-
-    pub fn consume_ws_ticket(&self, raw: &str) -> Option<String> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let hash: [u8; 32] = Sha256::digest(trimmed.as_bytes()).into();
-        let now = Instant::now();
-        let mut guard = self.ws_tickets.lock().unwrap_or_else(|e| e.into_inner());
-        let ticket = guard.remove(&hash)?;
-        guard.retain(|_, entry| now < entry.expires_at);
-        (now < ticket.expires_at).then_some(ticket.device_id)
     }
 }
 
@@ -169,17 +130,33 @@ pub async fn require_auth(
     mut request: Request,
     next: Next,
 ) -> Response {
-    match authenticate_headers(&state, request.headers()) {
-        Some(device_id) => {
-            request.extensions_mut().insert(AuthDevice(device_id));
-            next.run(request).await
-        }
-        None => api_error(
+    let Some(device_id) = authenticate_headers(&state, request.headers()) else {
+        return api_error(
             StatusCode::UNAUTHORIZED,
             "Pair this client with `tearoom server pair` first.",
         )
-        .into_response(),
+        .into_response();
+    };
+    if let Some(expected) = request
+        .headers()
+        .get("x-tearoom-workspace-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        let observed = state.workspace_id().unwrap_or_default();
+        if observed != expected {
+            let msg =
+                format!("Workspace mismatch: server serves `{observed}` instead of `{expected}`.");
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": msg, "workspaceId": observed })),
+            )
+                .into_response();
+        }
     }
+    request.extensions_mut().insert(AuthDevice(device_id));
+    next.run(request).await
 }
 
 pub fn authenticate_headers(state: &GatewayState, headers: &HeaderMap) -> Option<String> {
@@ -243,10 +220,11 @@ pub async fn ws_ticket(
 ) -> Result<Json<Value>, ApiError> {
     let device_id = authenticate_headers(&state, &headers)
         .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "Authentication required."))?;
-    let ticket = state.issue_ws_ticket(device_id)?;
-    Ok(Json(
-        json!({ "ticket": ticket, "expiresIn": WS_TICKET_TTL.as_secs() }),
-    ))
+    let ticket = super::terminal_ws::issue_ws_ticket(&state, device_id)?;
+    Ok(Json(json!({
+        "ticket": ticket,
+        "expiresIn": super::terminal_ws::WS_TICKET_TTL.as_secs()
+    })))
 }
 
 pub fn api_error(status: StatusCode, message: impl Into<String>) -> ApiError {

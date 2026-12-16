@@ -108,6 +108,7 @@ impl RemoteTerminalState {
             .http()
             .post(&ticket_url)
             .bearer_auth(&host.token)
+            .header("X-Tearoom-Workspace-Id", workspace_id)
             .send()
             .await
             .with_context(|| format!("Request WS ticket from {}", host.origin))?;
@@ -180,7 +181,15 @@ impl RemoteTerminalState {
                             }
                         }
                     }
-                    Ok(Message::Close(_)) => break,
+                    Ok(Message::Close(frame)) => {
+                        if let Some(reason) = frame
+                            .map(|f| f.reason.to_string())
+                            .filter(|r| !r.is_empty())
+                        {
+                            closed_reason = Some(reason);
+                        }
+                        break;
+                    }
                     Err(err) => {
                         closed_reason = Some(format!("Remote terminal disconnected: {err}"));
                         break;

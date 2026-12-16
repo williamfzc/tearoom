@@ -254,7 +254,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     const run = generation.current;
     setActionDisabled(true);
     try {
-      await transport.workerStop({ worker: target.worker });
+      await transport.forHost(sessionRef.current?.hostKey ?? "local").workerStop({ worker: target.worker });
       if (run === generation.current) setFeedback("Stop requested.");
     } catch (error) {
       if (run === generation.current) setFeedback(errorText(error));

@@ -1,5 +1,46 @@
 //! Dedicated per-connection WebSocket bridge over `hc` `PanelStream`.
-use super::auth::{api_error, GatewayState};
+use super::auth::{api_error, ApiError, GatewayState, WsTicket};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use sha2::{Digest, Sha256};
+use std::time::Instant;
+
+pub const WS_TICKET_TTL: Duration = Duration::from_secs(30);
+
+pub fn issue_ws_ticket(state: &GatewayState, device_id: String) -> Result<String, ApiError> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| {
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not issue ws ticket",
+        )
+    })?;
+    let raw = URL_SAFE_NO_PAD.encode(bytes);
+    let hash: [u8; 32] = Sha256::digest(raw.as_bytes()).into();
+    let now = Instant::now();
+    let mut guard = state.ws_tickets.lock().unwrap_or_else(|e| e.into_inner());
+    guard.retain(|_, ticket| now < ticket.expires_at);
+    guard.insert(
+        hash,
+        WsTicket {
+            device_id,
+            expires_at: now + WS_TICKET_TTL,
+        },
+    );
+    Ok(raw)
+}
+
+fn consume_ws_ticket(state: &GatewayState, raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let hash: [u8; 32] = Sha256::digest(trimmed.as_bytes()).into();
+    let now = Instant::now();
+    let mut guard = state.ws_tickets.lock().unwrap_or_else(|e| e.into_inner());
+    let ticket = guard.remove(&hash)?;
+    guard.retain(|_, entry| now < entry.expires_at);
+    (now < ticket.expires_at).then_some(ticket.device_id)
+}
 use crate::hc::attach::{attach, PanelEvent, PanelStream};
 use crate::hc::HcClient;
 use crate::workspace::terminal_target::{Target, WakeTarget};
@@ -54,12 +95,18 @@ pub async fn terminal_ws(
     Query(query): Query<TicketQuery>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, super::auth::ApiError> {
-    let Some(device_id) = state.consume_ws_ticket(&query.ticket) else {
+    let Some(device_id) = consume_ws_ticket(&state, &query.ticket) else {
         return Err(api_error(
             StatusCode::UNAUTHORIZED,
             "invalid or expired terminal ticket",
         ));
     };
+    if !state.pairings.is_device_active(&device_id).unwrap_or(false) {
+        return Err(api_error(
+            StatusCode::UNAUTHORIZED,
+            "device pairing revoked",
+        ));
+    }
     Ok(ws.on_upgrade(move |socket| serve_socket(state, device_id, socket)))
 }
 
@@ -184,5 +231,11 @@ async fn serve_socket(state: GatewayState, device_id: String, mut socket: WebSoc
 
 async fn send_close_msg(socket: &mut WebSocket, reason: &str) -> Result<(), axum::Error> {
     let payload = json!({ "t": "close", "reason": reason }).to_string();
-    socket.send(Message::Text(payload.into())).await
+    let _ = socket.send(Message::Text(payload.into())).await;
+    socket
+        .send(Message::Close(Some(CloseFrame {
+            code: 1000,
+            reason: reason.to_owned().into(),
+        })))
+        .await
 }

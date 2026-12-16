@@ -68,7 +68,7 @@ export function classifyHostError(error: unknown): HostStatus {
   if (message.includes("workspace mismatch") || message.includes("now serves workspace") || message.includes("blocked:")) {
     return "mismatch";
   }
-  if (message.includes("revoked") || message.includes("expired") || message.includes("401")) {
+  if (message.includes("revoked") || message.includes("expired") || message.includes("401") || message.includes("pair this client")) {
     return "revoked";
   }
   return "offline";

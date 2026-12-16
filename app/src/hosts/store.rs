@@ -167,3 +167,11 @@ pub fn default_host_label(origin: &str) -> String {
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_else(|| origin.to_owned())
 }
+
+pub fn req_str(body: &serde_json::Value, key: &str, msg: &str) -> Result<String> {
+    body[key]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .with_context(|| msg.to_owned())
+}

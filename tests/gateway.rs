@@ -412,10 +412,31 @@ async fn bearer_auth_ws_ticket_single_use_and_sse_revision_bump() {
     .unwrap();
     let reply = ws.next().await.unwrap().unwrap();
     assert!(matches!(reply, Message::Text(t) if t.contains("\"close\"")));
+    // Standard WS CloseFrame follows the JSON close notice.
+    let close_frame = ws.next().await.unwrap().unwrap();
+    assert!(
+        matches!(close_frame, Message::Close(Some(ref cf)) if u16::from(cf.code) == 1000),
+        "expected standard CloseFrame 1000, got: {close_frame:?}"
+    );
 
     // Replaying the same ticket must fail WS upgrade with 401.
     let replay = tokio_tungstenite::connect_async(&ws_url).await;
     assert!(replay.is_err());
+
+    // Issue a fresh WS ticket, revoke the device BEFORE upgrade, and verify upgrade fails.
+    let mut ticket_stream2 = tokio::net::TcpStream::connect(addr).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut ticket_stream2, ticket_req.as_bytes())
+        .await
+        .unwrap();
+    let mut resp2 = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut ticket_stream2, &mut resp2)
+        .await
+        .unwrap();
+    let pre_revoke_ticket = serde_json::from_str::<Value>(resp2.split("\r\n\r\n").nth(1).unwrap())
+        .unwrap()["ticket"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     // Open SSE stream over TCP and verify initial revision + bump after SQLite write.
     let mut sse_stream = tokio::net::TcpStream::connect(addr).await.unwrap();
@@ -434,8 +455,16 @@ async fn bearer_auth_ws_ticket_single_use_and_sse_revision_bump() {
     let next_chunk = read_until_contains(&mut sse_stream, "\"revision\":2").await;
     assert!(next_chunk.contains("event: change"), "got: {next_chunk}");
 
-    // Revoking device makes HTTP reject immediately.
+    // Revoking device makes HTTP reject immediately and invalidates pre-issued WS tickets.
     assert!(pairings.revoke_device(&device_id).unwrap());
+    let revoked_ws = tokio_tungstenite::connect_async(&format!(
+        "ws://{addr}/ws/terminal?ticket={pre_revoke_ticket}"
+    ))
+    .await;
+    assert!(
+        revoked_ws.is_err(),
+        "ticket issued before revocation must not upgrade"
+    );
     let mut post_revoke = tokio::net::TcpStream::connect(addr).await.unwrap();
     let check_req = format!(
         "GET /api/session HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {bearer}\r\nConnection: close\r\n\r\n"
@@ -533,6 +562,7 @@ async fn workspace_id_is_stable_across_reopen_and_changes_on_replacement() {
     assert_ne!(second_id, first_id);
 
     let after_replace = app
+        .clone()
         .oneshot(
             Request::get("/api/session")
                 .header(header::HOST, "127.0.0.1:7761")
@@ -546,4 +576,21 @@ async fn workspace_id_is_stable_across_reopen_and_changes_on_replacement() {
         json_body(after_replace).await["workspaceId"],
         json!(second_id)
     );
+
+    // Direct RPC carrying the old X-Tearoom-Workspace-Id is rejected with 409 Conflict.
+    let conflict = app
+        .oneshot(
+            Request::post("/api/rpc/workspace_snapshot")
+                .header(header::HOST, "127.0.0.1:7761")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header("X-Tearoom-Workspace-Id", &first_id)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    let conflict_json = json_body(conflict).await;
+    assert_eq!(conflict_json["workspaceId"], json!(second_id));
 }

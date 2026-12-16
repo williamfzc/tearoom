@@ -66,7 +66,8 @@ async fn pair_rpc_and_block_writes_when_remote_workspace_is_replaced() {
         Some(expected_ws_id.as_str())
     );
 
-    // Replace the server's Store at the exact same address.
+    // Replace the server's Store at the exact same address WITHOUT calling check() first.
+    // Even with Continuity::Verified cached in memory, direct rpc() must be blocked via 409.
     std::fs::remove_file(server_dir.path().join("tearoom.sqlite")).unwrap();
     let _ = std::fs::remove_file(server_dir.path().join("tearoom.sqlite-wal"));
     let _ = std::fs::remove_file(server_dir.path().join("tearoom.sqlite-shm"));
@@ -74,17 +75,6 @@ async fn pair_rpc_and_block_writes_when_remote_workspace_is_replaced() {
     let new_ws_id = replacement.workspace_id().unwrap();
     assert_ne!(new_ws_id, expected_ws_id);
     drop(replacement);
-
-    // Continuity check catches replacement and blocks subsequent RPC writes.
-    let mismatch = runtime
-        .check(client_dir.path(), &expected_ws_id)
-        .await
-        .unwrap();
-    assert_eq!(mismatch.status, "mismatch");
-    assert_eq!(
-        mismatch.observed_workspace_id.as_deref(),
-        Some(new_ws_id.as_str())
-    );
 
     let blocked = runtime
         .rpc(
@@ -96,9 +86,20 @@ async fn pair_rpc_and_block_writes_when_remote_workspace_is_replaced() {
         .await;
     assert!(
         blocked.is_err(),
-        "write must be blocked on workspace mismatch"
+        "direct write must be blocked on workspace mismatch"
     );
     assert!(blocked.unwrap_err().to_string().contains("Blocked:"));
+
+    // Subsequent check() also confirms mismatch and observed replacement ID.
+    let mismatch = runtime
+        .check(client_dir.path(), &expected_ws_id)
+        .await
+        .unwrap();
+    assert_eq!(mismatch.status, "mismatch");
+    assert_eq!(
+        mismatch.observed_workspace_id.as_deref(),
+        Some(new_ws_id.as_str())
+    );
 
     // Removing the host cleans up local storage and revokes the device on the server.
     runtime

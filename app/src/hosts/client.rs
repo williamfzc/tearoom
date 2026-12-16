@@ -1,7 +1,7 @@
 //! HTTP client and workspace_id continuity guard for paired remote Tearoom servers.
 //! Refuses RPC writes if the remote server's workspace_id changes or pairing is revoked.
 use super::store::{
-    default_host_label, get_host, parse_invite_url, remove_host, upsert_host, HostHealth,
+    default_host_label, get_host, parse_invite_url, remove_host, req_str, upsert_host, HostHealth,
     HostSummary, StoredHost,
 };
 use anyhow::{bail, Context, Result};
@@ -146,10 +146,10 @@ impl HostRuntime {
     }
 
     async fn verify_host(&self, host: &StoredHost) -> Result<HostHealth> {
-        let url = format!("{}/api/session", host.origin);
+        let id = &host.workspace_id;
         let resp = match self
             .client
-            .get(&url)
+            .get(format!("{}/api/session", host.origin))
             .timeout(CHECK_TIMEOUT)
             .bearer_auth(&host.token)
             .send()
@@ -157,59 +157,58 @@ impl HostRuntime {
         {
             Ok(resp) => resp,
             Err(err) => {
-                self.clear_continuity(&host.workspace_id);
-                let msg = format!("Cannot reach {}: {err}", host.origin);
+                self.clear_continuity(id);
                 return Ok(HostHealth::new(
-                    &host.workspace_id,
+                    id,
                     "offline",
-                    Some(msg),
+                    Some(format!("Cannot reach {}: {err}", host.origin)),
                     None,
                 ));
             }
         };
+        let status = resp.status();
+        let code = status.as_u16();
         let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-        if body["paired"].as_bool() != Some(true) {
-            self.clear_continuity(&host.workspace_id);
-            let msg = "This device pairing was revoked on the remote server.".into();
+        if code != 401 && !status.is_success() {
+            self.clear_continuity(id);
+            let msg = body["error"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("Remote server returned HTTP {code}"));
+            return Ok(HostHealth::new(id, "offline", Some(msg), None));
+        }
+        if code == 401 || body["paired"].as_bool() != Some(true) {
+            self.clear_continuity(id);
             return Ok(HostHealth::new(
-                &host.workspace_id,
+                id,
                 "revoked",
-                Some(msg),
+                Some("This device pairing was revoked on the remote server.".into()),
                 None,
             ));
         }
         let observed = body["workspaceId"].as_str().unwrap_or("").to_owned();
-        if observed != host.workspace_id {
+        if observed != *id {
             self.set_continuity(
-                &host.workspace_id,
+                id,
                 Continuity::Mismatch {
                     observed: observed.clone(),
                 },
             );
-            let msg = format!(
-                "Workspace mismatch: {} now serves `{observed}` instead of `{}`. Writes are blocked.",
-                host.origin, host.workspace_id
-            );
-            let obs = (!observed.is_empty()).then_some(observed);
+            let msg = format!("Workspace mismatch: {} now serves `{observed}` instead of `{id}`. Writes are blocked.", host.origin);
             return Ok(HostHealth::new(
-                &host.workspace_id,
+                id,
                 "mismatch",
                 Some(msg),
-                obs,
+                (!observed.is_empty()).then_some(observed),
             ));
         }
         self.set_continuity(
-            &host.workspace_id,
+            id,
             Continuity::Verified {
                 origin: host.origin.clone(),
             },
         );
-        Ok(HostHealth::new(
-            &host.workspace_id,
-            "online",
-            None,
-            Some(observed),
-        ))
+        Ok(HostHealth::new(id, "online", None, Some(observed)))
     }
 
     pub async fn rpc(
@@ -232,6 +231,7 @@ impl HostRuntime {
             .client
             .post(&url)
             .bearer_auth(&host.token)
+            .header("X-Tearoom-Workspace-Id", workspace_id)
             .json(&args)
             .send()
             .await
@@ -241,14 +241,22 @@ impl HostRuntime {
             })?;
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+        if status.as_u16() == 409 {
+            let observed = body["workspaceId"].as_str().unwrap_or("").to_owned();
+            self.set_continuity(
+                workspace_id,
+                Continuity::Mismatch {
+                    observed: observed.clone(),
+                },
+            );
+            bail!("Blocked: {} now serves workspace `{observed}` instead of `{workspace_id}`. Remove and pair again explicitly.", host.origin);
+        }
         if status.as_u16() == 401 {
             self.clear_continuity(workspace_id);
-            bail!(
-                "{}",
-                body["error"]
-                    .as_str()
-                    .unwrap_or("Remote pairing was revoked or expired.")
-            );
+            let detail = body["error"]
+                .as_str()
+                .unwrap_or("Remote pairing was revoked or expired.");
+            bail!("Remote pairing revoked (401): {detail}");
         }
         if !status.is_success() {
             bail!(
@@ -287,12 +295,4 @@ impl HostRuntime {
     fn clear_continuity(&self, workspace_id: &str) {
         self.lock_continuity().remove(workspace_id);
     }
-}
-
-fn req_str(body: &Value, key: &str, msg: &str) -> Result<String> {
-    body[key]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .with_context(|| msg.to_owned())
 }
