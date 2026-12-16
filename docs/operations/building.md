@@ -4,7 +4,7 @@ title: Building and testing
 description: Build the CLI, desktop app and headless server and run their verification suites.
 resource: Makefile
 tags: [runbook, build, testing]
-timestamp: 2026-12-15
+timestamp: 2026-12-17
 ---
 
 # Building and testing
@@ -76,16 +76,36 @@ when the Store exists. It cannot restart itself after the host reboots.
 
 Use Rust, Zig 0.16, Node.js 24, and the pnpm version pinned in
 [`app/ui/package.json`](../../app/ui/package.json). The browser checks under
-`scripts/` still install with npm. Run `make app-dev` from
-the repository root. Vite serves the renderer at `127.0.0.1:1420` with HMR.
-Rust edits rebuild the desktop and companion CLI and restart the window.
-The pinned Tauri CLI is fetched through npm on first use. An already running
-collaboration service keeps its current process.
+`scripts/` still install with npm.
+
+For interactive UI work, always use **live hot reload (Vite HMR)** instead of
+launching `target/debug/tearoom-app`:
+
+- **Standard (`make app-dev`):** Run `make app-dev` from the repository root.
+  Vite serves `app/ui/` at `http://127.0.0.1:1420` with instant HMR for `.tsx`
+  and `.css` edits; Rust edits rebuild the desktop and companion CLI and restart
+  the window. The pinned Tauri CLI is fetched through npm on first use, and an
+  already running collaboration service keeps its current process.
+- **Direct Vite + Cargo (when `pnpm` shim/corepack is broken or `tauri dev` is
+  unwanted):**
+
+  ```bash
+  # Terminal 1: Vite HMR server
+  (cd app/ui && ./node_modules/.bin/vite --host 127.0.0.1 --port 1420 --strictPort)
+
+  # Terminal 2: Tauri dev binary without embedded dist (loads devUrl)
+  cargo run --locked --manifest-path app/Cargo.toml --no-default-features
+  ```
+
+  If a corporate `HTTP_PROXY`/`HTTPS_PROXY` is set and you have paired LAN/VPN
+  servers, pass `NO_PROXY="10.0.0.0/8,127.0.0.1,localhost"` when launching so
+  host RPC and WebSocket terminals connect directly.
 
 The development window uses the configured Tearoom workspace (see
-[storage layout](../reference/storage-layout.md)). `make app-build` builds
-the renderer into `app/dist/` and compiles the debug desktop binary (without
-`custom-protocol`, expecting `devUrl` from `make app-dev`).
+[storage layout](../reference/storage-layout.md)). Because `app/Cargo.toml`
+enables `custom-protocol` by default, `make app-build` compiles a standalone
+debug binary (`target/debug/tearoom-app`) with `app/dist/` embedded (no HMR);
+only `--no-default-features` connects to `devUrl` (`http://127.0.0.1:1420`).
 
 To build a standalone release desktop executable with `app/dist/` embedded:
 

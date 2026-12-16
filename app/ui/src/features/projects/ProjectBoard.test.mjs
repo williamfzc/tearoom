@@ -42,12 +42,12 @@ const render = (tasks) => renderToStaticMarkup(React.createElement(ProjectBoard,
 }));
 const openGroups = (html) => (html.match(/<details class="task-group" open="">/g) || []).length;
 
-test("a board with only finished Tasks collapses Done and Canceled", () => {
+test("a board with only finished Tasks shows recent Done and keeps Canceled collapsed", () => {
   const html = render([
     task({ id: "done-1", title: "Shipped", status: "delivered" }),
     task({ id: "canceled-1", title: "Dropped", status: "canceled" }),
   ]);
-  assert.equal(openGroups(html), 0);
+  assert.equal(openGroups(html), 1);
   assert.match(html, /<span>Done 1<\/span>/);
   assert.match(html, /<span>Canceled 1<\/span>/);
 });
@@ -58,14 +58,15 @@ test("an idle board shows the All clear panel without a duplicate Create Task bu
   assert.doesNotMatch(html, />Create [Tt]ask<\/button>/);
 });
 
-test("an open Task keeps the idle panel away and Done collapsed", () => {
+test("an open Task keeps the idle panel away and caps default Done preview at 5", () => {
   const html = render([
-    task({ id: "todo-1", title: "Open", status: "todo" }),
-    task({ id: "done-1", title: "Shipped", status: "delivered" }),
+    task({ id: "todo-1", number: 1, title: "Open", status: "todo" }),
+    ...[2, 3, 4, 5, 6, 7].map((n) => task({ id: `done-${n}`, number: n, title: `Shipped ${n}`, status: "delivered" })),
   ]);
   assert.doesNotMatch(html, /All clear/);
-  assert.equal(openGroups(html), 1);
+  assert.equal(openGroups(html), 2);
   assert.match(html, /<span>To do 1<\/span>/);
+  assert.match(html, /Show 1 more/);
 });
 
 test("a project with no Tasks keeps the existing empty state", () => {
@@ -81,12 +82,13 @@ test("filter bar stays hidden for small boards (<5 Tasks) and appears at 5+ Task
   assert.match(large, /class="task-filters"/);
 });
 
-test("the default plan marks finished groups collapsed and the board idle", () => {
+test("the default plan shows recent Done (limit 5), collapses Canceled, and marks the board idle", () => {
   const result = plan([
     task({ id: "done-1", status: "delivered" }),
     task({ id: "canceled-1", status: "canceled" }),
   ]);
-  assert.equal(group(result, "delivered").defaultOpen, false);
+  assert.equal(group(result, "delivered").defaultOpen, true);
+  assert.equal(group(result, "delivered").defaultLimit, 5);
   assert.equal(group(result, "delivered").forceOpen, false);
   assert.equal(group(result, "canceled").defaultOpen, false);
   assert.equal(group(result, "canceled").forceOpen, false);
@@ -114,7 +116,7 @@ test("the Delivered status filter forces Done open", () => {
     task({ id: "canceled-1", status: "canceled" }),
   ], { status: "delivered" });
   assert.equal(group(result, "delivered").forceOpen, true);
-  assert.equal(group(result, "delivered").defaultOpen, false);
+  assert.equal(group(result, "delivered").defaultOpen, true);
   assert.equal(result.idle, false);
 });
 

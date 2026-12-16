@@ -89,7 +89,7 @@ function ProjectDescriptionEditor({ project, description, onStopEdit, onRefresh,
     }} />;
 }
 
-function ProjectMenu({ project, hostLabel, hasDescription, onEditDescription, onDelete, onError }: Pick<Props, "project" | "hostLabel" | "onDelete" | "onError"> & { hasDescription: boolean; onEditDescription: () => void }) {
+function ProjectMenu({ project, hostLabel, hasDescription, canAddSchedule, onEditDescription, onAddSchedule, onDelete, onError }: Pick<Props, "project" | "hostLabel" | "onDelete" | "onError"> & { hasDescription: boolean; canAddSchedule: boolean; onEditDescription: () => void; onAddSchedule: () => void }) {
   const confirm = useConfirm();
   const skipCloseFocus = useRef(false);
   return <Dropdown.Root modal={false}>
@@ -99,15 +99,24 @@ function ProjectMenu({ project, hostLabel, hasDescription, onEditDescription, on
     <Dropdown.Portal>
       <Dropdown.Content className="menu-panel floating-menu" align="end" sideOffset={6}
         onCloseAutoFocus={(event) => { if (skipCloseFocus.current) { event.preventDefault(); skipCloseFocus.current = false; } }}>
-        {!hasDescription && <>
+        {!hasDescription && (
           <Dropdown.Item className="menu-item" onSelect={() => { skipCloseFocus.current = true; onEditDescription(); }}>
             Add description
           </Dropdown.Item>
-          <Dropdown.Separator className="menu-separator" />
-        </>}
+        )}
+        {canAddSchedule && (
+          <Dropdown.Item className="menu-item" onSelect={() => { skipCloseFocus.current = true; onAddSchedule(); }}>
+            Add schedule
+          </Dropdown.Item>
+        )}
+        {(!hasDescription || canAddSchedule) && <Dropdown.Separator className="menu-separator" />}
+        {transport.capabilities.openFiles && <Dropdown.Item className="menu-item" onSelect={() => {
+          transport.projectFilesOpen({ project: project.id }).catch(onError);
+        }}>Open folder</Dropdown.Item>}
+        {transport.capabilities.openFiles && <Dropdown.Separator className="menu-separator" />}
         <Dropdown.Item className="menu-item danger" onSelect={async () => {
           const scope = hostLabel ? `On ${hostLabel}: ` : "";
-          if (!await confirm({ title: `Delete Project “${project.title}”?`, message: `${scope}All Tasks and records in this Project will be permanently removed.`, confirmLabel: "Delete Project", danger: true })) return;
+          if (!await confirm({ title: `Delete Project “${project.title}”?`, message: `${scope}All Tasks, records, and the entire Project folder will be permanently removed.`, confirmLabel: "Delete Project", danger: true })) return;
           try { await transport.projectDelete({ project: project.id, confirm: true }); await onDelete?.(); }
           catch (error) { onError?.(error); }
         }}>Delete Project</Dropdown.Item>
@@ -118,7 +127,8 @@ function ProjectMenu({ project, hostLabel, hasDescription, onEditDescription, on
 
 export function ProjectWorkspace({ hostKey = "local", hostLabel, project, detail, bots, activeTaskId, onTask, onCreateTask, onWakeTerminal, onRefresh, onDelete, onError }: Props) {
   const [editingDescription, setEditingDescription] = useState(false);
-  useEffect(() => { setEditingDescription(false); }, [hostKey, project.id]);
+  const [addingSchedule, setAddingSchedule] = useState(false);
+  useEffect(() => { setEditingDescription(false); setAddingSchedule(false); }, [hostKey, project.id]);
   const description = (project.description ?? detail?.description ?? "").trim();
   const wakes = detail?.openWakes ?? [];
   const done = project.counts?.delivered ?? 0;
@@ -132,7 +142,7 @@ export function ProjectWorkspace({ hostKey = "local", hostLabel, project, detail
       </div>
       <div className="head-actions">
         <button type="button" className="primary" onClick={() => onCreateTask?.(project.id)}>+ New Task</button>
-        <ProjectMenu project={project} hostLabel={hostLabel} hasDescription={Boolean(description)} onEditDescription={() => setEditingDescription(true)} onDelete={onDelete} onError={onError} />
+        <ProjectMenu project={project} hostLabel={hostLabel} hasDescription={Boolean(description)} canAddSchedule={bots.length > 0} onEditDescription={() => setEditingDescription(true)} onAddSchedule={() => setAddingSchedule(true)} onDelete={onDelete} onError={onError} />
       </div>
     </header>
     {editingDescription
@@ -147,6 +157,8 @@ export function ProjectWorkspace({ hostKey = "local", hostLabel, project, detail
     <ProjectBoard hostKey={hostKey} hostLabel={hostLabel} project={{ ...project, openWakes: wakes }} tasks={project.tasks} bots={bots}
       activeTaskId={activeTaskId} onTask={onTask} onCreateTask={onCreateTask}
       onRefresh={onRefresh} onError={onError} />
-    <ProjectWakes project={project.id} wakes={wakes} bots={bots} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
+    <ProjectWakes project={project.id} projectBots={project.bots} wakes={wakes} bots={bots} creating={addingSchedule}
+      onStartCreate={() => setAddingSchedule(true)} onStopCreate={() => setAddingSchedule(false)}
+      onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
   </section>;
 }

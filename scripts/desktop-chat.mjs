@@ -1365,8 +1365,7 @@ scenario("Task assignees, Decisions, Timeline, Workspace, and Delivery", async (
     && await page.locator("#side-peek .workers-drawer, #side-peek .worker-history").count() === 0);
   await page.getByRole("button", { name: "Close Task" }).click();
   await page.evaluate(([tid, bot]) => window.__MOCK__.noteTask(tid, "Post-delivery verification note", bot, true), [taskId, piId]);
-  // Finished groups stay collapsed by default; expand Done to revisit the Task.
-  await page.locator("#workspace-view .task-group", { hasText: "Done" }).locator("summary").click();
+  // Recent Done Tasks stay visible by default; reopen the delivered Task directly.
   await page.locator(`#workspace-view .task-row[data-task-id="${taskId}"]`).click();
   await page.getByRole("tab", { name: /^Activity$/ }).click();
   await page.locator("#side-peek .timeline-new-divider").waitFor();
@@ -2519,6 +2518,16 @@ scenario("Stage 3 multi-host combined navigation, direct jump, draft isolation, 
   await page.locator("#remote-server-label").fill("Devbox");
   await page.locator("#remote-server-invite").fill("http://100.64.0.2:7761/#invite=mock-token");
   await button(page, ["Connect"]).click();
+
+  // Design guardrails on Paired servers: no legacy host-switcher chrome or loud rest-state danger buttons.
+  const pairedSection = page.locator('section[aria-label="Paired servers"]');
+  await pairedSection.locator(".remote-host-remove").first().waitFor();
+  check("Paired servers omits legacy Switch to local / Open / Active host-switcher controls",
+    (await pairedSection.getByRole("button", { name: /^Switch to local$|^Open$/ }).count()) === 0
+    && (await pairedSection.locator(".state-pill.is-ready").count()) === 0);
+  check("Paired servers uses quiet Remove control and keeps resting Bots silent in the rail",
+    (await pairedSection.locator(".secondary.danger").count()) === 0
+    && (await page.locator("#rail-bots .live-dot.is-ready").count()) === 0);
 
   // 1. Combined rail has no host switcher and merges Needs you, Bots, and Projects across Local and Devbox.
   await page.locator("#rail-needs").waitFor();

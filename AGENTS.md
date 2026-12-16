@@ -118,7 +118,9 @@ The dependency direction still runs one way.
 The lasting knowledge is in `docs/` as OKF-shaped Markdown, with links to the
 source of truth.
 Check product intent against [product.md](docs/product.md), visual and layout
-changes against [DESIGN.md](DESIGN.md), shipped commands against
+changes against [DESIGN.md](DESIGN.md) (including
+[visual readback](DESIGN.md#visual-readback--verification) of rendered
+screenshots), shipped commands against
 [cli.md](docs/reference/cli.md), implementation gaps against
 [status.md](docs/architecture/status.md), and evidence against
 [evaluations.md](docs/evaluations.md). Whenever a breaking change or lifecycle

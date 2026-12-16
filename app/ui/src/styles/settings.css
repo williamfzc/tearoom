@@ -21,6 +21,7 @@
 .settings-section-head { margin: 0 0 var(--space-3); display: grid; gap: 4px; }
 h2.settings-section-title { margin: 0; font-size: var(--text-md); font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }
 .settings-section-desc { margin: 0; max-width: var(--measure-ui); font-size: var(--text-xs); color: var(--muted); line-height: 1.45; text-wrap: pretty; overflow-wrap: break-word; }
+.settings-section-desc code, .settings-desc code { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 4px; border-radius: var(--radius-sm); background: var(--surface-subtle); color: var(--ink); }
 
 .settings-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, var(--settings-control-w)); align-items: start; gap: var(--space-5); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
 .settings-row.is-last, .settings-section > .settings-row:last-child, .settings-worker-rows > .settings-row:last-child { border-bottom: 0; }
@@ -103,5 +104,17 @@ h2.settings-section-title { margin: 0; font-size: var(--text-md); font-weight: 6
   .settings-worker-controls { grid-column: 2; }
 }
 
+.remote-host-meta { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.remote-host-origin { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-host-status { flex: none; color: var(--muted); }
+.remote-host-status.is-warn { color: var(--warn); font-weight: 500; }
+.remote-host-status.is-offline { color: var(--faint); }
 .remote-host-actions { display: flex; align-items: center; gap: var(--space-2); }
+.remote-host-remove {
+  border: 1px solid transparent; background: transparent; color: var(--muted);
+  padding: 5px 10px; border-radius: var(--radius-md); font-size: var(--text-xs); font-weight: 500; cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.remote-host-remove:hover, .remote-host-remove:focus-visible { color: var(--danger); background: var(--danger-bg); border-color: color-mix(in srgb, var(--danger) 28%, transparent); }
 .remote-pair-controls { display: grid; gap: var(--space-2); width: 100%; max-width: 360px; }
+.remote-pair-actions { display: flex; justify-content: flex-end; padding-top: 2px; }

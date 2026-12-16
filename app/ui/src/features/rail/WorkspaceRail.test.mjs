@@ -76,9 +76,10 @@ test("keeps needsYou tasks visible (even if delivered), sorted first, and never 
     status: i === 0 ? "delivered" : "waiting",
     needsYou: [{ reason: "ask" }], openAsks: [{ seq: i + 1, text: "Approve?" }],
   }));
+  const nowIso = new Date().toISOString();
   const extraTodos = [
-    mkTask({ id: "todo-1", number: 20, title: "Later 1", status: "todo" }),
-    mkTask({ id: "todo-2", number: 21, title: "Later 2", status: "todo" }),
+    mkTask({ id: "todo-1", number: 20, title: "Later 1", status: "todo", updated: nowIso }),
+    mkTask({ id: "todo-2", number: 21, title: "Later 2", status: "todo", updated: nowIso }),
   ];
   const html = renderRail({
     projects: [{
@@ -112,12 +113,16 @@ test("shows working task spinner and distinguishes idle in_progress from todo", 
   assert.doesNotMatch(html, /rail-project-spinner/);
   assert.doesNotMatch(html, /live-dot is-working/);
   assert.doesNotMatch(html, /live-dot is-waking/);
+  const sliceRow = (id) => {
+    const start = html.indexOf(`data-rail-task-id="${id}"`);
+    return html.slice(start, html.indexOf("</button>", start));
+  };
   // Working task row has exactly 1 spinner (in leading indicator) and no live-dot.
-  const workRow = html.slice(html.indexOf('data-rail-task-id="t-work"'), html.indexOf('data-rail-task-id="t-idle"'));
+  const workRow = sliceRow("t-work");
   assert.equal((workRow.match(/spin-icon/g) || []).length, 1);
   assert.doesNotMatch(workRow, /live-dot/);
-  const idleRow = html.slice(html.indexOf('data-rail-task-id="t-idle"'), html.indexOf('data-rail-task-id="t-todo"'));
-  const todoRow = html.slice(html.indexOf('data-rail-task-id="t-todo"'));
+  const idleRow = sliceRow("t-idle");
+  const todoRow = sliceRow("t-todo");
   assert.match(idleRow, /fill="currentColor" stroke="none"/);
   assert.match(todoRow, /live-dot is-idle/);
   assert.doesNotMatch(idleRow, /spin-icon/);
@@ -128,20 +133,25 @@ test("shows working task spinner and distinguishes idle in_progress from todo", 
   assert.doesNotMatch(collapsed, /rail-task-spinner/);
 });
 
-test("Bot row renders a single indicator per state (spinner only for working, amber dot only for needs)", () => {
+test("Bot row renders a single indicator per state (spinner only for working, amber dot only for needs, silent when ready)", () => {
   const html = renderRail({
     bots: [
       { id: "bot-work", name: "WorkerBot", status: "working", openAskCount: 0, activeCount: 1 },
       { id: "bot-need", name: "AskBot", status: "working", openAskCount: 1, activeCount: 1 },
+      { id: "bot-ready", name: "ReadyBot", status: "ready", openAskCount: 0, activeCount: 0 },
     ],
   });
   const workBot = html.slice(html.indexOf('data-bot-id="bot-work"'), html.indexOf('data-bot-id="bot-need"'));
   assert.equal((workBot.match(/spin-icon/g) || []).length, 1);
   assert.doesNotMatch(workBot, /live-dot/);
 
-  const needBot = html.slice(html.indexOf('data-bot-id="bot-need"'));
+  const needBot = html.slice(html.indexOf('data-bot-id="bot-need"'), html.indexOf('data-bot-id="bot-ready"'));
   assert.match(needBot, /live-dot is-needs/);
   assert.doesNotMatch(needBot, /spin-icon/);
+
+  const readyBot = html.slice(html.indexOf('data-bot-id="bot-ready"'));
+  assert.doesNotMatch(readyBot, /live-dot/);
+  assert.doesNotMatch(readyBot, /spin-icon/);
 });
 
 test("multi-host rail merges Needs you, Bots, Projects, and unavailable homes with no host switcher", () => {
@@ -160,7 +170,10 @@ test("multi-host rail merges Needs you, Bots, Projects, and unavailable homes wi
       {
         key: "ws-devbox", kind: "remote", label: "Devbox", origin: "http://100.64.0.2:7761", status: "online",
         snapshot: {
-          bots: [{ id: "bot-1", name: "Ada", openAskCount: 0, activeCount: 0 }],
+          bots: [
+            { id: "bot-1", name: "Ada", openAskCount: 0, activeCount: 0 },
+            { id: "bot-remote-only", name: "RemoteOnly", openAskCount: 0, activeCount: 0 },
+          ],
           projects: [{
             id: "proj-1", title: "Core", counts: { needsYou: 1 },
             tasks: [mkTask({ id: "t-9", number: 1, title: "Remote check", needsYou: [{ reason: "ask" }], openAsks: [{ seq: 1, text: "Go?" }] })],
@@ -188,8 +201,37 @@ test("multi-host rail merges Needs you, Bots, Projects, and unavailable homes wi
   assert.match(html, /#1 Remote check/);
   assert.match(html, /class="rail-host-tag">Local<\/span>/);
   assert.match(html, /class="rail-host-tag">Devbox<\/span>/);
+  assert.match(html, /class="rail-host-tag">Devbox<\/span><span class="rail-host-sep"/);
   const localOnlyRow = html.slice(html.indexOf('data-bot-id="bot-local-only"'), html.indexOf('data-bot-id="bot-1"', html.indexOf('data-bot-id="bot-local-only"')));
   assert.doesNotMatch(localOnlyRow, /rail-host-tag/);
+  const remoteOnlyStart = html.indexOf('data-bot-id="bot-remote-only"');
+  const remoteOnlyRow = html.slice(remoteOnlyStart, html.indexOf("</button>", remoteOnlyStart));
+  assert.doesNotMatch(remoteOnlyRow, /rail-host-tag/);
   assert.match(html, /Staging/);
   assert.match(html, /Offline/);
+});
+
+test("ProjectRow supports Label grouping, retains done Tasks, and caps per-label length", () => {
+  const project = {
+    id: "p-label",
+    title: "075 Harness",
+    tasks: [
+      mkTask({ id: "t-z1", number: 1, title: "Zaoshu 1", status: "in_progress", tags: ["zaoshu"] }),
+      mkTask({ id: "t-z2", number: 2, title: "Zaoshu 2", status: "delivered", tags: ["zaoshu"] }),
+      mkTask({ id: "t-z3", number: 3, title: "Zaoshu 3", status: "delivered", tags: ["zaoshu"] }),
+      mkTask({ id: "t-z4", number: 4, title: "Zaoshu 4", status: "delivered", tags: ["zaoshu"] }),
+      mkTask({ id: "t-z5", number: 5, title: "Zaoshu 5", status: "delivered", tags: ["zaoshu"] }),
+      mkTask({ id: "t-t1", number: 6, title: "Suite 1", status: "in_progress", tags: ["testsuite"] }),
+      mkTask({ id: "t-u1", number: 7, title: "Misc", status: "delivered", tags: [] }),
+    ],
+  };
+  const html = renderToStaticMarkup(React.createElement(ProjectRow, {
+    project, current: false, expanded: true, taskView: { groupBy: "label", showDone: true },
+    onToggle() {}, onSelect() {}, onNewTask() {}, onDelete() {},
+  }));
+  assert.match(html, /data-rail-group="label:zaoshu"/);
+  assert.match(html, /data-rail-group="label:testsuite"/);
+  assert.match(html, /data-rail-group="label:__untagged__"/);
+  assert.match(html, /rail-task-item is-done/);
+  assert.match(html, /\+1 more/);
 });

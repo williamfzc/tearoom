@@ -3,6 +3,7 @@
 // work, and live filters force matching finished groups open.
 import { useState } from "react";
 import { Icon } from "../../components/Icon";
+import { BotAvatarStack, taskActorNames } from "../../components/BotAvatar";
 import { LiveTime } from "../../components/LiveTime";
 import { Select } from "../../components/Select";
 import { copyText, useContextMenu } from "../../components/ContextMenu";
@@ -66,24 +67,31 @@ function TaskSignal({ task, bots, reasons, progress }: {
   const asks = task.openAsks || [];
   const ask = asks[0];
   if (ask) {
-    const author = ask.author && ask.author !== "owner"
-      ? ` · @${bots.find((bot) => bot.id === ask.author)?.name || ask.author}` : "";
-    return <span className="needs-you-badge">Decision{author}</span>;
+    const author = ask.author && ask.author !== "owner" ? ` · @${bots.find((bot) => bot.id === ask.author)?.name || ask.author}` : "";
+    return <span className="task-signal-row"><BotAvatarStack names={taskActorNames(task, bots, "needs")} size={18} max={2} state="needs" /><span className="needs-you-badge">Decision{author}</span></span>;
   }
-  if (reasons.length) return <span className="needs-you-badge">{reasons.map(needsYouLabel).join(" · ")}</span>;
+  if (reasons.length) {
+    return <span className="task-signal-row"><BotAvatarStack names={taskActorNames(task, bots, "needs")} size={18} max={2} state="needs" /><span className="needs-you-badge">{reasons.map(needsYouLabel).join(" · ")}</span></span>;
+  }
   if (progress.advancing) {
     const activity = task.latestActivity?.kind === "worker_active" ? task.latestActivity : null;
-    return <span className="task-live-text" title={[progress.label, activity?.agent].filter(Boolean).join(" · ")}>
-      <span>{progress.label}</span>
-      {activity?.startedMs != null && <LiveTime since={activity.startedMs} />}
+    const actors = taskActorNames(task, bots, "working");
+    const compactLabel = progress.active > 1
+      ? (progress.phase === "running" ? (progress.queued ? `running · ${progress.queued}q` : "running") : progress.phase)
+      : progress.label;
+    return <span className="task-signal-row" title={[actors.map((n) => `@${n}`).join(" "), progress.label, activity?.agent].filter(Boolean).join(" · ")}>
+      <BotAvatarStack names={actors} size={18} max={3} state="working" workerCount={progress.active} />
+      <span className="task-live-text">
+        <span>{compactLabel}</span>
+        {activity?.startedMs != null && <LiveTime since={activity.startedMs} />}
+      </span>
     </span>;
   }
-  const assignees = (task.assignees || []).slice(0, 2)
-    .map((id) => `@${bots.find((bot) => bot.id === id)?.name || id}`).join(" ");
+  const actors = taskActorNames(task, bots, "idle");
   const updated = task.latestActivity?.at || task.updated || task.created;
-  return <span className="task-row-time">
-    {assignees && `${assignees} · `}
-    <LiveTime at={updated} className="task-row-relative" />
+  return <span className="task-signal-row">
+    <BotAvatarStack names={actors} size={16} max={2} state="idle" />
+    <span className="task-row-time"><LiveTime at={updated} className="task-row-relative" /></span>
   </span>;
 }
 
@@ -97,9 +105,12 @@ function TaskRow({ task, bots, activeTaskId, activeTag, onTask, onTagClick, onDe
   const reasons = taskNeedReasons(task);
   const progress = taskProgress(task);
   const activity = task.latestActivity;
-  const summary = (activity?.kind === "worker_active" && activity.text)
-    || (activity?.kind !== "worker_active" && activity?.kind !== "task_created" && activity?.text)
-    || task.statusNote || task.status_note || String(task.description || "").split("\n")[0];
+  const showNote = reasons.length > 0 || progress.advancing;
+  const summary = showNote
+    ? ((activity?.kind === "worker_active" && activity.text)
+      || (activity?.kind !== "worker_active" && activity?.kind !== "task_created" && activity?.text)
+      || task.statusNote || task.status_note || "")
+    : "";
   const showState = reasons.length > 0;
   const tags = task.tags || [];
   const visibleTags = tags.slice(0, 3);
@@ -139,11 +150,11 @@ function TaskRow({ task, bots, activeTaskId, activeTag, onTask, onTagClick, onDe
   </div>;
 }
 
-function TaskGroup({ groupKey, label, rows, bots, activeTaskId, activeTag, onTask, onTagClick, onDeleteTask, defaultOpen, forceOpen }: {
+function TaskGroup({ groupKey, label, rows, bots, activeTaskId, activeTag, onTask, onTagClick, onDeleteTask, defaultOpen, forceOpen, defaultLimit = 8 }: {
   groupKey: string; label: string; rows: BoardTask[]; bots: BotSummary[]; activeTaskId: string | null; activeTag?: string;
-  onTask?: (id: string) => void; onTagClick?: (tag: string) => void; onDeleteTask?: (task: BoardTask) => Promise<void>; defaultOpen: boolean; forceOpen: boolean;
+  onTask?: (id: string) => void; onTagClick?: (tag: string) => void; onDeleteTask?: (task: BoardTask) => Promise<void>; defaultOpen: boolean; forceOpen: boolean; defaultLimit?: number;
 }) {
-  const [shown, setShown] = useState(groupShown.get(groupKey) || 8);
+  const [shown, setShown] = useState(groupShown.get(groupKey) || defaultLimit);
   const [open, setOpen] = useState(forceOpen || (defaultOpen ? !groupCollapsed.has(groupKey) : groupOpen.has(groupKey)));
   return <details className="task-group" open={open} onToggle={(event) => {
     const next = event.currentTarget.open;
@@ -205,12 +216,12 @@ function TaskFilters({ tasks, value, update }: {
 }
 
 interface TaskGroupPlan {
-  key: string; label: string; rows: BoardTask[]; defaultOpen: boolean; forceOpen: boolean;
+  key: string; label: string; rows: BoardTask[]; defaultOpen: boolean; forceOpen: boolean; defaultLimit?: number;
 }
 
-// Pure disclosure plan for the Board. Finished groups never open by default;
-// a Status filter selecting them, or a search/tag filter matching inside them,
-// forces the hit group open. `idle` marks a board whose only Tasks are finished.
+// Pure disclosure plan for the Board. Done shows the recent 5 Tasks by default;
+// Canceled stays collapsed unless a Status, search, or tag filter matches inside it.
+// `idle` marks a board whose only Tasks are finished.
 export function boardGroupPlan(tasks: BoardTask[], filters: Filters) {
   const visible = tasks.filter((task) => matchesFilter(task, filters));
   const rowsFor = (state: string) => visible.filter((task) => !taskNeedsYou(task) && status(task) === state);
@@ -225,7 +236,7 @@ export function boardGroupPlan(tasks: BoardTask[], filters: Filters) {
     { key: "in_progress", label: taskStatusLabels.in_progress || "In progress", rows: active, defaultOpen: true, forceOpen: false },
     { key: "waiting", label: taskStatusLabels.waiting || "Waiting", rows: waiting, defaultOpen: true, forceOpen: false },
     { key: "todo", label: taskStatusLabels.todo || "To do", rows: todo, defaultOpen: true, forceOpen: false },
-    { key: "delivered", label: "Done", rows: done, defaultOpen: false, forceOpen: forced("delivered", done) },
+    { key: "delivered", label: "Done", rows: done, defaultOpen: true, forceOpen: forced("delivered", done), defaultLimit: 5 },
     { key: "canceled", label: taskStatusLabels.canceled || "Canceled", rows: canceled, defaultOpen: false, forceOpen: forced("canceled", canceled) },
   ];
   const idle = !hasOpen && visible.length > 0 && filters.status !== "delivered" && filters.status !== "canceled";
@@ -260,7 +271,7 @@ function TaskGroups({ hostKey = "local", hostLabel, project, tasks, bots, active
       <TaskGroup key={`${boardKey}:${group.key}:${filterKey}`} groupKey={`${boardKey}:${group.key}`}
         label={group.label} rows={group.rows} bots={bots} activeTaskId={activeTaskId} activeTag={filters.tag}
         onTask={onTask} onTagClick={onTagClick} onDeleteTask={onRefresh ? deleteTask : undefined}
-        defaultOpen={group.defaultOpen} forceOpen={group.forceOpen} />
+        defaultOpen={group.defaultOpen} forceOpen={group.forceOpen} defaultLimit={group.defaultLimit} />
     ))}
   </>;
 }

@@ -13,6 +13,9 @@
   font-size: var(--text-2xs); font-weight: 500; line-height: 1.2; color: var(--faint);
   text-align: right; font-variant-numeric: tabular-nums;
 }
+.rail-host-sep {
+  flex: none; font-size: var(--text-2xs); color: var(--faint); opacity: 0.6; margin: 0 -4px;
+}
 .rail-section-needs { color: var(--warn); }
 .rail-need-item { align-items: flex-start; padding: 7px var(--space-3); }
 .rail-need-item .live-dot { margin-top: 5px; flex: none; }
@@ -30,8 +33,41 @@
 }
 .host-context-label {
   flex: none; font-size: var(--text-xs); font-weight: 500; color: var(--faint);
-  padding: 2px 7px; border-radius: var(--radius-sm); background: var(--surface-subtle);
   max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .create-host-field { margin-bottom: var(--space-3); }
 .create-host-pending { display: grid; gap: var(--space-3); }
+.rail-group-actions { display: inline-flex; align-items: center; gap: 2px; margin-right: -4px; }
+.rail-group-actions .rail-add { margin-right: 0; }
+.rail-view-trigger[data-state="open"] { opacity: 1; color: var(--ink); background: var(--hover); }
+.rail-view-menu { min-width: 168px; }
+.rail-menu-label { padding: 4px var(--space-2); font-size: var(--text-2xs); font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: 0.06em; }
+.rail-menu-option { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.rail-task-subgroup + .rail-task-subgroup { margin-top: var(--space-2); }
+.rail-task-subhead { display: flex; align-items: center; justify-content: space-between; padding: 3px var(--space-3) 2px var(--space-2); font-size: var(--text-2xs); font-weight: 500; color: var(--faint); }
+.rail-task-sublabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-task-subcount { min-width: 14px; text-align: center; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 400; color: var(--faint); flex: none; }
+.rail-task-item.is-done { color: var(--faint); }
+.rail-task-item.is-done .rail-task-indicator { opacity: 0.7; }
+.task-row.wake-row { grid-template-columns: var(--board-glyph-col) minmax(0, 1fr) auto; cursor: default; }
+.task-row.wake-row.is-paused .task-row-title { color: var(--faint); }
+.wake-row-glyph { color: var(--faint); }
+.wake-row-side { position: relative; display: inline-flex; align-items: center; justify-content: flex-end; min-height: 24px; }
+.wake-row-next { font-size: var(--text-xs); color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; transition: opacity var(--dur-fast) var(--ease-out); }
+.wake-row-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
+.wake-row-actions button { padding: 2px 8px; min-height: 24px; font-size: var(--text-2xs); }
+.wake-row:hover .wake-row-next, .wake-row:focus-within .wake-row-next { opacity: 0; }
+.wake-row:hover .wake-row-actions, .wake-row:focus-within .wake-row-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none), (pointer: coarse) { .wake-row-actions { position: static; transform: none; opacity: 1; pointer-events: auto; margin-left: var(--space-2); } .wake-row:hover .wake-row-next { opacity: 1; } }
+.wake-group-controls { display: inline-flex; align-items: center; gap: 4px; }
+.wake-add-btn {
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--faint); cursor: pointer; display: inline-grid; place-items: center;
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.wake-group-title:hover .wake-add-btn, .wake-group-title:focus-within .wake-add-btn, .wake-add-btn:focus-visible { opacity: 1; }
+.wake-add-btn:hover { background: var(--hover); color: var(--ink); }
+.wake-inline-form { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+.wake-inline-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(110px, 1fr) minmax(110px, 1fr) minmax(110px, 1fr); gap: var(--space-2); }
+@media (max-width: 720px) { .wake-inline-fields { grid-template-columns: minmax(0, 1fr); } }
+@media (hover: none), (pointer: coarse) { .wake-add-btn { opacity: 1; } }

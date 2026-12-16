@@ -1,9 +1,9 @@
 /**
- * Desktop settings panel for pairing, checking, switching, and removing remote Tearoom servers.
+ * Desktop settings panel for pairing, checking, and removing remote Tearoom servers.
  * Keeps bearer tokens in Rust (`remote-hosts.json`) and enforces workspace_id continuity.
  */
 import { useCallback, useEffect, useState } from "react";
-import { setActiveHost, subscribeHostRegistry, useActiveHost, type HostHealth, type HostSummary } from "../../ipc/hosts";
+import { subscribeHostRegistry, type HostHealth, type HostSummary } from "../../ipc/hosts";
 import { transport } from "../../ipc/transport";
 
 function errorText(error: unknown): string {
@@ -18,8 +18,11 @@ function statusLabel(health?: HostHealth): string {
   return "Offline";
 }
 
+function displayOrigin(origin: string): string {
+  return origin.replace(/^http:\/\//, "");
+}
+
 export function RemoteServers() {
-  const active = useActiveHost();
   const [hosts, setHosts] = useState<HostSummary[]>([]);
   const [health, setHealth] = useState<Record<string, HostHealth>>({});
   const [invite, setInvite] = useState("");
@@ -56,7 +59,7 @@ export function RemoteServers() {
     try {
       const paired = await transport.pairHost(invite.trim(), label.trim() || undefined);
       setInvite(""); setLabel("");
-      setFeedback(`Paired ${paired.label} (${paired.origin}).`);
+      setFeedback(`Paired ${paired.label}.`);
       await refresh();
     } catch (err) {
       setError(errorText(err));
@@ -81,36 +84,29 @@ export function RemoteServers() {
       <header className="settings-section-head">
         <h2 className="settings-section-title">Paired servers</h2>
         <p className="settings-section-desc">
-          Connect this desktop app to always-on <code>tearoom server</code> deployments on your LAN or VPN.
+          Connect always-on <code>tearoom server</code> deployments on your LAN or VPN. Their Bots and Projects appear directly in the left rail.
         </p>
       </header>
-      <div className="settings-row">
-        <div className="settings-row-info">
-          <p className="settings-label">This computer (Local)</p>
-          <p className="settings-desc">Direct local IPC workspace.</p>
-        </div>
-        <div className="settings-row-control">
-          {active.kind === "local"
-            ? <span className="state-pill is-compact is-ready">Active</span>
-            : <button type="button" className="secondary" onClick={() => setActiveHost({ kind: "local" })}>Switch to local</button>}
-        </div>
-      </div>
       {hosts.map((host) => {
         const info = health[host.workspaceId];
-        const isCurrent = active.kind === "remote" && active.workspaceId === host.workspaceId;
-        const blocked = info?.status === "mismatch" || info?.status === "revoked";
+        const statusTone = info?.status === "mismatch" || info?.status === "revoked"
+          ? "is-warn"
+          : info?.status === "offline"
+            ? "is-offline"
+            : "";
         return (
           <div key={host.workspaceId} className="settings-row">
             <div className="settings-row-info">
               <p className="settings-label">{host.label}</p>
-              <p className="settings-desc mono">{host.origin} · {statusLabel(info)}</p>
+              <p className="settings-desc remote-host-meta">
+                <span className="remote-host-origin">{displayOrigin(host.origin)}</span>
+                <span aria-hidden="true">·</span>
+                <span className={`remote-host-status ${statusTone}`.trim()}>{statusLabel(info)}</span>
+              </p>
               {info?.error && <p className="field-error">{info.error}</p>}
             </div>
             <div className="settings-row-control remote-host-actions">
-              {isCurrent
-                ? <span className="state-pill is-compact is-ready">Active</span>
-                : <button type="button" className="secondary" disabled={blocked} onClick={() => setActiveHost({ kind: "remote", workspaceId: host.workspaceId, label: host.label, origin: host.origin })}>Open</button>}
-              <button type="button" className="secondary danger" onClick={() => void onRemove(host)}>Remove</button>
+              <button type="button" className="remote-host-remove" onClick={() => void onRemove(host)}>Remove</button>
             </div>
           </div>
         );
@@ -120,12 +116,14 @@ export function RemoteServers() {
           <label className="settings-label" htmlFor="remote-server-invite">Pair a server</label>
           <p className="settings-desc">Run <code>tearoom server pair</code> on your server and paste the invite URL.</p>
           {error && <p className="field-error" role="alert">{error}</p>}
-          {feedback && <p className="settings-desc" role="status">{feedback}</p>}
+          {feedback && <p className="settings-feedback" role="status">{feedback}</p>}
         </div>
         <div className="settings-row-control remote-pair-controls">
           <input id="remote-server-label" className="text-input" placeholder="Label (e.g. Devbox)" value={label} onChange={(e) => setLabel(e.target.value)} />
-          <input id="remote-server-invite" className="text-input mono" placeholder="http://host:7761/#invite=..." value={invite} onChange={(e) => setInvite(e.target.value)} />
-          <button type="submit" className="primary" disabled={busy}>{busy ? "Pairing…" : "Connect"}</button>
+          <input id="remote-server-invite" className="text-input" placeholder="Invite URL (#invite=…)" value={invite} onChange={(e) => setInvite(e.target.value)} />
+          <div className="remote-pair-actions">
+            <button type="submit" className="primary" disabled={busy}>{busy ? "Pairing…" : "Connect"}</button>
+          </div>
         </div>
       </form>
     </section>
