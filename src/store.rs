@@ -4,6 +4,7 @@
 pub mod attachments;
 mod bot_threads;
 pub mod bots;
+mod identity;
 pub mod inbox;
 pub mod knocks;
 pub mod projects;
@@ -69,6 +70,7 @@ impl Store {
         let mut conn = open_conn(&db, false)?;
         check_version(&conn)?;
         ensure_schema_extensions(&mut conn, &root)?;
+        identity::ensure_workspace_id(&conn)?;
         Ok(Self {
             root,
             conn: Arc::new(Mutex::new(conn)),
@@ -99,6 +101,7 @@ impl Store {
             bail!("incompatible store format {version}: format {STORE_FORMAT} required");
         }
         tx.commit()?;
+        identity::ensure_workspace_id(&conn)?;
         Ok(Self {
             root,
             conn: Arc::new(Mutex::new(conn)),

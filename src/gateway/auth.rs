@@ -114,6 +114,10 @@ impl GatewayState {
         Ok(raw)
     }
 
+    pub fn workspace_id(&self) -> Option<String> {
+        crate::store::Store::workspace_id_at(&self.workspace_root)
+    }
+
     pub fn consume_ws_ticket(&self, raw: &str) -> Option<String> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -185,11 +189,10 @@ pub fn authenticate_headers(state: &GatewayState, headers: &HeaderMap) -> Option
 
 pub async fn session(State(state): State<GatewayState>, headers: HeaderMap) -> Json<Value> {
     let device_id = authenticate_headers(&state, &headers);
+    let workspace_id = device_id.as_ref().and_then(|_| state.workspace_id());
     Json(json!({
-        "paired": device_id.is_some(),
-        "deviceId": device_id,
-        "host": state.advertise,
-        "mode": "remote",
+        "paired": device_id.is_some(), "deviceId": device_id, "workspaceId": workspace_id,
+        "host": state.advertise, "mode": "remote",
         "capabilities": { "openFiles": false, "localRemoteControl": false, "terminal": true }
     }))
 }
@@ -211,16 +214,18 @@ pub async fn pair(
         .redeem_invite(&req.token, req.label.as_deref())
         .map_err(|e| api_error(StatusCode::UNAUTHORIZED, e.to_string()))?;
     if req.mode.as_deref() == Some("token") {
-        return Ok(
-            Json(json!({ "paired": true, "deviceId": device_id, "token": device_token }))
-                .into_response(),
-        );
+        let body = json!({
+            "paired": true, "deviceId": device_id,
+            "workspaceId": state.workspace_id(), "token": device_token
+        });
+        return Ok(Json(body).into_response());
     }
+    let age = DEVICE_COOKIE_AGE_SECS;
     Ok(set_cookie_response(
         true,
         Some(&device_id),
         &device_token,
-        DEVICE_COOKIE_AGE_SECS,
+        age,
         &state,
     ))
 }
@@ -236,12 +241,8 @@ pub async fn ws_ticket(
     State(state): State<GatewayState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let Some(device_id) = authenticate_headers(&state, &headers) else {
-        return Err(api_error(
-            StatusCode::UNAUTHORIZED,
-            "Authentication required.",
-        ));
-    };
+    let device_id = authenticate_headers(&state, &headers)
+        .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "Authentication required."))?;
     let ticket = state.issue_ws_ticket(device_id)?;
     Ok(Json(
         json!({ "ticket": ticket, "expiresIn": WS_TICKET_TTL.as_secs() }),
@@ -289,9 +290,7 @@ fn set_cookie_response(
     let secure_attr = if state.secure_cookie { "; Secure" } else { "" };
     let cookie =
         format!("{name}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure_attr}");
-    (
-        [(header::SET_COOKIE, cookie)],
-        Json(json!({ "paired": paired, "deviceId": device_id })),
-    )
-        .into_response()
+    let workspace_id = paired.then(|| state.workspace_id()).flatten();
+    let body = json!({ "paired": paired, "deviceId": device_id, "workspaceId": workspace_id });
+    ([(header::SET_COOKIE, cookie)], Json(body)).into_response()
 }

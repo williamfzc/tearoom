@@ -99,6 +99,7 @@ async fn cmd_serve(args: &[String]) -> Result<()> {
         std::env::set_var("TEAROOM_IDLE_SECS", "0");
     }
     let root = Store::workspace_root()?;
+    let _ = Store::open_or_init(&root)?;
     let pairings = Arc::new(PairingStore::open(&root)?);
     pairings.set_advertise(&advertise)?;
     let loopback_port = bind_addr.ip().is_loopback().then_some(bind_addr.port());

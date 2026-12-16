@@ -455,3 +455,95 @@ async fn bearer_auth_ws_ticket_single_use_and_sse_revision_bump() {
     watcher.abort();
     server.abort();
 }
+
+#[tokio::test]
+async fn workspace_id_is_stable_across_reopen_and_changes_on_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_or_init(dir.path()).unwrap();
+    let first_id = store.workspace_id().unwrap();
+    assert!(first_id.starts_with("ws-"), "unexpected id: {first_id}");
+    drop(store);
+
+    let reopened = Store::open(dir.path()).unwrap();
+    assert_eq!(reopened.workspace_id().unwrap(), first_id);
+    drop(reopened);
+
+    let pairings = Arc::new(PairingStore::open(dir.path()).unwrap());
+    let (_, invite, _) = pairings.create_invite("Laptop", 120).unwrap();
+    let origin = "http://127.0.0.1:7761";
+    let state =
+        GatewayState::new(pairings, dir.path().to_owned(), origin, Some(7761), None).unwrap();
+    let app = router(state);
+
+    // Unauthenticated session must not leak workspaceId.
+    let unauth = app
+        .clone()
+        .oneshot(
+            Request::get("/api/session")
+                .header(header::HOST, "127.0.0.1:7761")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let unauth_json = json_body(unauth).await;
+    assert_eq!(unauth_json["paired"], json!(false));
+    assert!(unauth_json["workspaceId"].is_null());
+
+    // Pairing in token mode returns workspaceId.
+    let paired = app
+        .clone()
+        .oneshot(
+            Request::post("/api/pair")
+                .header(header::HOST, "127.0.0.1:7761")
+                .header(header::ORIGIN, origin)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "token": invite, "label": "Laptop", "mode": "token" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(paired.status(), StatusCode::OK);
+    let pair_json = json_body(paired).await;
+    assert_eq!(pair_json["workspaceId"], json!(first_id));
+    let bearer = pair_json["token"].as_str().unwrap().to_owned();
+
+    // Authenticated session returns the same workspaceId.
+    let authed = app
+        .clone()
+        .oneshot(
+            Request::get("/api/session")
+                .header(header::HOST, "127.0.0.1:7761")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(json_body(authed).await["workspaceId"], json!(first_id));
+
+    // Replacing the Store at the same path yields a distinct workspaceId.
+    std::fs::remove_file(dir.path().join("tearoom.sqlite")).unwrap();
+    let _ = std::fs::remove_file(dir.path().join("tearoom.sqlite-wal"));
+    let _ = std::fs::remove_file(dir.path().join("tearoom.sqlite-shm"));
+    let replacement = Store::open_or_init(dir.path()).unwrap();
+    let second_id = replacement.workspace_id().unwrap();
+    assert_ne!(second_id, first_id);
+
+    let after_replace = app
+        .oneshot(
+            Request::get("/api/session")
+                .header(header::HOST, "127.0.0.1:7761")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        json_body(after_replace).await["workspaceId"],
+        json!(second_id)
+    );
+}

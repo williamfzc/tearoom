@@ -28,6 +28,7 @@ export interface WorkspaceCapabilities {
 export interface SessionInfo {
   paired: boolean;
   deviceId?: string | null;
+  workspaceId?: string | null;
   host?: string;
   mode?: string;
   capabilities?: Partial<WorkspaceCapabilities> & { terminal?: boolean };

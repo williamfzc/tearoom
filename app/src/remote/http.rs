@@ -127,9 +127,15 @@ fn paired(state: &RemoteState, headers: &HeaderMap) -> bool {
 }
 
 async fn session(State(state): State<RemoteState>, headers: HeaderMap) -> Json<Value> {
-    Json(
-        json!({ "paired": paired(&state, &headers), "mode": "remote", "host": state.lock().pairing.as_ref().map(|pairing| pairing.origin.clone()), "capabilities": { "openFiles": false, "localRemoteControl": false, "terminal": false } }),
-    )
+    let is_paired = paired(&state, &headers);
+    let workspace_id = is_paired.then(local_workspace_id).flatten();
+    Json(json!({
+        "paired": is_paired,
+        "workspaceId": workspace_id,
+        "mode": "remote",
+        "host": state.lock().pairing.as_ref().map(|pairing| pairing.origin.clone()),
+        "capabilities": { "openFiles": false, "localRemoteControl": false, "terminal": false }
+    }))
 }
 
 #[derive(Deserialize)]
@@ -196,14 +202,20 @@ fn cookie(headers: &HeaderMap, secure: bool) -> Option<&str> {
         .find_map(|(name, value)| (name == cookie_name(secure)).then_some(value))
 }
 
+fn local_workspace_id() -> Option<String> {
+    let root = tearoom::store::Store::workspace_root().ok()?;
+    tearoom::store::Store::workspace_id_at(&root)
+}
+
 fn set_cookie(paired: bool, value: &str, age: u64, secure: bool) -> Response {
     let name = cookie_name(secure);
     let secure = if secure { "; Secure" } else { "" };
     let cookie =
         format!("{name}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}");
+    let workspace_id = paired.then(local_workspace_id).flatten();
     (
         [(header::SET_COOKIE, cookie)],
-        Json(json!({ "paired": paired })),
+        Json(json!({ "paired": paired, "workspaceId": workspace_id })),
     )
         .into_response()
 }
