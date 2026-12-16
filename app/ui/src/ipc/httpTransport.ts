@@ -36,6 +36,7 @@ export interface SessionInfo {
 
 const textEncoder = new TextEncoder();
 const unauthorizedListeners = new Set<(message: string) => void>();
+let pinnedWorkspaceId: string | null = null;
 
 export function onUnauthorized(listener: (message: string) => void): () => void {
   unauthorizedListeners.add(listener);
@@ -52,11 +53,13 @@ async function parseJsonSafe(res: Response): Promise<unknown> {
   try { return JSON.parse(text); } catch { return { error: text }; }
 }
 
-async function postJson<T>(url: string, body: unknown, notifyOn401 = true): Promise<T> {
+async function postJson<T>(url: string, body: unknown, notifyOn401 = true, sendWorkspaceId = true): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (sendWorkspaceId && pinnedWorkspaceId) headers["X-Tearoom-Workspace-Id"] = pinnedWorkspaceId;
   const res = await fetch(url, {
     method: "POST",
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body ?? {}),
   });
   const data = (await parseJsonSafe(res)) as { error?: string } | T;
@@ -79,15 +82,19 @@ export async function httpGetSession(): Promise<SessionInfo> {
   const res = await fetch("/api/session", { credentials: "same-origin" });
   const data = (await parseJsonSafe(res)) as SessionInfo & { error?: string };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  pinnedWorkspaceId = data.paired && data.workspaceId ? data.workspaceId : null;
   return data;
 }
 
-export function httpRedeemInvite(token: string, label?: string): Promise<SessionInfo> {
-  return postJson<SessionInfo>("/api/pair", { token, label }, false);
+export async function httpRedeemInvite(token: string, label?: string): Promise<SessionInfo> {
+  const data = await postJson<SessionInfo>("/api/pair", { token, label }, false, false);
+  if (data.workspaceId) pinnedWorkspaceId = data.workspaceId;
+  return data;
 }
 
 export async function httpLogout(): Promise<void> {
-  await postJson("/api/logout", {}, false);
+  pinnedWorkspaceId = null;
+  await postJson("/api/logout", {}, false, false);
   notifyUnauthorized("Signed out.");
 }
 

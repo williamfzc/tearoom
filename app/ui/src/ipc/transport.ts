@@ -224,7 +224,8 @@ export const transport = {
   openTerminal: (target: PanelTarget, cols: number, rows: number, handlers: TerminalHandlers, hostKey?: HostKey): Promise<TerminalHandle> =>
     isTauriRuntime() ? tauriOpenTerminal(target, cols, rows, handlers, hostKey) : httpOpenTerminal(target, cols, rows, handlers),
   snapshot: () => call("workspace_snapshot"),
-  themeUpdate: (args: Args<"theme_update">) => call("theme_update", args),
+  themeUpdate: (args: Args<"theme_update">) =>
+    isTauriRuntime() ? callOnHost(LOCAL_HOST_KEY, "theme_update", args) : call("theme_update", args),
   agents: () => call("available_agents"),
   agentProbe: (args: Args<"agent_probe">) => call("agent_probe", args),
   hcTemplateSave: (args: Args<"hc_template_save">) => call("hc_template_save", args),

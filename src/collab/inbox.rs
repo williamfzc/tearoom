@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const MAX_LAUNCHES: u32 = 3;
 pub(super) const MAX_RETRIES: u32 = 3;
+const NOT_READY_SUFFIX: &str = " (Agent has not reported that it is ready)";
 
 #[derive(Default)]
 pub struct InboxPump {
@@ -175,6 +176,25 @@ impl InboxPump {
         now: u64,
     ) -> Result<()> {
         let status = terminal.map_or(PanelStatus::Missing, |(_, state)| *state);
+        let recovered;
+        let old = if old.unread > 0
+            && old.attention.ends_with(NOT_READY_SUFFIX)
+            && matches!(status, PanelStatus::Idle | PanelStatus::Done)
+        {
+            let mut cleared = old.clone();
+            cleared.attention.clear();
+            cleared.knock_retries = 0;
+            cleared.launch_fails = 0;
+            cleared.in_flight = false;
+            cleared.next_retry_ms = now;
+            if !store.update_knock(old, &cleared)? {
+                return Ok(());
+            }
+            recovered = cleared;
+            &recovered
+        } else {
+            old
+        };
         if old.unread == 0
             || !old.attention.is_empty()
             || now < old.next_retry_ms
@@ -201,8 +221,7 @@ impl InboxPump {
                 next.attention
                     .push_str(&format!(" (last process exit {reason})"));
             } else if status == PanelStatus::Unknown {
-                next.attention
-                    .push_str(" (Agent has not reported that it is ready)");
+                next.attention.push_str(NOT_READY_SUFFIX);
             }
             store.update_knock(old, &next)?;
             return Ok(());
@@ -712,5 +731,91 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn late_idle_recovers_not_ready_attention() {
+        use super::super::runtime::SubmitResult;
+        use crate::core::{AppendRequest, Bot, OWNER_AUTHOR};
+        use std::cell::{Cell, RefCell};
+        use std::path::Path;
+        struct LateReadyRuntime {
+            status: Cell<PanelStatus>,
+            submitted: RefCell<Vec<String>>,
+        }
+        impl Runtime for LateReadyRuntime {
+            fn status(&self, _panel: &str) -> Result<PanelStatus> {
+                Ok(self.status.get())
+            }
+            fn launch(&self, _: &str, _: &str, _: &Bot, _: &Path) -> Result<()> {
+                Ok(())
+            }
+            fn stop(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn stop_project(&self, _: &str) -> Result<Vec<String>> {
+                Ok(Vec::new())
+            }
+            fn submit(&self, _: &str, prompt: &str, _: PanelStatus) -> Result<SubmitResult> {
+                self.submitted.borrow_mut().push(prompt.to_owned());
+                Ok(SubmitResult {
+                    accepted: true,
+                    started: Some(true),
+                    pending: false,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("SlowBot", &["traecli".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        store
+            .append_project(
+                &project.id,
+                AppendRequest {
+                    author: OWNER_AUTHOR,
+                    content: &serde_json::json!({
+                        "text": "check disk",
+                        "mentions": [&bot.id]
+                    })
+                    .to_string(),
+                    idempotency_key: "late-ready-1",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+
+        let runtime = LateReadyRuntime {
+            status: Cell::new(PanelStatus::Unknown),
+            submitted: RefCell::new(Vec::new()),
+        };
+        let mut pump = InboxPump::default();
+        // Exhaust cold-start readiness retries while panel stays Unknown.
+        let mut now = 1_000u64;
+        for _ in 0..=MAX_RETRIES {
+            pump.tick(&store, &runtime, now, 1_800_000).unwrap();
+            now += 20_000;
+        }
+        let mailbox = store
+            .bot_mailboxes(Some(&project.id))
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert!(mailbox.attention.ends_with(NOT_READY_SUFFIX));
+        assert!(runtime.submitted.borrow().is_empty());
+
+        // Once the slow Agent finally reports Idle, attention auto-clears and knocks immediately.
+        runtime.status.set(PanelStatus::Idle);
+        pump.tick(&store, &runtime, now, 1_800_000).unwrap();
+        let mailbox = store
+            .bot_mailboxes(Some(&project.id))
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert!(mailbox.attention.is_empty());
+        assert_eq!(runtime.submitted.borrow().len(), 1);
     }
 }

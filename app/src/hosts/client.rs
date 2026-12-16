@@ -115,32 +115,22 @@ impl HostRuntime {
     pub async fn ensure_verified(&self, root: &Path, workspace_id: &str) -> Result<StoredHost> {
         let host = get_host(root, workspace_id)?
             .with_context(|| format!("Unknown remote server `{workspace_id}`."))?;
-        let cached = self
-            .continuity
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(workspace_id)
-            .cloned();
+        let cached = self.lock_continuity().get(workspace_id).cloned();
         match cached {
             Some(Continuity::Verified { origin }) if origin == host.origin => Ok(host),
-            Some(Continuity::Mismatch { observed }) => {
-                bail!(
-                    "Blocked: {} now serves workspace `{observed}` instead of `{workspace_id}`. Remove and pair again explicitly.",
-                    host.origin
-                );
-            }
+            Some(Continuity::Mismatch { observed }) => bail!(
+                "Blocked: {} now serves workspace `{observed}` instead of `{workspace_id}`. Remove and pair again explicitly.",
+                host.origin
+            ),
             _ => {
                 let health = self.verify_host(&host).await?;
                 if health.status == "online" {
-                    Ok(host)
-                } else {
-                    bail!(
-                        "{}",
-                        health
-                            .error
-                            .unwrap_or_else(|| format!("Remote server is {}.", health.status))
-                    );
+                    return Ok(host);
                 }
+                let err = health
+                    .error
+                    .unwrap_or_else(|| format!("Remote server is {}.", health.status));
+                bail!("{err}");
             }
         }
     }
@@ -211,6 +201,39 @@ impl HostRuntime {
         Ok(HostHealth::new(id, "online", None, Some(observed)))
     }
 
+    pub(crate) fn check_status(
+        &self,
+        workspace_id: &str,
+        origin: &str,
+        status: reqwest::StatusCode,
+        body: &Value,
+        fallback: &str,
+    ) -> Result<()> {
+        match status.as_u16() {
+            409 => {
+                let obs = body["workspaceId"].as_str().unwrap_or("").to_owned();
+                self.set_continuity(
+                    workspace_id,
+                    Continuity::Mismatch {
+                        observed: obs.clone(),
+                    },
+                );
+                bail!("Blocked: {origin} now serves workspace `{obs}` instead of `{workspace_id}`. Remove and pair again explicitly.");
+            }
+            401 => {
+                self.clear_continuity(workspace_id);
+                let detail = body["error"]
+                    .as_str()
+                    .unwrap_or("Remote pairing was revoked or expired.");
+                bail!("Remote pairing revoked (401): {detail}");
+            }
+            _ if !status.is_success() => {
+                bail!("{}", body["error"].as_str().unwrap_or(fallback));
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub async fn rpc(
         &self,
         root: &Path,
@@ -241,32 +264,8 @@ impl HostRuntime {
             })?;
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-        if status.as_u16() == 409 {
-            let observed = body["workspaceId"].as_str().unwrap_or("").to_owned();
-            self.set_continuity(
-                workspace_id,
-                Continuity::Mismatch {
-                    observed: observed.clone(),
-                },
-            );
-            bail!("Blocked: {} now serves workspace `{observed}` instead of `{workspace_id}`. Remove and pair again explicitly.", host.origin);
-        }
-        if status.as_u16() == 401 {
-            self.clear_continuity(workspace_id);
-            let detail = body["error"]
-                .as_str()
-                .unwrap_or("Remote pairing was revoked or expired.");
-            bail!("Remote pairing revoked (401): {detail}");
-        }
-        if !status.is_success() {
-            bail!(
-                "{}",
-                body["error"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Remote server returned HTTP {}", status.as_u16()))
-            );
-        }
+        let fallback = format!("Remote server returned HTTP {}", status.as_u16());
+        self.check_status(workspace_id, &host.origin, status, &body, &fallback)?;
         Ok(body)
     }
 
@@ -292,7 +291,7 @@ impl HostRuntime {
         self.lock_continuity()
             .insert(workspace_id.to_owned(), state);
     }
-    fn clear_continuity(&self, workspace_id: &str) {
+    pub(crate) fn clear_continuity(&self, workspace_id: &str) {
         self.lock_continuity().remove(workspace_id);
     }
 }

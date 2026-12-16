@@ -111,17 +111,19 @@ impl RemoteTerminalState {
             .header("X-Tearoom-Workspace-Id", workspace_id)
             .send()
             .await
-            .with_context(|| format!("Request WS ticket from {}", host.origin))?;
+            .map_err(|err| {
+                runtime.clear_continuity(workspace_id);
+                anyhow::anyhow!("Request WS ticket from {}: {err}", host.origin)
+            })?;
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-        if !status.is_success() {
-            bail!(
-                "{}",
-                body["error"]
-                    .as_str()
-                    .unwrap_or("Could not open remote terminal.")
-            );
-        }
+        runtime.check_status(
+            workspace_id,
+            &host.origin,
+            status,
+            &body,
+            "Could not open remote terminal.",
+        )?;
         let ticket = body["ticket"]
             .as_str()
             .filter(|s| !s.is_empty())
