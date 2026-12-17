@@ -4,7 +4,7 @@ title: Building and testing
 description: Build the CLI, desktop app and headless server and run their verification suites.
 resource: Makefile
 tags: [runbook, build, testing]
-timestamp: 2026-12-17
+timestamp: 2026-12-18
 ---
 
 # Building and testing
@@ -71,6 +71,35 @@ service manager. Set the same home and executable paths at boot. After a
 restart, check `tearoom server pair list`, reopen the paired browser and
 verify the expected workspace. The gateway supervises `tearoom service`
 when the Store exists. It cannot restart itself after the host reboots.
+
+On Linux, a `systemd --user` unit (with `loginctl enable-linger "$USER"` so it
+runs without an active login session) keeps `tearoom server serve` up across
+reboots and unexpected exits:
+
+```ini
+# ~/.config/systemd/user/tearoom-server.service
+[Unit]
+Description=Tearoom headless server
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=TEAROOM_HOME=%h/.tearoom
+ExecStart=%h/.local/bin/tearoom server serve --bind 10.x.x.x:7761 --advertise http://10.x.x.x:7761
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+Enable and verify it with:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now tearoom-server.service
+systemctl --user status tearoom-server.service
+```
 
 ## Desktop development
 

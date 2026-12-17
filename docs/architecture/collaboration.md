@@ -3,7 +3,7 @@ type: architecture
 title: Project Bot sessions and unified mailbox push-hook delivery
 description: Model B unified Bot warm sessions (Direct Project session + parallel Workers), read-only mailboxes with explicit ack, aggregated doorbell push hooks, Task-based recovery, idle release, and local service.
 tags: [architecture, collaboration, hc, inbox, hooks]
-timestamp: 2026-12-13
+timestamp: 2026-12-18
 ---
 
 # Bot sessions and unified mailbox push-hook delivery
@@ -311,6 +311,53 @@ flowchart TD
   workspace cleanup, and starts the service again. It never scans for or kills
   unrelated processes; automatic hc crash recovery remains a separate gap.
 
+### Automatic `hc` crash recovery (target design)
+
+Automatic recovery stays strictly one-way (`OS -> server serve -> service -> hc`)
+so an `hc` crash cannot kill its own supervisor:
+
+- **Service outside `hc` PTY:** `tearoom __service` runs as a detached OS
+  background process guarded by the existing per-user socket/lock under
+  `TEAROOM_SERVICE_DIR`, dropping the requirement that `hc` provide a parent
+  service terminal identity (`runtime.caller`). Terminal ownership and cleanup
+  continue to authorize strictly by the exact `tearoom.workspace` owner label.
+  On startup, `tearoom server serve` adopts an already-running compatible
+  service rather than racing a second launcher.
+- **Explicit stop vs crash (`desired_state`):** `ServiceState` persists
+  `desired_state` (`Running` or `Stopped`) under the service operation lock.
+  `service stop` sets `desired_state = Stopped` and keeps it `Stopped` after
+  cleanup succeeds; only explicit `service start` or workspace activation/write
+  transitions it back to `Running`. The `tearoom server serve` supervisor calls
+  an auto-resume path distinct from manual `service start` that re-checks
+  `desired_state == Running` atomically under the same operation lock before
+  spawning, so a 5-second supervisor tick can never race and revive an explicit
+  `service stop`.
+- **Single recovery gate & crash-after-check rollback:** pump ticks (`workers`,
+  `wakes`, `inbox`) invoke `hc` with implicit auto-start disabled
+  (`auto_start = false`) so every `hc` outage routes through one supervisor
+  state machine in `service`: `Healthy -> Recovering { attempt, next_retry_at }
+  -> Reconciling -> Healthy`, or `Tripped { reason }` after bounded exponential
+  backoff retries (raising runtime error / `Needs you`, reset only by explicit
+  `service restart-hc` or `service start`). `hc` failures classify strictly into
+  `Unreachable`, `Refused`, and `Unknown`. If `InboxPump` CAS-incremented
+  `launch_fails` or `knock_retries` before `runtime.launch`/`runtime.submit`
+  returned `Unreachable` (an `hc` crash after the health check), it rolls back
+  that increment via CAS and enters `Recovering` without burning Bot retry
+  budget; `Refused` and `Unknown` keep existing conservative semantics.
+- **Interruptible full reconciliation (`Reconciling`):** after `hc` restarts and
+  `server.status` succeeds, `service` blocks new Bot/Worker/Wake launches until
+  one complete reconciliation pass finishes cleanly (aborting back to
+  `Recovering` if `hc` dies mid-pass):
+  1. Reset and re-subscribe the `WorkerPump` event stream.
+  2. Reconcile all non-terminal Workers against the live `hc` snapshot,
+     preserving cancel-priority (`stop_requested` settles `canceled` first;
+     vanished `running` settles `lost`; vanished `launching` settles
+     `unconfirmed` and never silently re-launches).
+  3. Reconcile `wake_runs` against live wake command panels under existing
+     `Refused`/`Unreachable`, 12-hour grace, and overlap rules.
+  4. Clear `active_bot_panels` and stale `in_flight` knock flags for vanished
+     panels while preserving all unacknowledged `bot_inbox` rows.
+
 ## State machine and invariants
 
 Manual [finished session cleanup](../reference/cli.md#service-agent-hc-and-skill)
@@ -335,6 +382,21 @@ Invariants:
 - **I-BOT-1 (Liveness):** `ack_inbox` resets `launch_fails` alongside retry counters so a healthy Bot undergoing arbitrary cold-launch → ack → idle-release cycles never exhausts `MAX_LAUNCHES` into `attention`.
 - **I-BOT-2 (Safety):** Every knock intent is CAS-persisted in `bot_knocks` before `runtime.launch` or `runtime.submit`, so an interleaved `ack_inbox` wins and a crash mid-knock never loses unread mail.
 - **I-BOT-3 (Isolation):** Model B routes Task comments, handoffs, and Worker callbacks into the Bot's Direct Project `bot_inbox`; no `tr-t-*` panels are launched.
+
+Target `hc` crash-recovery state machine ([not yet shipped](status.md#runtime-recovery)):
+
+| From | Event | Guard | To / Side effect |
+|---|---|---|---|
+| `Healthy` | Pump `hc` call returns `Unreachable` | `desired_state == Running` | Roll back any CAS-incremented `launch_fails`/`knock_retries` from that call; enter `Recovering { attempt: 1 }` |
+| `Recovering` | Backoff timer elapses | `attempt <= max_attempts`, `desired_state == Running` | Restart `hc` and poll `server.status`; on success enter `Reconciling`, else increment `attempt` with backoff |
+| `Recovering` | Retry budget exhausted | `attempt > max_attempts` | `Tripped { reason }` (surface runtime error / `Needs you`; halt automatic retries) |
+| `Reconciling` | Full pass completes | Worker stream, Workers (cancel-first), Wakes, and Bots reconciled | `Healthy` (resume normal pump ticks); if `hc` drops mid-pass, return to `Recovering` |
+| `Tripped` | Explicit `service restart-hc` or `service start` | Operator action | `Recovering { attempt: 1 }` with `desired_state = Running` |
+
+Target recovery invariants:
+- **I-HC-1 (No false attention):** An `Unreachable` `hc` crash (even after a tick's health check) never consumes Bot `launch_fails` or `knock_retries`.
+- **I-HC-2 (Stop wins):** `service stop` persists `desired_state = Stopped`; supervisor auto-resume re-checks `desired_state == Running` under the same operation lock before spawning, so an explicit stop is never revived.
+- **I-HC-3 (Reconcile before launch):** No new Bot, Worker, or Wake launch executes after an `hc` restart until `Reconciling` finishes cleanly (preserving Worker cancel-priority and never silently re-launching `launching` Workers).
 
 ## Related
 

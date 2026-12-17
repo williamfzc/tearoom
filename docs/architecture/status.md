@@ -3,7 +3,7 @@ type: architecture
 title: Implementation status
 description: Implementation boundaries and remaining acceptance for the Format-6 main crate and desktop cutover.
 tags: [architecture, status]
-timestamp: 2026-12-17
+timestamp: 2026-12-18
 ---
 
 # Implementation status
@@ -40,9 +40,11 @@ on the current revision.
 
 ### Runtime recovery
 
-Automatic `hc` crash recovery remains open. The service error shortcut
-opens [runtime status](../reference/app.md) for manual recovery. Confirmed
-restart is available through [service commands](../reference/cli.md#command-surface).
+Automatic `hc` crash recovery remains open (target design and invariants live in
+[collaboration.md](collaboration.md#automatic-hc-crash-recovery-target-design)).
+The service error shortcut opens [runtime status](../reference/app.md) for
+manual recovery. Confirmed restart is available through
+[service commands](../reference/cli.md#command-surface).
 
 ### Server and laptop
 
