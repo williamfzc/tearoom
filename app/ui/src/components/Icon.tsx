@@ -27,6 +27,8 @@ const paths: Record<string, string> = {
   edit: "M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z",
   "arrow-up": "M12 19V5m-5 5 5-5 5 5",
   "arrow-down": "M12 5v14m-5-5 5 5 5-5",
+  filter: "M4 6h16M7 12h10M10 18h4",
+  sidebar: "M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM9 3v18",
 };
 const fills: Record<string, string> = {
   progress: "M12 6.5a5.5 5.5 0 0 1 0 11Z",
@@ -54,7 +56,7 @@ export type IconName =
   | "done" | "canceled" | "attach" | "send" | "reply" | "spinner"
   | "expand" | "collapse" | "reset" | "menu" | "project"
   | "phone" | "cpu" | "pulse" | "clock" | "edit"
-  | "stop" | "grip" | "arrow-up" | "arrow-down";
+  | "stop" | "grip" | "arrow-up" | "arrow-down" | "filter" | "sidebar";
 
 function syncSpinner(node: SVGSVGElement | null) {
   node?.getAnimations().forEach((animation) => { animation.startTime = 0; });

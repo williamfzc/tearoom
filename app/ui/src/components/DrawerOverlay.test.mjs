@@ -203,3 +203,23 @@ test("Mobile touch terminal bar exposes Esc, Tab, Ctrl+C, arrows, Enter, and Pas
   assert.match(markup, /aria-label="Send Ctrl\+C"[^>]*>Ctrl\+C<\/button>/);
   assert.match(markup, /aria-label="Paste from clipboard"[^>]*>Paste<\/button>/);
 });
+
+test("I-UI-4: sidebar collapse and expand toggles do not dismiss open overlays", () => {
+  for (const state of [
+    { previewOpen: true, drawerOpen: false, taskOpen: true },
+    { previewOpen: false, drawerOpen: true, taskOpen: true },
+    { previewOpen: false, drawerOpen: false, taskOpen: true },
+  ]) {
+    for (const cls of [".rail-head-btn", ".rail-expand-btn"]) {
+      const result = resolveOutsidePointerDismiss({
+        button: 0,
+        modalOpen: false,
+        popoverOpen: false,
+        previewFull: false,
+        ...state,
+        matchesTarget: (selector) => selector.includes(cls),
+      });
+      assert.equal(result, "none");
+    }
+  }
+});

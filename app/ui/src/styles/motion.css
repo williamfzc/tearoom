@@ -63,8 +63,6 @@ button:hover .direct-cue, button:focus-visible .direct-cue,
 .task-signal-row > .task-live-text, .task-signal-row > .task-row-time, .task-signal-row > .needs-you-badge {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.rail-task-actors { margin-left: auto; gap: 4px; }
-.rail-task-actors .worker-count-chip { background: var(--hover); padding: 0 4px; line-height: 15px; }
 .bot-orbit-g { transform-box: fill-box; transform-origin: center; }
 .bot-pebble-g { transform-box: fill-box; transform-origin: 50% 62%; }
 .bot-face-g { transform-box: fill-box; transform-origin: center; transition: transform 220ms var(--ease-out); }

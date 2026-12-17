@@ -1,7 +1,7 @@
 // React desktop workspace in the Outside UI layer.
 // Owns multi-host navigation, modal selection, and focus transfers between views.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { LOCAL_HOST_KEY, scopedKey, type HostKey } from "./ipc/hosts";
+import { LOCAL_HOST_KEY, LOCAL_HOST_LABEL, scopedKey, type HostKey } from "./ipc/hosts";
 import type { BotSummary, TaskSummary } from "./ipc/types";
 import { WorkspacePanes } from "./components/WorkspacePanes";
 import { Icon } from "./components/Icon";
@@ -16,7 +16,7 @@ import { BotDirectPage } from "./features/bots/BotDirectPage";
 import { ProjectWorkspace } from "./features/projects/ProjectWorkspace";
 import { TaskInspector } from "./features/tasks/TaskInspector";
 import { WorkspaceSettings } from "./features/settings/WorkspaceSettings";
-import { hostStatusLabel, type CombinedNeed } from "./state/hostDirectory";
+import { combineHosts, hostStatusLabel, type CombinedNeed } from "./state/hostDirectory";
 import { DRAWER_KEEP_SELECTOR, OPEN_POPOVER_SELECTOR, resolveOutsidePointerDismiss, type OverlayDismissTarget } from "./state/overlayDismiss";
 import { resolveBotThread, useWorkspace, type Route } from "./state/useWorkspace";
 
@@ -41,6 +41,13 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
   const [recoveryRequest, setRecoveryRequest] = useState(0);
   const [previewFile, setPreviewFile] = useState<PreviewTarget | null>(null);
   const [previewFull, setPreviewFull] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(() => {
+    try { return localStorage.getItem("tearoom.workspace-rail.collapsed") === "1"; } catch { return false; }
+  });
+  const updateRailCollapsed = (next: boolean) => {
+    setRailCollapsed(next);
+    try { localStorage.setItem("tearoom.workspace-rail.collapsed", next ? "1" : "0"); } catch { /* Preference only. */ }
+  };
   const modalFocus = useRef<HTMLElement | null>(null);
   const drawer = useRef<TerminalDrawerHandle>(null);
   const taskOrigin = useRef<HTMLElement | null>(null);
@@ -138,6 +145,9 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
     if ((event.metaKey || event.ctrlKey) && event.key === ",") {
       event.preventDefault();
       navigate("settings", null);
+    } else if ((event.metaKey || event.ctrlKey) && event.key === "\\" && window.innerWidth > 768) {
+      event.preventDefault();
+      updateRailCollapsed(!railCollapsed);
     } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && hosts.some((entry) => (entry.snapshot?.projects.length ?? 0) > 0)) {
       event.preventDefault();
       if (route.kind === "project" && route.id) openCreate("task", route.id, hostKey);
@@ -191,8 +201,12 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
   } : undefined;
   const settingsSnapshot = snapshot ?? localSnapshot;
   const notice = actionError || readError || snapshot?.serviceError;
+  const hasNeeds = combineHosts(
+    hosts.length ? hosts : [{ key: LOCAL_HOST_KEY, kind: "local", label: LOCAL_HOST_LABEL, status: "online", snapshot: settingsSnapshot }],
+  ).needs.length > 0;
   return <>
     <WorkspacePanes drawerRef={drawer} taskId={taskId}
+      railCollapsed={railCollapsed} onExpandRail={() => updateRailCollapsed(false)} hasNeeds={hasNeeds}
       sidePreview={<FilePreviewDrawer target={previewFile} full={previewFull}
         onToggleFull={() => setPreviewFull((value) => !value)} onClose={closePreview} />}
       sidePreviewOpen={Boolean(previewFile)} sidePreviewFull={previewFull}
@@ -201,6 +215,7 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
         onCreate={openCreate} onBotTerminal={openBotTerminal}
         onOpenBotSchedules={(bot, targetHost) => { navigate("bot", bot.id, targetHost); selectBotThread(bot.id, bot.directProjectId, targetHost); openModal({ kind: "bot-schedules", bot }); }}
         onOpenBotSettings={(bot, targetHost) => { if (targetHost && targetHost !== hostKey) navigate("bot", bot.id, targetHost); openModal({ kind: "bot-settings", bot }); }}
+        onCollapse={() => updateRailCollapsed(true)}
         onRefresh={() => refresh({ forceAll: true })} onError={reportError} />}
       notice={<p id="workspace-notice" className="error workspace-notice" role="alert" hidden={!notice}>
         {notice}

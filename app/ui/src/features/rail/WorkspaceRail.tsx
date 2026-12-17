@@ -30,6 +30,7 @@ interface RailProps {
   onBotTerminal?: (project: string, bot: string, name: string, hostKey?: HostKey) => void;
   onOpenBotSchedules?: (bot: BotSummary, hostKey?: HostKey) => void;
   onOpenBotSettings?: (bot: BotSummary, hostKey?: HostKey) => void;
+  onCollapse?: () => void;
   onRefresh?: () => Promise<unknown> | void; onError?: (error: unknown) => void;
 }
 
@@ -121,13 +122,14 @@ function BotRow({ bot, hostKey, hostLabel, agents, current, drag, onSelect, onTe
   const workerTag = isWorking && bot.activeCount > 0 && !live.label.includes("worker")
     ? `${bot.activeCount} worker${bot.activeCount > 1 ? "s" : ""}`
     : "";
-  const statusText = [live.label, workerTag, live.detail].filter(Boolean).join(" · ");
+  const statusText = [bot.openAskCount > 0 ? `${needsYouLabel("ask")} (${bot.openAskCount})` : "", live.label, workerTag, live.detail].filter(Boolean).join(" · ");
   const stateClass = `${isNeeds ? " is-needs" : isWorking ? " is-working" : ""}${drag?.isDragging ? " is-dragging" : ""}${drag?.dropPos ? ` is-drop-${drag.dropPos}` : ""}`;
   return (
     <button type="button" className={`rail-item rail-bot-item${stateClass}`} data-bot-id={bot.id} data-host-key={hostKey}
       data-rail-order-kind={drag?.orderKind} data-rail-order-key={drag?.orderKey}
       onPointerDown={drag?.onPointerDown} onClickCapture={drag?.onClickCapture}
       title={`${summarizeBot(bot, agents)} · ${statusText || live.label}${hostLabel ? ` · ${hostLabel}` : ""}`}
+      aria-label={isNeeds || isWorking || hostLabel ? [bot.name, hostLabel, isNeeds ? (bot.openAskCount > 0 ? `${needsYouLabel("ask")} (${bot.openAskCount})` : live.label) : isWorking ? live.label : ""].filter(Boolean).join(", ") : undefined}
       aria-current={current ? "page" : undefined} onClick={onSelect}
       onContextMenu={(event) => openMenu(event, [
         ...(!current ? [{ label: "Open direct chat", action: onSelect }] : []),
@@ -136,14 +138,10 @@ function BotRow({ bot, hostKey, hostLabel, agents, current, drag, onSelect, onTe
         ...(onSettings ? [{ label: "Settings", action: onSettings }] : []),
         ...(onNewSession ? [{ kind: "separator" as const }, { label: "New session", action: onNewSession }] : []),
       ])}>
-      <BotAvatar name={bot.name} size={18} state={isNeeds ? "needs" : isWorking ? "working" : "idle"} className="rail-bot-avatar" />
-      <span className="rail-bot-meta">
-        <span className="rail-bot-name">{bot.name}</span>
-        {bot.openAskCount > 0
-          ? <span className="rail-bot-ask">{needsYouLabel("ask")} ({bot.openAskCount})</span>
-          : live.live && <span className={`rail-bot-status is-${live.tone}`}>{statusText}</span>}
-      </span>
+      <BotAvatar name={bot.name} size={18} state="idle" className="rail-bot-avatar" />
+      <span className="rail-bot-name">{bot.name}</span>
       {hostLabel && <span className="rail-host-tag">{hostLabel}</span>}
+      {hostLabel && (isNeeds || isWorking) && <span className="rail-host-sep" aria-hidden="true">·</span>}
       <span className="rail-bot-indicators">
         {isNeeds
           ? <span className="live-dot is-needs" role="img" aria-label={bot.openAskCount > 0 ? needsYouLabel("ask") : live.label} title={statusText || live.label} />
@@ -157,16 +155,13 @@ function BotRow({ bot, hostKey, hostLabel, agents, current, drag, onSelect, onTe
 
 export function WorkspaceRail({
   snapshot, hosts, selectedHostKey = LOCAL_HOST_KEY, selected, activeTaskId, agents,
-  onNavigate, onOpenTask, onOpenNeed, onCreate, onBotTerminal, onOpenBotSchedules, onOpenBotSettings, onRefresh, onError,
+  onNavigate, onOpenTask, onOpenNeed, onCreate, onBotTerminal, onOpenBotSchedules, onOpenBotSettings, onCollapse, onRefresh, onError,
 }: RailProps) {
   const confirm = useConfirm();
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [taskView, setTaskView] = useState<RailTaskView>(() => readRailTaskView());
   const { botOrder, projectOrder, dragHandlersFor } = useRailOrdering();
-  const updateTaskView = (next: RailTaskView) => {
-    setTaskView(next);
-    saveRailTaskView(next);
-  };
+  const updateTaskView = (next: RailTaskView) => { setTaskView(next); saveRailTaskView(next); };
   const entries: HostDirectoryEntry[] = hosts?.length
     ? hosts
     : snapshot ? [{ key: LOCAL_HOST_KEY, kind: "local", label: LOCAL_HOST_LABEL, status: "online", snapshot }] : [];
@@ -176,28 +171,24 @@ export function WorkspaceRail({
   const botKeys = orderedBots.map((item) => item.key);
   const projectKeys = orderedProjects.map((item) => item.key);
 
-  const isProjectExpanded = (rowKey: string, project: ProjectSummary) => {
+  const isProjectExpanded = (rowKey: string, hostKey: HostKey, project: ProjectSummary) => {
     const manual = expandedProjects[rowKey];
     if (manual !== undefined) return manual;
-    const openTasks = openProjectTasks(project);
-    return openTasks.some((task) => taskNeedsYou(task) || taskProgress(task).advancing || task.status === "in_progress")
-      || (project.counts?.needsYou ?? 0) > 0;
+    if (selectedHostKey === hostKey && selected.kind === "project" && selected.id === project.id) return true;
+    return Boolean(activeTaskId && selectedHostKey === hostKey && (project.tasks || []).some((task) => task.id === activeTaskId));
   };
-  const toggleProject = (rowKey: string, project: ProjectSummary) => {
-    setExpandedProjects((prev) => ({ ...prev, [rowKey]: !isProjectExpanded(rowKey, project) }));
-  };
+  const toggleProject = (rowKey: string, hostKey: HostKey, project: ProjectSummary) =>
+    setExpandedProjects((prev) => ({ ...prev, [rowKey]: !isProjectExpanded(rowKey, hostKey, project) }));
   const deleteProject = async (hostKey: HostKey, hostLabel: string, project: ProjectSummary) => {
     const scope = combined.isMultiHost ? `On ${hostLabel}: ` : "";
     if (!await confirm({ title: `Delete Project “${project.title}”?`, message: `${scope}All Tasks, records, and the entire Project folder will be permanently removed.`, confirmLabel: "Delete Project", danger: true })) return;
     onError?.(null);
-    try { await transport.forHost(hostKey).projectDelete({ project: project.id, confirm: true }); await onRefresh?.(); }
-    catch (error) { onError?.(error); }
+    try { await transport.forHost(hostKey).projectDelete({ project: project.id, confirm: true }); await onRefresh?.(); } catch (error) { onError?.(error); }
   };
   const newBotSession = async (hostKey: HostKey, bot: BotSummary) => {
     if (!bot.directProjectId) return;
     onError?.(null);
-    try { await transport.forHost(hostKey).projectNewSession({ project: bot.directProjectId, bot: bot.id, confirm: true }); await onRefresh?.(); }
-    catch (error) { onError?.(error); }
+    try { await transport.forHost(hostKey).projectNewSession({ project: bot.directProjectId, bot: bot.id, confirm: true }); await onRefresh?.(); } catch (error) { onError?.(error); }
   };
   const jumpNeed = (need: CombinedNeed) => {
     if (onOpenNeed) return onOpenNeed(need);
@@ -225,18 +216,26 @@ export function WorkspaceRail({
           </svg>
           Tearoom
         </span>
+        {onCollapse && (
+          <button id="rail-collapse-btn" type="button" className="rail-head-btn"
+            aria-label="Collapse sidebar" title="Collapse sidebar (⌘\\)" onClick={onCollapse}>
+            <Icon name="sidebar" size={15} />
+          </button>
+        )}
       </header>
-      <div id="rail-scroll" className="rail-scroll">
-        {combined.isMultiHost && <RailNeedsSection needs={combined.needs} activeHostKey={selectedHostKey}
-          activeKind={selected.kind} activeId={selected.id} activeTaskId={activeTaskId} onJump={jumpNeed} />}
+      <nav id="rail-scroll" className="rail-scroll" aria-label="Workspace">
+        {combined.needs.length > 0 && (
+          <RailNeedsSection needs={combined.needs} showHost={combined.isMultiHost} activeHostKey={selectedHostKey}
+            activeKind={selected.kind} activeId={selected.id} activeTaskId={activeTaskId} onJump={jumpNeed} />
+        )}
         <section className="rail-group" aria-label="Bots">
           <div className="rail-group-head">
             <span className="rail-section">Bots</span>
             <button id="add-bot-btn" className="rail-add" type="button" aria-label="New Bot"
               title="New Bot" onClick={() => onCreate("bot")}><Icon name="plus" size={14} /></button>
           </div>
-          <div id="rail-bots" className="rail-list">
-            {orderedBots.map(({ key, hostKey, hostLabel, bot, ambiguous }) => <BotRow key={key} bot={bot}
+          <ul id="rail-bots" className="rail-list" role="list">
+            {orderedBots.map(({ key, hostKey, hostLabel, bot, ambiguous }) => <li key={key}><BotRow bot={bot}
               hostKey={combined.isMultiHost ? hostKey : undefined}
               hostLabel={combined.isMultiHost && ambiguous ? hostLabel : undefined}
               agents={agents}
@@ -246,8 +245,8 @@ export function WorkspaceRail({
               onTerminal={onBotTerminal && bot.directProjectId ? () => onBotTerminal(bot.directProjectId, bot.id, bot.name, hostKey) : undefined}
               onSchedules={onOpenBotSchedules ? () => onOpenBotSchedules(bot, hostKey) : undefined}
               onSettings={onOpenBotSettings ? () => onOpenBotSettings(bot, hostKey) : undefined}
-              onNewSession={bot.directProjectId ? () => newBotSession(hostKey, bot) : undefined} />)}
-          </div>
+              onNewSession={bot.directProjectId ? () => newBotSession(hostKey, bot) : undefined} /></li>)}
+          </ul>
         </section>
         <section className="rail-group" aria-label="Projects">
           <div className="rail-group-head">
@@ -258,25 +257,25 @@ export function WorkspaceRail({
                 title="New Project" onClick={() => onCreate("project")}><Icon name="plus" size={14} /></button>
             </span>
           </div>
-          <div id="rail-projects" className="rail-list">
-            {orderedProjects.map(({ key, hostKey, hostLabel, project, ambiguous }) => <ProjectRow key={key} project={project}
+          <ul id="rail-projects" className="rail-list" role="list">
+            {orderedProjects.map(({ key, hostKey, hostLabel, project, ambiguous }) => <li key={key}><ProjectRow project={project}
               bots={entries.find((e) => e.key === hostKey)?.snapshot?.bots || []}
               hostKey={combined.isMultiHost ? hostKey : undefined}
               hostLabel={combined.isMultiHost && ambiguous ? hostLabel : undefined}
               current={selectedHostKey === hostKey && selected.kind === "project" && selected.id === project.id}
               activeTaskId={selectedHostKey === hostKey ? activeTaskId : null}
-              expanded={isProjectExpanded(key, project)}
+              expanded={isProjectExpanded(key, hostKey, project)}
               taskView={taskView}
               drag={dragHandlersFor("projects", key, projectKeys)}
-              onToggle={() => toggleProject(key, project)}
+              onToggle={() => toggleProject(key, hostKey, project)}
               onSelect={() => onNavigate("project", project.id, hostKey)}
               onOpenTask={onOpenTask ? (taskId) => onOpenTask(project.id, taskId, hostKey) : undefined}
               onNewTask={() => onCreate("task", project.id, hostKey)}
-              onDelete={() => deleteProject(hostKey, hostLabel, project)} />)}
-          </div>
+              onDelete={() => deleteProject(hostKey, hostLabel, project)} /></li>)}
+          </ul>
         </section>
         {combined.isMultiHost && <RailUnavailableHosts unavailable={combined.unavailable} onOpenSettings={() => onNavigate("settings", null, LOCAL_HOST_KEY)} />}
-      </div>
+      </nav>
       <footer className="rail-footer">
         <button id="workspace-settings-button" className="rail-item" type="button"
           aria-current={selected.kind === "settings" ? "page" : undefined} onClick={() => onNavigate("settings", null)}>

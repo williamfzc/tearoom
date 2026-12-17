@@ -12,6 +12,7 @@ import { createServer } from "vite";
 let server;
 let WorkspaceRail;
 let ProjectRow;
+let readRailTaskView;
 let applyRailOrder;
 let reorderKeys;
 
@@ -24,18 +25,21 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   ({ WorkspaceRail, ProjectRow } = await server.ssrLoadModule("/src/features/rail/WorkspaceRail.tsx"));
+  ({ readRailTaskView } = await server.ssrLoadModule("/src/features/rail/RailTaskTree.tsx"));
   ({ applyRailOrder, reorderKeys } = await server.ssrLoadModule("/src/features/rail/railOrder.ts"));
 });
 
 after(() => server.close());
 
-const renderRail = ({ bots = [], projects = [], selected = { kind: "bot", id: null } } = {}) =>
+const renderRail = ({ bots = [], projects = [], selected = { kind: "bot", id: null }, activeTaskId = null, onCollapse } = {}) =>
   renderToStaticMarkup(React.createElement(WorkspaceRail, {
     snapshot: { bots, projects },
     selected,
+    activeTaskId,
     agents: [],
     onNavigate: () => {},
     onCreate: () => {},
+    onCollapse,
   }));
 
 test("renders Bots group above Projects group inside #rail-scroll", () => {
@@ -85,6 +89,7 @@ test("keeps needsYou tasks visible (even if delivered), sorted first, and never 
     mkTask({ id: "todo-2", number: 21, title: "Later 2", status: "todo", updated: nowIso }),
   ];
   const html = renderRail({
+    selected: { kind: "project", id: "proj-1" },
     projects: [{
       id: "proj-1", title: "Core",
       needsYou: needsTasks.map((t) => ({ reason: "ask", seq: t.number })),
@@ -92,6 +97,7 @@ test("keeps needsYou tasks visible (even if delivered), sorted first, and never 
       tasks: [...extraTodos, ...needsTasks],
     }],
   });
+  assert.match(html, /id="rail-needs"/);
   assert.match(html, /class="rail-count-warn">7<\/span>/);
   for (const t of needsTasks) {
     assert.ok(html.includes(`data-rail-task-id="${t.id}"`), `expected ${t.id} to be visible`);
@@ -100,30 +106,32 @@ test("keeps needsYou tasks visible (even if delivered), sorted first, and never 
   assert.ok(html.indexOf('data-rail-task-id="need-7"') < html.indexOf("+2 more"));
 });
 
-test("shows working task spinner and distinguishes idle in_progress from todo", () => {
+test("shows working task spinner, omits sub-row avatars, and distinguishes idle in_progress from todo", () => {
   const project = {
-      id: "proj-1", title: "Core", needsYou: [],
-      counts: { needsYou: 0, activeWorkers: 2, todo: 0, inProgress: 2, waiting: 0, delivered: 0, canceled: 0 },
-      tasks: [
-        mkTask({ id: "t-work", number: 2, title: "Active work", status: "in_progress", workers: { active: 2, running: 2, settled: 0 } }),
-        mkTask({ id: "t-idle", number: 1, title: "Paused work", status: "in_progress", workers: { active: 0, settled: 0 } }),
-        mkTask({ id: "t-todo", number: 3, title: "Later", status: "todo" }),
-      ],
-    };
-  const html = renderRail({ projects: [project] });
+    id: "proj-1", title: "Core", needsYou: [],
+    counts: { needsYou: 0, activeWorkers: 2, todo: 0, inProgress: 2, waiting: 0, delivered: 0, canceled: 0 },
+    tasks: [
+      mkTask({ id: "t-work", number: 2, title: "Active work", status: "in_progress", workers: { active: 2, running: 2, settled: 0 } }),
+      mkTask({ id: "t-idle", number: 1, title: "Paused work", status: "in_progress", workers: { active: 0, settled: 0 } }),
+      mkTask({ id: "t-todo", number: 3, title: "Later", status: "todo" }),
+    ],
+  };
+  const html = renderRail({ selected: { kind: "project", id: "proj-1" }, projects: [project] });
   // Parent counts working Tasks, not raw Workers; expanded Tasks show their own spinner.
   assert.match(html, /class="rail-count-live">1<\/span>/);
   assert.doesNotMatch(html, /rail-project-spinner/);
+  assert.doesNotMatch(html, /rail-task-actors/);
   assert.doesNotMatch(html, /live-dot is-working/);
   assert.doesNotMatch(html, /live-dot is-waking/);
   const sliceRow = (id) => {
     const start = html.indexOf(`data-rail-task-id="${id}"`);
     return html.slice(start, html.indexOf("</button>", start));
   };
-  // Working task row has exactly 1 spinner (in leading indicator) and no live-dot.
+  // Working task row has exactly 1 spinner (in leading indicator) and no live-dot or avatar.
   const workRow = sliceRow("t-work");
   assert.equal((workRow.match(/spin-icon/g) || []).length, 1);
   assert.doesNotMatch(workRow, /live-dot/);
+  assert.doesNotMatch(workRow, /bot-avatar/);
   const idleRow = sliceRow("t-idle");
   const todoRow = sliceRow("t-todo");
   assert.match(idleRow, /fill="currentColor" stroke="none"/);
@@ -136,7 +144,7 @@ test("shows working task spinner and distinguishes idle in_progress from todo", 
   assert.doesNotMatch(collapsed, /rail-task-spinner/);
 });
 
-test("Bot row renders a single indicator per state (spinner only for working, amber dot only for needs, silent when ready)", () => {
+test("Bot row renders calm single-line row with one indicator per state (no second-line status or ask badge)", () => {
   const html = renderRail({
     bots: [
       { id: "bot-work", name: "WorkerBot", status: "working", openAskCount: 0, activeCount: 1 },
@@ -144,17 +152,38 @@ test("Bot row renders a single indicator per state (spinner only for working, am
       { id: "bot-ready", name: "ReadyBot", status: "ready", openAskCount: 0, activeCount: 0 },
     ],
   });
+  assert.doesNotMatch(html, /rail-bot-ask/);
+  assert.doesNotMatch(html, /rail-bot-status/);
+  // Single-host Needs you section surfaces AskBot at top of rail.
+  assert.match(html, /id="rail-needs"[\s\S]*@AskBot/);
   const workBot = html.slice(html.indexOf('data-bot-id="bot-work"'), html.indexOf('data-bot-id="bot-need"'));
   assert.equal((workBot.match(/spin-icon/g) || []).length, 1);
   assert.doesNotMatch(workBot, /live-dot/);
+  assert.doesNotMatch(workBot, /bot-avatar is-working/);
 
   const needBot = html.slice(html.indexOf('data-bot-id="bot-need"'), html.indexOf('data-bot-id="bot-ready"'));
   assert.match(needBot, /live-dot is-needs/);
   assert.doesNotMatch(needBot, /spin-icon/);
+  assert.doesNotMatch(needBot, /bot-avatar is-needs/);
 
   const readyBot = html.slice(html.indexOf('data-bot-id="bot-ready"'));
   assert.doesNotMatch(readyBot, /live-dot/);
   assert.doesNotMatch(readyBot, /spin-icon/);
+});
+
+test("non-current Projects default collapsed, task view defaults showDone=false with filter icon, and collapse button renders", () => {
+  assert.deepEqual(readRailTaskView(), { groupBy: "time", showDone: false });
+  const projects = [
+    { id: "p-1", title: "Alpha", tasks: [mkTask({ id: "t-a1", number: 1, title: "Alpha work", status: "in_progress" })] },
+    { id: "p-2", title: "Beta", tasks: [mkTask({ id: "t-b1", number: 2, title: "Beta work", status: "in_progress" })] },
+  ];
+  const html = renderRail({ selected: { kind: "project", id: "p-1" }, projects, onCollapse: () => {} });
+  assert.ok(html.includes('data-rail-task-id="t-a1"'), "current project should default expanded");
+  assert.ok(!html.includes('data-rail-task-id="t-b1"'), "non-current project should default collapsed");
+  assert.match(html, /id="rail-collapse-btn"/);
+  assert.match(html, /M4 6h16M7 12h10M10 18h4/);
+  const viaTask = renderRail({ selected: { kind: "bot", id: null }, activeTaskId: "t-b1", projects });
+  assert.ok(viaTask.includes('data-rail-task-id="t-b1"'), "project owning activeTaskId should default expanded");
 });
 
 test("multi-host rail merges Needs you, Bots, Projects, and unavailable homes with no host switcher", () => {

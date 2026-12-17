@@ -3,14 +3,14 @@
 
 .workspace-settings { container-type: inline-size; container-name: settings-page; }
 .settings-layout { display: grid; grid-template-columns: 164px minmax(0, 1fr); gap: var(--space-8); align-items: start; padding-top: var(--space-4); }
-.settings-nav { position: sticky; top: calc(var(--topbar-h) + var(--space-4)); margin-left: calc(-1 * var(--space-3)); display: flex; flex-direction: column; gap: 2px; }
+.settings-nav { position: sticky; top: calc(var(--topbar-h) + var(--titlebar-inset) + var(--space-4)); margin-left: calc(-1 * var(--space-3)); display: flex; flex-direction: column; gap: 2px; }
 .settings-nav-item { display: inline-flex; align-items: center; gap: var(--space-2); text-align: left; border: 0; background: transparent; color: var(--muted); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); font-size: var(--text-sm); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .settings-nav-icon { color: var(--faint); flex: none; transition: color var(--dur-fast) var(--ease-out); }
 .settings-nav-item:hover { background: var(--hover); color: var(--ink); }
 .settings-nav-item[aria-current="location"] { background: var(--active-tint); color: var(--ink); font-weight: 600; }
 .settings-nav-item:hover .settings-nav-icon, .settings-nav-item[aria-current="location"] .settings-nav-icon { color: var(--ink); }
 .settings-content { min-width: 0; container-type: inline-size; container-name: settings-pane; }
-.settings-content > [id] { scroll-margin-top: calc(var(--topbar-h) + var(--space-4)); }
+.settings-content > [id] { scroll-margin-top: calc(var(--topbar-h) + var(--titlebar-inset) + var(--space-4)); }
 
 .settings-section { padding: var(--space-6) 0; border-bottom: 1px solid var(--border); }
 .settings-content > [id]:first-child .settings-section,

@@ -1,9 +1,9 @@
 // Expandable Project Task tree and view options in the left rail.
-// Groups Tasks by Time (Today/Yesterday/Earlier) or Label, retains done Tasks, and caps length inline.
+// Groups Tasks by Time (Today/Yesterday/Earlier) or Label, hiding completed Tasks by default.
 import { useState } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { Icon } from "../../components/Icon";
-import { BotAvatarStack, taskActorNames } from "../../components/BotAvatar";
+import { taskActorNames } from "../../components/BotAvatar";
 import type { HostKey } from "../../ipc/hosts";
 import { taskNeedsYou, taskProgress } from "../../state/taskProgress";
 import type { BotSummary, ProjectSummary, TaskSummary } from "../../ipc/types";
@@ -14,9 +14,9 @@ export interface RailTaskView {
   showDone: boolean;
 }
 
-const STORAGE_KEY = "tearoom.rail.taskView";
+const STORAGE_KEY = "tearoom.rail.taskView.v2";
 const MAX_GROUP_TASKS = 4;
-const DEFAULT_VIEW: RailTaskView = { groupBy: "time", showDone: true };
+const DEFAULT_VIEW: RailTaskView = { groupBy: "time", showDone: false };
 
 export function readRailTaskView(): RailTaskView {
   try {
@@ -25,7 +25,7 @@ export function readRailTaskView(): RailTaskView {
     const parsed = JSON.parse(raw) as Partial<RailTaskView>;
     return {
       groupBy: parsed.groupBy === "label" ? "label" : "time",
-      showDone: parsed.showDone !== false,
+      showDone: parsed.showDone === true,
     };
   } catch {
     return DEFAULT_VIEW;
@@ -51,7 +51,7 @@ export function railTaskRank(task: TaskSummary): number {
   return 2;
 }
 
-export function projectRailTasks(project: ProjectSummary, showDone = true): TaskSummary[] {
+export function projectRailTasks(project: ProjectSummary, showDone = false): TaskSummary[] {
   return (project.tasks || [])
     .filter((task) => {
       if (taskNeedsYou(task)) return true;
@@ -126,7 +126,7 @@ export function RailTaskViewMenu({ view, onChange }: {
         aria-label="Project list display options"
         title="Group & filter tasks"
       >
-        <Icon name="settings" size={14} />
+        <Icon name="filter" size={14} />
       </Dropdown.Trigger>
       <Dropdown.Portal>
         <Dropdown.Content className="menu-panel floating-menu rail-view-menu" align="end" sideOffset={6}>
@@ -164,10 +164,10 @@ function RailTaskItem({ task, bots, hostKey, activeTaskId, onOpenTask, onSelect 
   const label = taskNeeds ? "Needs you" : isDone ? "Done" : progress.label;
   const active = activeTaskId === task.id;
   return (
-    <button key={task.id} type="button"
+    <button type="button"
       className={`rail-task-item${taskWorking ? " is-active-work" : ""}${taskNeeds ? " is-needs" : ""}${isDone ? " is-done" : ""}`}
       data-rail-task-id={task.id} data-host-key={hostKey} aria-current={active ? "true" : undefined}
-      title={`#${task.number} ${task.title} · ${[actors.map((n) => `@${n}`).join(" "), label].filter(Boolean).join(" · ")}`}
+      title={`#${task.number} ${task.title}${actors.length || label ? ` · ${[actors.map((n) => `@${n}`).join(" "), label].filter(Boolean).join(" · ")}` : ""}`}
       onClick={() => onOpenTask ? onOpenTask(task.id) : onSelect()}>
       <span className="rail-task-indicator" aria-hidden="true">
         {taskWorking
@@ -179,10 +179,6 @@ function RailTaskItem({ task, bots, hostKey, activeTaskId, onOpenTask, onSelect 
               : <span className={`live-dot is-${dotTone}`} />}
       </span>
       <span className="rail-task-title">{task.title}</span>
-      {(taskNeeds || taskWorking) && (
-        <BotAvatarStack names={actors} size={15} max={1} state={actorState}
-          workerCount={taskWorking ? progress.active : undefined} className="rail-task-actors" />
-      )}
     </button>
   );
 }
@@ -204,12 +200,15 @@ export function RailTaskTree({ project, tasks, bots, hostKey, activeTaskId, view
           <div key={group.key} className="rail-task-subgroup" data-rail-group={`${view.groupBy}:${group.key}`}>
             <div className="rail-task-subhead">
               <span className="rail-task-sublabel">{group.label}</span>
-              <span className="rail-task-subcount">{group.tasks.length}</span>
             </div>
-            {visible.map((task) => (
-              <RailTaskItem key={task.id} task={task} bots={bots} hostKey={hostKey}
-                activeTaskId={activeTaskId} onOpenTask={onOpenTask} onSelect={onSelect} />
-            ))}
+            <ul className="rail-task-list" role="list">
+              {visible.map((task) => (
+                <li key={task.id}>
+                  <RailTaskItem task={task} bots={bots} hostKey={hostKey}
+                    activeTaskId={activeTaskId} onOpenTask={onOpenTask} onSelect={onSelect} />
+                </li>
+              ))}
+            </ul>
             {extra > 0 && (
               <button type="button" className="rail-task-more"
                 onClick={() => setExpandedAll((prev) => ({ ...prev, [group.key]: true }))}>

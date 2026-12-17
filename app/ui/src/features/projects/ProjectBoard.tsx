@@ -1,7 +1,7 @@
 // Filtered Task rows for the Project Board.
 // Finished groups stay collapsed, an idle panel covers a board with no active
 // work, and live filters force matching finished groups open.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { BotAvatarStack, taskActorNames } from "../../components/BotAvatar";
 import { LiveTime } from "../../components/LiveTime";
@@ -19,19 +19,18 @@ interface BoardTask extends Omit<TaskSummary, "latestActivity"> {
   latestActivity?: (Omit<LatestActivity, "state"> & { state?: string }) | null;
 }
 interface Props {
-  hostKey?: string;
-  hostLabel?: string;
-  project: ProjectSummary & { openWakes?: unknown[] };
-  tasks: BoardTask[];
-  bots: BotSummary[];
-  activeTaskId: string | null;
-  onTask?: (id: string) => void;
-  onCreateTask?: (id: string) => void;
-  onRefresh?: () => Promise<unknown> | void;
-  onError?: (error: unknown) => void;
+  hostKey?: string; hostLabel?: string; project: ProjectSummary & { openWakes?: unknown[] };
+  tasks: BoardTask[]; bots: BotSummary[]; activeTaskId: string | null;
+  filtersOpen?: boolean;
+  onFiltersOpenChange?: (open: boolean) => void;
+  onFilterStateChange?: (activeCount: number) => void;
+  onTask?: (id: string) => void; onCreateTask?: (id: string) => void;
+  onRefresh?: () => Promise<unknown> | void; onError?: (error: unknown) => void;
 }
 interface Filters { query: string; status: string; tag: string; needs: boolean }
 const emptyFilters: Filters = { query: "", status: "all", tag: "all", needs: false };
+const countActiveFilters = (f: Filters) =>
+  Number(Boolean(f.query.trim())) + Number(f.status !== "all") + Number(f.tag !== "all") + Number(f.needs);
 const groupShown = new Map<string, number>();
 const groupCollapsed = new Set<string>();
 const groupOpen = new Set<string>();
@@ -176,34 +175,29 @@ function TaskGroup({ groupKey, label, rows, bots, activeTaskId, activeTag, onTas
   </details>;
 }
 
-function TaskFilters({ tasks, value, update }: {
-  tasks: BoardTask[]; value: Filters; update: (filters: Filters) => void;
+function TaskFilters({ tasks, value, activeCount, update, onClear, onClose }: {
+  tasks: BoardTask[]; value: Filters; activeCount: number;
+  update: (filters: Filters) => void; onClear: () => void; onClose?: () => void;
 }) {
   const tags = [...new Set(tasks.flatMap((task) => task.tags || []))].sort();
   const hasNeeds = tasks.some(taskNeedsYou);
-  return <form className="task-filters" aria-label="Filter Tasks" onSubmit={(event) => event.preventDefault()}>
-    <input className="text-input" type="search" value={value.query} placeholder="Filter Tasks"
-      aria-label="Filter Tasks" onChange={(event) => update({ ...value, query: event.currentTarget.value })} />
+  return <form id="task-filters-bar" className="task-filters" aria-label="Filter Tasks" onSubmit={(event) => event.preventDefault()}>
+    <input autoFocus className="text-input" type="search" value={value.query} placeholder="Filter Tasks"
+      aria-label="Filter Tasks" onChange={(event) => update({ ...value, query: event.currentTarget.value })}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !value.query && onClose) { event.stopPropagation(); onClose(); }
+      }} />
     <Select className="text-input" aria-label="Status filter" value={value.status}
       onChange={(status) => update({ ...value, status })}
-      options={[
-        { value: "all", label: "All statuses" },
-        ...Object.entries(taskStatusLabels).filter(([key]) => key !== "reopened").map(([key, label]) => ({ value: key, label })),
-      ]} />
+      options={[{ value: "all", label: "All statuses" }, ...Object.entries(taskStatusLabels).filter(([k]) => k !== "reopened").map(([value, label]) => ({ value, label }))]} />
     {(tags.length > 0 || value.tag !== "all") && (
       <Select className="text-input" aria-label="Tag filter" value={value.tag}
         onChange={(tag) => update({ ...value, tag })}
-        options={[
-          { value: "all", label: "All tags" },
-          ...tags.map((tag) => ({ value: tag, label: `#${tag}` })),
-        ]} />
+        options={[{ value: "all", label: "All tags" }, ...tags.map((tag) => ({ value: tag, label: `#${tag}` }))]} />
     )}
     {value.tag !== "all" && (
       <button type="button" className="task-tag-pill is-active" aria-label={`Clear #${value.tag} filter`}
-        onClick={() => update({ ...value, tag: "all" })}>
-        <span>#{value.tag}</span>
-        <Icon name="close" size={10} />
-      </button>
+        onClick={() => update({ ...value, tag: "all" })}><span>#{value.tag}</span><Icon name="close" size={10} /></button>
     )}
     {(hasNeeds || value.needs) && (
       <label className="task-filter-check">
@@ -212,6 +206,7 @@ function TaskFilters({ tasks, value, update }: {
         Needs your attention
       </label>
     )}
+    {activeCount > 0 && <button type="button" className="task-filter-clear" onClick={onClear}>Clear</button>}
   </form>;
 }
 
@@ -264,9 +259,7 @@ function TaskGroups({ hostKey = "local", hostLabel, project, tasks, bots, active
   const filterKey = `${filters.query}|${filters.status}|${filters.tag}|${filters.needs}`;
   const boardKey = `${hostKey}:${project.id}`;
   return <>
-    {idle && <div className="empty-panel">
-      <p className="muted">All clear — no active Tasks.</p>
-    </div>}
+    {idle && <div className="empty-panel"><p className="muted">All clear — no active Tasks.</p></div>}
     {groups.filter((group) => group.rows.length).map((group) => (
       <TaskGroup key={`${boardKey}:${group.key}:${filterKey}`} groupKey={`${boardKey}:${group.key}`}
         label={group.label} rows={group.rows} bots={bots} activeTaskId={activeTaskId} activeTag={filters.tag}
@@ -277,15 +270,20 @@ function TaskGroups({ hostKey = "local", hostLabel, project, tasks, bots, active
 }
 
 export function ProjectBoard(props: Props) {
-  const { hostKey = "local", project, tasks, bots } = props;
+  const { hostKey = "local", project, tasks, bots, filtersOpen = false, onFiltersOpenChange, onFilterStateChange } = props;
   const boardKey = `${hostKey}:${project.id}`;
   const [filters, setFilters] = useState(boardFilters.get(boardKey) || emptyFilters);
+  const activeFilterCount = countActiveFilters(filters);
+  useEffect(() => { onFilterStateChange?.(activeFilterCount); }, [activeFilterCount, onFilterStateChange]);
   const update = (next: Filters) => { boardFilters.set(boardKey, next); setFilters(next); };
-  const toggleTag = (tag: string) => update({ ...filters, tag: filters.tag === tag ? "all" : tag });
+  const toggleTag = (tag: string) => {
+    const nextTag = filters.tag === tag ? "all" : tag;
+    update({ ...filters, tag: nextTag });
+    if (nextTag !== "all") onFiltersOpenChange?.(true);
+  };
   const clear = () => { boardFilters.delete(boardKey); setFilters(emptyFilters); };
-  const hasActiveFilter = Boolean(filters.query.trim() || filters.status !== "all" || filters.tag !== "all" || filters.needs);
   return <section className="task-board">
-    {(tasks.length >= 5 || hasActiveFilter) && <TaskFilters tasks={tasks} value={filters} update={update} />}
+    {filtersOpen && <TaskFilters tasks={tasks} value={filters} activeCount={activeFilterCount} update={update} onClear={clear} onClose={() => onFiltersOpenChange?.(false)} />}
     {tasks.length === 0
       ? !(project.openWakes || []).length && <div className="empty-panel"><p className="muted">
         {bots.length ? "No Tasks yet. Create a Task above or instruct a Bot from the left rail."

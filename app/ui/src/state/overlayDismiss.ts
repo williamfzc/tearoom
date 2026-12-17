@@ -3,7 +3,7 @@
  * Keeps overlay layering deterministic: popovers -> preview -> terminal drawer -> Task peek.
  */
 export const OPEN_POPOVER_SELECTOR = "[data-radix-popper-content-wrapper], .context-menu, .select-menu, .confirm-host, .preview-lightbox";
-const OVERLAY_GUARD_SELECTOR = '.floating-menu, .select-menu, .context-menu, .modal-host, .modal-overlay, .confirm-overlay, .preview-lightbox, [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .pane-resize';
+const OVERLAY_GUARD_SELECTOR = '.floating-menu, .select-menu, .context-menu, .modal-host, .modal-overlay, .confirm-overlay, .preview-lightbox, [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .pane-resize, .rail-head-btn, .rail-expand-btn';
 export const DRAWER_KEEP_SELECTOR = "#terminal-pane, [data-drawer-trigger], .attachment-thumb-btn, .task-link";
 const PEEK_KEEP_SELECTOR = "#side-peek, .task-row, .task-link, .rail-item";
 

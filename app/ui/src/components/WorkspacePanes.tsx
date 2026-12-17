@@ -8,8 +8,8 @@ import { TerminalDrawer, type TerminalDrawerHandle } from "./TerminalDrawer";
 
 const COMPACT_BREAKPOINT = 768;
 const MOBILE_RAIL_BREAKPOINT = 768;
-const RAIL_MIN = 164;
-const RAIL_DEFAULT = 218;
+const RAIL_MIN = 180;
+const RAIL_DEFAULT = 240;
 const RAIL_MAX = 320;
 const RAIL_MAX_RATIO = 0.3;
 const PEEK_MIN = 360;
@@ -106,6 +106,9 @@ function SheetResizeHandle({ id, label, width, min, max, onResize }: ResizeHandl
 
 interface Props {
   rail: ReactNode;
+  railCollapsed?: boolean;
+  onExpandRail?: () => void;
+  hasNeeds?: boolean;
   notice: ReactNode;
   children: ReactNode;
   peek: ReactNode;
@@ -117,7 +120,7 @@ interface Props {
 }
 
 export function WorkspacePanes({
-  rail, notice, children, peek, taskId, drawerRef, sidePreview, sidePreviewOpen, sidePreviewFull,
+  rail, railCollapsed = false, onExpandRail, hasNeeds = false, notice, children, peek, taskId, drawerRef, sidePreview, sidePreviewOpen, sidePreviewFull,
 }: Props) {
   const width = useSyncExternalStore(subscribeWidth, () => window.innerWidth);
   const [terminalMode, setTerminalMode] = useState<"closed" | "split" | "full">("closed");
@@ -158,9 +161,11 @@ export function WorkspacePanes({
   const clampedPeek = clamp(peekPref, PEEK_MIN, peekMax);
   const clampedTerminal = clamp(terminalPref, TERMINAL_MIN, terminalMax);
 
+  const desktopCollapsed = !mobileRail && railCollapsed;
+
   return (
     <Group id="app" orientation="horizontal"
-      className={`app desktop-face${mobileRail ? " is-mobile-rail" : ""}${mobileNavOpen ? " is-nav-open" : ""}${sideOpen ? " drawer-open" : ""}${sideFull ? " drawer-full" : ""}`}
+      className={`app desktop-face${mobileRail ? " is-mobile-rail" : ""}${mobileNavOpen ? " is-nav-open" : ""}${desktopCollapsed ? " is-rail-collapsed" : ""}${sideOpen ? " drawer-open" : ""}${sideFull ? " drawer-full" : ""}`}
       onLayoutChanged={(_, meta) => {
         if (!meta.isUserInteraction) return;
         requestAnimationFrame(() => {
@@ -191,6 +196,13 @@ export function WorkspacePanes({
               onClick={() => setMobileNavOpen((open) => !open)}><Icon name="menu" size={18} /></button>
             <span>Tearoom</span>
           </header>}
+          {desktopCollapsed && onExpandRail && (
+            <button id="rail-expand-btn" type="button" className="icon-button rail-expand-btn"
+              aria-label="Expand sidebar" title="Expand sidebar (⌘\)" onClick={onExpandRail}>
+              <Icon name="sidebar" size={16} />
+              {hasNeeds && <span className="live-dot is-needs rail-expand-dot" aria-hidden="true" />}
+            </button>
+          )}
           {notice}
           <div id="work-area" className="workspace-stage">
             <section id="workspace-view" className="format-view" inert={Boolean(((taskId || sideOpen) && compact) || (mobileRail && mobileNavOpen))}>

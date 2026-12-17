@@ -66,14 +66,17 @@ Task workspaces) from **Bots** (direct conversational command centers):
   any order.
 - **Layer 0 (Project Task Board or Bot Direct Chat):**
   - Selecting a **Project** renders a pure single-row header (inline-editable
-    title, `<done>/<total> done` progress counter when Tasks exist, `+ New task`,
-    `⋯` menu with `Add description` when empty, `Open folder` for the local
+    title with optional description tooltip, `<done>/<total> done` progress
+    counter when Tasks exist, an on-demand `Filter` toggle once 5+ Tasks exist
+    or a filter is active, `+ New task`, `⋯` menu with `Add description` /
+    `Edit description`, `Open folder` for the local
     [Project folder](storage-layout.md#file-contracts), and `Delete Project` — zero
-    `Chat` tabs and zero Bot badges), optional inline-editable Project
-    description beneath the header,
-    a quiet Task filter bar (search, single-chevron status select, tag
+    `Chat` tabs and zero Bot badges; description stays hidden at rest and edits
+    inline on demand),
+    an expandable Task filter bar (search, single-chevron status select, tag
     select only when tags exist, and `Needs your attention` only when open
-    needs exist) and hairline-grouped Tasks (`Needs you`, `In progress`,
+    needs exist, collapsed by default until `Filter` or a `#tag` pill is clicked)
+    and hairline-grouped Tasks (`Needs you`, `In progress`,
     `Waiting`, `To do`, `Done` collapsed by default when active tasks exist
     with `Show N more`, `Canceled` collapsed) with bare 18px status glyphs and
     no redundant `Task / Status` header bar or repeated group status labels
@@ -236,14 +239,15 @@ composers have no native resize corner.
 ### Navigation & views
 
 - **Navigation rail:** stacked cleanly below macOS overlay traffic lights
-  (`40px` top clearance on macOS desktop) inside one shared scroll area —
-  **Bots** above (`+`, Bot monogram avatar, Bot name aligned to the shared text
-  axis with model/status tooltip, right-aligned live indicator only while
-  active or needing attention, and pending direct-chat question count when a
-  reply is needed) and **Projects** below a subtle hairline divider (`+`,
-  folder icon, title + amber `Needs you` count), keeping only **Settings**
-  pinned in the rail footer. Implicit direct-chat and side-session Projects
-  never appear under **Projects**.
+  (`40px` top clearance on macOS desktop) with a hover-revealed collapse button
+  (`⌘\`) inside one shared scroll area — a compact single-line **Needs you**
+  triage list at the top whenever attention is needed (silent when empty),
+  **Bots** above (`+`, calm single-line Bot monogram + name + trailing live/needs
+  indicator), and **Projects** below a subtle hairline divider (display filter
+  + `+`, folder icon, title + counts, defaulting non-current Projects collapsed
+  with a simplified Time/Label Task tree hiding completed Tasks by default),
+  keeping only **Settings** pinned in the rail footer. Implicit direct-chat and
+  side-session Projects never appear under **Projects**.
 - **Workspace Settings:** the rail footer opens **Settings** (also `⌘,` on
   macOS), structured into aligned two-column `.settings-row` entries with
   left-hand labels/descriptions and a unified `320px` right control column

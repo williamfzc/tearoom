@@ -75,11 +75,18 @@ test("a project with no Tasks keeps the existing empty state", () => {
   assert.doesNotMatch(html, /All clear/);
 });
 
-test("filter bar stays hidden for small boards (<5 Tasks) and appears at 5+ Tasks", () => {
-  const small = render([1, 2, 3, 4].map((n) => task({ id: `t-${n}`, number: n, title: `Task ${n}` })));
-  assert.doesNotMatch(small, /class="task-filters"/);
-  const large = render([1, 2, 3, 4, 5].map((n) => task({ id: `t-${n}`, number: n, title: `Task ${n}` })));
-  assert.match(large, /class="task-filters"/);
+test("filter bar stays hidden by default even at 5+ Tasks and renders when opened", () => {
+  const many = [1, 2, 3, 4, 5].map((n) => task({ id: `t-${n}`, number: n, title: `Task ${n}` }));
+  const collapsed = render(many);
+  assert.doesNotMatch(collapsed, /class="task-filters"/);
+  const expanded = renderToStaticMarkup(React.createElement(ProjectBoard, {
+    project: { id: "proj-1", title: "Alpha", tasks: many },
+    tasks: many,
+    bots: [],
+    activeTaskId: null,
+    filtersOpen: true,
+  }));
+  assert.match(expanded, /class="task-filters"/);
 });
 
 test("the default plan shows recent Done (limit 5), collapses Canceled, and marks the board idle", () => {

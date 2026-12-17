@@ -38,7 +38,7 @@
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px;
   --text-2xs: 11px; --text-xs: 12px; --text-sm: 13px; --text-base: 14px; --text-md: 16px; --text-lg: 20px; --text-xl: 24px;
   --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 14px;
-  --topbar-h: 56px; --control-h: 32px; --canvas-px: var(--space-8); --peek-px: var(--space-6);
+  --topbar-h: 56px; --titlebar-inset: 0px; --control-h: 32px; --canvas-px: var(--space-8); --peek-px: var(--space-6);
   --rail-inset: var(--space-2); --row-bleed: var(--space-3);
   --board-glyph-col: 18px; --board-status-col: 168px; --meta-label-w: 72px;
   --measure-ui: 52ch; --measure-prose: 72ch; --settings-control-w: 320px;
@@ -51,6 +51,9 @@
 }
 @media (max-width: 760px) {
   :root { --canvas-px: var(--space-4); --peek-px: var(--space-4); }
+}
+:root[data-platform="macos-desktop"] {
+  --titlebar-inset: 24px;
 }
 :root[data-appearance="light"] {
   color-scheme: light;

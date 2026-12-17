@@ -533,6 +533,7 @@ async function runScenario(browser, { name, body, options = {} }) {
         if (command === "project_update") {
           const item = project(args.project);
           if (args.title) item.title = args.title;
+          if (args.description !== undefined) item.description = args.description;
           return item;
         }
         if (command === "project_delete") { state.projects = state.projects.filter((p) => p.id !== args.project); return { id: args.project, deleted: true }; }
@@ -1001,9 +1002,11 @@ scenario("Projects, Bot Direct Chat, attachments, and Task Workers", async (page
     && (await activeBar.first().locator(".activity-stream-current").textContent()) === "Read wakes.rs"
     && /^e\d+$/.test((await activeBar.first().locator(".worker-meta-seq").textContent()) || ""));
   const questionSeq = await page.evaluate(([id]) => window.__MOCK__.ask(id, "Which task should we ship first?"), [directId]);
-  const askBadge = page.locator("#rail-bots .rail-bot-ask");
-  await askBadge.waitFor();
-  check("Bot rail names unanswered Direct Chat questions", (await askBadge.textContent()).includes("Needs your answer (1)"));
+  const needItem = page.locator("#rail-needs .rail-need-item");
+  await needItem.waitFor();
+  check("single-host Needs you and Bot rail surface unanswered Direct Chat questions",
+    (await needItem.getAttribute("aria-label") || "").includes("Needs your answer")
+    && await page.locator(`#rail-bots .rail-bot-item[data-bot-id="${botId}"] .live-dot.is-needs`).isVisible());
   const pending = page.getByRole("region", { name: "Needs your answer" });
   await pending.waitFor();
   const chat = page.locator(".thread-records");
@@ -1571,10 +1574,14 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
   await page.waitForSelector("#drawer-term .xterm-viewport");
 
   const alignment = await page.evaluate(() => {
+    const titlebarInset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--titlebar-inset")) || 0;
+    const expectedTopbar = 56 + titlebarInset;
+    const railHead = document.querySelector(".rail-head")?.getBoundingClientRect();
     const f6 = document.querySelector("#workspace-view .f6-head")?.getBoundingClientRect();
     const peek = document.querySelector("#side-peek .peek-bar")?.getBoundingClientRect();
     const drawer = document.querySelector("#drawer .drawer-head")?.getBoundingClientRect();
     const railBrand = document.querySelector(".rail-brand")?.getBoundingClientRect();
+    const roomTitle = document.querySelector("#workspace-view .room-title")?.getBoundingClientRect();
     const railSections = [...document.querySelectorAll(".rail-section")].map((n) => n.getBoundingClientRect().left);
     const projectIcon = document.querySelector("#rail-projects .rail-item-icon")?.getBoundingClientRect();
     const botAvatar = document.querySelector("#rail-bots .rail-bot-avatar")?.getBoundingClientRect();
@@ -1584,9 +1591,13 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
     const settingsTitle = document.querySelector("#workspace-settings-button .rail-item-title")?.getBoundingClientRect();
     const addProject = document.querySelector("#add-project-btn")?.getBoundingClientRect();
     const addBot = document.querySelector("#add-bot-btn")?.getBoundingClientRect();
+    const midY = (rect) => rect ? rect.top + rect.height / 2 : null;
     return {
-      heights: [f6?.height, peek?.height, drawer?.height],
+      expectedTopbar,
+      heights: [f6?.height, peek?.height, drawer?.height, railHead?.height],
       bottoms: [f6?.bottom, peek?.bottom, drawer?.bottom],
+      brandMidY: midY(railBrand),
+      titleMidY: midY(roomTitle),
       railBrandLeft: railBrand?.left,
       railIconAxes: [...railSections, projectIcon?.left, botAvatar?.left, settingsIcon?.left],
       railTextAxes: [railProjectTitle?.left, railBotName?.left, settingsTitle?.left],
@@ -1595,10 +1606,13 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
       nonNeedsRowStateCount: document.querySelectorAll(".task-row .task-row-state").length,
     };
   });
-  check("split-pane topbars lock to 56px with a continuous bottom hairline",
-    alignment.heights.every((h) => typeof h === "number" && Math.abs(h - 56) <= 1)
+  check("split-pane topbars lock to topbar-h + titlebar-inset with aligned content centerline and bottom hairline",
+    alignment.heights.every((h) => typeof h === "number" && Math.abs(h - alignment.expectedTopbar) <= 1)
     && Math.abs(alignment.bottoms[0] - alignment.bottoms[1]) <= 1
-    && Math.abs(alignment.bottoms[1] - alignment.bottoms[2]) <= 1,
+    && Math.abs(alignment.bottoms[1] - alignment.bottoms[2]) <= 1
+    && typeof alignment.brandMidY === "number"
+    && typeof alignment.titleMidY === "number"
+    && Math.abs(alignment.brandMidY - alignment.titleMidY) <= 2,
     JSON.stringify(alignment));
   check("left rail aligns brand, section labels, icons/avatars on 20px axis and titles on one text axis",
     typeof alignment.railBrandLeft === "number"
@@ -1610,6 +1624,28 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
   check("decluttered Project Board omits redundant column header and repeated status text",
     alignment.boardColumnsCount === 0 && alignment.nonNeedsRowStateCount === 0,
     JSON.stringify(alignment));
+
+  const botHeights = await page.locator("#rail-bots .rail-bot-item").evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().height));
+  check("Bot rail rows share uniform single-line height",
+    botHeights.length > 0 && Math.max(...botHeights) - Math.min(...botHeights) <= 2,
+    JSON.stringify(botHeights));
+
+  await page.locator("#rail-collapse-btn").click({ force: true });
+  await page.locator("#rail-expand-btn").waitFor();
+  const collapsedCheck = await page.evaluate(() => {
+    const rail = document.getElementById("workspace-rail")?.getBoundingClientRect();
+    const expand = document.getElementById("rail-expand-btn")?.getBoundingClientRect();
+    const title = document.querySelector("#workspace-view .room-title")?.getBoundingClientRect();
+    return {
+      railHidden: !rail || rail.width === 0,
+      noOverlap: Boolean(expand && title && (expand.right <= title.left || expand.bottom <= title.top)),
+    };
+  });
+  check("desktop sidebar collapse hides rail without overlapping title",
+    collapsedCheck.railHidden && collapsedCheck.noOverlap, JSON.stringify(collapsedCheck));
+  await page.keyboard.press(`${mod}+\\`);
+  await page.locator("#workspace-rail").waitFor();
+  check("desktop sidebar shortcut restores rail cleanly", await page.locator("#workspace-rail").isVisible());
 
   for (const [width, height] of [[1440, 820], [760, 620]]) {
     await page.setViewportSize({ width, height });
@@ -1665,22 +1701,42 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
   check("Task Board retains the outer view as its vertical scroller",
     await page.locator("#workspace-view").evaluate((node) => getComputedStyle(node).overflowY === "auto"));
 
-  // Filter bar stays hidden below 5 Tasks and appears once the board reaches 5 Tasks.
-  check("Project Task search stays hidden on small boards",
-    await page.getByRole("searchbox", { name: "Filter Tasks" }).count() === 0);
+  // Filter toggle stays hidden below 5 Tasks; at 5+ Tasks the bar stays collapsed until Filter is toggled.
+  const filterToggle = page.locator("#workspace-view button.task-filter-toggle");
+  const filter = page.getByRole("searchbox", { name: "Filter Tasks" });
+  check("Project Task filter toggle and bar stay hidden on small boards",
+    (await filterToggle.count()) === 0 && (await filter.count()) === 0);
   await page.evaluate(async (pid) => {
     for (let i = 2; i <= 5; i++) {
       await window.__TAURI_INTERNALS__.invoke("task_create", { project: pid, title: `Board task ${i}`, description: "" });
     }
   }, projectId);
   await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
-  const filter = page.getByRole("searchbox", { name: "Filter Tasks" });
+  await filterToggle.waitFor();
+  check("Project Task filter bar stays collapsed by default at 5+ Tasks", (await filter.count()) === 0);
+  await filterToggle.click();
   await filter.waitFor();
   const rows = page.locator("#workspace-view .task-row");
   await filter.fill("no-matching-task");
   check("Project Task search filters out unmatched rows", await rows.count() === 0);
   await filter.fill("");
   check("Clearing Project Task search restores matching rows", await rows.count() > 0);
+  await filterToggle.click();
+  check("Clicking Filter toggle again collapses the filter bar", (await filter.count()) === 0);
+
+  await page.locator('#workspace-view [aria-label="Project menu"]').click();
+  await page.getByRole("menuitem", { name: "Add description", exact: true }).click();
+  const descInput = page.getByRole("textbox", { name: "Project description" });
+  await descInput.fill("Main desktop workspace polish");
+  await descInput.press("Enter");
+  await page.waitForFunction(() => (document.querySelector(".project-title-trigger")?.getAttribute("title") || "").includes("Main desktop workspace polish"));
+  check("Project description stays hidden at rest and surfaces on title tooltip",
+    (await page.locator(".project-description").count()) === 0);
+  await page.locator('#workspace-view [aria-label="Project menu"]').click();
+  check("Project menu offers Edit description when description exists",
+    (await page.getByRole("menuitem", { name: "Edit description", exact: true }).count()) === 1);
+  await page.keyboard.press("Escape");
+
   await page.evaluate((pid) => window.__MOCK__.wake(pid, "Verify wake row width"), projectId);
   await page.waitForSelector("#workspace-view .wake-row");
   check("Project Wake rows use readable main column width",
@@ -1773,7 +1829,7 @@ scenario("Bot session reset and workspace runtime recovery", async (page, check)
 scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboard focus", async (page, check) => {
   await openWorkspace(page);
   await page.locator("#mobile-nav-toggle").click();
-  await page.locator("#rail-scroll .rail-group").first().hover();
+  await page.locator('#rail-scroll section[aria-label="Bots"]').hover();
   await page.locator("#add-bot-btn").click();
   await page.waitForSelector("#modal-host:not([hidden]) .onboarding-card");
 
@@ -1894,7 +1950,7 @@ scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboar
 
   // Narrow-viewport Task keyboard focus round-trip at the same 760x620 size.
   await page.locator("#mobile-nav-toggle").click();
-  await page.locator("#rail-scroll .rail-group").last().hover();
+  await page.locator('#rail-scroll section[aria-label="Projects"]').hover();
   await createZeroBotProject(page, "Design Review");
   await createTask(page, "Review the desktop handoff", "Verify keyboard focus round-trip.");
   const row = page.locator("#workspace-view .task-row").filter({ hasText: "Review the desktop handoff" }).locator(".task-row-hit");

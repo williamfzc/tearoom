@@ -167,7 +167,7 @@ export function BotTabBar({ bot, activeThreadId, activeRecordCount, busy, onSele
                   ])}
                   title={thread.kind === "main" ? "Main direct conversation" : `${thread.title} (double-click to rename)`}
                 >
-                  {live.live && <span className={`live-dot is-${live.tone}`} aria-hidden="true" />}
+                  {thread.openAskCount === 0 && live.live && <span className={`live-dot is-${live.tone}`} aria-hidden="true" />}
                   <span className="bot-tab-label">{thread.title}</span>
                   {thread.openAskCount > 0 ? (
                     <span className="bot-tab-badge is-warn" title="Needs your answer">{thread.openAskCount}</span>

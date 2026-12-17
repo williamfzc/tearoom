@@ -24,7 +24,7 @@ interface Props {
   onError?: (error: unknown) => void;
 }
 
-function ProjectHeading({ project, onRefresh, onError }: Pick<Props, "project" | "onRefresh" | "onError">) {
+function ProjectHeading({ project, description, onRefresh, onError }: Pick<Props, "project" | "onRefresh" | "onError"> & { description?: string }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(project.title);
   const input = useRef<HTMLInputElement>(null);
@@ -49,7 +49,8 @@ function ProjectHeading({ project, onRefresh, onError }: Pick<Props, "project" |
       if (event.key === "Escape") { event.stopPropagation(); void finish(false); }
     }} />;
   return <h1 className="room-title">
-    <button type="button" className="editable-title project-title-trigger" title="Click to rename Project"
+    <button type="button" className="editable-title project-title-trigger"
+      title={description ? `${description} — click to rename Project` : "Click to rename Project"}
       onClick={() => { finished.current = false; setTitle(project.title); setEditing(true); }}>
       {project.title}
     </button>
@@ -99,17 +100,15 @@ function ProjectMenu({ project, hostLabel, hasDescription, canAddSchedule, onEdi
     <Dropdown.Portal>
       <Dropdown.Content className="menu-panel floating-menu" align="end" sideOffset={6}
         onCloseAutoFocus={(event) => { if (skipCloseFocus.current) { event.preventDefault(); skipCloseFocus.current = false; } }}>
-        {!hasDescription && (
-          <Dropdown.Item className="menu-item" onSelect={() => { skipCloseFocus.current = true; onEditDescription(); }}>
-            Add description
-          </Dropdown.Item>
-        )}
+        <Dropdown.Item className="menu-item" onSelect={() => { skipCloseFocus.current = true; onEditDescription(); }}>
+          {hasDescription ? "Edit description" : "Add description"}
+        </Dropdown.Item>
         {canAddSchedule && (
           <Dropdown.Item className="menu-item" onSelect={() => { skipCloseFocus.current = true; onAddSchedule(); }}>
             Add schedule
           </Dropdown.Item>
         )}
-        {(!hasDescription || canAddSchedule) && <Dropdown.Separator className="menu-separator" />}
+        <Dropdown.Separator className="menu-separator" />
         {transport.capabilities.openFiles && <Dropdown.Item className="menu-item" onSelect={() => {
           transport.projectFilesOpen({ project: project.id }).catch(onError);
         }}>Open folder</Dropdown.Item>}
@@ -128,34 +127,48 @@ function ProjectMenu({ project, hostLabel, hasDescription, canAddSchedule, onEdi
 export function ProjectWorkspace({ hostKey = "local", hostLabel, project, detail, bots, activeTaskId, onTask, onCreateTask, onWakeTerminal, onRefresh, onDelete, onError }: Props) {
   const [editingDescription, setEditingDescription] = useState(false);
   const [addingSchedule, setAddingSchedule] = useState(false);
-  useEffect(() => { setEditingDescription(false); setAddingSchedule(false); }, [hostKey, project.id]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [activeFilterCount, setActiveFilterCount] = useState(0);
+  useEffect(() => {
+    setEditingDescription(false);
+    setAddingSchedule(false);
+    setFiltersOpen(false);
+    setActiveFilterCount(0);
+  }, [hostKey, project.id]);
   const description = (project.description ?? detail?.description ?? "").trim();
   const wakes = detail?.openWakes ?? [];
   const done = project.counts?.delivered ?? 0;
   const total = (project.counts?.todo ?? 0) + (project.counts?.inProgress ?? 0) + (project.counts?.waiting ?? 0) + done;
+  const showFilterToggle = project.tasks.length >= 5 || activeFilterCount > 0 || filtersOpen;
   return <section className="f6-canvas project-workspace">
     <header className="f6-head" data-tauri-drag-region="deep">
       <div className="f6-head-left">
-        <ProjectHeading project={project} onRefresh={onRefresh} onError={onError} />
+        <ProjectHeading project={project} description={description} onRefresh={onRefresh} onError={onError} />
         {hostLabel && <span className="host-context-label">{hostLabel}</span>}
         {total > 0 && <span className="project-progress" aria-label={`${done} of ${total} tasks done`}>{done}/{total} done</span>}
       </div>
       <div className="head-actions">
+        {showFilterToggle && (
+          <button type="button" className={`icon-button task-filter-toggle${filtersOpen || activeFilterCount > 0 ? " is-active" : ""}`}
+            aria-expanded={filtersOpen} aria-controls="task-filters-bar"
+            aria-label={activeFilterCount > 0 ? `Filter Tasks (${activeFilterCount} active)` : "Filter Tasks"}
+            title="Filter Tasks" onClick={() => setFiltersOpen((open) => !open)}>
+            <Icon name="filter" size={14} />
+            <span>Filter</span>
+            {activeFilterCount > 0 && <span className="task-filter-count">{activeFilterCount}</span>}
+          </button>
+        )}
         <button type="button" className="primary" onClick={() => onCreateTask?.(project.id)}>+ New Task</button>
         <ProjectMenu project={project} hostLabel={hostLabel} hasDescription={Boolean(description)} canAddSchedule={bots.length > 0} onEditDescription={() => setEditingDescription(true)} onAddSchedule={() => setAddingSchedule(true)} onDelete={onDelete} onError={onError} />
       </div>
     </header>
-    {editingDescription
-      ? <ProjectDescriptionEditor key={`${hostKey}:${project.id}`} project={project} description={description}
-          onStopEdit={() => setEditingDescription(false)} onRefresh={onRefresh} onError={onError} />
-      : description
-        ? <button type="button" className="project-description" title={`${description} — click to edit`}
-            onClick={() => setEditingDescription(true)}>
-            {description}
-          </button>
-        : null}
+    {editingDescription && (
+      <ProjectDescriptionEditor key={`${hostKey}:${project.id}`} project={project} description={description}
+        onStopEdit={() => setEditingDescription(false)} onRefresh={onRefresh} onError={onError} />
+    )}
     <ProjectBoard hostKey={hostKey} hostLabel={hostLabel} project={{ ...project, openWakes: wakes }} tasks={project.tasks} bots={bots}
-      activeTaskId={activeTaskId} onTask={onTask} onCreateTask={onCreateTask}
+      activeTaskId={activeTaskId} filtersOpen={filtersOpen} onFiltersOpenChange={setFiltersOpen} onFilterStateChange={setActiveFilterCount}
+      onTask={onTask} onCreateTask={onCreateTask}
       onRefresh={onRefresh} onError={onError} />
     <ProjectWakes project={project.id} projectBots={project.bots} wakes={wakes} bots={bots} creating={addingSchedule}
       onStartCreate={() => setAddingSchedule(true)} onStopCreate={() => setAddingSchedule(false)}

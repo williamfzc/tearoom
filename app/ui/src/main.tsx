@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import "./styles/tokens.css";
 import "../app.css";
 import "../format6.css";
+import "./styles/rail.css";
 import "./styles/settings.css";
 import "../overlays.css";
 import "./styles/task-peek.css";
