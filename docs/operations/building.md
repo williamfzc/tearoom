@@ -203,6 +203,25 @@ main window and sets macOS `ActivationPolicy::Accessory`) against an isolated
 `TEAROOM_HOME`. Reserve visible windows for explicit visual, titlebar, or IME
 acceptance.
 
+### Visual readback snapshots (`make ui-snapshot`)
+
+Every UI layout, token, or component change should be inspected visually against
+rendered screenshots before finishing (`DESIGN.md` Visual Readback):
+
+```bash
+make ui-snapshot
+make ui-snapshot UI_SNAPSHOT_ARGS="--scene rail --out target/ui-snapshots"
+```
+
+[`scripts/ui-snapshot.mjs`](../../scripts/ui-snapshot.mjs) builds `app/dist/`
+and renders deterministic mock scenes under `target/ui-snapshots/` (dark/light
+Project boards, multi-host rail, Bot Direct Chat, Task Side Peek, collapsed
+desktop rail, cropped rails, and mobile navigation drawer) using mixed
+long/short names, `Needs you` signals, active Workers, and idle states.
+Whenever a UI feature introduces new visual states, update the mock fixture in
+[`scripts/ui-snapshot.mjs`](../../scripts/ui-snapshot.mjs) so `make ui-snapshot`
+continues to exercise them.
+
 The [evaluation set](../evaluations.md#acceptance-journeys) defines the
 separate journeys that require real Agents.
 

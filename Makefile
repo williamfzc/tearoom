@@ -8,7 +8,7 @@ RELEASE_TAG ?= v0.0.0-dev
 RELEASE_DIR ?= dist/releases/$(RELEASE_TAG)
 RELEASE_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 RELEASE_SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
-.PHONY: all build cli frontend-install frontend-typecheck frontend-test frontend-build app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-desktop release-check
+.PHONY: all build cli frontend-install frontend-typecheck frontend-test frontend-build app-build app-dev app-test app-fmt app-vet test journeys target-room target-replay desktop-chat ui-snapshot check-browser check-evals line-budget docs fmt vet clean check release-test package package-check release-target release-desktop release-check
 
 all: build
 
@@ -94,6 +94,11 @@ target-replay: cli
 desktop-chat:
 	$(MAKE) frontend-build
 	node scripts/desktop-chat.mjs "$(UI)"
+
+# Render deterministic mock UI screenshots under target/ui-snapshots/ for visual readback.
+ui-snapshot:
+	$(MAKE) frontend-build
+	node scripts/ui-snapshot.mjs $(UI_SNAPSHOT_ARGS)
 
 check-browser: desktop-chat
 
