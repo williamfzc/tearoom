@@ -38,6 +38,7 @@ tearoom project show --project <project> [--observe]
 tearoom project delete --project <project> [--confirm]
 tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session | --stop]
 tearoom project new-session --project <project> --bot <bot> --confirm
+tearoom project compact --project <project> --bot <bot> [--text <instructions>]
 tearoom project send --project <project> [--text <text>] [--attachment <json>...] [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--idempotency-key <key>]
 tearoom project send --project <project> --json <json> [--as <author>] [--follow-up] [--idempotency-key <key>]
 tearoom project read --project <project> [--after e<seq>] [--tail <n>]
@@ -166,6 +167,12 @@ in the target's `files/` directory. Passing a path does not upload it.
   of these, only an observed `blocked`/`error` terminal raises `Needs you`
   (`blocked`). The copied recipe exports the absolute workspace path and the
   resolved service and hc addresses for use in another shell.
+- `project compact --project <p> --bot <bot> [--text <instructions>]` sends a
+  raw `/compact` (plus optional single-line instructions) into a live,
+  non-working, non-blocked Bot `hc` terminal for supported CLIs (`claude`, `pi`,
+  `codex`, `dsh`, `agy`, `opencode`) without `caller` wrapping so `hc` never
+  adds `<hc>` tags. Refuses unsupported CLIs, `working`/`blocked` terminals, and
+  missing sessions.
 - `project restart --project <p> --bot <bot> [--confirm] [--new-session | --stop]`
   stops that `(Project, Bot)` `hc` session cleanly and resets its knock backoff
   so the next doorbell knock starts a fresh process. It refuses a `working`

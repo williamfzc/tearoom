@@ -25,6 +25,7 @@ export interface CommandArgs {
   project_delete: { project: Id; confirm: boolean };
   project_restart: { project: Id; bot: Id; confirm?: boolean; newSession?: boolean; stop?: boolean };
   project_new_session: { project: Id; bot: Id; confirm?: boolean };
+  project_compact: { project: Id; bot: Id; text?: string };
   project_detail: { project: Id };
   project_records: { project: Id; after?: number; tail?: number };
   project_send: { project: Id; text?: string; to?: Id[]; quiet?: boolean; replyTo?: number; cancel?: boolean; idempotencyKey?: string; json?: string; attachments?: AttachmentRef[]; followUp?: boolean };
@@ -105,6 +106,7 @@ export interface CommandResult {
   task_attachment_upload: AttachmentRef;
   project_detail: ProjectDetail;
   project_records: { records: RecordDto[] };
+  project_compact: { project: Id; bot: Id; panel: string; address: string; command: string; sent: boolean; started?: boolean | null };
   task_detail: TaskDetail;
   task_records: { records: RecordDto[] };
   task_bot_restart: { task: Id; bot: Id; panel: string; restarted?: boolean; new_session?: boolean; seq?: number; acknowledged?: number };

@@ -29,10 +29,11 @@ export interface ComposerHandle {
   loadDraft(input: ComposerDraftInput): void;
 }
 export interface ComposerSend { text: string; to?: string[]; replyTo?: number; attachments: AttachmentRef[]; key: string; followUp?: boolean }
+export interface ComposerSlashCommand { name: string; usage: string; description: string; disabledReason?: string }
 export interface ComposerProps {
   scope: "project" | "task"; id: string; storageKey: string; name: string;
   formClass: string; rowClass: string; ariaLabel: string; submitLabel: string; placeholder: string;
-  candidates: BotSummary[];
+  candidates: BotSummary[]; slashCommands?: ComposerSlashCommand[];
   defaultAskReply?: ReplyTarget | null;
   recipients(names: Set<string>, reply: ReplyTarget | null): string[] | undefined;
   send(payload: ComposerSend, clear: () => void, button: HTMLButtonElement): Promise<void>;
@@ -74,6 +75,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const namesRef = useRef(new Set<string>());
   const [attachments, setAttachments] = useState<AttachmentState>({ total: 0, ready: 0, waiting: 0 });
   const candidatesRef = useRef(props.candidates);
+  const slashRef = useRef(props.slashCommands);
+  slashRef.current = props.slashCommands;
   const composingRef = useRef(false);
   const compositionEndedAtRef = useRef(0);
   const submitBlockedRef = useRef(false);
@@ -90,19 +93,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const formRef = useRef<HTMLFormElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
   const attachmentRef = useRef<AttachmentHandle>(null);
-  const suggestions = useMemo(() => ["@", "＠"].map((char) => ({
-    char, allowedPrefixes: null,
-    items: ({ query }: { query: string }) => candidatesRef.current.filter((bot) => bot.name.toLowerCase().startsWith(query.toLowerCase())).map((bot) => ({ ...bot, label: bot.name })),
-    allow: ({ editor: instance }: { editor: Editor }) => !syncComposerComposing(composingRef, {}, instance.view.composing),
-    render: () => {
+  const suggestions = useMemo(() => {
+    const render = () => {
       let list: HTMLUListElement | null = null; let active = 0; let current: any; let editor: Editor;
       const close = () => { list?.remove(); list = null; mentionListRef.current = null; editor?.view.dom.removeAttribute("aria-activedescendant"); editor?.view.dom.setAttribute("aria-expanded", "false"); suggestionOpenRef.current = false; };
       const highlight = () => { if (!list) return; [...list.children].forEach((item, index) => item.setAttribute("aria-selected", String(index === active))); const item = list.children[active] as HTMLElement | undefined; editor.view.dom.setAttribute("aria-activedescendant", item?.id || ""); item?.scrollIntoView({ block: "nearest" }); };
       return { onStart: ({ editor: instance }: any) => { editor = instance; list = document.createElement("ul"); list.className = "mention-list"; list.id = `${props.name}-mentions`; list.setAttribute("role", "listbox"); mentionListRef.current = list; editor.view.dom.insertAdjacentElement("afterend", list); },
-        onUpdate: (update: any) => { current = update; active = 0; if (!list) return; list.replaceChildren(...update.items.map((item: BotSummary & { label: string }, index: number) => { const option = document.createElement("li"); option.id = `${list!.id}-${index}`; option.className = "mention-option"; option.setAttribute("role", "option"); option.append(document.createTextNode(`@${item.name}`)); if (item.purpose) { const small = document.createElement("small"); small.className = "mention-purpose"; small.textContent = item.purpose; option.append(small); } option.addEventListener("pointerdown", (event) => event.preventDefault()); option.addEventListener("click", () => current.command(item)); return option; })); editor.view.dom.setAttribute("aria-expanded", String(Boolean(update.items.length))); suggestionOpenRef.current = Boolean(update.items.length); if (update.items.length) highlight(); },
+        onUpdate: (update: any) => { current = update; active = 0; if (!list) return; list.replaceChildren(...update.items.map((item: any) => { const option = document.createElement("li"); option.id = `${list!.id}-${update.items.indexOf(item)}`; option.className = "mention-option"; option.setAttribute("role", "option"); option.append(document.createTextNode(item.usage || `@${item.name}`)); const detail = item.disabledReason || item.description || item.purpose; if (detail) { const small = document.createElement("small"); small.className = "mention-purpose"; small.textContent = detail; option.append(small); } option.addEventListener("pointerdown", (event) => event.preventDefault()); option.addEventListener("click", () => current.command(item)); return option; })); editor.view.dom.setAttribute("aria-expanded", String(Boolean(update.items.length))); suggestionOpenRef.current = Boolean(update.items.length); if (update.items.length) highlight(); },
         onKeyDown: ({ event }: any) => { if (event.key === "Escape") { close(); event.stopPropagation(); return true; } if (!current?.items.length) { suggestionOpenRef.current = false; return false; } if (syncComposerComposing(composingRef, event, editor?.view.composing)) return false; if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); active = (active + (event.key === "ArrowUp" ? -1 : 1) + current.items.length) % current.items.length; highlight(); return true; } if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) { event.preventDefault(); current.command(current.items[active]); return true; } return false; }, onExit: close };
-    },
-  })), [props.name]);
+    };
+    return [
+      ...["@", "＠"].map((char) => ({ char, allowedPrefixes: null, items: ({ query }: { query: string }) => candidatesRef.current.filter((bot) => bot.name.toLowerCase().startsWith(query.toLowerCase())).map((bot) => ({ ...bot, label: bot.name })), allow: ({ editor: instance }: { editor: Editor }) => !syncComposerComposing(composingRef, {}, instance.view.composing), render })),
+      { char: "/", allowedPrefixes: null, items: ({ query }: { query: string }) => (slashRef.current || []).filter((cmd) => cmd.name.startsWith(query.toLowerCase())), allow: ({ editor: instance, range }: { editor: Editor; range: { from: number } }) => range.from === 1 && Boolean(slashRef.current?.length) && !syncComposerComposing(composingRef, {}, instance.view.composing), command: ({ editor: ed, range, props: item }: any) => { ed.chain().focus().insertContentAt(range, item.name === "new" ? "/new" : `/${item.name} `).run(); }, render },
+    ];
+  }, [props.name]);
   const onChangeRef = useRef(props.onChange);
   onChangeRef.current = props.onChange;
   const update = useCallback((editor: Editor) => {

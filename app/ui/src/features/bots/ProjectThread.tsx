@@ -7,7 +7,7 @@ import { botLiveState, deliveryHint } from "../../state/liveState";
 import { formatClockTime, formatFullTime, wakeScheduleLabel } from "../../presentation";
 import { idempotency, transport } from "../../ipc/transport";
 import type { AttachmentRef, BotSession, BotSummary, OpenAsk, ProjectDetail, QueuedMessageDto, RecordContent, RecordDto, TaskSummary } from "../../ipc/types";
-import { Composer, type ComposerHandle } from "../../components/Composer";
+import { Composer, type ComposerHandle, type ComposerSlashCommand } from "../../components/Composer";
 import { ComposerQueueTray, steerQueuedMessages } from "../../components/ComposerQueueTray";
 import { AttachmentLinks } from "../../components/Attachments";
 import { copyText, useContextMenu } from "../../components/ContextMenu";
@@ -33,6 +33,7 @@ export interface ProjectThreadProps {
   onWakeTerminal?: (project: string, seq: number, occurrence: number) => void;
   onRefresh?: () => Promise<unknown> | unknown; onError?: (error: unknown | null) => void;
   stopAction?: { onStop: () => void; pending: boolean };
+  slashCommands?: ComposerSlashCommand[]; onSlashCommand?: (text: string) => Promise<boolean>;
 }
 
 export type ThreadTimelineItem =
@@ -74,7 +75,7 @@ export function buildMinimapTurns(timeline: ThreadTimelineItem[], names: Map<str
   });
 }
 
-export function ProjectThread({ hostKey = "local", project, loading, records, bots, tasks = [], onTask, onOpenFile, onTerminal, onWakeTerminal, onRefresh, onError, stopAction }: ProjectThreadProps) {
+export function ProjectThread({ hostKey = "local", project, loading, records, bots, tasks = [], onTask, onOpenFile, onTerminal, onWakeTerminal, onRefresh, onError, stopAction, slashCommands, onSlashCommand }: ProjectThreadProps) {
   const composer = useRef<ComposerHandle>(null); const threadScrollRef = useRef<HTMLDivElement>(null);
   const flushingQueue = useRef(false);
   const stick = useRef(true); const lastScrollTop = useRef(0); const anchored = useRef(false);
@@ -194,7 +195,8 @@ export function ProjectThread({ hostKey = "local", project, loading, records, bo
         onCancel={(item) => act(() => transport.queueCancel({ scopeType: "project", id: item.id }))}
         onResume={() => act(() => transport.queueResume({ scopeType: "project", scopeId: project.id }))}
       />
-      <Composer ref={composer} scope="project" id={project.id} storageKey={`${hostKey}:project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} defaultAskReply={defaultAskReply} stopAction={multiBot ? undefined : stopAction} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={<span className="composer-hint">{hint}</span>} onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined} send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
+      <Composer ref={composer} scope="project" id={project.id} storageKey={`${hostKey}:project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} slashCommands={slashCommands} defaultAskReply={defaultAskReply} stopAction={multiBot ? undefined : stopAction} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={<span className="composer-hint">{hint}</span>} onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined} send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
+        if (!attachments.length && !replyTo && onSlashCommand) { onError?.(null); try { if (await onSlashCommand(text)) { clear(); return; } } catch (error) { onError?.(error); return; } }
         const targetBots = to?.length ? to : members[0] ? [members[0].id] : [];
         onError?.(null);
         if (!followUp && targetBots.some((id) => workingBotIds.has(id))) {

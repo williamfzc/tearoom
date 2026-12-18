@@ -92,9 +92,8 @@ Task workspaces) from **Bots** (direct conversational command centers):
     session** tabs (`side_bot_id`): a clean single-row header (Bot name, live
     status pill only while active or needing attention, a quiet inline
     `.bot-model-badge` Agent/model summary when configured, `Schedules N` when
-    standing wakes exist, and a
-    single `⋯` **Bot menu** with **Open terminal**, **Schedules** when empty,
-    and **Settings**),
+    standing wakes exist, and a single `⋯` **Bot menu** with **Open terminal**,
+    **Schedules** when empty, and **Settings**),
     a compact **Session tab bar** directly below the
     header (**Main** permanent tab, closable **Side** tabs with double-click
     inline rename, silent-at-rest live dots and unread/ask badges, and a `+`
@@ -106,7 +105,9 @@ Task workspaces) from **Bots** (direct conversational command centers):
     dragging through turns), an inline `is working…` status (filtering internal
     hook/notification plumbing), and a docked
     `Enter`-to-send composer that is silent at rest and shows the send
-    expectation while the Bot works (`Enter to queue · ⌘↵ follow-up`). The
+    expectation while the Bot works (`Enter to queue · ⌘↵ follow-up`), and
+    leading `/` autocomplete for deterministic Bot session controls (`/model`,
+    `/compact`, `/new`, while interactive TUI menus remain in the Terminal Drawer). The
     working status card adds `Queued · delivered when @bot finishes` once a
     message is sent but not yet delivered. The status surfaces **Open terminal**
     when the session needs attention or input.

@@ -99,6 +99,11 @@ OpenCode (`opencode`) supports two clean paths:
   "{prompt}"` (plus `--arg -m --arg <provider/model>` when overriding models) to
   use launch-with-prompt exit settlement with no plugin required.
 
+### DeepSeek CLI (`dsh`)
+
+`dsh` is discovered with default launch command `dsh tui` (OSC 7501 tier) and
+supports `project compact` (`/compact`).
+
 ## Onboarding custom models and unsupported CLIs
 
 `herdr-core` deliberately stores program-reported status (OSC 7501) and never

@@ -7,6 +7,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Icon } from "../../components/Icon";
 import { botLiveState, botSessionStoppable } from "../../state/liveState";
 import { summarizeBot } from "./botCommands";
+import { availableSlashCommands, executeSlashCommand } from "./slashCommands";
 import { transport } from "../../ipc/transport";
 import type { AgentDto, BotSummary, BotThreadSummary, ProjectDetail, RecordDto, TaskSummary } from "../../ipc/types";
 import type { PreviewTarget } from "../../components/MediaPreview";
@@ -107,15 +108,19 @@ export function BotDirectPage(props: Props) {
   };
   const scheduleCount = threadId === bot.directProjectId ? (directProject?.openWakes?.length ?? 0) : 0;
 
+  const showFeedback = (message: string) => {
+    setFeedback(message);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setFeedback(""), 5000);
+  };
+
   const startNewSession = async () => {
     if (!threadId || resetting) return;
     setResetting(true);
     onError?.(null);
     try {
       await transport.projectNewSession({ project: threadId, bot: bot.id, confirm: true });
-      setFeedback("New session started");
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setFeedback(""), 5000);
+      showFeedback("New session started");
       await onRefresh?.();
     } catch (error) {
       onError?.(error);
@@ -131,9 +136,7 @@ export function BotDirectPage(props: Props) {
     onError?.(null);
     try {
       await transport.projectRestart({ project: threadId, bot: bot.id, confirm: true, stop: true });
-      setFeedback("Bot stopped");
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setFeedback(""), 5000);
+      showFeedback("Bot stopped");
       await onRefresh?.();
     } catch (error) {
       onError?.(error);
@@ -142,6 +145,10 @@ export function BotDirectPage(props: Props) {
     }
   };
   const summary = summarizeBot(bot, agents);
+  const slashCommands = availableSlashCommands({ bot, agents, session });
+  const handleSlashCommand = (text: string) => executeSlashCommand({
+    text, bot, threadId, agents, session, onNewSession: startNewSession, onFeedback: showFeedback, onRefresh,
+  });
 
   const openTerminal = threadId && onTerminal ? () => onTerminal(threadId, bot.id, bot.name) : undefined;
   return <section className="f6-canvas project-workspace is-thread bot-direct-page">
@@ -174,7 +181,7 @@ export function BotDirectPage(props: Props) {
       />
     )}
     <div className="bot-thread-host" data-bot-thread={bot.id} data-active-thread={threadId} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
-      <ProjectThread key={`${hostKey}:${threadId}`} hostKey={hostKey} project={project} loading={loading} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} stopAction={threadId && (botSessionStoppable(session) || stopping === threadId) ? { onStop: () => void stopBot(), pending: Boolean(stopping) } : undefined} />
+      <ProjectThread key={`${hostKey}:${threadId}`} hostKey={hostKey} project={project} loading={loading} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} slashCommands={slashCommands} onSlashCommand={handleSlashCommand} stopAction={threadId && (botSessionStoppable(session) || stopping === threadId) ? { onStop: () => void stopBot(), pending: Boolean(stopping) } : undefined} />
     </div>
   </section>;
 }

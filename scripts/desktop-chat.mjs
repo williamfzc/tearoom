@@ -549,6 +549,10 @@ async function runScenario(browser, { name, body, options = {} }) {
           return { seq: rec.seq, acknowledged: 1, panel: `panel-${args.bot}` };
         }
         if (command === "project_restart") return { panel: `panel-${args.bot}`, status: "idle" };
+        if (command === "project_compact") return {
+          project: args.project, bot: args.bot, panel: `${args.project}:${args.bot}`, address: "t1",
+          command: args.text ? `/compact ${args.text}` : "/compact", sent: true, started: false,
+        };
         if (command === "runtime_status") return {
           running: state.runtime.serviceRunning, stopping: false,
           workspace: { root: "/tmp/tearoom-format6" },
@@ -2672,6 +2676,55 @@ scenario("Stage 3 multi-host combined navigation, direct jump, draft isolation, 
     && (await page.locator('[data-unavailable-host="ws-devbox"]').textContent()).includes("Offline")
     && (await page.locator(".project-title-trigger").textContent()) === "Core");
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
+
+scenario("Bot Direct Chat deterministic slash commands (/model, /compact, /new)", async (page, check) => {
+  await openWorkspace(page);
+  await createBotViaRail(page, "GLM-5.3");
+  const { directId, botId } = await page.evaluate(() => ({
+    directId: window.__STATE__.bots[0].directProjectId,
+    botId: window.__STATE__.bots[0].id,
+  }));
+  await page.evaluate(([did, bid]) => {
+    window.__STATE__.panels.set(`${did}:${bid}`, { live: true, state: "idle" });
+  }, [directId, botId]);
+
+  check("model badge displays configured Bot command model",
+    (await page.locator("#workspace-view .bot-model-badge").textContent()).includes("Pi · GLM-5.3"));
+
+  const composer = page.locator('[data-composer="project_message"]');
+  await composer.click();
+  await page.keyboard.type("/");
+  await page.locator(".mention-list").waitFor();
+  check("typing / opens slash command suggestions (/model, /compact, /new)",
+    (await page.locator(".mention-list").textContent()).includes("/compact"));
+  await page.keyboard.press("Escape");
+
+  await composer.fill("/compact keep decisions");
+  await page.locator(".project-composer button[type='submit']").click();
+  await page.waitForFunction(() => window.__STATE__.calls.some((c) => c.cmd === "project_compact"));
+  check("/compact dispatches project_compact without sending a chat message",
+    await page.evaluate(() => {
+      const compact = window.__STATE__.calls.find((c) => c.cmd === "project_compact");
+      const sent = window.__STATE__.calls.some((c) => c.cmd === "project_send" && String(c.args?.text || "").includes("/compact"));
+      return compact?.args?.text === "keep decisions" && !sent;
+    }));
+
+  await composer.fill("/model GLM-5.4");
+  await page.locator(".project-composer button[type='submit']").click();
+  await page.waitForFunction(() => document.querySelector("#workspace-view .bot-model-badge")?.textContent?.includes("GLM-5.4"));
+  check("/model <name> updates Bot command, restarts live session, and updates badge",
+    await page.evaluate(() => {
+      const upd = window.__STATE__.calls.find((c) => c.cmd === "bot_update");
+      const rst = window.__STATE__.calls.find((c) => c.cmd === "project_restart");
+      return Boolean(upd?.args?.command?.includes("GLM-5.4")) && rst?.args?.confirm === true;
+    }));
+
+  await composer.fill("/new");
+  await page.locator(".project-composer button[type='submit']").click();
+  await page.waitForFunction(() => window.__STATE__.calls.some((c) => c.cmd === "project_new_session"));
+  check("/new dispatches project_new_session",
+    await page.evaluate(() => window.__STATE__.calls.some((c) => c.cmd === "project_new_session" && c.args?.confirm === true)));
+});
 
 const selected = scenarioFilter
   ? scenarios.filter((entry) => entry.name.toLowerCase().includes(scenarioFilter))
