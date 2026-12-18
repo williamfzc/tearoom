@@ -19,6 +19,10 @@ pub(in crate::cli) fn activate(root: &Path) -> Result<()> {
 }
 
 pub(in crate::cli) fn register(root: &Path) -> Result<()> {
+    register_with(root, false)
+}
+
+pub(super) fn register_with(root: &Path, reset_recovery: bool) -> Result<()> {
     let root = fs::canonicalize(root)?;
     let identity = identity(&root)?;
     let client = crate::hc::HcClient::from_env()?;
@@ -28,6 +32,7 @@ pub(in crate::cli) fn register(root: &Path) -> Result<()> {
         "root": root,
         "identity": identity,
         "hc_socket": hc_socket,
+        "reset_recovery": reset_recovery,
     }))?;
     Ok(())
 }
@@ -50,27 +55,28 @@ fn ensure_running_mode(explicit: bool) -> Result<()> {
         bail!("local Tearoom service is not running and TEAROOM_HC_AUTOSTART=0; workspace records remain saved");
     }
     secure_state_dir()?;
+    let mut child = spawn_detached_service()
+        .context("local Tearoom service did not start; workspace records remain saved")?;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let mut start_error = None;
-    for _ in 0..100 {
+    while std::time::Instant::now() < deadline {
         if call_timeout(&json!({"action": "status"}), Duration::from_secs(1)).is_ok() {
+            let _ = std::thread::spawn(move || {
+                let _ = child.wait();
+            });
             return Ok(());
         }
-        if std::time::Instant::now() >= deadline {
-            break;
+        if let Some(status) = child.try_wait()? {
+            if call_timeout(&json!({"action": "status"}), Duration::from_secs(1)).is_ok() {
+                return Ok(());
+            }
+            bail!("local Tearoom service exited early ({status}); workspace records remain saved");
         }
-        if let Err(error) = start_hc_service_terminal() {
-            start_error = Some(error);
-        }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(50));
     }
-    match start_error {
-        Some(error) => {
-            Err(error
-                .context("local Tearoom service did not start; workspace records remain saved"))
-        }
-        None => bail!("local Tearoom service did not start; workspace records remain saved"),
-    }
+    let _ = std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    bail!("local Tearoom service did not start; workspace records remain saved")
 }
 
 /// Restart through a running service without starting one merely for this
@@ -120,58 +126,40 @@ fn restart_scope_if_running(
     .map(Some)
 }
 
-fn start_hc_service_terminal() -> Result<bool> {
-    let client = crate::hc::HcClient::from_env()?;
-    let listed = client.call(
-        "terminal.list",
-        json!({"all": false}),
-        Duration::from_secs(3),
-    )?;
-    if let Some(terminal) = listed["terminals"]
-        .as_array()
-        .and_then(|list| list.iter().find(|t| t["name"] == "tearoom-service"))
-    {
-        if terminal["labels"]["tearoom.service"] == "global" {
-            return Ok(false);
-        }
-        bail!("an unverified hc terminal already uses the name tearoom-service; refusing to replace it");
-    }
+fn spawn_detached_service() -> Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
     let executable = std::env::current_exe()?;
-    let mut argv = vec!["/usr/bin/env".to_owned()];
-    for name in [
-        "HOME",
-        "PATH",
-        "HC_SESSION",
-        "HC_SOCKET",
-        "TEAROOM_HOME",
-        "TEAROOM_IDLE_SECS",
-        "XDG_CONFIG_HOME",
-        "XDG_RUNTIME_DIR",
-        "XDG_STATE_HOME",
+    let mut cmd = Command::new(executable);
+    cmd.arg("__service")
+        .env("TEAROOM_SERVICE_DIR", dir()?)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for key in [
+        "TEAROOM_ACTOR",
+        "TEAROOM_PROJECT",
+        "TEAROOM_PROJECT_DIR",
+        "TEAROOM_PROJECT_FILES",
+        "TEAROOM_TASK",
+        "TEAROOM_TASK_FILES",
+        "TEAROOM_WORKER",
+        "TEAROOM_CLI",
+        "TEAROOM_HC_AUTOSTART",
+        "HC_TERMINAL_ID",
     ] {
-        if let Some(value) = std::env::var_os(name) {
-            argv.push(format!("{name}={}", value.to_string_lossy()));
-        }
+        cmd.env_remove(key);
     }
-    argv.push(format!("TEAROOM_SERVICE_DIR={}", dir()?.to_string_lossy()));
-    argv.extend([
-        executable.to_string_lossy().into_owned(),
-        "__service".into(),
-    ]);
-    client
-        .call(
-            "terminal.run",
-            json!({
-                "argv": argv,
-                "name": "tearoom-service",
-                "cwd": std::env::current_dir()?,
-                "no_parent": true,
-                "labels": {"tearoom.service": "global"},
-            }),
-            Duration::from_secs(10),
-        )
-        .map_err(|e| anyhow::anyhow!("start the Tearoom service terminal through hc: {e}"))?;
-    Ok(true)
+    // Detach session/TTY so CLI callers do not wait on stdio or signal groups.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(cmd.spawn()?)
 }
 
 pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
@@ -202,7 +190,9 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
     parsed.no_positional()?;
     match action.as_str() {
         "start" => {
-            activate(open_store()?.root())?;
+            let _operation = operation_lock()?;
+            ensure_running_explicit()?;
+            register_with(open_store()?.root(), true)?;
             println!("local collaboration service is running");
             Ok(())
         }
@@ -214,6 +204,9 @@ pub(in crate::cli) fn service_command(args: &[String]) -> Result<()> {
                     json!({
                         "running": false,
                         "stopping": state.stopping,
+                        "desired_state": state.desired_state,
+                        "pid": Value::Null,
+                        "hc_recovery": {"state": "stopped"},
                         "workspace": state.workspace,
                     })
                 }

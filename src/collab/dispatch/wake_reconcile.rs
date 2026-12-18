@@ -48,6 +48,9 @@ impl WakeScheduler {
             let found = match proc.facts(&row.name) {
                 Ok(found) => found,
                 Err(error) => {
+                    if crate::hc::is_hc_unreachable(&error) {
+                        return Err(error);
+                    }
                     first.get_or_insert(error);
                     continue;
                 }
@@ -220,6 +223,30 @@ impl WakeScheduler {
             }
         }
         Ok(())
+    }
+
+    /// Reconcile persisted `wake_runs` after an `hc` restart without
+    /// evaluating or launching any new due occurrences.
+    pub fn reconcile(
+        &mut self,
+        store: &Store,
+        proc: &impl WakeProc,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
+        let now_ms = now.timestamp_millis() as u64;
+        self.reset();
+        let res = (|| -> Result<()> {
+            for (project_id, seq) in self.sync_projects(store, now)? {
+                self.drop_wake(&project_id, seq);
+            }
+            self.reconcile_runs(store, proc, now_ms)?;
+            self.synced = Some(store.root().to_path_buf());
+            Ok(())
+        })();
+        if res.is_err() {
+            self.reset();
+        }
+        res
     }
 }
 

@@ -96,7 +96,9 @@ pub struct HcRuntime {
     pub client: HcClient,
     pub timeout: Duration,
     pub workspace_label: Option<String>,
-    pub caller: Option<String>,
+    /// When true (service pumps), unreachable `hc` errors propagate instead of
+    /// collapsing to empty terminal lists or `None`.
+    pub strict_hc: bool,
 }
 
 impl HcRuntime {
@@ -130,16 +132,22 @@ impl HcRuntime {
                 .call_existing("terminal.list", json!({"all": false}), self.timeout)
             {
                 Ok(listed) => listed,
-                Err(crate::hc::HcError::Connect(error))
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-                    ) =>
-                {
-                    return Ok(Vec::new())
-                }
+                Err(error) if !self.strict_hc && error.is_unreachable() => return Ok(Vec::new()),
                 Err(error) => return Err(error.into()),
             };
+        serde_json::from_value(list["terminals"].take()).context("invalid hc terminal list")
+    }
+
+    /// List terminals carrying this workspace's label, strictly propagating `hc` errors.
+    pub fn workspace_terminals(&self, all: bool) -> Result<Vec<Value>> {
+        let Some(label) = self.workspace_label.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let mut list = self.client.call_existing(
+            "terminal.list",
+            json!({"all": all, "labels": {"tearoom.workspace": label}}),
+            self.timeout,
+        )?;
         serde_json::from_value(list["terminals"].take()).context("invalid hc terminal list")
     }
 }
@@ -251,6 +259,7 @@ impl Runtime for HcRuntime {
         let term = match got {
             Ok(term) if term["state"].as_str() == Some("live") => return Ok(None),
             Ok(term) => term,
+            Err(error) if self.strict_hc && error.is_unreachable() => return Err(error.into()),
             // A terminal that cannot be found or read reports no exit.
             Err(_) => return Ok(None),
         };
@@ -294,7 +303,7 @@ mod tests {
             client: HcClient::new(&sock),
             timeout: Duration::from_secs(2),
             workspace_label: Some("ws".into()),
-            caller: None,
+            strict_hc: false,
         };
         (dir, runtime, server)
     }

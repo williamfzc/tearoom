@@ -53,13 +53,13 @@ impl WakeScheduler {
             self.reconcile_runs(store, proc, now_ms)?;
             self.synced = Some(store.root().to_path_buf());
         }
-        // A Project whose evaluation fails does not hold the others back: its
-        // error is kept for the report, its rows for a tick that can see its
-        // projection, while every other Project is evaluated in full.
         let mut failed = BTreeSet::new();
         let mut first = None;
         for project_id in self.projects.keys().cloned().collect::<Vec<_>>() {
             if let Err(error) = self.evaluate_project(store, proc, &project_id, now) {
+                if crate::hc::is_hc_unreachable(&error) {
+                    return Err(error);
+                }
                 failed.insert(project_id);
                 first.get_or_insert(error);
             }

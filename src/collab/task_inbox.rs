@@ -4,11 +4,40 @@
 //! Bot's single Direct Project warm session.
 use super::inbox::InboxPump;
 use super::runtime::{PanelStatus, Runtime};
-use super::task_panel_name;
+use super::{panel_name, task_panel_name};
 use crate::store::Store;
 use anyhow::{bail, Result};
 
 impl InboxPump {
+    /// Stop a `(Project, Bot)` terminal if live and clear its knock/panel rows.
+    pub fn restart(
+        &self,
+        store: &Store,
+        runtime: &impl Runtime,
+        project: &str,
+        bot: &str,
+        confirm: bool,
+    ) -> Result<String> {
+        if !store
+            .resolve_project(project)?
+            .bots
+            .iter()
+            .any(|id| id == bot)
+        {
+            bail!("Bot is not on this Project");
+        }
+        let name = panel_name(store.root(), project, bot)?;
+        if let Some((address, status)) = runtime.bot_terminal(&name, project, bot)? {
+            if status == PanelStatus::Working && !confirm {
+                bail!("Bot session is working; repeat with --confirm to replace it");
+            }
+            runtime.stop(&address)?;
+        }
+        store.clear_bot_panel(project, bot)?;
+        store.reset_knock(project, bot)?;
+        Ok(name)
+    }
+
     /// Stop a legacy `(Task, Bot)` terminal if one is still live and clear its
     /// legacy knock/panel rows without touching the Bot's shared Direct Chat.
     pub fn restart_task(

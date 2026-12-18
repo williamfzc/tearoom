@@ -41,6 +41,14 @@ pub fn template_is_quiet(name: &str) -> bool {
     load_template(name).is_some_and(|t| t.ready_quiet)
 }
 
+/// True when the Bot's configured command names a `ready: quiet` template.
+pub fn bot_uses_quiet_template(store: &crate::store::Store, bot_id: &str) -> Result<bool> {
+    Ok(store
+        .get_bot(bot_id)?
+        .and_then(|bot| bot.command.into_iter().next())
+        .is_some_and(|cmd| template_is_quiet(&cmd)))
+}
+
 /// List all valid `herdr-core` templates sorted by name.
 pub fn list_templates() -> Vec<HcTemplate> {
     templates_dir()

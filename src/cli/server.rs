@@ -5,7 +5,6 @@ use crate::gateway::events::spawn_change_watcher;
 use crate::gateway::pairing_store::PairingStore;
 use crate::gateway::router;
 use crate::store::Store;
-use crate::workspace::cli_runner;
 use anyhow::{bail, Context, Result};
 use qrcode::{render::unicode, QrCode};
 use serde_json::json;
@@ -213,18 +212,27 @@ fn cmd_pair(args: &[String]) -> Result<()> {
 fn spawn_service_supervisor(root: PathBuf) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
+        let mut logged_stopped = false;
         loop {
             interval.tick().await;
             if !root.join("tearoom.sqlite").is_file() {
                 continue;
             }
-            let running = cli_runner::cli_json(vec!["service".into(), "status".into()])
-                .await
-                .ok()
-                .and_then(|v| v.get("running").and_then(|r| r.as_bool()))
-                .unwrap_or(false);
-            if !running {
-                let _ = cli_runner::cli_json(vec!["service".into(), "start".into()]).await;
+            let ws = root.clone();
+            match tokio::task::spawn_blocking(move || super::service::auto_resume(&ws)).await {
+                Ok(Ok(true)) => logged_stopped = false,
+                Ok(Ok(false)) => {
+                    if !logged_stopped {
+                        eprintln!("tearoom server: service desired_state is stopped; skipping auto-resume");
+                        logged_stopped = true;
+                    }
+                }
+                Ok(Err(error)) => {
+                    eprintln!("tearoom server: service auto-resume failed: {error:#}");
+                }
+                Err(error) => {
+                    eprintln!("tearoom server: service supervisor join failed: {error}");
+                }
             }
         }
     })

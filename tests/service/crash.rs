@@ -115,17 +115,13 @@ fn worker_launch_intent_survives_a_service_killed_before_hc_reply() {
     );
     let worker = id(&json(&worker_out));
     with_relay(&["service", "start"]);
-    let terms = sb.terminals();
-    let service = terms
-        .iter()
-        .find(|term| term["name"] == "tearoom-service")
-        .unwrap_or_else(|| panic!("tearoom-service not found in {terms:?}"))
-        .clone();
-    let service_detail =
-        json(&sb.success(&["hc", "get", service["address"].as_str().unwrap(), "--json"]));
-    let pid = service_detail["pid"]
+    let state: Value = serde_json::from_str(
+        &fs::read_to_string(sb.service_dir.join("service-state.json")).unwrap(),
+    )
+    .unwrap();
+    let pid = state["pid"]
         .as_u64()
-        .unwrap_or_else(|| panic!("no pid in {service_detail:?}"))
+        .unwrap_or_else(|| panic!("no pid in {state:?}"))
         .to_string();
     let original_address = launched_rx.recv_timeout(Duration::from_secs(15)).unwrap();
     assert_eq!(sb.workers(&task)[0]["state"], "launching");
@@ -136,10 +132,8 @@ fn worker_launch_intent_survives_a_service_killed_before_hc_reply() {
         .success());
     release_tx.send(()).unwrap();
     relay.join().unwrap();
-    sb.wait_for("original service terminal exited", || {
-        sb.terminals()
-            .iter()
-            .all(|term| term["address"] != service["address"] || term["state"] != "live")
+    sb.wait_for("original service exited", || {
+        json(&sb.success(&["service", "status"]))["running"] == false
     });
 
     sb.success(&["service", "start"]);
@@ -169,4 +163,134 @@ fn worker_launch_intent_survives_a_service_killed_before_hc_reply() {
     let done = only("worker_done");
     assert_eq!(done["content"]["result_seq"], report["seq"]);
     assert_eq!(done["content"]["text"], "verified artifact");
+}
+
+#[test]
+#[ignore = "starts an isolated service and kills hc mid-flight"]
+fn hc_crash_auto_recovers_service_reconciles_worker_and_delivers_mail() {
+    let sb = ServiceSandbox::new();
+    let (project, bot) = sb.project("mark");
+    let task = sb.task(&project, "Survive hc crash");
+    sb.success(&[
+        "worker",
+        "spawn",
+        "--task",
+        &task,
+        "--command",
+        "/usr/bin/python3",
+        "--arg",
+        AGENT,
+        "--arg",
+        "worker-recovery-first",
+        "--arg",
+        BIN,
+        "--prompt",
+        "Hold until released",
+        "--idempotency-key",
+        "hc-crash-w1",
+    ]);
+    sb.send_to(&project, "@lead", "Warm up session");
+    sb.wait_for("bot session live and worker running", || {
+        sb.bot_live(&project, &bot)
+            && sb.inbox(&project, &bot, false).is_empty()
+            && sb
+                .workers(&task)
+                .first()
+                .is_some_and(|w| w["state"] == "running")
+            && sb
+                .home
+                .join("tasks")
+                .join(&task)
+                .join("files/started")
+                .exists()
+    });
+    let before_status = json(&sb.success(&["service", "status"]));
+    let before_pid = before_status["pid"].as_u64().unwrap();
+    let before_hc_pid = before_status["hc"]["status"]["pid"].as_u64().unwrap();
+    let mut kill_pids = vec![before_hc_pid.to_string()];
+    if let Some(holders) = before_status["hc"]["status"]["holders"].as_array() {
+        for holder in holders {
+            if let Some(hp) = holder["pid"].as_u64() {
+                kill_pids.push(hp.to_string());
+            }
+        }
+    }
+    assert_eq!(before_status["hc_recovery"]["state"], "healthy");
+
+    // Crash hc core and its PTY holder(s) with SIGKILL while the detached
+    // service, Bot panel, and Worker are live.
+    assert!(Command::new("/bin/kill")
+        .arg("-KILL")
+        .args(&kill_pids)
+        .status()
+        .unwrap()
+        .success());
+
+    // Queue a new message while hc is down (with TEAROOM_HC_AUTOSTART=0 so CLI
+    // cannot restart hc itself — only the service's recovery loop can).
+    let to = format!("@{bot}");
+    let sent = sb
+        .command()
+        .env("TEAROOM_HC_AUTOSTART", "0")
+        .args([
+            "project",
+            "send",
+            "--project",
+            &project,
+            "--text",
+            "Deliver after hc crash",
+            "--to",
+            &to,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        sent.status.success(),
+        "project send failed: {}",
+        String::from_utf8_lossy(&sent.stderr)
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = json(&sb.success(&["service", "status"]));
+        let workers = sb.workers(&task);
+        let unread = sb.inbox(&project, &bot, false);
+        if status["running"] == true
+            && status["hc"]["reachable"] == true
+            && status["hc_recovery"]["state"] == "healthy"
+            && workers
+                .first()
+                .is_some_and(|w| w["state"] == "lost" && w["cleaned_up"] == true)
+            && unread.is_empty()
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for hc recovery:\nstatus={status}\nworkers={workers:?}\nunread={unread:?}\nall_terms={}\nlog={}",
+            sb.success(&["hc", "ls", "--all", "--json"]).stdout.escape_ascii(),
+            fs::read_to_string(sb.service_dir.join("service.log")).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let after_status = json(&sb.success(&["service", "status"]));
+    assert_eq!(after_status["pid"].as_u64(), Some(before_pid));
+    assert_ne!(
+        after_status["hc"]["status"]["pid"].as_u64(),
+        Some(before_hc_pid)
+    );
+    let boxes = jsonl(&sb.success(&["service", "inbox", "--project", &project]));
+    let row = boxes
+        .iter()
+        .find(|r| r["bot_id"] == bot)
+        .expect("bot mailbox row");
+    assert_eq!(row["attention"], "", "{row}");
+    assert_eq!(row["launch_fails"], 0, "{row}");
+    assert_eq!(row["knock_retries"], 0, "{row}");
+
+    sb.success(&["service", "stop"]);
+    let stopped_status = json(&sb.success(&["service", "status"]));
+    assert_eq!(stopped_status["running"], false);
+    assert_eq!(stopped_status["desired_state"], "stopped");
 }

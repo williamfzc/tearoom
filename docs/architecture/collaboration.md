@@ -268,7 +268,7 @@ what, who finished what, and who was woken next**:
 
 One background per-user service serves `~/.tearoom` (`TEAROOM_HOME`), admitted
 via a user-only Unix socket/lock under `TEAROOM_SERVICE_DIR` (`XDG_STATE_HOME`
-derived), running as detached `hc` terminal `tearoom-service`:
+derived), running as a detached OS background process (`tearoom __service`):
 
 ```mermaid
 flowchart TD
@@ -295,68 +295,82 @@ flowchart TD
   `bot_inbox` items (excluding budget-exhausted sessions waiting on human
   intervention), zero active/uncleaned Workers, and zero active Wakes remain for
   `TEAROOM_IDLE_SECS` — or when the registered workspace is removed or replaced
-  on disk (directory/database inode mismatch) — the service runs stop cleanup
-  and exits cleanly. A `register` request that encounters an already stale
-  workspace likewise clears it before registering the new workspace.
-- **Stop & cleanup (`service stop`):** stops all Tearoom-owned Bot, Worker, and
-  Wake terminals carrying this workspace's owner label, marks interrupted
-  `running` Workers `lost`, clears `active_bot_panels`,
-  `active_task_bot_panels`, and in-flight knock state (preserving all
-  unacknowledged inbox rows for the next start), and always exits. Idle self-exit takes the same operation lock as explicit
-  activation and restart, so it cannot close between a socket check and
-  workspace registration. `service restart` repeats that cleanup and re-registers the
+  on disk (directory/database inode mismatch) — the service persists
+  `desired_state = stopped`, runs stop cleanup, and exits cleanly. A `register`
+  request that encounters an already stale workspace likewise clears it before
+  registering the new workspace.
+- **Stop & cleanup (`service stop`):** persists `desired_state = stopped`, stops
+  all Tearoom-owned Bot, Worker, and Wake terminals carrying this workspace's
+  owner label, marks interrupted `running` Workers `lost`, clears
+  `active_bot_panels`, `active_task_bot_panels`, and in-flight knock state
+  (preserving all unacknowledged inbox rows for the next start), and always
+  exits. Idle self-exit takes the same operation lock as explicit activation
+  and restart, so it cannot close between a socket check and workspace
+  registration. `service restart` repeats that cleanup and re-registers the
   current workspace. Confirmed `service restart-hc` additionally restarts the
   embedded core through hc's documented `server.restart` RPC, explicitly
   starts it if no holder hands it back, polls `server.status`, retries missed
   workspace cleanup, and starts the service again. It never scans for or kills
-  unrelated processes; automatic hc crash recovery remains a separate gap.
+  unrelated processes.
 
-### Automatic `hc` crash recovery (target design)
+### Automatic `hc` crash recovery
 
 Automatic recovery stays strictly one-way (`OS -> server serve -> service -> hc`)
 so an `hc` crash cannot kill its own supervisor:
 
 - **Service outside `hc` PTY:** `tearoom __service` runs as a detached OS
-  background process guarded by the existing per-user socket/lock under
-  `TEAROOM_SERVICE_DIR`, dropping the requirement that `hc` provide a parent
-  service terminal identity (`runtime.caller`). Terminal ownership and cleanup
+  background process (`setsid`, null stdio, parent env inherited with
+  per-session `TEAROOM_*` / `HC_TERMINAL_ID` vars scrubbed) guarded by the
+  per-user socket/lock under `TEAROOM_SERVICE_DIR`, dropping any dependency on a
+  parent service terminal identity (`caller`). Terminal ownership and cleanup
   continue to authorize strictly by the exact `tearoom.workspace` owner label.
-  On startup, `tearoom server serve` adopts an already-running compatible
-  service rather than racing a second launcher.
+  When `tearoom server serve` supervises the service, its `auto_resume` path
+  adopts an already-running compatible service rather than racing a second
+  launcher.
 - **Explicit stop vs crash (`desired_state`):** `ServiceState` persists
-  `desired_state` (`Running` or `Stopped`) under the service operation lock.
-  `service stop` sets `desired_state = Stopped` and keeps it `Stopped` after
-  cleanup succeeds; only explicit `service start` or workspace activation/write
-  transitions it back to `Running`. The `tearoom server serve` supervisor calls
-  an auto-resume path distinct from manual `service start` that re-checks
-  `desired_state == Running` atomically under the same operation lock before
-  spawning, so a 5-second supervisor tick can never race and revive an explicit
-  `service stop`.
+  `desired_state` (`running` or `stopped`) under `operation_lock`.
+  `service stop` (even when no live service process remains) and idle/stale
+  self-exit persist `desired_state = stopped`; only explicit `service start`,
+  `service restart`, `service restart-hc`, or workspace activation/write
+  transitions it back to `running`. The `tearoom server serve` supervisor calls
+  `auto_resume`, which re-checks `desired_state == running` atomically under
+  `operation_lock` before spawning, so a 5-second supervisor tick can never race
+  and revive an explicit stop.
 - **Single recovery gate & crash-after-check rollback:** pump ticks (`workers`,
-  `wakes`, `inbox`) invoke `hc` with implicit auto-start disabled
-  (`auto_start = false`) so every `hc` outage routes through one supervisor
-  state machine in `service`: `Healthy -> Recovering { attempt, next_retry_at }
-  -> Reconciling -> Healthy`, or `Tripped { reason }` after bounded exponential
-  backoff retries (raising runtime error / `Needs you`, reset only by explicit
-  `service restart-hc` or `service start`). `hc` failures classify strictly into
-  `Unreachable`, `Refused`, and `Unknown`. If `InboxPump` CAS-incremented
-  `launch_fails` or `knock_retries` before `runtime.launch`/`runtime.submit`
-  returned `Unreachable` (an `hc` crash after the health check), it rolls back
-  that increment via CAS and enters `Recovering` without burning Bot retry
-  budget; `Refused` and `Unknown` keep existing conservative semantics.
+  `wakes`, `inbox`) invoke `hc` in strict mode with implicit auto-start disabled
+  (`without_autostart()`) so every `hc` outage routes through one supervisor
+  state machine in `service` (`src/cli/service_hc_recovery.rs`): `Healthy ->
+  Recovering { attempt, next_retry_at, last_error } -> Reconciling -> Healthy`,
+  or `Tripped { reason }` after bounded exponential backoff retries (`max 5`
+  attempts, `0s/1s/2s/4s/8s` backoff). `Tripped` surfaces via
+  `workspace.error` (`serviceError` in the dashboard/Runtime Recovery UI) and
+  resets only on explicit `service start`, `service restart`, or
+  `service restart-hc` (`reset_recovery: true`). `hc` failures classify
+  strictly (`HcError::is_unreachable` / `HcUnreachableError`), short-circuiting
+  all pumps on unreachable errors. If `InboxPump` CAS-incremented `launch_fails`
+  or `knock_retries` before `runtime.launch`/`runtime.submit` returned an
+  unreachable error, it rolls back that increment via CAS (and clears a newly
+  activated `active_bot_panels` row) and enters `Recovering` without burning
+  Bot retry budget; `Refused` and uncertain post-write failures keep
+  conservative semantics.
 - **Interruptible full reconciliation (`Reconciling`):** after `hc` restarts and
-  `server.status` succeeds, `service` blocks new Bot/Worker/Wake launches until
-  one complete reconciliation pass finishes cleanly (aborting back to
-  `Recovering` if `hc` dies mid-pass):
+  `server.status` succeeds, `service` (`src/cli/service_reconcile.rs`) blocks
+  new Bot/Worker/Wake launches until one reconciliation pass finishes cleanly
+  (aborting back to `Recovering` if `hc` drops mid-pass):
   1. Reset and re-subscribe the `WorkerPump` event stream.
-  2. Reconcile all non-terminal Workers against the live `hc` snapshot,
-     preserving cancel-priority (`stop_requested` settles `canceled` first;
-     vanished `running` settles `lost`; vanished `launching` settles
-     `unconfirmed` and never silently re-launches).
-  3. Reconcile `wake_runs` against live wake command panels under existing
-     `Refused`/`Unreachable`, 12-hour grace, and overlap rules.
-  4. Clear `active_bot_panels` and stale `in_flight` knock flags for vanished
-     panels while preserving all unacknowledged `bot_inbox` rows.
+  2. Reconcile all `stop_requested`, `launching`, and `running` Workers against
+     the live workspace `hc` snapshot matched strictly by all three labels
+     (`tearoom.workspace`, `tearoom.worker`, `tearoom.task`), preserving
+     cancel-priority (`stop_requested` settles `canceled` first; vanished or
+     exitless-finished `running` settles `lost`; vanished or exitless-finished
+     `launching` settles `unconfirmed` and never silently re-launches; `pending`
+     Workers wait for `Healthy`).
+  3. Reconcile `wake_runs` via `WakeScheduler::reconcile` against live wake
+     command panels under existing `Refused`/`Unreachable`, 12-hour grace, and
+     launch-grace/overlap rules without launching new occurrences.
+  4. Clear `active_bot_panels`, `in_flight`, and `knock_retries` for vanished
+     Bot panels (plus stale `knocked_sessions` entries) while preserving all
+     unacknowledged `bot_inbox` rows and `attention`.
 
 ## State machine and invariants
 
@@ -383,19 +397,19 @@ Invariants:
 - **I-BOT-2 (Safety):** Every knock intent is CAS-persisted in `bot_knocks` before `runtime.launch` or `runtime.submit`, so an interleaved `ack_inbox` wins and a crash mid-knock never loses unread mail.
 - **I-BOT-3 (Isolation):** Model B routes Task comments, handoffs, and Worker callbacks into the Bot's Direct Project `bot_inbox`; no `tr-t-*` panels are launched.
 
-Target `hc` crash-recovery state machine ([not yet shipped](status.md#runtime-recovery)):
+Shipped `hc` crash-recovery state machine (`src/cli/service_hc_recovery.rs`, `src/cli/service_reconcile.rs`):
 
 | From | Event | Guard | To / Side effect |
 |---|---|---|---|
-| `Healthy` | Pump `hc` call returns `Unreachable` | `desired_state == Running` | Roll back any CAS-incremented `launch_fails`/`knock_retries` from that call; enter `Recovering { attempt: 1 }` |
-| `Recovering` | Backoff timer elapses | `attempt <= max_attempts`, `desired_state == Running` | Restart `hc` and poll `server.status`; on success enter `Reconciling`, else increment `attempt` with backoff |
-| `Recovering` | Retry budget exhausted | `attempt > max_attempts` | `Tripped { reason }` (surface runtime error / `Needs you`; halt automatic retries) |
+| `Healthy` | Pump `hc` call returns unreachable | `desired_state == running` | Roll back any CAS-incremented `launch_fails`/`knock_retries` from that call; enter `Recovering { attempt: 1 }` |
+| `Recovering` | Backoff timer elapses | `attempt <= 5`, `desired_state == running` | Restart `hc` and poll `server.status`; on success enter `Reconciling`, else increment `attempt` with `0s/1s/2s/4s/8s` backoff |
+| `Recovering` | Retry budget exhausted | `attempt >= 5` fails | `Tripped { reason }` (surface via `workspace.error` / `serviceError`; halt automatic retries) |
 | `Reconciling` | Full pass completes | Worker stream, Workers (cancel-first), Wakes, and Bots reconciled | `Healthy` (resume normal pump ticks); if `hc` drops mid-pass, return to `Recovering` |
-| `Tripped` | Explicit `service restart-hc` or `service start` | Operator action | `Recovering { attempt: 1 }` with `desired_state = Running` |
+| `Tripped` | Explicit `service start`, `service restart`, or `service restart-hc` | `reset_recovery == true` | `Recovering { attempt: 1 }` with `desired_state = running` |
 
-Target recovery invariants:
-- **I-HC-1 (No false attention):** An `Unreachable` `hc` crash (even after a tick's health check) never consumes Bot `launch_fails` or `knock_retries`.
-- **I-HC-2 (Stop wins):** `service stop` persists `desired_state = Stopped`; supervisor auto-resume re-checks `desired_state == Running` under the same operation lock before spawning, so an explicit stop is never revived.
+Recovery invariants:
+- **I-HC-1 (No false attention):** An unreachable `hc` crash (even after a tick's health check) never consumes Bot `launch_fails` or `knock_retries`.
+- **I-HC-2 (Stop wins):** `service stop` (and idle/stale exit) persists `desired_state = stopped`; supervisor `auto_resume` re-checks `desired_state == running` under `operation_lock` before spawning, so an explicit stop is never revived.
 - **I-HC-3 (Reconcile before launch):** No new Bot, Worker, or Wake launch executes after an `hc` restart until `Reconciling` finishes cleanly (preserving Worker cancel-priority and never silently re-launching `launching` Workers).
 
 ## Related

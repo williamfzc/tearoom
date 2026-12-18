@@ -152,6 +152,30 @@ impl Store {
         Ok(())
     }
 
+    /// Clear active panels and in-flight/retry state for Bot sessions that
+    /// vanished in an `hc` crash, preserving unread `bot_inbox` rows and `attention`.
+    pub fn clear_vanished_bot_panels(&self, vanished: &[(String, String)]) -> Result<()> {
+        if vanished.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (project_id, bot_id) in vanished {
+            tx.execute(
+                "DELETE FROM active_bot_panels WHERE project_id=?1 AND bot_id=?2",
+                params![project_id, bot_id],
+            )?;
+            tx.execute(
+                "UPDATE bot_knocks
+                 SET in_flight=0,knock_retries=0,next_retry_ms=0
+                 WHERE project_id=?1 AND bot_id=?2",
+                params![project_id, bot_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// The service stopped: no session is live and no knock is in flight.
     /// Unacknowledged mail is untouched, so the next start knocks again.
     pub fn clear_bot_runtime(&self) -> Result<()> {

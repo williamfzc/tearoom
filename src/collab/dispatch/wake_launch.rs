@@ -99,10 +99,8 @@ impl WakeScheduler {
                     self.refuse_launch(store, project_id, wake, &row, due, reason)
                 }
                 LaunchFailure::Unreachable(reason) => {
-                    // Nothing started and the request never left: the row
-                    // goes with it, and the next tick launches again.
                     store.delete_wake_run(project_id, wake.seq, due.occurrence)?;
-                    Err(anyhow!("wake launch unreachable: {reason}"))
+                    Err(crate::hc::HcUnreachableError(reason).into())
                 }
                 LaunchFailure::Unconfirmed(reason) => {
                     // hc may have started it: the row stays for `follow` or

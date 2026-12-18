@@ -1,8 +1,10 @@
 //! Explicit service and hc recovery: restart the current workspace service,
 //! or stop it, restart the embedded core through its own RPC, and re-register.
-use super::control::{ensure_running_explicit, register};
+use super::control::{ensure_running_explicit, register_with};
 use super::shutdown::stop as shutdown_stop;
-use super::{call, operation_lock, read_state, socket};
+use super::{
+    call, call_timeout, dir, operation_lock, read_state, socket, write_state, DesiredState,
+};
 use crate::hc::HcClient;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -22,9 +24,36 @@ pub(super) fn restart(root: &Path) -> Result<Value> {
         bail!("service restart stopped with cleanup errors; retry 'tearoom service stop'");
     }
     ensure_running_explicit()?;
-    register(root)?;
+    register_with(root, true)?;
     let service = call(&json!({"action": "status"}))?;
     Ok(json!({"restarted": true, "service": service}))
+}
+
+/// Auto-resume path for `tearoom server serve`: re-checks `desired_state == Running`
+/// under `operation_lock`, adopts an already-running compatible service, and
+/// never revives an explicit stop or resets a `Tripped` circuit breaker.
+pub(in crate::cli) fn auto_resume(root: &Path) -> Result<bool> {
+    let _operation = operation_lock()?;
+    let state = read_state()?;
+    if state.desired_state == DesiredState::Stopped || state.stopping {
+        return Ok(false);
+    }
+    let canonical = std::fs::canonicalize(root)?;
+    if UnixStream::connect(socket()?).is_ok() {
+        let status = call_timeout(&json!({"action": "status"}), Duration::from_secs(1))?;
+        if status["workspace"].is_null() {
+            register_with(&canonical, false)?;
+            return Ok(true);
+        }
+        let same = status["workspace"]["root"]
+            .as_str()
+            .and_then(|p| std::fs::canonicalize(p).ok())
+            .is_some_and(|p| p == canonical);
+        return Ok(same);
+    }
+    ensure_running_explicit()?;
+    register_with(&canonical, false)?;
+    Ok(true)
 }
 
 pub(super) fn restart_hc(root: &Path, confirm: bool) -> Result<Value> {
@@ -66,7 +95,7 @@ pub(super) fn restart_hc(root: &Path, confirm: bool) -> Result<Value> {
         }
     }
     ensure_running_explicit()?;
-    register(root)?;
+    register_with(root, true)?;
     let service = call(&json!({"action": "status"}))?;
     Ok(json!({
         "restarted": true,
@@ -160,7 +189,10 @@ fn stop_locked() -> Result<Value> {
         });
     if UnixStream::connect(socket()?).is_err() {
         let mut state = read_state()?;
+        state.desired_state = DesiredState::Stopped;
+        state.pid = None;
         if state.workspace.is_none() && !state.stopping {
+            write_state(&state)?;
             super::sessions::clean_finished_tearoom(workspace_label.as_deref(), false);
             return Ok(json!({"running": false, "stopped": true}));
         }
@@ -174,6 +206,64 @@ fn stop_locked() -> Result<Value> {
         }));
     }
     let result = call(&json!({"action": "stop"}))?;
-    super::sessions::clean_finished_tearoom(workspace_label.as_deref(), true);
+    wait_for_service_lock_release();
+    super::sessions::clean_finished_tearoom(workspace_label.as_deref(), false);
     Ok(result)
+}
+
+fn wait_for_service_lock_release() {
+    use fs2::FileExt;
+    let Ok(base) = dir() else { return };
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(base.join("service.lock"))
+    else {
+        return;
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if file.try_lock_exclusive().is_ok() {
+            let _ = file.unlock();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn explicit_stop_persists_desired_state_and_auto_resume_never_revives_it() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("ws");
+        let svc = temp.path().join("svc");
+        Store::open_or_init(&home).unwrap();
+        let prev_home = std::env::var_os("TEAROOM_HOME");
+        let prev_svc = std::env::var_os("TEAROOM_SERVICE_DIR");
+        std::env::set_var("TEAROOM_HOME", &home);
+        std::env::set_var("TEAROOM_SERVICE_DIR", &svc);
+
+        let stopped = stop().unwrap();
+        assert_eq!(stopped["stopped"], true);
+        let state = read_state().unwrap();
+        assert_eq!(state.desired_state, DesiredState::Stopped);
+        assert!(!auto_resume(&home).unwrap());
+
+        match prev_home {
+            Some(v) => std::env::set_var("TEAROOM_HOME", v),
+            None => std::env::remove_var("TEAROOM_HOME"),
+        }
+        match prev_svc {
+            Some(v) => std::env::set_var("TEAROOM_SERVICE_DIR", v),
+            None => std::env::remove_var("TEAROOM_SERVICE_DIR"),
+        }
+    }
 }

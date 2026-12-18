@@ -1,6 +1,7 @@
 //! Runs the per-user socket and the Format-6 workspace pump.
 
-use super::{identity, read_state, Identity, Request, ServiceState};
+use super::hc_recovery::{advance_recovery_gate, enter_recovering_on_unreachable, HcHealth};
+use super::{identity, read_state, DesiredState, Identity, Request, ServiceState};
 use crate::collab::dispatch::{worker_needs_pump, Dispatcher, WakeScheduler};
 use crate::collab::inbox::InboxPump;
 use crate::collab::runtime::HcRuntime;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 #[path = "service_actions.rs"]
 pub(super) mod actions;
-use super::shutdown::{hc_runtime_for, report_cleanup, stop};
+use super::shutdown::{hc_runtime_strict, report_cleanup, stop};
 
 pub(super) fn serve() -> Result<()> {
     use fs2::FileExt;
@@ -38,6 +39,10 @@ pub(super) fn serve() -> Result<()> {
     listener.set_nonblocking(true)?;
 
     let mut state = read_state()?;
+    if state.workspace.is_some() {
+        state.pid = Some(std::process::id());
+        let _ = super::write_state(&state);
+    }
     let idle_seconds = parse_idle_seconds(std::env::var("TEAROOM_IDLE_SECS").ok().as_deref());
     let idle_label = idle_seconds.map_or_else(|| "disabled".to_owned(), |secs| secs.to_string());
     super::append_log(
@@ -49,6 +54,7 @@ pub(super) fn serve() -> Result<()> {
         ),
     );
     let mut pump = None;
+    let mut hc_health = HcHealth::Healthy;
     let mut last_pump_error: Option<String> = None;
     loop {
         match listener.accept() {
@@ -56,7 +62,7 @@ pub(super) fn serve() -> Result<()> {
                 let result = (|| -> Result<Value> {
                     let input = super::read_line(&mut stream, Duration::from_secs(2))?;
                     let request: Request = serde_json::from_str(&input)?;
-                    actions::handle(request, &mut state)
+                    actions::handle(request, &mut state, &mut hc_health)
                 })();
                 let response = match result {
                     Ok(value) => json!({"ok": true, "result": value}),
@@ -66,15 +72,21 @@ pub(super) fn serve() -> Result<()> {
                         json!({"ok": false, "error": detail})
                     }
                 };
-                if let Err(error) = stream.write_all(serde_json::to_string(&response)?.as_bytes()) {
-                    super::append_log("WARN", &format!("write response failed: {error}"));
-                }
                 if response["result"]["exited"] == true {
                     let errors: Vec<String> =
                         serde_json::from_value(response["result"]["cleanup_errors"].clone())
                             .unwrap_or_default();
                     let _ = fs::remove_file(&socket);
+                    drop(listener);
+                    if let Err(error) =
+                        stream.write_all(serde_json::to_string(&response)?.as_bytes())
+                    {
+                        super::append_log("WARN", &format!("write response failed: {error}"));
+                    }
                     return report_cleanup(errors);
+                }
+                if let Err(error) = stream.write_all(serde_json::to_string(&response)?.as_bytes()) {
+                    super::append_log("WARN", &format!("write response failed: {error}"));
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -82,10 +94,12 @@ pub(super) fn serve() -> Result<()> {
         }
 
         if !state.stopping {
-            match pulse(&mut state, &mut pump, idle_seconds) {
+            match pulse(&mut state, &mut pump, &mut hc_health, idle_seconds) {
                 Ok(Pulse::Stop(reason)) => match super::try_operation_lock() {
                     Ok(Some(_operation)) => {
                         super::append_log("INFO", &format!("{reason}; stopping service"));
+                        state.desired_state = DesiredState::Stopped;
+                        state.pid = None;
                         let errors = stop(&mut state)?;
                         if !errors.is_empty() {
                             super::append_log(
@@ -94,6 +108,7 @@ pub(super) fn serve() -> Result<()> {
                             );
                         }
                         let _ = fs::remove_file(&socket);
+                        drop(listener);
                         return report_cleanup(errors);
                     }
                     Ok(None) => {}
@@ -150,9 +165,10 @@ enum Pulse {
 fn pulse(
     state: &mut ServiceState,
     current: &mut Option<WorkspacePump>,
+    hc_health: &mut HcHealth,
     idle_seconds: Option<u64>,
 ) -> Result<Pulse> {
-    let Some(ws) = &mut state.workspace else {
+    let Some(ws) = state.workspace.as_mut() else {
         *current = None;
         return Ok(Pulse::Continue);
     };
@@ -170,10 +186,7 @@ fn pulse(
         .as_ref()
         .is_none_or(|pump| pump.identity != ws.identity)
     {
-        let runtime = hc_runtime_for(ws)?;
-        if runtime.caller.is_none() {
-            bail!("hc did not provide the service terminal's identity");
-        }
+        let runtime = hc_runtime_strict(ws)?;
         let store = Store::open(&ws.root)?;
         if identity(store.root())? != ws.identity {
             bail!("workspace identity changed while opening the Store");
@@ -188,13 +201,41 @@ fn pulse(
         });
     }
     let pump = current.as_mut().expect("initialized workspace pump");
+    if !advance_recovery_gate(
+        state,
+        hc_health,
+        &pump.dispatcher.runtime,
+        &pump.dispatcher.store,
+        &mut pump.workers,
+        &mut pump.wakes,
+        &mut pump.inbox,
+    )? {
+        pump.quiet_since = None;
+        return Ok(Pulse::Continue);
+    }
+
+    let ws = state.workspace.as_mut().expect("checked workspace");
     let now = chrono::Utc::now();
     let dispatcher = &mut pump.dispatcher;
     let worker_result = dispatcher.pump(&mut pump.workers);
     if let Some(note) = pump.workers.take_disconnect_note() {
         super::append_log("WARN", &format!("worker event stream reset: {note}"));
     }
+    if let Err(ref error) = worker_result {
+        if enter_recovering_on_unreachable(hc_health, ws, error) {
+            let _ = super::write_state(state);
+            pump.quiet_since = None;
+            return Ok(Pulse::Continue);
+        }
+    }
     let wake_result = pump.wakes.tick(&dispatcher.store, &dispatcher.runtime, now);
+    if let Err(ref error) = wake_result {
+        if enter_recovering_on_unreachable(hc_health, ws, error) {
+            let _ = super::write_state(state);
+            pump.quiet_since = None;
+            return Ok(Pulse::Continue);
+        }
+    }
     let bot_idle_ms = idle_seconds.unwrap_or(1800).saturating_mul(1000);
     let inbox_result = pump.inbox.tick(
         &dispatcher.store,
@@ -202,6 +243,13 @@ fn pulse(
         now.timestamp_millis().max(0) as u64,
         bot_idle_ms,
     );
+    if let Err(ref error) = inbox_result {
+        if enter_recovering_on_unreachable(hc_health, ws, error) {
+            let _ = super::write_state(state);
+            pump.quiet_since = None;
+            return Ok(Pulse::Continue);
+        }
+    }
     let mut errors = Vec::new();
     if let Err(error) = worker_result {
         errors.push(format!("worker: {error:#}"));

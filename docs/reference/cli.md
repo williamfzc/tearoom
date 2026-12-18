@@ -401,14 +401,17 @@ adds no entity and no side ledger:
   `recommendation`
   ([agent-integration.md](agent-integration.md#onboarding-custom-models-and-unsupported-clis)).
 - `service start | status | stop | restart` manages the single per-user
-  workspace service. `status` also reports a nested `service` view and
-  `hc.reachable`, the resolved
+  workspace service, which runs as a detached OS background process outside
+  `hc`. `status` reports `pid`, `desired_state` (`running` / `stopped`),
+  `hc_recovery` (`healthy` / `recovering` / `reconciling` / `tripped` /
+  `stopped`), a nested `service` view, `hc.reachable`, the resolved
   `hc.socket`, and any hc connection error without starting either runtime;
-  `last_error` carries the registered workspace cleanup/pump error. `restart`
-  performs stop cleanup, starts the service through hc, and re-registers the
-  current workspace. Explicit `restart` / `restart-hc` may start the runtime
-  even when `TEAROOM_HC_AUTOSTART=0`; ordinary write-triggered activation still
-  honors that refusal.
+  `last_error` carries the registered workspace cleanup/pump/recovery error.
+  `restart` performs stop cleanup, starts a detached service process, and
+  re-registers the current workspace (resetting a tripped `hc` circuit breaker).
+  Explicit `start` / `restart` / `restart-hc` may start the runtime even when
+  `TEAROOM_HC_AUTOSTART=0`; ordinary write-triggered activation still honors
+  that refusal.
 - `service cleanup-orphan --address <hc-address>` rechecks that the live
   terminal is an orphan Worker in this workspace before terminating it.
 - `service cleanup-finished` and **Clear finished** remove only finished

@@ -65,19 +65,16 @@ impl HcRuntime {
             argv.push("--add-dir".into());
             argv.push(workspace_root.display().to_string());
         }
-        let mut params = json!({
+        let params = json!({
             "argv": argv,
             "name": panel,
             "cwd": workspace_root.join("bots").join(&bot.id),
             "env": env,
-            "no_parent": self.caller.is_none(),
+            "no_parent": true,
             "no_notify": true,
             "outlive_parent": true,
             "labels": labels
         });
-        if let Some(caller) = &self.caller {
-            params["caller"] = json!(caller);
-        }
         self.call("terminal.run", params)?;
         Ok(())
     }

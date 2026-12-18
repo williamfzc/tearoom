@@ -56,6 +56,45 @@ impl HcError {
             if matches!(error["data"]["kind"].as_str(), Some("status_mismatch" | "blocked"))
                 || error["data"]["hint"].as_str().is_some_and(|hint| hint.starts_with("nothing was typed")))
     }
+
+    /// True only when connecting to the hc socket failed with an unreachable
+    /// transport error (never for Remote refusals or post-write uncertainty).
+    pub fn is_unreachable(&self) -> bool {
+        matches!(
+            self,
+            Self::Connect(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::ConnectionRefused
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionAborted
+                )
+        )
+    }
+}
+
+/// Marker error indicating an `hc` operation could not reach the runtime.
+#[derive(Debug)]
+pub struct HcUnreachableError(pub String);
+
+impl fmt::Display for HcUnreachableError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "hc unreachable: {}", self.0)
+    }
+}
+
+impl std::error::Error for HcUnreachableError {}
+
+/// Returns true when any cause in `err` is an unreachable `hc` transport failure.
+pub fn is_hc_unreachable(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<HcError>()
+            .is_some_and(HcError::is_unreachable)
+            || cause.is::<HcUnreachableError>()
+    })
 }
 
 impl fmt::Display for HcError {
@@ -93,6 +132,12 @@ impl HcClient {
 
     pub fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// Disable implicit core autostart so callers route outages through one recovery gate.
+    pub fn without_autostart(mut self) -> Self {
+        self.autostart = false;
+        self
     }
 
     /// Use an existing runtime without starting a new one.
@@ -337,6 +382,39 @@ mod tests {
         assert_eq!(
             format_exit_error(status, "  \n"),
             format!("hc ls exited with {status}")
+        );
+    }
+
+    #[test]
+    fn without_autostart_disables_implicit_start_and_classifies_unreachable() {
+        let missing = socket();
+        let client = HcClient::new(&missing).without_autostart();
+        assert!(!client.autostart);
+        let err = client
+            .call("server.status", json!({}), Duration::from_millis(200))
+            .unwrap_err();
+        assert!(
+            err.is_unreachable(),
+            "expected unreachable Connect error, got {err}"
+        );
+        let wrapped: anyhow::Error = err.into();
+        assert!(is_hc_unreachable(&wrapped));
+
+        let marker: anyhow::Error = HcUnreachableError("socket missing".into()).into();
+        assert!(is_hc_unreachable(&marker));
+
+        assert!(!HcError::Configuration("bad".into()).is_unreachable());
+        assert!(!HcError::Startup("exit".into()).is_unreachable());
+        assert!(!HcError::Submission(io::Error::from(io::ErrorKind::BrokenPipe)).is_unreachable());
+        assert!(!HcError::Response(io::Error::from(io::ErrorKind::TimedOut)).is_unreachable());
+        assert!(!HcError::Protocol("eof".into()).is_unreachable());
+        assert!(!HcError::Remote(json!({"code": -32000})).is_unreachable());
+        assert!(!HcError::Unsupported.is_unreachable());
+        assert!(
+            !HcError::Connect(io::Error::from(io::ErrorKind::PermissionDenied)).is_unreachable()
+        );
+        assert!(
+            HcError::Connect(io::Error::from(io::ErrorKind::ConnectionRefused)).is_unreachable()
         );
     }
 }

@@ -80,6 +80,9 @@ impl<R: WorkerRuntime> Dispatcher<R> {
         let mut first_error = None;
         for worker in workers {
             if let Err(error) = self.advance(&worker, events, &label, &mut launching) {
+                if crate::hc::is_hc_unreachable(&error) {
+                    return Err(error);
+                }
                 first_error.get_or_insert(error);
             }
         }
@@ -165,9 +168,9 @@ impl<R: WorkerRuntime> Dispatcher<R> {
                     .bind_worker_launch(&worker.id, &receipt.address, None)?;
                 Ok(true)
             }
-            Err(WorkerLaunchFailure::Unreachable(_)) => {
+            Err(WorkerLaunchFailure::Unreachable(reason)) => {
                 self.store.retry_worker_launch(&worker.id)?;
-                Ok(false)
+                Err(crate::hc::HcUnreachableError(reason).into())
             }
             Err(WorkerLaunchFailure::Refused(reason)) => {
                 self.store.set_worker_error(&worker.id, &reason)?;

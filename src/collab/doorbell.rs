@@ -197,6 +197,22 @@ fn format_previews(
     format!("{}\n", lines.join("\n"))
 }
 
+pub(super) fn build_project_doorbell(
+    store: &Store,
+    old: &BotMailbox,
+    first: bool,
+) -> anyhow::Result<String> {
+    let items = store.inbox(&old.project_id, &old.bot_id, false)?;
+    let worktree_prompt = store.worker_policy().is_ok_and(|p| p.worktree_prompt);
+    Ok(project_doorbell_with_store(
+        Some(store),
+        old,
+        &items,
+        first,
+        worktree_prompt,
+    ))
+}
+
 #[cfg(test)]
 pub(super) fn project_doorbell(
     m: &BotMailbox,

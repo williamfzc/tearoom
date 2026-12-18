@@ -1,10 +1,10 @@
 //! Schedules one guarded reminder at a time for each Project Bot mailbox.
 
-use super::doorbell::project_doorbell_with_store;
+use super::doorbell::build_project_doorbell;
 use super::runtime::{PanelStatus, Runtime};
 use super::{bot_home::ensure_bot_home, hc_templates, panel_name};
 use crate::store::{knocks::BotMailbox, Store};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const MAX_LAUNCHES: u32 = 3;
@@ -14,7 +14,7 @@ const NOT_READY_SUFFIX: &str = " (Agent has not reported that it is ready)";
 #[derive(Default)]
 pub struct InboxPump {
     idle_since: BTreeMap<String, u64>,
-    pub(super) knocked_sessions: BTreeSet<String>,
+    pub(crate) knocked_sessions: BTreeSet<String>,
 }
 
 impl InboxPump {
@@ -39,6 +39,9 @@ impl InboxPump {
                 &mut releasable,
             );
             if let Err(error) = result {
+                if crate::hc::is_hc_unreachable(&error) {
+                    return Err(error);
+                }
                 ready_projects.insert(mailbox.project_id, false);
                 first_error.get_or_insert(error);
             }
@@ -73,34 +76,6 @@ impl InboxPump {
             .iter()
             .any(|row| row.active || (row.member && row.unread > 0 && row.attention.is_empty()))
             || store.has_unpaused_staged_messages()?)
-    }
-
-    pub fn restart(
-        &self,
-        store: &Store,
-        runtime: &impl Runtime,
-        project: &str,
-        bot: &str,
-        confirm: bool,
-    ) -> Result<String> {
-        if !store
-            .resolve_project(project)?
-            .bots
-            .iter()
-            .any(|id| id == bot)
-        {
-            bail!("Bot is not on this Project");
-        }
-        let name = panel_name(store.root(), project, bot)?;
-        if let Some((address, status)) = runtime.bot_terminal(&name, project, bot)? {
-            if status == PanelStatus::Working && !confirm {
-                bail!("Bot session is working; repeat with --confirm to replace it");
-            }
-            runtime.stop(&address)?;
-        }
-        store.clear_bot_panel(project, bot)?;
-        store.reset_knock(project, bot)?;
-        Ok(name)
     }
 
     fn inspect(
@@ -238,13 +213,21 @@ impl InboxPump {
                         .context("Bot no longer exists")?;
                     store.ensure_project_files_dir(&old.project_id)?;
                     ensure_bot_home(store.root(), &bot, None)?;
-                    runtime.launch(name, &old.project_id, &bot, store.root())?;
+                    if let Err(error) = runtime.launch(name, &old.project_id, &bot, store.root()) {
+                        if crate::hc::is_hc_unreachable(&error)
+                            && store.update_knock(&next, old)?
+                            && !old.active
+                        {
+                            store.clear_bot_panel(&old.project_id, &old.bot_id)?;
+                        }
+                        return Err(error);
+                    }
                 }
             }
             Some((address, status))
                 if matches!(status, PanelStatus::Idle | PanelStatus::Done)
                     || (*status == PanelStatus::Unknown
-                        && bot_uses_quiet_template(store, &old.bot_id)?) =>
+                        && hc_templates::bot_uses_quiet_template(store, &old.bot_id)?) =>
             {
                 next.in_flight = true;
                 next.last_knock_seq = old.latest;
@@ -252,23 +235,24 @@ impl InboxPump {
                 next.next_retry_ms = now + (1_000 << next.knock_retries);
                 if store.update_knock(old, &next)? {
                     let first = !self.knocked_sessions.contains(address);
-                    let items = store.inbox(&old.project_id, &old.bot_id, false)?;
-                    let worktree_prompt = store.worker_policy().is_ok_and(|p| p.worktree_prompt);
-                    let msg = project_doorbell_with_store(
-                        Some(store),
-                        old,
-                        &items,
-                        first,
-                        worktree_prompt,
-                    );
-                    if runtime.submit(address, &msg, *status)?.pending {
-                        let mut retry = next.clone();
-                        retry.in_flight = false;
-                        retry.knock_retries -= 1;
-                        retry.next_retry_ms = now;
-                        store.update_knock(&next, &retry)?;
-                    } else {
-                        self.knocked_sessions.insert(address.clone());
+                    let msg = build_project_doorbell(store, old, first)?;
+                    match runtime.submit(address, &msg, *status) {
+                        Ok(res) if res.pending => {
+                            let mut retry = next.clone();
+                            retry.in_flight = false;
+                            retry.knock_retries -= 1;
+                            retry.next_retry_ms = now;
+                            store.update_knock(&next, &retry)?;
+                        }
+                        Ok(_) => {
+                            self.knocked_sessions.insert(address.clone());
+                        }
+                        Err(error) => {
+                            if crate::hc::is_hc_unreachable(&error) {
+                                let _ = store.update_knock(&next, old)?;
+                            }
+                            return Err(error);
+                        }
                     }
                 }
             }
@@ -280,13 +264,11 @@ impl InboxPump {
         }
         Ok(())
     }
-}
 
-pub(super) fn bot_uses_quiet_template(store: &Store, bot_id: &str) -> Result<bool> {
-    Ok(store
-        .get_bot(bot_id)?
-        .and_then(|bot| bot.command.into_iter().next())
-        .is_some_and(|cmd| hc_templates::template_is_quiet(&cmd)))
+    pub fn retain_knocked_sessions(&mut self, live_addresses: &BTreeSet<String>) {
+        self.knocked_sessions
+            .retain(|address| live_addresses.contains(address));
+    }
 }
 
 #[cfg(test)]
@@ -817,5 +799,112 @@ mod tests {
             .unwrap();
         assert!(mailbox.attention.is_empty());
         assert_eq!(runtime.submitted.borrow().len(), 1);
+    }
+
+    #[test]
+    fn unreachable_hc_rolls_back_launch_and_knock_budgets() {
+        use super::super::runtime::SubmitResult;
+        use crate::core::{AppendRequest, Bot, OWNER_AUTHOR};
+        use crate::hc::HcError;
+        use std::cell::Cell;
+        use std::path::Path;
+
+        struct CrashRuntime {
+            has_panel: Cell<bool>,
+            unreachable: Cell<bool>,
+        }
+        impl Runtime for CrashRuntime {
+            fn status(&self, _panel: &str) -> Result<PanelStatus> {
+                Ok(if self.has_panel.get() {
+                    PanelStatus::Idle
+                } else {
+                    PanelStatus::Missing
+                })
+            }
+            fn launch(&self, _: &str, _: &str, _: &Bot, _: &Path) -> Result<()> {
+                if self.unreachable.get() {
+                    return Err(HcError::Connect(std::io::Error::from(
+                        std::io::ErrorKind::ConnectionRefused,
+                    ))
+                    .into());
+                }
+                anyhow::bail!("unexpected remote refusal")
+            }
+            fn stop(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn stop_project(&self, _: &str) -> Result<Vec<String>> {
+                Ok(Vec::new())
+            }
+            fn submit(&self, _: &str, _: &str, _: PanelStatus) -> Result<SubmitResult> {
+                if self.unreachable.get() {
+                    return Err(HcError::Connect(std::io::Error::from(
+                        std::io::ErrorKind::NotFound,
+                    ))
+                    .into());
+                }
+                Err(HcError::Remote(serde_json::json!({"code": -32000})).into())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Agy", &["agy".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        store
+            .append_project(
+                &project.id,
+                AppendRequest {
+                    author: OWNER_AUTHOR,
+                    content: &serde_json::json!({"text": "ping", "mentions": [&bot.id]})
+                        .to_string(),
+                    idempotency_key: "hc-rollback-1",
+                    allow_runtime_author: false,
+                },
+            )
+            .unwrap();
+
+        let runtime = CrashRuntime {
+            has_panel: Cell::new(false),
+            unreachable: Cell::new(true),
+        };
+        let mut pump = InboxPump::default();
+        // Launch fails due to unreachable hc -> rolled back.
+        let err = pump.tick(&store, &runtime, 1_000, 1_800_000).unwrap_err();
+        assert!(crate::hc::is_hc_unreachable(&err));
+        let m = store
+            .bot_mailboxes(Some(&project.id))
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(m.launch_fails, 0);
+        assert!(!m.active);
+        assert!(m.attention.is_empty());
+
+        // Submit fails due to unreachable hc -> rolled back.
+        runtime.has_panel.set(true);
+        let err = pump.tick(&store, &runtime, 2_000, 1_800_000).unwrap_err();
+        assert!(crate::hc::is_hc_unreachable(&err));
+        let m = store
+            .bot_mailboxes(Some(&project.id))
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(m.knock_retries, 0);
+        assert!(!m.in_flight);
+        assert!(m.attention.is_empty());
+
+        // Non-unreachable remote refusal still increments conservatively.
+        runtime.unreachable.set(false);
+        assert!(pump.tick(&store, &runtime, 3_000, 1_800_000).is_err());
+        let m = store
+            .bot_mailboxes(Some(&project.id))
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(m.knock_retries, 1);
+        assert!(m.in_flight);
     }
 }

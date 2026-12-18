@@ -40,10 +40,14 @@ on the current revision.
 
 ### Runtime recovery
 
-Automatic `hc` crash recovery remains open (target design and invariants live in
-[collaboration.md](collaboration.md#automatic-hc-crash-recovery-target-design)).
-The service error shortcut opens [runtime status](../reference/app.md) for
-manual recovery. Confirmed restart is available through
+Automatic `hc` crash recovery is shipped
+([collaboration.md](collaboration.md#automatic-hc-crash-recovery)): the local
+service runs as a detached OS process outside `hc`, distinguishes explicit
+`service stop` from crashes via `desired_state`, restarts `hc` through a single
+bounded recovery gate, and reconciles Workers, Wakes, and Bot sessions before
+launching new work. If recovery retries trip into `Tripped`, the error surfaces
+in `workspace.error` / [runtime status](../reference/app.md), and confirmed
+manual restart remains available via
 [service commands](../reference/cli.md#command-surface).
 
 ### Server and laptop

@@ -119,7 +119,7 @@ pub(super) fn hc_runtime(store: &Store) -> Result<HcRuntime> {
         client: HcClient::from_env()?,
         timeout: Duration::from_secs(30),
         workspace_label: Some(workspace_label(store.root())?),
-        caller: None,
+        strict_hc: false,
     })
 }
 pub(super) fn print_json(value: &impl Serialize) -> Result<()> {

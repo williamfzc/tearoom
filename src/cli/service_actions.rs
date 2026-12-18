@@ -1,7 +1,8 @@
 //! Request actions for the single-workspace collaboration service.
+use super::super::hc_recovery::HcHealth;
 use super::super::shutdown::{hc_runtime_for, stop};
 use crate::cli::service::{
-    canonical_hc_socket, identity, write_state, Request, ServiceState, WorkspaceEntry,
+    canonical_hc_socket, identity, write_state, DesiredState, Request, ServiceState, WorkspaceEntry,
 };
 use crate::collab::inbox::InboxPump;
 use crate::collab::runtime::Runtime;
@@ -11,7 +12,11 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::fs;
 
-pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value> {
+pub(super) fn handle(
+    request: Request,
+    state: &mut ServiceState,
+    hc_health: &mut HcHealth,
+) -> Result<Value> {
     match request.action.as_str() {
         "register" => {
             if state.stopping {
@@ -62,12 +67,26 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
                     }
                 }
             }
+            if request.reset_recovery && hc_health.is_tripped() {
+                hc_health.reset_to_recovering(std::time::Instant::now());
+            }
+            let preserved_error = if !request.reset_recovery && hc_health.is_tripped() {
+                state
+                    .workspace
+                    .as_ref()
+                    .map(|w| w.error.clone())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             let root_display = root.display().to_string();
+            state.desired_state = DesiredState::Running;
+            state.pid = Some(std::process::id());
             state.workspace = Some(WorkspaceEntry {
                 owner_label: workspace_label(&root)?,
                 root,
                 identity: requested,
-                error: String::new(),
+                error: preserved_error,
             });
             write_state(state)?;
             super::super::append_log("INFO", &format!("registered workspace {root_display}"));
@@ -88,9 +107,6 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
             }
             let store = Store::open(&root)?;
             let runtime = hc_runtime_for(ws)?;
-            if runtime.caller.is_none() {
-                bail!("hc did not provide a parent terminal ID; refusing to launch an unmanaged Agent");
-            }
             let bot = request.bot.as_deref().context("bot id missing")?;
             let inbox = InboxPump::default();
             let (scope, panel) = if let Some(task) = request.task.as_deref() {
@@ -118,12 +134,17 @@ pub(super) fn handle(request: Request, state: &mut ServiceState) -> Result<Value
         "status" => Ok(json!({
             "running": true,
             "stopping": state.stopping,
+            "desired_state": state.desired_state,
+            "pid": std::process::id(),
+            "hc_recovery": hc_health.status_json(),
             "workspace": state.workspace,
         })),
         "stop" => {
             // The service always exits on stop; an unfinished cleanup is retried
             // by the next `service stop`, from the CLI if no service is left.
             super::super::append_log("INFO", "stop requested");
+            state.desired_state = DesiredState::Stopped;
+            state.pid = None;
             let errors = stop(state)?;
             if !errors.is_empty() {
                 super::super::append_log(
