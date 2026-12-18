@@ -48,6 +48,15 @@ pub async fn project_new_session(
 }
 
 #[tauri::command]
+pub async fn project_compact(
+    project: String,
+    bot: String,
+    text: Option<String>,
+) -> Result<Value, String> {
+    ws::project_compact(project, bot, text).await
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn project_send(
     project: String,

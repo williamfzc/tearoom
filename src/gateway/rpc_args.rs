@@ -122,6 +122,14 @@ pub struct ProjectRestartArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProjectCompactArgs {
+    pub project: String,
+    pub bot: String,
+    pub text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProjectRefArgs {
     pub project: String,
 }

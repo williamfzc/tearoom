@@ -9,6 +9,7 @@ pub mod hc_templates;
 pub mod inbox;
 pub mod needs;
 pub mod runtime;
+pub mod session_control;
 pub mod task_inbox;
 mod terminal_report;
 pub use terminal_report::{terminal_report, TerminalReport};

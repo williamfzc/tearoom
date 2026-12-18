@@ -51,6 +51,7 @@ mod desktop {
             project_commands::project_delete,
             project_commands::project_restart,
             project_commands::project_new_session,
+            project_commands::project_compact,
             project_commands::project_send,
             project_commands::project_detail,
             project_commands::project_records,

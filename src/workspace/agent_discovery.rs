@@ -29,6 +29,7 @@ const AGENTS: &[AgentSpec] = &[
         &["traecli", "trae-cli", "traex", "trae"],
         "osc7501",
     ),
+    ("dsh", "DeepSeek CLI", &["dsh"], "osc7501"),
     ("omp", "Oh My Pi", &["omp"], "osc7501"),
     ("amp", "Amp", &["amp"], "quiet_opt_in"),
     ("goose", "Goose", &["goose"], "quiet_opt_in"),
@@ -179,7 +180,18 @@ fn base_command_for(id: &str, binaries: &[&str], binary: Option<&Path>) -> Vec<S
             "shell_environment_policy.inherit=all".into(),
         ],
         "trae" => vec![exe, "--permission-mode".into(), "bypass_permissions".into()],
+        "dsh" => vec![exe, "tui".into()],
         "claude" | "agy" => vec![exe, "--dangerously-skip-permissions".into()],
         _ => vec![exe],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dsh_base_command_defaults_to_interactive_tui() {
+        assert_eq!(base_command_for("dsh", &["dsh"], None), vec!["dsh", "tui"]);
     }
 }

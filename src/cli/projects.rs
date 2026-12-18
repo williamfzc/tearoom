@@ -5,12 +5,12 @@ use crate::collab::inbox::InboxPump;
 use crate::collab::runtime::Runtime;
 use crate::store::staged_queue::QueueScope;
 use crate::store::Store;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{bail, Result};
 use serde_json::json;
 
 pub(super) fn project_command(args: &[String]) -> Result<()> {
     let Some((action, rest)) = args.split_first() else {
-        bail!("Usage: tearoom project <create|update|list|show|delete|restart|new-session|send|read|inbox|queue>")
+        bail!("Usage: tearoom project <create|update|list|show|delete|restart|new-session|compact|send|read|inbox|queue>")
     };
     match action.as_str() {
         "create" => create(rest),
@@ -20,9 +20,10 @@ pub(super) fn project_command(args: &[String]) -> Result<()> {
         "delete" => delete(rest),
         "restart" => restart_mode(rest, false),
         "new-session" => restart_mode(rest, true),
+        "compact" => compact(rest),
         "send" => super::project_write::send(rest),
         "read" => read(rest),
-        "inbox" => inbox(rest),
+        "inbox" => super::project_inbox::inbox(rest),
         "queue" => super::queue::project_queue(rest),
         _ => bail!("unknown project command {action:?}"),
     }
@@ -65,11 +66,8 @@ fn update(raw: &[String]) -> Result<()> {
     require(a.get("project"), "--project")?;
     let add = split_refs(a.get("add-bot"));
     let remove = split_refs(a.get("remove-bot"));
-    if !a.values.contains_key("title")
-        && !a.values.contains_key("description")
-        && add.is_empty()
-        && remove.is_empty()
-    {
+    let has = |k: &str| a.values.contains_key(k);
+    if !has("title") && !has("description") && add.is_empty() && remove.is_empty() {
         bail!("provide --title, --description, --add-bot, or --remove-bot")
     }
     print_json(&open_store()?.update_project_with_description(
@@ -232,60 +230,31 @@ fn read(raw: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn inbox(raw: &[String]) -> Result<()> {
-    match raw.split_first() {
-        Some((a, rest)) if a == "ack" => inbox_ack(rest),
-        _ => inbox_list(raw),
-    }
-}
-
-fn inbox_bot(store: &crate::store::Store, flag: Option<&str>) -> Result<String> {
-    let raw = match flag.map(str::trim) {
-        Some("") => bail!("--bot cannot be empty"),
-        Some(v) => v.to_owned(),
-        None => std::env::var("TEAROOM_ACTOR")
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| anyhow!("--bot or TEAROOM_ACTOR is required"))?,
-    };
-    Ok(store.resolve_bot(&raw)?.id)
-}
-
-fn inbox_list(raw: &[String]) -> Result<()> {
-    let a = parse(raw, &["project", "bot"], &["all"])?;
-    if a.help("Usage: tearoom project inbox --project <project> [--bot <bot>] [--all]") {
-        return Ok(());
-    }
-    a.no_positional()?;
-    require(a.get("project"), "--project")?;
-    let store = open_store()?;
-    let p = store.resolve_project(a.get("project"))?;
-    let bot = inbox_bot(&store, a.values.get("bot").map(String::as_str))?;
-    for row in store.inbox(&p.id, &bot, a.switches.contains("all"))? {
-        print_json(&row)?;
-    }
-    Ok(())
-}
-
-fn inbox_ack(raw: &[String]) -> Result<()> {
-    let a = parse(raw, &["project", "bot", "up-to"], &[])?;
+fn compact(raw: &[String]) -> Result<()> {
+    let a = parse(raw, &["project", "bot", "text"], &[])?;
     if a.help(
-        "Usage: tearoom project inbox ack --project <project> [--bot <bot>] --up-to <inbox-seq>",
+        "Usage: tearoom project compact --project <project> --bot <bot> [--text <instructions>]",
     ) {
         return Ok(());
     }
     a.no_positional()?;
-    refuse_worker("acknowledge a Bot inbox")?;
+    refuse_worker("compact Bot sessions")?;
     require(a.get("project"), "--project")?;
+    require(a.get("bot"), "--bot")?;
     let store = open_store()?;
-    let bot = inbox_bot(&store, a.values.get("bot").map(String::as_str))?;
-    let n: u64 = a
-        .get("up-to")
-        .parse()
-        .map_err(|_| anyhow!("--up-to must be a positive inbox sequence"))?;
-    if n == 0 {
-        bail!("--up-to must be a positive inbox sequence");
+    let p = store.resolve_project(a.get("project"))?;
+    let bot = store.resolve_bot(a.get("bot"))?;
+    if !p.bots.contains(&bot.id) {
+        bail!("Bot {:?} is not on Project roster", bot.name)
     }
-    print_json(&json!({"acknowledged": store.ack_inbox(a.get("project"), &bot, n)?}))
+    let panel = crate::collab::panel_name(store.root(), &p.id, &bot.id)?;
+    let runtime = super::hc_runtime(&store)?;
+    let res = crate::collab::session_control::compact_bot_session(
+        &runtime,
+        &panel,
+        &p.id,
+        &bot,
+        a.values.get("text").map(String::as_str),
+    )?;
+    print_json(&res)
 }

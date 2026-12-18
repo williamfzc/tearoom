@@ -30,6 +30,7 @@ pub async fn desktop_dispatch(Path(command): Path<String>, body: Bytes) -> ApiRe
             | "project_delete"
             | "project_restart"
             | "project_new_session"
+            | "project_compact"
             | "project_detail"
             | "project_records"
             | "project_send"

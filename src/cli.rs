@@ -3,6 +3,7 @@
 //! own presentation.
 mod agent;
 mod bots;
+mod project_inbox;
 mod project_write;
 mod projects;
 mod queue;

@@ -82,6 +82,27 @@ pub async fn project_new_session(
     restart_project(project, bot, confirm, true, false).await
 }
 
+fn project_bot_args(group: &str, action: &str, project: String, bot: String) -> Vec<String> {
+    vec![
+        group.into(),
+        action.into(),
+        "--project".into(),
+        project,
+        "--bot".into(),
+        bot,
+    ]
+}
+
+pub async fn project_compact(
+    project: String,
+    bot: String,
+    text: Option<String>,
+) -> Result<Value, String> {
+    let mut args = project_bot_args("project", "compact", project, bot);
+    push_opt(&mut args, "--text", text);
+    cli_json(args).await
+}
+
 async fn restart_project(
     project: String,
     bot: String,
@@ -89,14 +110,7 @@ async fn restart_project(
     new_session: bool,
     stop: bool,
 ) -> Result<Value, String> {
-    let mut args = vec![
-        "project".into(),
-        "restart".into(),
-        "--project".into(),
-        project,
-        "--bot".into(),
-        bot,
-    ];
+    let mut args = project_bot_args("project", "restart", project, bot);
     if confirm.unwrap_or(false) {
         args.push("--confirm".into());
     }
@@ -197,15 +211,7 @@ pub fn project_records(
 }
 
 pub async fn reset_knock(project: String, bot: String) -> Result<Value, String> {
-    cli_json(vec![
-        "service".into(),
-        "reset-knock".into(),
-        "--project".into(),
-        project,
-        "--bot".into(),
-        bot,
-    ])
-    .await
+    cli_json(project_bot_args("service", "reset-knock", project, bot)).await
 }
 
 fn detail(reference: &str) -> Result<Value> {
@@ -220,9 +226,8 @@ pub(crate) fn detail_at(root: &std::path::Path, reference: &str) -> Result<Value
     let workers = store.list_workers(None)?;
     let tasks = store.list_tasks(Some(&project.id), None)?;
     let mailboxes = store.bot_mailboxes(Some(&project.id))?;
-    let states = panel_states();
-    let activities = panel_activities();
-    let trails = panel_activity_trails();
+    let (states, activities, trails) =
+        (panel_states(), panel_activities(), panel_activity_trails());
     let open_asks = crate::collab::project_open_asks(&records);
     let runs = store.list_wake_runs(Some(&project.id))?;
     let open_wakes = crate::collab::dispatch::open_wake_entries(&records, &runs, &project.bots);

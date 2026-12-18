@@ -4,7 +4,8 @@ use super::rpc::{blocking, map_res, parse_args};
 use super::rpc_args::*;
 use super::rpc_args_work::*;
 use crate::workspace::{
-    runtime_commands, scoped_files, task_commands, terminal_target, wake_commands, worker_commands,
+    project_commands, runtime_commands, scoped_files, task_commands, terminal_target,
+    wake_commands, worker_commands,
 };
 use axum::http::StatusCode;
 use serde_json::Value;
@@ -111,6 +112,13 @@ pub async fn dispatch_secondary(command: &str, payload: Value) -> Option<ApiResu
                 Err(e) => return Some(Err(e)),
             };
             map_res(task_commands::task_bot_new_session(a.task, a.bot, a.confirm).await)
+        }
+        "project_compact" => {
+            let a: ProjectCompactArgs = match parse_args(payload) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            map_res(project_commands::project_compact(a.project, a.bot, a.text).await)
         }
         "worker_list" => {
             let a: WorkerListArgs = match parse_args(payload) {
