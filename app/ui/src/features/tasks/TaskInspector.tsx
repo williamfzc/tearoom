@@ -37,14 +37,16 @@ export function TaskBotThreads({ sessions, bots, onBotTerminal }: {
   sessions: BotSession[]; bots: BotSummary[];
   onBotTerminal?(projectId: string, botId: string, label: string): void;
 }) {
-  const visible = sessions.filter((s) => s.live || Boolean(s.attention) || s.unread > 0);
-  if (!visible.length) return null;
+  const entries = sessions.flatMap((session) => {
+    const live = botLiveState({ status: session.status, activity: session.activity, unread: session.unread }, session);
+    return live.live || Boolean(session.queued) ? [{ session, live }] : [];
+  });
+  if (!entries.length) return null;
   return <section className="task-bot-sessions" aria-label="Assigned Bot sessions">
-    {visible.map((session) => {
+    {entries.map(({ session, live }) => {
       const botInfo = bots.find((bot) => bot.id === session.bot);
       const name = botInfo?.name || session.bot;
       const directProjectId = botInfo?.directProjectId;
-      const live = botLiveState({ status: session.status, activity: session.activity, unread: session.unread }, session);
       const needs = live.tone === "needs";
       const detail = live.detail ? `${live.label} · ${live.detail}` : live.label;
       const openTerminal = onBotTerminal && directProjectId

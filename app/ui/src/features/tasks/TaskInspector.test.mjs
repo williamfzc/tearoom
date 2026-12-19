@@ -127,6 +127,31 @@ test("TaskOverview uses SVG disclosure chevron and separates preview from collap
   assert.match(html, /class="task-overview-full"/);
 });
 
+test("TaskBotThreads hides idle warm sessions and renders only active, queued, or Needs-you strips", () => {
+  const idleHtml = renderToStaticMarkup(
+    React.createElement(TaskBotThreads, {
+      bots: sampleBots,
+      onBotTerminal: noop,
+      sessions: [
+        { bot: "bot-pi", live: true, status: "idle", activity: "", unread: 0, attention: "", queued: false },
+        { bot: "bot-codex", live: true, status: "done", unread: 0 },
+      ],
+    }),
+  );
+  assert.equal(idleHtml, "");
+
+  const queuedHtml = renderToStaticMarkup(
+    React.createElement(TaskBotThreads, {
+      bots: sampleBots,
+      onBotTerminal: noop,
+      sessions: [
+        { bot: "bot-pi", live: true, status: "idle", unread: 0, queued: true },
+      ],
+    }),
+  );
+  assert.match(queuedHtml, /data-task-bot="bot-pi"[\s\S]*?class="task-bot-queued"[^>]*>Queued<\/span>/);
+});
+
 test("TaskBotThreads renders working strip with spinner and direct click trigger without duplicate button, while Needs-you keeps Open terminal", () => {
   const html = renderToStaticMarkup(
     React.createElement(TaskBotThreads, {

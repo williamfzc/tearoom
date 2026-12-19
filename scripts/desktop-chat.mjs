@@ -2260,11 +2260,18 @@ scenario("Task Bot Sessions UI: warm Direct session strip and direct terminal", 
   await createTask(page, "Warm direct session task", "Verify task reflects assigned Bot warm Direct session.");
   const taskId = await page.evaluate(() => window.__STATE__.tasks[0].id);
 
-  // Assign @pi; while cold/idle, no task-bot-sessions strip clutters the Task Side Peek.
+  // Assign @pi; while cold or warm-idle, no task-bot-sessions strip clutters the Task Side Peek.
   await page.locator("#side-peek .assignee-add").click();
   await page.locator(".assignee-menu").getByRole("menuitem", { name: "@pi", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll("#side-peek .assignee-pill").length === 1);
   check("cold Task Bot session keeps Task Side Peek uncluttered",
+    await page.locator("#side-peek .task-bot-sessions").count() === 0);
+
+  await page.evaluate(([tid, bid]) => window.__MOCK__.setTaskSession(tid, bid, {
+    live: true, status: "idle", activity: "", unread: 0, attention: "",
+  }), [taskId, botId]);
+  await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
+  check("warm idle Task Bot session stays hidden without duplicating Assigned pill",
     await page.locator("#side-peek .task-bot-sessions").count() === 0);
 
   // Live working Bot Direct session appears in .task-bot-sessions with terminal trigger and accurate deliveryHint.
