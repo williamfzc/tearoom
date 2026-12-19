@@ -119,7 +119,13 @@ mod desktop {
         app.manage(Arc::new(super::terminal::TerminalState::new()));
         app.manage(Arc::new(hosts::client::HostRuntime::new()));
         app.manage(Arc::new(hosts::terminal::RemoteTerminalState::new()));
-        app.manage(remote::RemoteState::default());
+        let remote_state = remote::RemoteState::default();
+        app.manage(remote_state.clone());
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = remote_state.restore() {
+                eprintln!("tearoom remote restore skipped: {error}");
+            }
+        });
         app.manage(Arc::new(lifecycle::QuitCoordinator::new(headless)));
         if headless {
             #[cfg(target_os = "macos")]

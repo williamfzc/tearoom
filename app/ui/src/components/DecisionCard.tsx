@@ -91,6 +91,7 @@ export function DecisionCard({
   const [step, setStep] = useState(0);
   const [drafts, setDrafts] = useState<Record<number, DraftAnswer>>({});
   const [busy, setBusy] = useState(false);
+  const [submitError, setSubmitError] = useState("");
 
   const activeIndex = Math.min(step, items.length - 1);
   const active = items[activeIndex] ?? items[0]!;
@@ -101,6 +102,7 @@ export function DecisionCard({
   const allAnswered = answeredCount === items.length;
 
   const updateDraft = (patch: Partial<DraftAnswer>) => {
+    setSubmitError("");
     setDrafts((prev) => ({
       ...prev,
       [activeIndex]: { selected: prev[activeIndex]?.selected ?? "", custom: prev[activeIndex]?.custom ?? "", ...patch },
@@ -132,16 +134,30 @@ export function DecisionCard({
       ? items.map((item, idx) => `${idx + 1}. ${item.question}: ${resolveAnswer(item, drafts[idx])}`).join("\n")
       : currentAnswer;
     if (!formatted) return;
+    setSubmitError("");
     setBusy(true);
-    const ok = await onSubmit(formatted);
-    setBusy(!ok);
+    try {
+      const ok = await onSubmit(formatted);
+      if (!ok) setSubmitError("Could not send reply. Please try again.");
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : String(error) || "Could not send reply.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const skip = async () => {
     if (busy || !onSkip) return;
+    setSubmitError("");
     setBusy(true);
-    const ok = await onSkip();
-    setBusy(!ok);
+    try {
+      const ok = await onSkip();
+      if (!ok) setSubmitError("Could not skip this question. Please try again.");
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : String(error) || "Could not skip this question.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -222,6 +238,7 @@ export function DecisionCard({
             onChange={(event) => updateDraft({ custom: event.target.value })}
           />
         )}
+        {submitError && <p className="error decision-error" role="alert">{submitError}</p>}
         <div className="decision-actions">
           {onSkip && (
             <button type="button" className="ghost" disabled={busy} onClick={() => void skip()}>

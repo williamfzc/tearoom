@@ -51,7 +51,9 @@ async fn one_tap_invitation_pairs_once_and_revokes_access() {
     let origin = "https://phone.example";
     let invitation = RemoteState::invite(&mut state.lock(), Pairing::new(origin).unwrap()).unwrap();
     let token = invitation.url.split("#invite=").nth(1).unwrap();
-    let gateway = gateway_state(origin).unwrap();
+    let store = state.lock().pairing.as_ref().unwrap().store();
+    let root = tearoom::store::Store::workspace_root().unwrap();
+    let gateway = gateway_state(origin, store, root).unwrap();
     let app = http::router(state.clone(), gateway.clone());
     let send = |uri, body| {
         call(

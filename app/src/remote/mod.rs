@@ -1,15 +1,20 @@
-//! Desktop-owned opt-in browser endpoint. Closing the app drops its server and sessions.
+//! Desktop-owned opt-in browser endpoint with persistent multi-device pairing.
+//! Automatically resumes on app restart until the user clicks Disconnect.
 mod http;
 mod pairing;
+mod persist;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use pairing::{Pairing, PORT};
+use persist::{bind, bind_preferred, lan_address, RemoteConfig, RemoteMode};
 use qrcode::{render::svg, QrCode};
 use serde::Serialize;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use tauri::async_runtime::{self, JoinHandle};
+use tearoom::gateway::pairing_store::PairingStore;
 
 #[derive(Clone, Default)]
 pub(crate) struct RemoteState(Arc<Mutex<Remote>>);
@@ -20,10 +25,11 @@ struct Remote {
     server: Option<JoinHandle<()>>,
     watcher: Option<tokio::task::JoinHandle<()>>,
     address: Option<SocketAddrV4>,
+    workspace_override: Option<PathBuf>,
 }
 
 impl Remote {
-    fn stop(&mut self) {
+    fn stop_server(&mut self) {
         self.pairing = None;
         self.address = None;
         if let Some(watcher) = self.watcher.take() {
@@ -33,12 +39,22 @@ impl Remote {
             server.abort();
         }
     }
+
+    fn workspace_root(&self) -> Result<PathBuf, String> {
+        match &self.workspace_override {
+            Some(path) => Ok(path.clone()),
+            None => tearoom::store::Store::workspace_root().map_err(|error| error.to_string()),
+        }
+    }
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Status {
     origin: Option<String>,
     connected: bool,
+    active: bool,
+    device_count: usize,
 }
 
 #[derive(Serialize)]
@@ -58,22 +74,16 @@ impl RemoteState {
         let remote = self.lock();
         let pairing = remote.pairing.as_ref();
         let now = Instant::now();
+        let device_count = pairing.map_or(0, |p| p.device_count(now));
         Status {
-            origin: pairing.map(|pairing| pairing.origin.clone()),
-            connected: pairing.is_some_and(|pairing| pairing.connected(now)),
+            origin: pairing.map(|p| p.origin.clone()),
+            connected: device_count > 0,
+            active: pairing.is_some(),
+            device_count,
         }
     }
 
-    fn invite(remote: &mut Remote, candidate: Pairing) -> Result<Invitation, String> {
-        let pairing = if remote
-            .pairing
-            .as_ref()
-            .is_some_and(|active| active.origin == candidate.origin)
-        {
-            remote.pairing.as_mut().expect("checked pairing")
-        } else {
-            remote.pairing.insert(candidate)
-        };
+    fn render_invite(pairing: &mut Pairing) -> Result<Invitation, String> {
         let offer = pairing.invite()?;
         let svg = QrCode::new(&offer.url)
             .map_err(|_| "The remote address is too long for a QR code.")?
@@ -87,19 +97,34 @@ impl RemoteState {
         })
     }
 
-    fn serve(
+    #[cfg(test)]
+    fn invite(remote: &mut Remote, candidate: Pairing) -> Result<Invitation, String> {
+        let pairing = if remote
+            .pairing
+            .as_ref()
+            .is_some_and(|active| active.origin == candidate.origin)
+        {
+            remote.pairing.as_mut().expect("checked pairing")
+        } else {
+            remote.pairing.insert(candidate)
+        };
+        Self::render_invite(pairing)
+    }
+
+    fn start_listener(
         &self,
         remote: &mut Remote,
         listener: TcpListener,
         address: SocketAddrV4,
         pairing: Pairing,
-    ) -> Result<Invitation, String> {
+        workspace_root: PathBuf,
+    ) -> Result<(), String> {
         listener
             .set_nonblocking(true)
             .map_err(|error| error.to_string())?;
-        let gateway = gateway_state(&pairing.origin)?;
-        remote.stop();
-        let invitation = Self::invite(remote, pairing)?;
+        let gateway = gateway_state(&pairing.origin, pairing.store(), workspace_root)?;
+        remote.stop_server();
+        remote.pairing = Some(pairing);
         let router = http::router(self.clone(), gateway.clone());
         remote.watcher = Some(tearoom::gateway::events::spawn_change_watcher(gateway));
         remote.address = Some(address);
@@ -108,32 +133,89 @@ impl RemoteState {
                 let _ = axum::serve(listener, router).await;
             }
         }));
-        Ok(invitation)
+        Ok(())
+    }
+
+    fn serve(
+        &self,
+        remote: &mut Remote,
+        listener: TcpListener,
+        address: SocketAddrV4,
+        pairing: Pairing,
+        config: &RemoteConfig,
+        workspace_root: PathBuf,
+    ) -> Result<Invitation, String> {
+        self.start_listener(remote, listener, address, pairing, workspace_root.clone())?;
+        persist::save_config(&workspace_root, config)?;
+        let pairing = remote.pairing.as_mut().expect("started pairing");
+        Self::render_invite(pairing)
     }
 
     fn start_custom(&self, origin: &str) -> Result<Invitation, String> {
-        let pairing = Pairing::new(origin)?;
-        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, PORT);
         let mut remote = self.lock();
-        if remote.address == Some(address) {
-            return Self::invite(&mut remote, pairing);
+        let workspace_root = remote.workspace_root()?;
+        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, PORT);
+        let current_addr = remote.address;
+        if let Some(active) = remote.pairing.as_mut().filter(|p| {
+            current_addr == Some(address)
+                && Pairing::with_store(origin, p.store())
+                    .is_ok_and(|candidate| candidate.origin == p.origin)
+        }) {
+            return Self::render_invite(active);
         }
+        let store = persist::open_store(&workspace_root)?;
+        let pairing = Pairing::with_store(origin, store)?;
+        let config = RemoteConfig {
+            enabled: true,
+            mode: RemoteMode::Custom,
+            origin: Some(pairing.origin.clone()),
+            port: Some(PORT),
+        };
         let listener = bind(address)?;
-        self.serve(&mut remote, listener, address, pairing)
+        self.serve(&mut remote, listener, address, pairing, &config, workspace_root)
     }
 
     fn start_lan(&self) -> Result<Invitation, String> {
         let ip = lan_address()
             .ok_or("Connect this Mac to the same local network as your phone and try again.")?;
         let mut remote = self.lock();
-        if let Some(address) = remote.address.filter(|address| *address.ip() == ip) {
-            return Self::invite(&mut remote, Pairing::lan(address));
+        let workspace_root = remote.workspace_root()?;
+        let same_lan_ip = remote.address.is_some_and(|addr| *addr.ip() == ip);
+        if let Some(active) = remote.pairing.as_mut().filter(|_| same_lan_ip) {
+            return Self::render_invite(active);
         }
-        let listener = bind(SocketAddrV4::new(ip, 0))?;
-        let Ok(SocketAddr::V4(address)) = listener.local_addr() else {
-            return Err("Could not resolve the local pairing address.".into());
-        };
-        self.serve(&mut remote, listener, address, Pairing::lan(address))
+        let preferred_port = persist::load_config(&workspace_root).and_then(|c| c.port);
+        let (listener, address) = bind_preferred(ip, preferred_port)?;
+        let store = persist::open_store(&workspace_root)?;
+        let pairing = Pairing::lan_with_store(address, store);
+        let config = RemoteConfig { enabled: true, mode: RemoteMode::Lan, origin: None, port: Some(address.port()) };
+        self.serve(&mut remote, listener, address, pairing, &config, workspace_root)
+    }
+
+    pub(crate) fn restore(&self) -> Result<bool, String> {
+        let mut remote = self.lock();
+        let workspace_root = remote.workspace_root()?;
+        let Some(config) = persist::load_config(&workspace_root).filter(|c| c.enabled) else { return Ok(false); };
+        let store = persist::open_store(&workspace_root)?;
+        match config.mode {
+            RemoteMode::Custom => {
+                let origin = config.origin.as_deref().ok_or("Saved remote origin is missing.")?;
+                let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, PORT);
+                let pairing = Pairing::with_store(origin, store)?;
+                let listener = bind(address)?;
+                self.start_listener(&mut remote, listener, address, pairing, workspace_root)?;
+            }
+            RemoteMode::Lan => {
+                let ip = lan_address().ok_or("No local network address available to restore remote access.")?;
+                let (listener, address) = bind_preferred(ip, config.port)?;
+                let pairing = Pairing::lan_with_store(address, store);
+                self.start_listener(&mut remote, listener, address, pairing, workspace_root.clone())?;
+                if config.port != Some(address.port()) {
+                    let _ = persist::save_config(&workspace_root, &RemoteConfig { port: Some(address.port()), ..config });
+                }
+            }
+        }
+        Ok(true)
     }
 
     fn cancel(&self) {
@@ -144,35 +226,31 @@ impl RemoteState {
                 return;
             }
         }
-        remote.stop();
+        if let Ok(root) = remote.workspace_root() {
+            persist::clear_config(&root);
+        }
+        remote.stop_server();
     }
 
     pub(crate) fn stop(&self) {
-        self.lock().stop();
+        let mut remote = self.lock();
+        if let Some(pairing) = remote.pairing.as_mut() {
+            pairing.revoke_all();
+        }
+        if let Ok(root) = remote.workspace_root() {
+            persist::clear_config(&root);
+        }
+        remote.stop_server();
     }
 }
 
-fn gateway_state(origin: &str) -> Result<tearoom::gateway::auth::GatewayState, String> {
-    let pairings = tearoom::gateway::pairing_store::PairingStore::open_memory()
-        .map_err(|error| error.to_string())?;
-    let root = tearoom::store::Store::workspace_root().map_err(|error| error.to_string())?;
-    tearoom::gateway::auth::GatewayState::new(Arc::new(pairings), root, origin, None, None)
+fn gateway_state(
+    origin: &str,
+    store: Arc<PairingStore>,
+    workspace_root: PathBuf,
+) -> Result<tearoom::gateway::auth::GatewayState, String> {
+    tearoom::gateway::auth::GatewayState::new(store, workspace_root, origin, None, None)
         .map_err(|error| error.to_string())
-}
-
-fn bind(address: SocketAddrV4) -> Result<TcpListener, String> {
-    TcpListener::bind(address).map_err(|error| format!("Cannot start phone pairing. {error}"))
-}
-
-fn lan_address() -> Option<Ipv4Addr> {
-    // Select the interface used by the default IPv4 route without sending a packet.
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    let SocketAddr::V4(address) = socket.local_addr().ok()? else {
-        return None;
-    };
-    let ip = *address.ip();
-    (ip.is_private() || ip.is_link_local()).then_some(ip)
 }
 
 #[tauri::command]

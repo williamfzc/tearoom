@@ -69,8 +69,7 @@ export function RemoteAccess() {
       setError("");
       setStatus(next);
       if (!originTouched.current && next.origin?.startsWith("https://")) setOrigin(next.origin);
-      if (next.connected) {
-        pending.current = false;
+      if (next.connected && !pending.current) {
         setInvite(null);
         setRemaining(0);
       }
@@ -147,7 +146,12 @@ export function RemoteAccess() {
       setError("");
       setInvite({ url: result.url, qr: result.qr, expiresAt: Date.now() + Math.max(1, result.expiresIn) * 1000 });
       setRemaining(Math.max(1, Math.ceil(result.expiresIn)));
-      setStatus((current) => ({ origin: targetOrigin ?? current?.origin ?? null, connected: false }));
+      setStatus((current) => ({
+        origin: targetOrigin ?? current?.origin ?? null,
+        connected: current?.connected ?? false,
+        active: true,
+        deviceCount: current?.deviceCount ?? 0,
+      }));
       void refreshStatus();
     } catch (err) {
       if (pending.current) await invoke("remote_cancel").catch(() => {});
@@ -230,9 +234,17 @@ export function RemoteAccess() {
         <div className="settings-row is-last">
           <div className="settings-row-info">
             <span className="settings-label">Connected</span>
-            <span className="settings-desc">{status?.origin ? `Remote access is active at ${status.origin}.` : "Remote access is active."}</span>
+            <span className="settings-desc">
+              {status?.origin ? `Remote access is active at ${status.origin}.` : "Remote access is active."}
+              {typeof status?.deviceCount === "number" && status.deviceCount > 1 ? ` (${status.deviceCount} devices)` : ""}
+            </span>
           </div>
           <div className="settings-row-control">
+            {activeInvite ? (
+              <button className="secondary" type="button" disabled={busy} onClick={() => void cancel()}>Cancel</button>
+            ) : (
+              <button className="secondary" type="button" disabled={busy || !available} onClick={() => void start()}>{busy ? "Generating…" : "Add device"}</button>
+            )}
             <button className="secondary danger" type="button" disabled={stopping} onClick={() => void stop()}>{stopping ? "Disconnecting…" : "Disconnect"}</button>
           </div>
         </div>

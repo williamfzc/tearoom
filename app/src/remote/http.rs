@@ -153,7 +153,7 @@ async fn redeem(
     let mut remote = state.lock();
     let pairing = remote.pairing.as_mut().ok_or_else(off)?;
     let secret = pairing
-        .redeem(&request.token, Instant::now())
+        .redeem_with_label(&request.token, request._label.as_deref(), Instant::now())
         .map_err(denied)?;
     Ok(set_cookie(
         true,

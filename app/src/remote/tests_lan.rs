@@ -14,7 +14,9 @@ async fn lan_pairing_uses_the_private_address_and_rejects_other_hosts() {
         .url
         .strip_prefix(&format!("{origin}/#invite="))
         .unwrap();
-    let app = http::router(state.clone(), gateway_state(&origin).unwrap());
+    let store = state.lock().pairing.as_ref().unwrap().store();
+    let root = tearoom::store::Store::workspace_root().unwrap();
+    let app = http::router(state.clone(), gateway_state(&origin, store, root).unwrap());
     let send = |host| {
         call(
             app.clone(),

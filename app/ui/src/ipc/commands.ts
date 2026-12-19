@@ -118,7 +118,7 @@ export interface CommandResult {
   runtime_status: RuntimeStatus;
   runtime_cleanup_orphan: { killed: string };
   runtime_cleanup_finished: { removed: number; errors: string[] };
-  remote_status: { origin: string | null; connected: boolean };
+  remote_status: { origin: string | null; connected: boolean; active?: boolean; deviceCount?: number };
   remote_start: { url: string; qr: string; expiresIn: number };
   remote_cancel: void;
   remote_stop: void;
