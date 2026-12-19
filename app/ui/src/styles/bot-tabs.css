@@ -1,23 +1,26 @@
-/* Bot Direct Chat session tab bar (Main + isolated Side tabs).
- * Sits flush on the canvas axis directly beneath .f6-head with a 1px hairline. */
+/* Inline Bot Direct Chat session tabs and `+` menu inside .f6-head.
+ * Silent at rest (no [Main] pill); reveals `+` on header hover/focus and
+ * shows compact browser-like tabs inline once Side sessions exist. */
 .bot-tab-bar {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 38px;
-  padding: var(--space-1) 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  gap: var(--space-1);
   flex: none;
   min-width: 0;
+  max-width: 100%;
+}
+.bot-tab-bar.has-tabs {
+  flex: 0 1 auto;
+  margin-left: var(--space-1);
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--border);
 }
 
 .bot-tab-strip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -28,9 +31,11 @@
   display: inline-flex;
   align-items: center;
   flex: none;
-  max-width: 188px;
+  max-width: 180px;
   border-radius: var(--radius-sm);
   color: var(--muted);
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .bot-tab-item:hover {
@@ -46,7 +51,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: 26px;
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
@@ -57,6 +62,8 @@
   cursor: pointer;
   min-width: 0;
   white-space: nowrap;
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
 }
 .bot-tab-item.is-side .bot-tab-trigger {
   padding-right: var(--space-1);
@@ -94,8 +101,8 @@
 .bot-tab-close {
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   margin-right: 3px;
   padding: 0;
   border: 0;
@@ -105,6 +112,8 @@
   cursor: pointer;
   flex: none;
   opacity: 0;
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
   transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .bot-tab-item:hover .bot-tab-close,
@@ -123,13 +132,15 @@
 .bot-tab-rename {
   width: 112px;
   height: 24px;
-  margin: 2px var(--space-1);
+  margin: 1px var(--space-1);
   padding: 0 6px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
   font-size: var(--text-xs);
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
 }
 .bot-tab-rename:focus:not(:focus-visible) { outline: none; }
 
@@ -145,10 +156,26 @@
   color: var(--muted);
   cursor: pointer;
   flex: none;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+  transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.bot-tab-bar:not(.has-tabs) .bot-tab-add {
+  opacity: 0;
+}
+.bot-tab-bar.has-tabs .bot-tab-add,
+.f6-head:hover .bot-tab-add,
+.f6-head:focus-within .bot-tab-add,
+.bot-tab-add:focus-visible,
+.bot-tab-add[aria-expanded="true"],
+.bot-tab-add[data-state="open"] {
+  opacity: 1;
 }
 .bot-tab-add:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink);
 }
 .bot-tab-add:disabled { opacity: 0.5; cursor: default; }
+@media (hover: none), (pointer: coarse) {
+  .bot-tab-bar:not(.has-tabs) .bot-tab-add { opacity: 1; }
+}

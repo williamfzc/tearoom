@@ -1,6 +1,6 @@
 /**
- * Bot Direct Chat header, session tab bar, and actions.
- * Owns the Bot header, its menu, session tabs (Main + Side), and the active thread.
+ * Bot Direct Chat header and active thread.
+ * Owns the Bot header (with inline Main/Side session tabs and `+` menu) and the active thread.
  */
 import { useLayoutEffect, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -158,6 +158,18 @@ export function BotDirectPage(props: Props) {
         {hostLabel && <span className="host-context-label">{hostLabel}</span>}
         <BotStatus bot={bot} thread={activeThread} project={directProject} onTerminal={openTerminal} />
         {summary && <span className="bot-model-badge" title={summary}>{summary}</span>}
+        {threadId && (
+          <BotTabBar
+            bot={bot}
+            activeThreadId={threadId}
+            activeRecordCount={records.length}
+            busy={resetting}
+            onSelect={(id) => onSelectThread?.(id)}
+            onNewSession={() => void startNewSession()}
+            onRefresh={onRefresh}
+            onError={onError}
+          />
+        )}
       </div>
       <div className="head-actions">
         {scheduleCount > 0 && (
@@ -168,18 +180,6 @@ export function BotDirectPage(props: Props) {
         {threadId && <BotMenu bot={bot} showSchedules={scheduleCount === 0} feedback={feedback} onOpenTerminal={openTerminal} onOpenSchedules={onOpenSchedules} onOpenSettings={onOpenSettings} />}
       </div>
     </header>
-    {threadId && (
-      <BotTabBar
-        bot={bot}
-        activeThreadId={threadId}
-        activeRecordCount={records.length}
-        busy={resetting}
-        onSelect={(id) => onSelectThread?.(id)}
-        onNewSession={() => void startNewSession()}
-        onRefresh={onRefresh}
-        onError={onError}
-      />
-    )}
     <div className="bot-thread-host" data-bot-thread={bot.id} data-active-thread={threadId} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
       <ProjectThread key={`${hostKey}:${threadId}`} hostKey={hostKey} project={project} loading={loading} records={records} bots={[bot]} tasks={tasks} onTask={onTask} onOpenFile={onOpenFile} onTerminal={onTerminal} onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} slashCommands={slashCommands} onSlashCommand={handleSlashCommand} stopAction={threadId && (botSessionStoppable(session) || stopping === threadId) ? { onStop: () => void stopBot(), pending: Boolean(stopping) } : undefined} />
     </div>
