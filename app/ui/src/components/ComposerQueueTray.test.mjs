@@ -200,12 +200,13 @@ test("steerQueuedMessages uses a single coalesced steerAll call when provided", 
     makeItem({ id: "msg-1", position: 1 }),
     makeItem({ id: "msg-2", position: 2 }),
   ];
-  await steerQueuedMessages(
+  const receipt = await steerQueuedMessages(
     items,
     async (item) => { seen.push(`single:${item.id}`); },
-    async () => { seen.push("coalesced"); },
+    async () => { seen.push("coalesced"); return { followUpStatus: "nudged" }; },
   );
   assert.deepEqual(seen, ["coalesced"]);
+  assert.deepEqual(receipt, { followUpStatus: "nudged" });
 });
 
 test("formatQueueDeliveryFeedback reports honest steer and interrupt receipts", () => {

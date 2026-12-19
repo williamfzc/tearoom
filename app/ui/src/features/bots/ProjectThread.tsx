@@ -8,7 +8,7 @@ import { formatClockTime, formatFullTime, wakeScheduleLabel } from "../../presen
 import { idempotency, transport } from "../../ipc/transport";
 import type { AttachmentRef, BotSession, BotSummary, OpenAsk, ProjectDetail, QueuedMessageDto, RecordContent, RecordDto, TaskSummary } from "../../ipc/types";
 import { Composer, type ComposerHandle, type ComposerSlashCommand } from "../../components/Composer";
-import { ComposerQueueTray, steerQueuedMessages } from "../../components/ComposerQueueTray";
+import { ComposerQueueTray, steerQueuedMessages, useQueueDeliveryFeedback } from "../../components/ComposerQueueTray";
 import { AttachmentLinks } from "../../components/Attachments";
 import { copyText, useContextMenu } from "../../components/ContextMenu";
 import { askReplyTarget, resolveActiveAskIndex, resolveAskOutcome } from "../../components/askState";
@@ -93,6 +93,7 @@ export function ProjectThread({ hostKey = "local", project, loading, records, bo
   const [pendingQueue, setPendingQueue] = useState<PendingQueueEntry[]>([]);
   const [askSelection, setAskSelection] = useState<{ seq: number | null; index: number }>({ seq: null, index: 0 });
   const [askDockExpanded, setAskDockExpanded] = useState(true);
+  const { feedback: queueFeedback, report: reportQueueFeedback, clear: clearQueueFeedback } = useQueueDeliveryFeedback();
   const openAsks = project.openAsks ?? EMPTY_ASKS;
   const queuedMessages = project.queuedMessages ?? EMPTY_QUEUE;
   useEffect(() => { setPendingQueue((items) => { const remaining = reconcilePendingQueue(items, queuedMessages, records); return remaining.length === items.length ? items : remaining; }); }, [queuedMessages, records]);
@@ -161,12 +162,12 @@ export function ProjectThread({ hostKey = "local", project, loading, records, bo
   };
   const sendQueuedNow = async () => {
     if (flushingQueue.current || !queuedMessages.length) return;
-    flushingQueue.current = true; onError?.(null);
-    try { await steerQueuedMessages(queuedMessages, (item) => transport.queueSendNow({ scopeType: "project", id: item.id }), () => transport.queueSteerAll({ scopeType: "project", scopeId: project.id })); }
+    flushingQueue.current = true; onError?.(null); clearQueueFeedback();
+    try { reportQueueFeedback(await steerQueuedMessages(queuedMessages, (item) => transport.queueSendNow({ scopeType: "project", id: item.id }), () => transport.queueSteerAll({ scopeType: "project", scopeId: project.id }))); }
     catch (error) { onError?.(error); }
     finally { flushingQueue.current = false; await onRefresh?.(); }
   };
-  const interruptQueued = (id?: string) => act(() => transport.queueInterruptAndSend({ scopeType: "project", scopeId: project.id, id }));
+  const interruptQueued = (id?: string) => { clearQueueFeedback(); return act(async () => { const r = await transport.queueInterruptAndSend({ scopeType: "project", scopeId: project.id, id }); reportQueueFeedback(r); return r; }); };
   const hasWorkingBot = workingBotIds.size > 0;
   return <section className="thread-view">
     {(project.botSessions || []).filter((session) => session.attention).map((session) => <Attention key={session.bot} session={session} project={project.id} name={names.get(session.bot) || session.bot} onTerminal={onTerminal} act={act} />)}
@@ -185,7 +186,7 @@ export function ProjectThread({ hostKey = "local", project, loading, records, bo
         items={[...queuedMessages, ...optimisticQueue]}
         pendingIds={pendingQueueIds}
         hasComposerDraft={() => Boolean(composer.current?.hasDraft())}
-        onSendNow={(item) => act(() => transport.queueSendNow({ scopeType: "project", id: item.id }))}
+        onSendNow={(item) => { clearQueueFeedback(); return act(async () => { const r = await transport.queueSendNow({ scopeType: "project", id: item.id }); reportQueueFeedback(r); return r; }); }}
         onSendAllNow={queuedMessages.length ? sendQueuedNow : undefined}
         onInterruptItem={hasWorkingBot ? (item) => interruptQueued(item.id) : undefined}
         onInterruptAndSend={hasWorkingBot && queuedMessages.length ? () => interruptQueued() : undefined}
@@ -193,7 +194,7 @@ export function ProjectThread({ hostKey = "local", project, loading, records, bo
         onCancel={(item) => act(() => transport.queueCancel({ scopeType: "project", id: item.id }))}
         onResume={() => act(() => transport.queueResume({ scopeType: "project", scopeId: project.id }))}
       />
-      <Composer ref={composer} scope="project" id={project.id} storageKey={`${hostKey}:project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} slashCommands={slashCommands} defaultAskReply={defaultAskReply} stopAction={multiBot ? undefined : stopAction} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={<span className="composer-hint">{hint}</span>} onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined} send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
+      <Composer ref={composer} scope="project" id={project.id} storageKey={`${hostKey}:project:${project.id}`} name="project_message" formClass="project-composer" rowClass="composer-row" ariaLabel="Direct message" submitLabel="Send" placeholder={members[0] ? `Message @${members[0].name}…` : "Send a message…"} candidates={members} slashCommands={slashCommands} defaultAskReply={defaultAskReply} stopAction={multiBot ? undefined : stopAction} recipients={(mentioned, reply) => { const target = members.find((member) => member.id === reply?.author); if (target) return [target.id]; const explicit = members.filter((member) => mentioned.has(member.name)).map((member) => member.id); return explicit.length ? explicit : members[0] ? [members[0].id] : undefined; }} description={queueFeedback ? <span className="composer-hint composer-queue-feedback" role="status">{queueFeedback}</span> : <span className="composer-hint">{hint}</span>} onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined} send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
         if (!attachments.length && !replyTo && onSlashCommand) { onError?.(null); try { if (await onSlashCommand(text)) { clear(); return; } } catch (error) { onError?.(error); return; } }
         const targetBots = to?.length ? to : members[0] ? [members[0].id] : [];
         onError?.(null);

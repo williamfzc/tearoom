@@ -2,7 +2,7 @@
  * Staged message queue tray docked directly above the shared Composer.
  * Surfaces pending messages for steering, editing, withdrawal, or resuming.
  */
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import type { QueuedMessageDto, QueueScopeType } from "../ipc/types";
 import { isQueueSteerKey } from "../state/sendMode";
@@ -47,20 +47,38 @@ export interface ComposerQueueTrayProps {
   onResume?(): Promise<unknown> | unknown;
 }
 
+/** Transient receipt banner state shared by ProjectThread and TaskInspector. */
+export function useQueueDeliveryFeedback(durationMs = 4000) {
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clear = useCallback(() => {
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    setFeedback(null);
+  }, []);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  const report = useCallback((receipt: unknown) => {
+    const next = formatQueueDeliveryFeedback(receipt);
+    if (!next) return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setFeedback(next);
+    timerRef.current = setTimeout(() => { timerRef.current = null; setFeedback(null); }, durationMs);
+  }, [durationMs]);
+  return { feedback, report, clear };
+}
+
 /** Flush queued messages via a single coalesced steer call when available, else FIFO sequentially. */
 export async function steerQueuedMessages(
   items: readonly QueuedMessageDto[],
   sendNow: (item: QueuedMessageDto) => Promise<unknown> | unknown,
   steerAll?: () => Promise<unknown> | unknown,
-): Promise<void> {
-  if (!items.length) return;
-  if (steerAll) {
-    await steerAll();
-    return;
-  }
+): Promise<unknown> {
+  if (!items.length) return undefined;
+  if (steerAll) return steerAll();
+  let last: unknown;
   for (const item of items) {
-    await sendNow(item);
+    last = await sendNow(item);
   }
+  return last;
 }
 
 function itemPreviewText(item: QueuedMessageDto): string {

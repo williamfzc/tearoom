@@ -134,6 +134,7 @@
 .composer-queue-head-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); color: var(--ink); }
 .composer-queue-head-btn.is-interrupt { color: var(--ink); }
 .composer-queue-head-btn:disabled { opacity: 0.5; cursor: default; }
+.composer-queue-feedback { color: var(--ink); font-weight: 500; }
 .composer-queue-resume { margin-left: auto; padding: 2px var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: var(--text-2xs); cursor: pointer; }
 .composer-queue-resume:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); }
 .composer-queue-list { list-style: none; margin: 0; padding: 2px 0; max-height: 156px; overflow-y: auto; }

@@ -13,7 +13,7 @@ import { TaskWaitStrip } from "./TaskWaitStrip";
 import { ActiveWorkers } from "./ActiveWorkers";
 import { askReplyTarget, resolveActiveOpenAsk } from "../../components/askState";
 import { Composer, type ComposerHandle } from "../../components/Composer";
-import { ComposerQueueTray, steerQueuedMessages } from "../../components/ComposerQueueTray";
+import { ComposerQueueTray, steerQueuedMessages, useQueueDeliveryFeedback } from "../../components/ComposerQueueTray";
 import { replyTarget, type ReplyTarget } from "../../components/Reply";
 import { MediaPreview, type PreviewTarget } from "../../components/MediaPreview";
 import { Icon } from "../../components/Icon";
@@ -121,6 +121,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
   const [pendingNotes, setPendingNotes] = useState<Array<PendingMessage & { task: string }>>([]);
   const [pendingQueue, setPendingQueue] = useState<PendingQueueEntry[]>([]);
   const sendMode = useSendMode();
+  const { feedback: queueFeedback, report: reportQueueFeedback, clear: clearQueueFeedback } = useQueueDeliveryFeedback();
   const composer = useRef<ComposerHandle>(null);
   const flushingQueue = useRef(false);
   const retryStatus = useRef<{ set: string; text: string; key: string } | null>(null);
@@ -174,12 +175,14 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     if (flushingQueue.current || !queuedMessages.length) return;
     flushingQueue.current = true;
     onError(null);
+    clearQueueFeedback();
     try {
-      await steerQueuedMessages(
+      const receipt = await steerQueuedMessages(
         queuedMessages,
         (item) => transport.queueSendNow({ scopeType: "task", id: item.id }),
         () => transport.queueSteerAll({ scopeType: "task", scopeId: task.id }),
       );
+      reportQueueFeedback(receipt);
     } catch (error) {
       onError(error);
     } finally {
@@ -187,7 +190,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       await onRefresh();
     }
   };
-  const interruptQueued = (id?: string) => mutate(() => transport.queueInterruptAndSend({ scopeType: "task", scopeId: task.id, id }));
+  const interruptQueued = (id?: string) => { clearQueueFeedback(); return mutate(async () => { const r = await transport.queueInterruptAndSend({ scopeType: "task", scopeId: task.id, id }); reportQueueFeedback(r); return r; }); };
   const hasWorkingBot = workingBotIds.size > 0;
   const taskStatus = async (set: string, text: string) => {
     if (retryStatus.current?.set !== set || retryStatus.current.text !== text) retryStatus.current = { set, text, key: idempotency("task-status") };
@@ -229,7 +232,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       items={[...queuedMessages, ...optimisticQueue]}
       pendingIds={new Set(optimisticQueue.map((item) => item.id))}
       hasComposerDraft={() => Boolean(composer.current?.hasDraft())}
-      onSendNow={(item) => mutate(() => transport.queueSendNow({ scopeType: "task", id: item.id }))}
+      onSendNow={(item) => { clearQueueFeedback(); return mutate(async () => { const r = await transport.queueSendNow({ scopeType: "task", id: item.id }); reportQueueFeedback(r); return r; }); }}
       onSendAllNow={queuedMessages.length ? sendQueuedNow : undefined}
       onInterruptItem={hasWorkingBot ? (item) => interruptQueued(item.id) : undefined}
       onInterruptAndSend={hasWorkingBot && queuedMessages.length ? () => interruptQueued() : undefined}
@@ -238,7 +241,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       onResume={() => mutate(() => transport.queueResume({ scopeType: "task", scopeId: task.id }))}
     />
     <Composer ref={composer} scope="task" id={task.id} storageKey={`${hostKey}:task:${task.id}`} name="task_comment" formClass="task-comment-form" rowClass="task-comment-row" ariaLabel="Task comment" submitLabel="Send comment" placeholder="Write a comment…" candidates={bots} defaultAskReply={defaultAskReply} recipients={recipients}
-      description={<span className="task-comment-hint" id={`task-comment-hint-${task.id}`}>{wakeHint}</span>}
+      description={queueFeedback ? <span className="task-comment-hint composer-queue-feedback" role="status">{queueFeedback}</span> : <span className="task-comment-hint" id={`task-comment-hint-${task.id}`}>{wakeHint}</span>}
       onChange={({ names }) => setTypedNames(names)}
       onSteerQueue={queuedMessages.length ? sendQueuedNow : undefined}
       send={async ({ text, to, replyTo, attachments, key, followUp }, clear) => {
