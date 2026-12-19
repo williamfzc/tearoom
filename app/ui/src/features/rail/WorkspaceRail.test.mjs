@@ -104,6 +104,8 @@ test("keeps needsYou tasks visible (even if delivered), sorted first, and never 
   });
   assert.match(html, /id="rail-needs"/);
   assert.match(html, /class="rail-count-warn">7<\/span>/);
+  const expandedProjectBtn = html.slice(html.indexOf('class="rail-item rail-project-item"'), html.indexOf("</button>", html.indexOf('class="rail-item rail-project-item"')));
+  assert.doesNotMatch(expandedProjectBtn, /class="rail-count-warn"/, "expanded project row omits duplicate needs count");
   assert.doesNotMatch(html, /rail-task-subhead/);
   for (const t of needsTasks) {
     assert.ok(html.includes(`data-rail-task-id="${t.id}"`), `expected ${t.id} to be visible`);
@@ -390,7 +392,8 @@ test("multi-host rail merges Needs you, Bots, Projects, and unavailable homes wi
   assert.match(html, /#1 Remote check/);
   assert.match(html, /class="rail-host-tag">Local<\/span>/);
   assert.match(html, /class="rail-host-tag">Devbox<\/span>/);
-  assert.match(html, /class="rail-host-tag">Devbox<\/span><span class="rail-host-sep"/);
+  assert.match(html, /class="rail-host-tag">Local<\/span><span class="rail-host-sep"/);
+  assert.match(html, /class="rail-host-tag">Devbox<\/span><\/button>/);
   const localOnlyRow = html.slice(html.indexOf('data-bot-id="bot-local-only"'), html.indexOf('data-bot-id="bot-1"', html.indexOf('data-bot-id="bot-local-only"')));
   assert.doesNotMatch(localOnlyRow, /rail-host-tag/);
   const remoteOnlyStart = html.indexOf('data-bot-id="bot-remote-only"');
@@ -429,9 +432,11 @@ test("ProjectRow supports Label grouping with pulse-ordered collapsible headers,
   assert.match(html, /<button type="button" class="rail-task-subhead" aria-expanded="true">/);
   const projectBtn = html.slice(html.indexOf('class="rail-item rail-project-item"'), html.indexOf("</button>", html.indexOf('class="rail-item rail-project-item"')));
   assert.doesNotMatch(projectBtn, /class="rail-row-time"/, "expanded project row omits duplicate timestamp");
+  assert.doesNotMatch(projectBtn, /class="rail-count-warn"/, "expanded project row omits duplicate needs count");
   const zaoshuSubhead = html.slice(zaoshuIdx, html.indexOf("</button>", zaoshuIdx));
   assert.doesNotMatch(zaoshuSubhead, /class="rail-row-time"/, "open label group subhead omits duplicate timestamp");
-  assert.match(html.slice(alphaIdx, suiteIdx), /class="rail-count-warn">1<\/span>/);
+  const alphaSubhead = html.slice(alphaIdx, html.indexOf("</button>", alphaIdx));
+  assert.doesNotMatch(alphaSubhead, /class="rail-count-warn"/, "open label group subhead omits duplicate needs count");
   assert.match(html.slice(zaoshuIdx, untaggedIdx), /class="rail-row-time"[^>]*>1d</);
   assert.match(html, /rail-task-item is-done/);
   assert.doesNotMatch(html, /class="rail-task-label"/, "leading rail-task-label pill must be removed");

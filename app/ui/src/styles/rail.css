@@ -206,7 +206,7 @@
 .rail-task-item:hover { background: var(--hover); color: var(--ink); }
 .rail-task-item[aria-current="true"] { background: var(--active-tint); color: var(--ink); font-weight: 500; }
 .rail-task-item.is-active-work { color: var(--ink); }
-.rail-task-item.is-needs { color: var(--warn); }
+.rail-task-item.is-needs { color: var(--ink); }
 .rail-task-item.is-done { color: var(--faint); }
 .rail-task-item.is-done .rail-task-indicator { opacity: 0.7; }
 .rail-task-indicator { width: 12px; height: 12px; display: inline-grid; place-items: center; flex: none; }

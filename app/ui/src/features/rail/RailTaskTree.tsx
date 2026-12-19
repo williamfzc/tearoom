@@ -218,7 +218,7 @@ export function RailTaskTree({ project, tasks, bots, hostKey, activeTaskId, view
               onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.key]: isOpen }))}>
               <Icon name="chevron" size={10} className="disclosure-chevron rail-subhead-chevron" />
               <span className="rail-task-sublabel">{group.label}</span>
-              {group.pulse.needs > 0
+              {!isOpen && group.pulse.needs > 0
                 ? <><span className="live-dot is-needs" aria-hidden="true" /><span className="rail-count-warn">{group.pulse.needs}</span></>
                 : group.pulse.working > 0 && !isOpen
                   ? <Icon name="spinner" size={10} className="spin-icon rail-project-spinner" />

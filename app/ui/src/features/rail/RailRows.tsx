@@ -57,9 +57,10 @@ export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, ac
   const { needs, working } = projectRailCounts(project, openTasks);
   const hasTasks = railTasks.length > 0;
   const latestAt = projectLatestActivityAt(project);
+  const showNeeds = needs > 0 && !(hasTasks && expanded);
   const showWorkingSpinner = needs === 0 && working > 0 && !expanded;
   const showTime = Boolean(latestAt) && !(hasTasks && expanded);
-  const hasTrailingSignal = needs > 0 || showWorkingSpinner || showTime;
+  const hasTrailingSignal = showNeeds || showWorkingSpinner || showTime;
   const signalLabel = needs > 0
     ? `${needs} need your attention`
     : working > 0
@@ -79,7 +80,7 @@ export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, ac
           <span className="rail-item-title">{project.title}</span>
           {hostLabel && <span className="rail-host-tag">{hostLabel}</span>}
           {hostLabel && hasTrailingSignal && <span className="rail-host-sep" aria-hidden="true">·</span>}
-          {needs > 0 && <><span className="live-dot is-needs" aria-hidden="true" /><span className="rail-count-warn">{needs}</span></>}
+          {showNeeds && <><span className="live-dot is-needs" aria-hidden="true" /><span className="rail-count-warn">{needs}</span></>}
           {showWorkingSpinner && <Icon name="spinner" size={11} className="spin-icon rail-project-spinner" />}
           {showTime && <LiveTime at={latestAt} compact className="rail-row-time" />}
         </button>
