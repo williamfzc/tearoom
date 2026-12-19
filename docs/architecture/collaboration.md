@@ -291,6 +291,13 @@ flowchart TD
   stopped/settled terminals), ticks `wakes`, pumps doorbell knocks for
   `(Project, Bot)` sessions with unacknowledged mail, and sweeps idle Bot
   sessions.
+- **macOS idle-sleep prevention:** while active Workers, running Wake commands
+  (`WakeScheduler::has_running`), or unacknowledged non-attention Bot mailbox
+  items exist, `tearoom __service` holds a process-bound `IOKit`
+  `PreventUserIdleSystemSleep` assertion (`src/cli/service_keep_awake.rs`),
+  releasing it when work goes quiet, during `hc` recovery pauses/trips, on
+  `service stop`, or automatically when the service process exits. Resting
+  warm Bot panels and quiet future cron schedules do not hold the assertion.
 - **Idle & stale-workspace self-exit:** when zero live Bot sessions, zero unacknowledged
   `bot_inbox` items (excluding budget-exhausted sessions waiting on human
   intervention), zero active/uncleaned Workers, and zero active Wakes remain for

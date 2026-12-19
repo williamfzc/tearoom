@@ -1,6 +1,7 @@
 //! Runs the per-user socket and the Format-6 workspace pump.
 
 use super::hc_recovery::{advance_recovery_gate, enter_recovering_on_unreachable, HcHealth};
+use super::keep_awake::KeepAwake;
 use super::{identity, read_state, DesiredState, Identity, Request, ServiceState};
 use crate::collab::dispatch::{worker_needs_pump, Dispatcher, WakeScheduler};
 use crate::collab::inbox::InboxPump;
@@ -146,6 +147,7 @@ struct WorkspacePump {
     inbox: InboxPump,
     workers: WorkerPump,
     wakes: WakeScheduler,
+    keep_awake: KeepAwake,
     quiet_since: Option<Instant>,
 }
 
@@ -197,6 +199,7 @@ fn pulse(
             inbox: InboxPump::default(),
             workers: WorkerPump::default(),
             wakes: WakeScheduler::default(),
+            keep_awake: KeepAwake::system(),
             quiet_since: None,
         });
     }
@@ -210,6 +213,7 @@ fn pulse(
         &mut pump.wakes,
         &mut pump.inbox,
     )? {
+        pump.keep_awake.set(false);
         pump.quiet_since = None;
         return Ok(Pulse::Continue);
     }
@@ -272,6 +276,8 @@ fn pulse(
         .list_workers(None)?
         .iter()
         .any(worker_needs_pump);
+    pump.keep_awake
+        .sync(&dispatcher.store, has_workers, pump.wakes.has_running())?;
     ws.error.clear();
     if has_inbox || has_workers || pump.wakes.has_open() {
         pump.quiet_since = None;

@@ -263,6 +263,9 @@ mod control;
 #[path = "service_hc_recovery.rs"]
 mod hc_recovery;
 #[cfg(unix)]
+#[path = "service_keep_awake.rs"]
+mod keep_awake;
+#[cfg(unix)]
 #[path = "service_reconcile.rs"]
 mod reconcile;
 #[cfg(unix)]

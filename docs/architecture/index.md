@@ -53,3 +53,8 @@ proof lives in [../evaluations.md](../evaluations.md).
 - **Restate** journals delegated calls and results so recovery continues the
   original handoff cleanly ([Worker proof plan](workers.md#proof-plan)).
   [Restate source](https://github.com/restatedev/restate) · [Multi-Agent Orchestration](https://docs.restate.dev/ai/patterns/multi-agent)
+- **Buzz** informs outcome-first activity framing, wake hygiene, process-bound
+  macOS idle-sleep prevention, honest `unknown` vs `offline` availability, and
+  remote delegation provenance without substrate control channels
+  ([Buzz study](../lessons/buzz-workspace-and-harness.md)).
+  [`block/buzz` source](https://github.com/block/buzz) · [`block/buzz-app` source](https://github.com/block/buzz-app)

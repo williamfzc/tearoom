@@ -92,6 +92,16 @@ impl WakeScheduler {
             })
     }
 
+    /// Whether any wake currently has a command running or an unfinished
+    /// `wake_runs` row in flight (distinct from quiet standing schedules).
+    pub fn has_running(&self) -> bool {
+        self.rows_outstanding
+            || self
+                .projects
+                .values()
+                .any(|wakes| wakes.iter().any(|t| t.running.is_some()))
+    }
+
     /// Clears every cached Project, Record, and sync mark. Memory never runs
     /// ahead of the Store: after a failed tick or a failed dispatcher pump,
     /// everything is re-read from the Store, as at a start — the pending
@@ -268,4 +278,58 @@ fn matters(record: &Record) -> bool {
                 || value.get("reply_to").is_some()
         })
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collab::wake_validation::parse_wake_clause;
+
+    #[test]
+    fn has_running_ignores_quiet_standing_wakes() {
+        let mut scheduler = WakeScheduler::default();
+        let clause = parse_wake_clause(
+            &serde_json::json!({
+                "every": 600,
+                "to": ["bot-1"],
+            }),
+            "bot-1",
+            &|name| Some(name.to_owned()),
+        )
+        .unwrap();
+        let wake = OpenWake {
+            seq: 1,
+            author: "bot-1".into(),
+            text: "check ci".into(),
+            clause,
+            last_firing: None,
+            paused: false,
+            pending_triggers: Vec::new(),
+        };
+        let written_at = DateTime::parse_from_rfc3339("2026-12-19T00:00:00Z").unwrap();
+        scheduler.projects.insert(
+            "p-1".into(),
+            vec![Tracked {
+                wake,
+                written_at,
+                attempted: 0,
+                running: None,
+                dormant: false,
+            }],
+        );
+        assert!(scheduler.has_open());
+        assert!(!scheduler.has_running());
+
+        scheduler.rows_outstanding = true;
+        assert!(scheduler.has_running());
+        scheduler.rows_outstanding = false;
+        assert!(!scheduler.has_running());
+
+        scheduler.projects.get_mut("p-1").unwrap()[0].running = Some(Running {
+            occurrence: 1,
+            started_ms: 1_000,
+            timed_out: false,
+        });
+        assert!(scheduler.has_running());
+    }
 }

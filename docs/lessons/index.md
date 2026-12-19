@@ -24,5 +24,6 @@ implementation is evidence for migration, not a normative contract.
 | [rival-falsification.md](rival-falsification.md) | Build the cheapest rival and measure before claiming an advantage |
 | [orca-event-restraint.md](orca-event-restraint.md) | Gate waking before opening turns, separate read streams from execution proof, and keep recovery bounded |
 | [swarm-observability-and-discipline.md](swarm-observability-and-discipline.md) | Surface two-line live Worker intent, causal Activity routing, and pointer-only Bot coordination without new entities |
+| [buzz-workspace-and-harness.md](buzz-workspace-and-harness.md) | Frame activity by outcome, protect active local runs from idle sleep, keep unknown availability honest, and refuse heavy server sprawl |
 
 These are retained because the wrong implementation can look correct until a second client or process appears.

@@ -12,3 +12,5 @@ with the result, or run recurring isolated Worker routines.
 - Record blockers and the condition to continue on the waiting Task. Include
   relevant Task, Worker, or Wake references, and check referenced work before
   starting it again on resume.
+- Cancel obsolete Wakes once their Task or condition is resolved, and stay
+  quiet when a routine Wake produces nothing actionable.
