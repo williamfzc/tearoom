@@ -166,6 +166,8 @@ fn project_card(
         .map(|bot| Ok((bot.clone(), panel_name(store.root(), &project.id, bot)?)))
         .collect::<Result<Vec<_>>>()?;
     let mut all_asks = asks;
+    let blocks = store.worker_block_states(workers)?;
+    let threads = TaskThreads::with_worker_blocks(&blocks, chrono::Utc::now().timestamp_millis());
     let mut cards = Vec::with_capacity(own.len());
     for task in &own {
         let records = store.read_task(&task.id, 0, None)?;
@@ -179,13 +181,7 @@ fn project_card(
             all_asks.push(ask);
         }
         cards.push(task_card(
-            store,
-            task,
-            workers,
-            &records,
-            &task_asks,
-            TaskThreads::default(),
-            panels,
+            store, task, workers, &records, &task_asks, threads, panels,
         ));
     }
     let open_values = own
@@ -204,7 +200,7 @@ fn project_card(
         &mailboxes,
         &open_values,
         workers,
-        TaskThreads::default(),
+        threads,
         |panel| states.get(panel).map(String::as_str),
     );
     Ok(json!({
@@ -495,6 +491,118 @@ mod tests {
         assert_eq!(
             card_for(&waiting.id)["openAsks"].as_array().unwrap().len(),
             1
+        );
+    }
+
+    #[test]
+    fn project_card_applies_bot_worker_block_grace_and_post_input_escalation() {
+        use crate::core::OWNER_AUTHOR;
+        use crate::store::workers::WorkerSpawn;
+        use chrono::{Duration, Utc};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let bot = store.create_bot("Lead", &["mock".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        let task = store.create_task(&project.id, "Fix", "", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id.clone(),
+                command: vec!["mock".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "fix".into(),
+                caller_project_id: Some(project.id.clone()),
+                caller_task_id: None,
+                caller_bot_id: Some(bot.id.clone()),
+                idempotency_key: "grace-1".into(),
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&worker.id).unwrap());
+        store
+            .set_worker_running(&worker.id, Some("t1"), Some(0), 1_000)
+            .unwrap();
+        assert!(store
+            .record_worker_blocked(&worker.id, "blocked", 1, Some("Trust?"), None)
+            .unwrap());
+
+        let set_record_at = |record_type: &str, author: &str, secs_ago: i64| {
+            let conn = rusqlite::Connection::open(dir.path().join("tearoom.sqlite")).unwrap();
+            let at = (Utc::now() - Duration::seconds(secs_ago)).to_rfc3339();
+            conn.execute(
+                "UPDATE task_records SET at=?1
+                 WHERE task_id=?2
+                   AND json_extract(content, '$.type')=?3
+                   AND author=?4",
+                rusqlite::params![at, task.id, record_type, author],
+            )
+            .unwrap();
+        };
+
+        let tasks = store.list_tasks(None, None).unwrap();
+        let workers = store.list_workers(None).unwrap();
+        let mut states = BTreeMap::new();
+        states.insert(worker.panel.clone(), "blocked".to_owned());
+        let activities = BTreeMap::new();
+
+        // 1. Fresh worker_blocked (< 45s): suppressed on both project & task cards.
+        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        assert_eq!(card["needsYou"], json!([]));
+        assert_eq!(card["tasks"][0]["needsYou"], json!([]));
+
+        // 2. Owner worker_input does not accelerate escalation while < 45s.
+        store
+            .record_worker_input(&worker.id, OWNER_AUTHOR, "keys", json!(["Enter"]), "blocked", "peek")
+            .unwrap();
+        set_record_at("worker_input", OWNER_AUTHOR, 10);
+        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        assert_eq!(card["needsYou"], json!([]));
+
+        // 3. Fresh Bot worker_input (< 5s): no flicker while terminal transitions.
+        store
+            .record_worker_input(&worker.id, &bot.id, "keys", json!(["Enter"]), "blocked", "trust")
+            .unwrap();
+        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        assert_eq!(card["needsYou"], json!([]));
+
+        // 4. Bot worker_input >= 5s ago (while blocked < 45s): escalates immediately.
+        set_record_at("worker_input", &bot.id, 6);
+        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        assert_eq!(
+            card["needsYou"],
+            json!([{"reason":"blocked","worker":worker.id,"state":"blocked"}])
+        );
+        assert_eq!(
+            card["tasks"][0]["needsYou"],
+            json!([{"reason":"blocked","worker":worker.id,"state":"blocked"}])
+        );
+
+        // 5. notify: "never" worker escalates immediately without waiting 45s.
+        let quiet_worker = store
+            .spawn_worker_with_meta(
+                &WorkerSpawn {
+                    task: task.id.clone(),
+                    command: vec!["mock".into()],
+                    cwd: dir.path().display().to_string(),
+                    prompt: "quiet".into(),
+                    caller_project_id: Some(project.id.clone()),
+                    caller_task_id: None,
+                    caller_bot_id: Some(bot.id.clone()),
+                    idempotency_key: "quiet-1".into(),
+                },
+                Some("never"),
+                None,
+            )
+            .unwrap();
+        let workers = store.list_workers(None).unwrap();
+        states.clear();
+        states.insert(quiet_worker.panel.clone(), "blocked".to_owned());
+        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        assert_eq!(
+            card["needsYou"],
+            json!([{"reason":"blocked","worker":quiet_worker.id,"state":"blocked"}])
         );
     }
 }

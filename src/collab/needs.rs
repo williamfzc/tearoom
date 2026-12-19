@@ -6,14 +6,71 @@
 use crate::core::{Task, Worker};
 use crate::store::knocks::BotMailbox;
 use crate::store::task_knocks::TaskBotMailbox;
+use crate::store::workers::WorkerBlockState;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
-/// Task side-thread panels `(task_id, bot_id, panel)` and durable mailbox rows
-/// for the `Needs you` projection.
+/// Grace window before an unresolved Bot-managed Worker `blocked`/`error`
+/// escalates to Owner `Needs you`.
+pub const BOT_BLOCK_GRACE_MS: i64 = 45_000;
+
+/// Settle buffer after a Bot sends `worker_input` so a normal
+/// `Enter` -> `working` transition never flickers `Needs you`.
+pub const BOT_INPUT_SETTLE_MS: i64 = 5_000;
+
+/// Task side-thread panels `(task_id, bot_id, panel)`, durable mailbox rows,
+/// and optional Bot-managed Worker block grace-window context for the
+/// `Needs you` projection.
 #[derive(Clone, Copy, Default)]
 pub struct TaskThreads<'a> {
     pub panels: &'a [(String, String, String)],
     pub mailboxes: &'a [TaskBotMailbox],
+    pub worker_blocks: Option<&'a BTreeMap<String, WorkerBlockState>>,
+    pub now_ms: i64,
+}
+
+impl<'a> TaskThreads<'a> {
+    /// Attach Bot-managed Worker block grace context at `now_ms`.
+    pub fn with_worker_blocks(
+        worker_blocks: &'a BTreeMap<String, WorkerBlockState>,
+        now_ms: i64,
+    ) -> Self {
+        Self {
+            panels: &[],
+            mailboxes: &[],
+            worker_blocks: Some(worker_blocks),
+            now_ms,
+        }
+    }
+}
+
+/// Whether an active Worker whose live terminal is `blocked` or `error`
+/// should escalate to Owner `Needs you` at `now_ms`.
+pub fn bot_block_escalated(
+    worker: &Worker,
+    block_states: Option<&BTreeMap<String, WorkerBlockState>>,
+    now_ms: i64,
+) -> bool {
+    if worker.caller_bot_id.is_none() {
+        return true;
+    }
+    let Some(meta) = block_states.and_then(|map| map.get(&worker.id)) else {
+        return true;
+    };
+    if !meta.bot_handling {
+        return true;
+    }
+    let (Some(blocked_seq), Some(blocked_ms)) = (meta.latest_blocked_seq, meta.latest_blocked_ms)
+    else {
+        return false;
+    };
+    if let (Some(input_seq), Some(input_ms)) = (meta.latest_bot_input_seq, meta.latest_bot_input_ms)
+    {
+        if input_seq > blocked_seq {
+            return now_ms.saturating_sub(input_ms) >= BOT_INPUT_SETTLE_MS;
+        }
+    }
+    now_ms.saturating_sub(blocked_ms) >= BOT_BLOCK_GRACE_MS
 }
 
 /// Why a Task needs its owner: the Task's open asks, a live `blocked` or
@@ -31,7 +88,9 @@ pub fn task_reasons<'a>(
     for worker in workers {
         if worker.state.active() {
             if let Some(state) = panel_state(&worker.panel).filter(|s| is_live_block(s)) {
-                reasons.push(json!({"reason":"blocked","worker":worker.id,"state":state}));
+                if bot_block_escalated(worker, threads.worker_blocks, threads.now_ms) {
+                    reasons.push(json!({"reason":"blocked","worker":worker.id,"state":state}));
+                }
             }
         }
     }
@@ -108,6 +167,8 @@ pub fn project_reasons<'a>(
         TaskThreads {
             panels: &owned_panels,
             mailboxes: &owned_mailboxes,
+            worker_blocks: threads.worker_blocks,
+            now_ms: threads.now_ms,
         },
         &panel_state,
     ));
@@ -390,6 +451,7 @@ mod tests {
         let threads = TaskThreads {
             panels: &panels,
             mailboxes: &mailboxes,
+            ..Default::default()
         };
         let live = states(&[("tr-t-t1-b1", "blocked"), ("tr-t-t1-b3", "error")]);
         assert_eq!(
@@ -425,6 +487,7 @@ mod tests {
         let threads = TaskThreads {
             panels: &panels,
             mailboxes: &mailboxes,
+            ..Default::default()
         };
         let live = states(&[("tr-t-t1-b1", "blocked"), ("tr-t-other-b2", "error")]);
         assert_eq!(
@@ -436,5 +499,162 @@ mod tests {
                 json!({"reason":"blocked","bot":"b1","task":"t1","state":"blocked"}),
             ]
         );
+    }
+
+    fn bot_worker(id: &str, task: &str, bot: &str) -> Worker {
+        let mut w = worker(id, task, WorkerState::Running);
+        w.caller_bot_id = Some(bot.into());
+        w
+    }
+
+    fn block_map(id: &str, state: WorkerBlockState) -> BTreeMap<String, WorkerBlockState> {
+        let mut map = BTreeMap::new();
+        map.insert(id.to_owned(), state);
+        map
+    }
+
+    #[test]
+    fn owner_spawned_worker_always_escalates_immediately() {
+        let workers = [worker("w1", "t1", WorkerState::Running)];
+        let blocks = BTreeMap::new();
+        let threads = TaskThreads::with_worker_blocks(&blocks, 1_000);
+        let live = states(&[("panel-w1", "blocked")]);
+        assert_eq!(
+            task_reasons(&[], &workers, threads, |p| live.get(p).map(String::as_str)),
+            vec![json!({"reason":"blocked","worker":"w1","state":"blocked"})]
+        );
+    }
+
+    #[test]
+    fn bot_managed_worker_without_handling_bot_escalates_immediately() {
+        let workers = [bot_worker("w1", "t1", "b1")];
+        let blocks = block_map(
+            "w1",
+            WorkerBlockState {
+                bot_handling: false,
+                latest_blocked_seq: Some(2),
+                latest_blocked_ms: Some(1_000),
+                latest_bot_input_seq: None,
+                latest_bot_input_ms: None,
+            },
+        );
+        let threads = TaskThreads::with_worker_blocks(&blocks, 1_100);
+        let live = states(&[("panel-w1", "blocked")]);
+        assert_eq!(
+            task_reasons(&[], &workers, threads, |p| live.get(p).map(String::as_str)),
+            vec![json!({"reason":"blocked","worker":"w1","state":"blocked"})]
+        );
+    }
+
+    #[test]
+    fn bot_managed_worker_respects_45s_grace_window() {
+        let workers = [bot_worker("w1", "t1", "b1")];
+        let live = states(&[("panel-w1", "blocked")]);
+
+        // Missing worker_blocked record waits for the runtime to record it.
+        let missing = block_map(
+            "w1",
+            WorkerBlockState {
+                bot_handling: true,
+                ..Default::default()
+            },
+        );
+        assert!(task_reasons(
+            &[],
+            &workers,
+            TaskThreads::with_worker_blocks(&missing, 100_000),
+            |p| live.get(p).map(String::as_str),
+        )
+        .is_empty());
+
+        // Within 45s grace window: suppressed from Owner Needs you.
+        let blocks = block_map(
+            "w1",
+            WorkerBlockState {
+                bot_handling: true,
+                latest_blocked_seq: Some(5),
+                latest_blocked_ms: Some(10_000),
+                latest_bot_input_seq: None,
+                latest_bot_input_ms: None,
+            },
+        );
+        assert!(task_reasons(
+            &[],
+            &workers,
+            TaskThreads::with_worker_blocks(&blocks, 10_000 + BOT_BLOCK_GRACE_MS - 1),
+            |p| live.get(p).map(String::as_str),
+        )
+        .is_empty());
+
+        // At >= 45s: escalates to Owner Needs you (both task and project views).
+        let escalated = TaskThreads::with_worker_blocks(&blocks, 10_000 + BOT_BLOCK_GRACE_MS);
+        assert_eq!(
+            task_reasons(&[], &workers, escalated, |p| live
+                .get(p)
+                .map(String::as_str)),
+            vec![json!({"reason":"blocked","worker":"w1","state":"blocked"})]
+        );
+        assert_eq!(
+            project_reasons(&[], &[], &[], &[task("t1")], &workers, escalated, |p| live
+                .get(p)
+                .map(String::as_str)),
+            vec![json!({"reason":"blocked","worker":"w1","state":"blocked"})]
+        );
+    }
+
+    #[test]
+    fn bot_input_uses_5s_settle_buffer_then_escalates_before_45s() {
+        let workers = [bot_worker("w1", "t1", "b1")];
+        let live = states(&[("panel-w1", "blocked")]);
+        let blocks = block_map(
+            "w1",
+            WorkerBlockState {
+                bot_handling: true,
+                latest_blocked_seq: Some(5),
+                latest_blocked_ms: Some(10_000),
+                latest_bot_input_seq: Some(6),
+                latest_bot_input_ms: Some(12_000),
+            },
+        );
+
+        // < 5s after Bot worker_input: do not flicker Needs you.
+        assert!(task_reasons(
+            &[],
+            &workers,
+            TaskThreads::with_worker_blocks(&blocks, 12_000 + BOT_INPUT_SETTLE_MS - 1),
+            |p| live.get(p).map(String::as_str),
+        )
+        .is_empty());
+
+        // >= 5s after Bot worker_input (still well before 45s): escalate immediately.
+        assert_eq!(
+            task_reasons(
+                &[],
+                &workers,
+                TaskThreads::with_worker_blocks(&blocks, 12_000 + BOT_INPUT_SETTLE_MS),
+                |p| live.get(p).map(String::as_str),
+            ),
+            vec![json!({"reason":"blocked","worker":"w1","state":"blocked"})]
+        );
+
+        // Older Bot input from a previous episode (seq < blocked_seq) does not
+        // trigger fast escalation on the newer block episode.
+        let stale_input = block_map(
+            "w1",
+            WorkerBlockState {
+                bot_handling: true,
+                latest_blocked_seq: Some(9),
+                latest_blocked_ms: Some(10_000),
+                latest_bot_input_seq: Some(6),
+                latest_bot_input_ms: Some(5_000),
+            },
+        );
+        assert!(task_reasons(
+            &[],
+            &workers,
+            TaskThreads::with_worker_blocks(&stale_input, 20_000),
+            |p| live.get(p).map(String::as_str),
+        )
+        .is_empty());
     }
 }

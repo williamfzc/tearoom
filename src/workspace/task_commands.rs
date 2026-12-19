@@ -279,9 +279,10 @@ fn detail_in(store: &Store, reference: &str, states: &BTreeMap<String, String>) 
     out["needsYou"] = json!(if task.status.is_closed() {
         Vec::new()
     } else {
-        task_reasons(&asks, &workers, TaskThreads::default(), |p| {
-            states.get(p).map(String::as_str)
-        })
+        let blocks = store.worker_block_states(&workers)?;
+        let threads =
+            TaskThreads::with_worker_blocks(&blocks, chrono::Utc::now().timestamp_millis());
+        task_reasons(&asks, &workers, threads, |p| states.get(p).map(String::as_str))
     });
     Ok(out)
 }

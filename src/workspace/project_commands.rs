@@ -262,13 +262,10 @@ pub(crate) fn detail_at(root: &std::path::Path, reference: &str) -> Result<Value
             all_asks.push(ask);
         }
     }
+    let blocks = store.worker_block_states(&workers)?;
+    let threads = TaskThreads::with_worker_blocks(&blocks, chrono::Utc::now().timestamp_millis());
     let needs_you = project_reasons(
-        &all_asks,
-        &named,
-        &mailboxes,
-        &open_tasks,
-        &workers,
-        TaskThreads::default(),
+        &all_asks, &named, &mailboxes, &open_tasks, &workers, threads,
         |panel| states.get(panel).map(String::as_str),
     );
     let queued_messages = store.list_staged_messages(QueueScope::Project, &project.id)?;

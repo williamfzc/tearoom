@@ -1,5 +1,7 @@
 //! Task-bound Worker persistence: spawn admission, reports, and the single
 //! settlement transaction that freezes a result and calls back its caller.
+#[path = "worker_block_states.rs"]
+mod worker_block_states;
 #[path = "worker_signals.rs"]
 mod worker_signals;
 
@@ -23,6 +25,7 @@ use serde_json::json;
 use worker_signals::deliver_worker_callback_tx;
 
 pub use super::worker_launch::WorkerSpawn;
+pub use worker_block_states::WorkerBlockState;
 
 impl Store {
     /// Admit one Worker. Promoting a `todo` Task, the `task_status` audit,

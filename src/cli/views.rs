@@ -100,13 +100,19 @@ pub(super) fn project_summary(
             all_asks.push(ask);
         }
     }
+    let blocks = if live.is_on() {
+        store.worker_block_states(workers)?
+    } else {
+        Default::default()
+    };
+    let threads = TaskThreads::with_worker_blocks(&blocks, chrono::Utc::now().timestamp_millis());
     let needs_you = project_reasons(
         &all_asks,
         &bot_panels,
         &mailboxes,
         &open_tasks,
         workers,
-        TaskThreads::default(),
+        threads,
         live.panel_state(),
     );
     Ok(json!({
@@ -219,12 +225,14 @@ pub(super) fn task_summary(store: &Store, task: &Task, live: &Live) -> Result<Va
     let needs = if task.status.is_closed() {
         Vec::new()
     } else {
-        task_reasons(
-            &task_asks,
-            &workers,
-            TaskThreads::default(),
-            live.panel_state(),
-        )
+        let blocks = if live.is_on() {
+            store.worker_block_states(&workers)?
+        } else {
+            Default::default()
+        };
+        let threads =
+            TaskThreads::with_worker_blocks(&blocks, chrono::Utc::now().timestamp_millis());
+        task_reasons(&task_asks, &workers, threads, live.panel_state())
     };
     let mut value = serde_json::to_value(task)?;
     let ws = store.task_workspace_dir(task);
