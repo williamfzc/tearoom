@@ -6,6 +6,7 @@
  *   node --test src/features/projects/ProjectBoard.test.mjs
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import React from "react";
@@ -14,6 +15,7 @@ import { createServer } from "vite";
 
 let server;
 let ProjectBoard;
+let ProjectWorkspace;
 let boardGroupPlan;
 
 before(async () => {
@@ -24,6 +26,7 @@ before(async () => {
     logLevel: "error",
   });
   ({ ProjectBoard, boardGroupPlan } = await server.ssrLoadModule("/src/features/projects/ProjectBoard.tsx"));
+  ({ ProjectWorkspace } = await server.ssrLoadModule("/src/features/projects/ProjectWorkspace.tsx"));
 });
 
 after(() => server.close());
@@ -206,4 +209,80 @@ test("ProjectBoard no longer renders the top tag track strip even with 2+ open t
   assert.doesNotMatch(multi, /project-track-strip/);
   assert.doesNotMatch(multi, /track-pill/);
   assert.doesNotMatch(multi, /data-track-tag=/);
+});
+
+test("boardGroupPlan groups by tag with open tags first, Untagged last, and Canceled collapsed", () => {
+  const sample = [
+    task({ id: "t1", number: 1, status: "delivered", tags: ["backend"] }),
+    task({ id: "t2", number: 2, status: "in_progress", tags: ["ui", "ux"] }),
+    task({ id: "t3", number: 3, status: "todo", tags: [] }),
+    task({ id: "t4", number: 4, status: "canceled", tags: ["ui"] }),
+  ];
+  const result = boardGroupPlan(sample, filters(), "tag");
+  assert.equal(result.idle, false);
+  assert.deepEqual(
+    result.groups.map((g) => [g.key, g.label, g.rows.map((r) => r.id)]),
+    [
+      ["ui", "#ui", ["t2"]],
+      ["backend", "#backend", ["t1"]],
+      ["__untagged__", "Untagged", ["t3"]],
+      ["canceled", "Canceled", ["t4"]],
+    ],
+  );
+  assert.equal(group(result, "ui").defaultOpen, true);
+  assert.equal(group(result, "canceled").defaultOpen, false);
+
+  const html = renderToStaticMarkup(React.createElement(ProjectBoard, {
+    project: { id: "project-1", title: "Project" }, tasks: sample, bots: [], activeTaskId: null, groupBy: "tag",
+  }));
+  assert.match(html, /<span>#ui 1<\/span>/);
+  assert.match(html, /<span>#backend 1<\/span>/);
+  assert.match(html, /<span>Untagged 1<\/span>/);
+  assert.match(html, /<span>Canceled 1<\/span>/);
+});
+
+test("boardGroupPlan groups by assignee using bot names and supports flat None mode", () => {
+  const bots = [{ id: "bot-a", name: "neon" }];
+  const sample = [
+    task({ id: "t1", number: 1, status: "delivered", assignees: ["bot-a"] }),
+    task({ id: "t2", number: 2, status: "todo", assignees: [] }),
+    task({ id: "t3", number: 3, status: "canceled", assignees: ["bot-a"] }),
+  ];
+  const byAssignee = boardGroupPlan(sample, filters(), "assignee", bots);
+  assert.deepEqual(
+    byAssignee.groups.map((g) => [g.key, g.label, g.rows.map((r) => r.id)]),
+    [
+      ["bot-a", "@neon", ["t1"]],
+      ["__unassigned__", "Unassigned", ["t2"]],
+      ["canceled", "Canceled", ["t3"]],
+    ],
+  );
+
+  const flat = boardGroupPlan(sample, filters(), "none", bots);
+  assert.equal(flat.groups[0].hideHeader, true);
+  assert.deepEqual(flat.groups[0].rows.map((r) => r.id), ["t2", "t1"]);
+  const flatHtml = renderToStaticMarkup(React.createElement(ProjectBoard, {
+    project: { id: "project-1", title: "Project" }, tasks: sample, bots, activeTaskId: null, groupBy: "none",
+  }));
+  assert.match(flatHtml, /task-group-flat/);
+  assert.doesNotMatch(flatHtml, /<span>Tasks 2<\/span>/);
+});
+
+test("ProjectWorkspace omits progress counter, simplifies Project menu, and places Group by before Filter", () => {
+  const tasks = [1, 2, 3, 4, 5].map((n) => task({ id: `t-${n}`, number: n, title: `Task ${n}`, status: "delivered" }));
+  const html = renderToStaticMarkup(React.createElement(ProjectWorkspace, {
+    project: { id: "p-1", number: 1, title: "self-evo", bots: [], created: "", projectDir: "", filesDir: "", needsYou: [], joinRecipe: "", counts: { todo: 0, inProgress: 0, waiting: 0, delivered: 5, canceled: 0 }, tasks },
+    bots: [{ id: "b-1", name: "neon" }],
+    activeTaskId: null,
+  }));
+  assert.doesNotMatch(html, /project-progress/);
+  assert.doesNotMatch(html, /\d+\/\d+ done/);
+  const groupIdx = html.indexOf('aria-label="Group tasks"');
+  const filterIdx = html.indexOf('aria-label="Filter Tasks"');
+  assert.ok(groupIdx > 0 && filterIdx > groupIdx, "expected Group by button before Filter button");
+
+  const workspaceSrc = readFileSync(fileURLToPath(new URL("./ProjectWorkspace.tsx", import.meta.url)), "utf8");
+  assert.match(workspaceSrc, />\s*Edit description\s*</);
+  assert.doesNotMatch(workspaceSrc, /Add description/);
+  assert.doesNotMatch(workspaceSrc, /Add schedule/);
 });

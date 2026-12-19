@@ -1215,8 +1215,8 @@ scenario("Task assignees, Decisions, Timeline, Workspace, and Delivery", async (
   }, [taskId, piId]);
   await page.locator(`#rail-projects .rail-project-item[data-project-id="${projectId}"]`).click();
   await page.waitForSelector(`#workspace-view .task-row[data-task-id="${taskId}"]`);
-  check("Project header shows compact done/total completion counter",
-    (await page.locator("#workspace-view .project-progress").textContent()) === "0/1 done");
+  check("Project header omits done/total completion counter",
+    (await page.locator("#workspace-view .project-progress").count()) === 0);
 
   await page.waitForSelector("#side-peek .decision-card");
   await page.getByRole("tab", { name: /^Files/ }).click();
@@ -1357,8 +1357,8 @@ scenario("Task assignees, Decisions, Timeline, Workspace, and Delivery", async (
   await page.getByRole("button", { name: "Mark delivered", exact: true }).click();
   await page.waitForFunction((tid) => window.__STATE__.calls.some((c) => c.cmd === "task_status" && c.args.task === tid && c.args.set === "delivered"), taskId);
   check("Delivered confirmation writes only after the reason is submitted", true);
-  await page.waitForFunction(() => document.querySelector("#workspace-view .project-progress")?.textContent === "1/1 done");
-  check("Project header completion counter updates when Task is delivered", true);
+  await page.locator("#workspace-view .group-title", { hasText: "Done 1" }).waitFor();
+  check("Project Board moves Task into Done group when delivered", true);
 
   // Completed Worker output remains in Workers tab without an inline drawer.
   await page.getByRole("tab", { name: /^Workers/ }).click();
@@ -1728,8 +1728,23 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
   await filterToggle.click();
   check("Clicking Filter toggle again collapses the filter bar", (await filter.count()) === 0);
 
+  check("Project header omits done counter and places Group by next to Filter",
+    (await page.locator("#workspace-view .project-progress").count()) === 0
+    && (await page.locator("#workspace-view button.task-group-toggle").count()) === 1);
+  await page.locator("#workspace-view button.task-group-toggle").click();
+  await page.getByRole("menuitem", { name: "Tag", exact: true }).click();
+  await page.getByRole("menu").waitFor({ state: "hidden" });
+  await page.locator("#workspace-view .group-title", { hasText: "Untagged" }).waitFor();
+  await page.locator("#workspace-view button.task-group-toggle").click();
+  await page.getByRole("menuitem", { name: "Status", exact: true }).click();
+  await page.getByRole("menu").waitFor({ state: "hidden" });
+
   await page.locator('#workspace-view [aria-label="Project menu"]').click();
-  await page.getByRole("menuitem", { name: "Add description", exact: true }).click();
+  await page.getByRole("menu").waitFor();
+  check("Project menu omits Add-type items",
+    (await page.getByRole("menuitem", { name: "Add description", exact: true }).count()) === 0
+    && (await page.getByRole("menuitem", { name: "Add schedule", exact: true }).count()) === 0);
+  await page.getByRole("menuitem", { name: "Edit description", exact: true }).click();
   const descInput = page.getByRole("textbox", { name: "Project description" });
   await descInput.fill("Main desktop workspace polish");
   await descInput.press("Enter");
@@ -1737,9 +1752,11 @@ scenario("Overlay sheet resize, responsive layout, and scroll owners", async (pa
   check("Project description stays hidden at rest and surfaces on title tooltip",
     (await page.locator(".project-description").count()) === 0);
   await page.locator('#workspace-view [aria-label="Project menu"]').click();
+  await page.getByRole("menu").waitFor();
   check("Project menu offers Edit description when description exists",
     (await page.getByRole("menuitem", { name: "Edit description", exact: true }).count()) === 1);
   await page.keyboard.press("Escape");
+  await page.getByRole("menu").waitFor({ state: "hidden" });
 
   await page.evaluate((pid) => window.__MOCK__.wake(pid, "Verify wake row width"), projectId);
   await page.waitForSelector("#workspace-view .wake-row");

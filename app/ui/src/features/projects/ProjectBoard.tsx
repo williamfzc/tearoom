@@ -11,41 +11,28 @@ import { useConfirm } from "../../components/WorkspaceDialog";
 import { transport } from "../../ipc/transport";
 import { needsYouLabel, taskStatusLabels } from "../../presentation";
 import { taskNeedReasons, taskNeedsYou, taskProgress, type TaskProgress } from "../../state/taskProgress";
-import type { BotSummary, LatestActivity, ProjectSummary, TaskSummary } from "../../ipc/types";
+import {
+  boardGroupPlan, countActiveFilters, emptyFilters, taskStatus as status,
+  type BoardGroupBy, type BoardTask, type Filters,
+} from "./projectBoardPlan";
+import type { BotSummary, ProjectSummary } from "../../ipc/types";
 
-interface BoardTask extends Omit<TaskSummary, "latestActivity"> {
-  status_note?: string;
-  progress?: string;
-  latestActivity?: (Omit<LatestActivity, "state"> & { state?: string }) | null;
-}
+export { boardGroupPlan, BOARD_GROUP_OPTIONS, readBoardGroupBy, saveBoardGroupBy, type BoardGroupBy } from "./projectBoardPlan";
+
 interface Props {
   hostKey?: string; hostLabel?: string; project: ProjectSummary & { openWakes?: unknown[] };
   tasks: BoardTask[]; bots: BotSummary[]; activeTaskId: string | null;
+  groupBy?: BoardGroupBy;
   filtersOpen?: boolean;
   onFiltersOpenChange?: (open: boolean) => void;
   onFilterStateChange?: (activeCount: number) => void;
   onTask?: (id: string) => void; onCreateTask?: (id: string) => void;
   onRefresh?: () => Promise<unknown> | void; onError?: (error: unknown) => void;
 }
-interface Filters { query: string; status: string; tag: string; needs: boolean }
-const emptyFilters: Filters = { query: "", status: "all", tag: "all", needs: false };
-const countActiveFilters = (f: Filters) =>
-  Number(Boolean(f.query.trim())) + Number(f.status !== "all") + Number(f.tag !== "all") + Number(f.needs);
 const groupShown = new Map<string, number>();
 const groupCollapsed = new Set<string>();
 const groupOpen = new Set<string>();
 const boardFilters = new Map<string, Filters>();
-
-const status = (task: BoardTask) => task.status || task.progress || "todo";
-
-function matchesFilter(task: BoardTask, filter: Filters) {
-  const query = filter.query.trim().toLowerCase();
-  if (query && ![task.title, task.description, task.statusNote, task.status_note, ...(task.tags || [])]
-    .filter(Boolean).some((value) => String(value).toLowerCase().includes(query))) return false;
-  if (filter.status !== "all" && status(task) !== filter.status) return false;
-  if (filter.tag !== "all" && !(task.tags || []).includes(filter.tag)) return false;
-  return !filter.needs || taskNeedsYou(task);
-}
 
 function TaskGlyph({ task, reasons, progress }: { task: BoardTask; reasons: string[]; progress: TaskProgress }) {
   if (reasons.length) return <span className="task-row-glyph"><span className="live-dot is-needs" role="img" aria-label="Needs attention" /></span>;
@@ -149,12 +136,21 @@ function TaskRow({ task, bots, activeTaskId, activeTag, onTask, onTagClick, onDe
   </div>;
 }
 
-function TaskGroup({ groupKey, label, rows, bots, activeTaskId, activeTag, onTask, onTagClick, onDeleteTask, defaultOpen, forceOpen, defaultLimit = 8 }: {
+function TaskGroup({ groupKey, label, rows, bots, activeTaskId, activeTag, onTask, onTagClick, onDeleteTask, defaultOpen, forceOpen, defaultLimit = 8, hideHeader = false }: {
   groupKey: string; label: string; rows: BoardTask[]; bots: BotSummary[]; activeTaskId: string | null; activeTag?: string;
-  onTask?: (id: string) => void; onTagClick?: (tag: string) => void; onDeleteTask?: (task: BoardTask) => Promise<void>; defaultOpen: boolean; forceOpen: boolean; defaultLimit?: number;
+  onTask?: (id: string) => void; onTagClick?: (tag: string) => void; onDeleteTask?: (task: BoardTask) => Promise<void>;
+  defaultOpen: boolean; forceOpen: boolean; defaultLimit?: number; hideHeader?: boolean;
 }) {
   const [shown, setShown] = useState(groupShown.get(groupKey) || defaultLimit);
   const [open, setOpen] = useState(forceOpen || (defaultOpen ? !groupCollapsed.has(groupKey) : groupOpen.has(groupKey)));
+  const body = <div className="task-group-body">
+    {rows.slice(0, shown).map((task) => <TaskRow key={task.id} task={task} bots={bots}
+      activeTaskId={activeTaskId} activeTag={activeTag} onTask={onTask} onTagClick={onTagClick} onDeleteTask={onDeleteTask} />)}
+    {rows.length > shown && <button type="button" className="group-more" onClick={() => {
+      setShown(rows.length); groupShown.set(groupKey, rows.length);
+    }}>Show {rows.length - shown} more</button>}
+  </div>;
+  if (hideHeader) return <div className="task-group task-group-flat">{body}</div>;
   return <details className="task-group" open={open} onToggle={(event) => {
     const next = event.currentTarget.open;
     setOpen(next);
@@ -165,13 +161,7 @@ function TaskGroup({ groupKey, label, rows, bots, activeTaskId, activeTag, onTas
     else { if (next) groupOpen.add(groupKey); else groupOpen.delete(groupKey); }
   }}>
     <summary className="group-title"><span>{label} {rows.length}</span><Icon name="chevron" size={14} className="disclosure-chevron" /></summary>
-    <div className="task-group-body">
-      {rows.slice(0, shown).map((task) => <TaskRow key={task.id} task={task} bots={bots}
-        activeTaskId={activeTaskId} activeTag={activeTag} onTask={onTask} onTagClick={onTagClick} onDeleteTask={onDeleteTask} />)}
-      {rows.length > shown && <button type="button" className="group-more" onClick={() => {
-        setShown(rows.length); groupShown.set(groupKey, rows.length);
-      }}>Show {rows.length - shown} more</button>}
-    </div>
+    {body}
   </details>;
 }
 
@@ -210,39 +200,11 @@ function TaskFilters({ tasks, value, activeCount, update, onClear, onClose }: {
   </form>;
 }
 
-interface TaskGroupPlan {
-  key: string; label: string; rows: BoardTask[]; defaultOpen: boolean; forceOpen: boolean; defaultLimit?: number;
-}
-
-// Pure disclosure plan for the Board. Done shows the recent 5 Tasks by default;
-// Canceled stays collapsed unless a Status, search, or tag filter matches inside it.
-// `idle` marks a board whose only Tasks are finished.
-export function boardGroupPlan(tasks: BoardTask[], filters: Filters) {
-  const visible = tasks.filter((task) => matchesFilter(task, filters));
-  const rowsFor = (state: string) => visible.filter((task) => !taskNeedsYou(task) && status(task) === state);
-  const attention = visible.filter(taskNeedsYou);
-  const active = rowsFor("in_progress"); const waiting = rowsFor("waiting"); const todo = rowsFor("todo");
-  const done = rowsFor("delivered"); const canceled = rowsFor("canceled");
-  const hasOpen = Boolean(attention.length || active.length || waiting.length || todo.length);
-  const narrowed = Boolean(filters.query.trim() || filters.tag !== "all");
-  const forced = (state: string, rows: BoardTask[]) => filters.status === state || (narrowed && rows.length > 0);
-  const groups: TaskGroupPlan[] = [
-    { key: "needs", label: "Needs you", rows: attention, defaultOpen: true, forceOpen: false },
-    { key: "in_progress", label: taskStatusLabels.in_progress || "In progress", rows: active, defaultOpen: true, forceOpen: false },
-    { key: "waiting", label: taskStatusLabels.waiting || "Waiting", rows: waiting, defaultOpen: true, forceOpen: false },
-    { key: "todo", label: taskStatusLabels.todo || "To do", rows: todo, defaultOpen: true, forceOpen: false },
-    { key: "delivered", label: "Done", rows: done, defaultOpen: true, forceOpen: forced("delivered", done), defaultLimit: 5 },
-    { key: "canceled", label: taskStatusLabels.canceled || "Canceled", rows: canceled, defaultOpen: false, forceOpen: forced("canceled", canceled) },
-  ];
-  const idle = !hasOpen && visible.length > 0 && filters.status !== "delivered" && filters.status !== "canceled";
-  return { visible, idle, groups };
-}
-
-function TaskGroups({ hostKey = "local", hostLabel, project, tasks, bots, activeTaskId, filters, onTask, onTagClick, onRefresh, onError, onClear }: Props & {
+function TaskGroups({ hostKey = "local", hostLabel, project, tasks, bots, activeTaskId, groupBy = "status", filters, onTask, onTagClick, onRefresh, onError, onClear }: Props & {
   filters: Filters; onTagClick: (tag: string) => void; onClear: () => void;
 }) {
   const confirm = useConfirm();
-  const { visible, idle, groups } = boardGroupPlan(tasks, filters);
+  const { visible, idle, groups } = boardGroupPlan(tasks, filters, groupBy, bots);
   const deleteTask = async (task: BoardTask) => {
     const scope = hostLabel ? `On ${hostLabel}: ` : "";
     if (!await confirm({ title: `Delete Task #${task.number}?`, message: `${scope}“${task.title}” and its records will be permanently removed.`, confirmLabel: "Delete Task", danger: true })) return;
@@ -254,17 +216,17 @@ function TaskGroups({ hostKey = "local", hostLabel, project, tasks, bots, active
     <p className="muted">No Tasks match these filters.</p>
     <button type="button" className="secondary" onClick={onClear}>Clear filters</button>
   </div>;
-  // Changing the filter remounts the groups so the forced or remembered
+  // Changing the filter or grouping remounts the groups so the forced or remembered
   // disclosure state is re-applied; `groupKey` stays stable to keep memory.
-  const filterKey = `${filters.query}|${filters.status}|${filters.tag}|${filters.needs}`;
+  const filterKey = `${groupBy}|${filters.query}|${filters.status}|${filters.tag}|${filters.needs}`;
   const boardKey = `${hostKey}:${project.id}`;
   return <>
     {idle && <div className="empty-panel"><p className="muted">All clear — no active Tasks.</p></div>}
     {groups.filter((group) => group.rows.length).map((group) => (
-      <TaskGroup key={`${boardKey}:${group.key}:${filterKey}`} groupKey={`${boardKey}:${group.key}`}
+      <TaskGroup key={`${boardKey}:${group.key}:${filterKey}`} groupKey={`${boardKey}:${groupBy}:${group.key}`}
         label={group.label} rows={group.rows} bots={bots} activeTaskId={activeTaskId} activeTag={filters.tag}
         onTask={onTask} onTagClick={onTagClick} onDeleteTask={onRefresh ? deleteTask : undefined}
-        defaultOpen={group.defaultOpen} forceOpen={group.forceOpen} defaultLimit={group.defaultLimit} />
+        defaultOpen={group.defaultOpen} forceOpen={group.forceOpen} defaultLimit={group.defaultLimit} hideHeader={group.hideHeader} />
     ))}
   </>;
 }

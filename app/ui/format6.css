@@ -17,7 +17,6 @@
 .room-title { font-size: var(--text-xl); font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .bot-direct-page .room-title { flex-shrink: 0; max-width: clamp(80px, 45%, 240px); }
 .f6-number { color: var(--faint); font: var(--text-xs) var(--font-mono); }
-.project-progress { font: var(--text-xs) var(--font-mono); color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 .head-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; }
 .icon-button { border: 0; background: transparent; border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); min-height: var(--control-h); cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .icon-button:hover { background: var(--hover); color: var(--ink); }
@@ -169,8 +168,8 @@
 .task-filters .select-trigger { max-width: 148px; }
 .task-filters input[type="search"] { flex: 1 1 150px; max-width: 210px; background-color: color-mix(in srgb, var(--surface-subtle) 65%, transparent); }
 .task-filters input[type="search"]::placeholder { color: var(--faint); }
-.task-filter-toggle { gap: 6px; padding: 0 var(--space-2); font-size: var(--text-xs); font-weight: 500; }
-.task-filter-toggle.is-active { background: var(--active-tint); color: var(--ink); }
+.task-filter-toggle, .task-group-toggle { gap: 6px; padding: 0 var(--space-2); font-size: var(--text-xs); font-weight: 500; }
+.task-filter-toggle.is-active, .task-group-toggle.is-active, .task-group-toggle[data-state="open"] { background: var(--active-tint); color: var(--ink); }
 .task-filter-count { font: 600 var(--text-2xs)/1 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
 .task-filter-clear { border: 0; background: transparent; color: var(--faint); font-size: var(--text-xs); cursor: pointer; padding: 0 var(--space-2); height: 28px; border-radius: var(--radius-sm); }
 .task-filter-clear:hover { background: var(--hover); color: var(--ink); }
@@ -265,7 +264,6 @@ details.task-group[open] > summary:hover .disclosure-chevron, details.task-group
 @media (max-width: 560px) {
   .f6-head { gap: var(--space-2); }
   .room-title { font-size: var(--text-lg); }
-  .project-progress { display: none; }
   .task-filters input[type="search"] { flex: 1 1 100%; max-width: none; }
   .task-row:not(.wake-row) { grid-template-columns: var(--board-glyph-col) minmax(0, 1fr); align-items: start; row-gap: 4px; }
   .task-row:not(.wake-row) .task-row-glyph { margin-top: 2px; }
