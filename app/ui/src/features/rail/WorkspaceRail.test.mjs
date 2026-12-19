@@ -13,6 +13,8 @@ let server;
 let WorkspaceRail;
 let ProjectRow;
 let readRailTaskView;
+let projectRailTasks;
+let railTaskRank;
 let applyRailOrder;
 let reorderKeys;
 
@@ -25,7 +27,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   ({ WorkspaceRail, ProjectRow } = await server.ssrLoadModule("/src/features/rail/WorkspaceRail.tsx"));
-  ({ readRailTaskView } = await server.ssrLoadModule("/src/features/rail/RailTaskTree.tsx"));
+  ({ readRailTaskView, projectRailTasks, railTaskRank } = await server.ssrLoadModule("/src/features/rail/RailTaskTree.tsx"));
   ({ applyRailOrder, reorderKeys } = await server.ssrLoadModule("/src/features/rail/railOrder.ts"));
 });
 
@@ -110,7 +112,7 @@ test("keeps needsYou tasks visible (even if delivered), sorted first, and never 
   assert.doesNotMatch(html, /rail-row-menu-btn/);
 });
 
-test("shows working task spinner, omits sub-row avatars and worker counts, and uses relative time at rest", () => {
+test("shows working task spinner, omits sub-row avatars and worker counts, and keeps relative time on all rows", () => {
   const nowIso = new Date(Date.now() - 8 * 60_000).toISOString();
   const project = {
     id: "proj-1", title: "Core", needsYou: [],
@@ -132,12 +134,12 @@ test("shows working task spinner, omits sub-row avatars and worker counts, and u
     const start = html.indexOf(`data-rail-task-id="${id}"`);
     return html.slice(start, html.indexOf("</div>", start));
   };
-  // Working task row has 1 spinner, no relative time, and no hover action menu.
+  // Working task row has 1 spinner alongside relative time, and no hover action menu.
   const workRow = sliceRow("t-work");
   assert.equal((workRow.match(/spin-icon/g) || []).length, 1);
   assert.doesNotMatch(workRow, /live-dot/);
   assert.doesNotMatch(workRow, /bot-avatar/);
-  assert.doesNotMatch(workRow, /rail-row-time/);
+  assert.match(workRow, /class="rail-row-time"[^>]*>8m</);
   assert.doesNotMatch(workRow, /rail-row-actions/);
   assert.doesNotMatch(workRow, /rail-row-menu-btn/);
   const idleRow = sliceRow("t-idle");
@@ -152,10 +154,24 @@ test("shows working task spinner, omits sub-row avatars and worker counts, and u
     project, current: false, expanded: false, onToggle() {}, onSelect() {},
   }));
   assert.match(collapsed, /rail-project-spinner/);
+  assert.match(collapsed, /class="rail-row-time"[^>]*>8m</);
+  assert.ok(collapsed.indexOf("rail-project-spinner") < collapsed.indexOf("rail-row-time"));
   assert.doesNotMatch(collapsed, /rail-task-spinner/);
   assert.match(collapsed, /rail-row-actions/);
   assert.match(collapsed, /rail-folder-toggle/);
   assert.doesNotMatch(collapsed, /rail-row-menu-btn/);
+
+  const needsCollapsed = renderToStaticMarkup(React.createElement(ProjectRow, {
+    project: {
+      id: "proj-need", title: "Need",
+      tasks: [mkTask({ id: "t-need", needsYou: [{ reason: "ask" }], openAsks: [{ seq: 1, text: "Approve?" }], updated: nowIso })],
+    },
+    current: false, expanded: false, onToggle() {}, onSelect() {},
+  }));
+  assert.match(needsCollapsed, /live-dot is-needs/);
+  assert.match(needsCollapsed, /class="rail-count-warn">1<\/span>/);
+  assert.match(needsCollapsed, /class="rail-row-time"[^>]*>8m</);
+  assert.ok(needsCollapsed.indexOf("rail-count-warn") < needsCollapsed.indexOf("rail-row-time"));
 
   const restingCollapsed = renderToStaticMarkup(React.createElement(ProjectRow, {
     project: { id: "proj-rest", title: "Rest", tasks: [mkTask({ id: "t-rest", updated: nowIso })] },
@@ -174,12 +190,12 @@ test("shows working task spinner, omits sub-row avatars and worker counts, and u
   assert.doesNotMatch(emptyProject, /rail-row-menu-btn/);
 });
 
-test("Bot row renders calm single-line row with one indicator or relative time and hover menu", () => {
+test("Bot row renders calm single-line row with persistent relative time alongside indicators and hover menu", () => {
   const readyAt = new Date(Date.now() - 17 * 60_000).toISOString();
   const html = renderRail({
     bots: [
-      { id: "bot-work", name: "WorkerBot", status: "working", openAskCount: 0, activeCount: 1 },
-      { id: "bot-need", name: "AskBot", status: "working", openAskCount: 1, activeCount: 1 },
+      { id: "bot-work", name: "WorkerBot", status: "working", openAskCount: 0, activeCount: 1, lastActivityAt: readyAt },
+      { id: "bot-need", name: "AskBot", status: "working", openAskCount: 1, activeCount: 1, lastActivityAt: readyAt },
       { id: "bot-ready", name: "ReadyBot", status: "ready", openAskCount: 0, activeCount: 0, lastActivityAt: readyAt },
     ],
   });
@@ -189,12 +205,16 @@ test("Bot row renders calm single-line row with one indicator or relative time a
   assert.match(html, /id="rail-needs"[\s\S]*@AskBot/);
   const workBot = html.slice(html.indexOf('data-bot-id="bot-work"'), html.indexOf('data-bot-id="bot-need"'));
   assert.equal((workBot.match(/spin-icon/g) || []).length, 1);
+  assert.match(workBot, /class="rail-row-time"[^>]*>17m</);
+  assert.ok(workBot.indexOf("rail-bot-indicators") < workBot.indexOf("rail-row-time"));
   assert.doesNotMatch(workBot, /live-dot/);
   assert.doesNotMatch(workBot, /bot-avatar is-working/);
   assert.match(workBot, /Actions for WorkerBot/);
 
   const needBot = html.slice(html.indexOf('data-bot-id="bot-need"'), html.indexOf('data-bot-id="bot-ready"'));
   assert.match(needBot, /live-dot is-needs/);
+  assert.match(needBot, /class="rail-row-time"[^>]*>17m</);
+  assert.ok(needBot.indexOf("rail-bot-indicators") < needBot.indexOf("rail-row-time"));
   assert.doesNotMatch(needBot, /spin-icon/);
   assert.doesNotMatch(needBot, /bot-avatar is-needs/);
 
@@ -202,6 +222,43 @@ test("Bot row renders calm single-line row with one indicator or relative time a
   assert.doesNotMatch(readyBot, /live-dot/);
   assert.doesNotMatch(readyBot, /spin-icon/);
   assert.match(readyBot, /class="rail-row-time"[^>]*>17m</);
+});
+
+test("projectRailTasks keeps delivered tasks from the last 24h by default and sorts open tasks before delivered", () => {
+  const nowMs = Date.parse("2026-12-19T12:00:00.000Z");
+  const isoAt = (offsetMs) => new Date(nowMs + offsetMs).toISOString();
+  const hour = 60 * 60 * 1000;
+  const project = {
+    id: "p-ret",
+    title: "Retention",
+    tasks: [
+      mkTask({ id: "t-done-recent", number: 1, title: "Recent done", status: "delivered", updated: isoAt(-2 * hour) }),
+      mkTask({ id: "t-done-boundary", number: 2, title: "Boundary done", status: "delivered", updated: isoAt(-24 * hour) }),
+      mkTask({ id: "t-done-old", number: 3, title: "Old done", status: "delivered", updated: isoAt(-24 * hour - 60_000) }),
+      mkTask({ id: "t-done-invalid", number: 4, title: "Invalid ts done", status: "delivered", updated: "not-a-date" }),
+      mkTask({ id: "t-done-need", number: 5, title: "Old done needs you", status: "delivered", updated: isoAt(-72 * hour), needsYou: [{ reason: "ask" }], openAsks: [{ seq: 5, text: "Check?" }] }),
+      mkTask({ id: "t-canceled", number: 6, title: "Canceled", status: "canceled", updated: isoAt(-1000) }),
+      mkTask({ id: "t-idle", number: 7, title: "Open idle", status: "todo", updated: isoAt(-48 * hour) }),
+      mkTask({ id: "t-work", number: 8, title: "Working", status: "in_progress", workers: { active: 1, running: 1, settled: 0 }, updated: isoAt(-10 * hour) }),
+    ],
+  };
+
+  assert.equal(railTaskRank(project.tasks[4]), 0);
+  assert.equal(railTaskRank(project.tasks[7]), 1);
+  assert.equal(railTaskRank(project.tasks[6]), 2);
+  assert.equal(railTaskRank(project.tasks[0]), 3);
+
+  const defaultTasks = projectRailTasks(project, false, nowMs);
+  assert.deepEqual(
+    defaultTasks.map((t) => t.id),
+    ["t-done-need", "t-work", "t-idle", "t-done-recent", "t-done-boundary"],
+  );
+
+  const allDoneTasks = projectRailTasks(project, true, nowMs);
+  assert.deepEqual(
+    allDoneTasks.map((t) => t.id),
+    ["t-done-need", "t-work", "t-idle", "t-done-recent", "t-done-boundary", "t-done-old", "t-done-invalid"],
+  );
 });
 
 test("non-current Projects default collapsed, task view defaults showDone=false with filter icon, and collapse button renders", () => {

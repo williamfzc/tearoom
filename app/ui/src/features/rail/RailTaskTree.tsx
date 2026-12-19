@@ -18,6 +18,7 @@ export interface RailTaskView {
 const STORAGE_KEY = "tearoom.rail.taskView.v2";
 const MAX_FLAT_TASKS = 6;
 const MAX_GROUP_TASKS = 4;
+const RECENT_DONE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_VIEW: RailTaskView = { groupBy: "time", showDone: false };
 
 export function readRailTaskView(): RailTaskView {
@@ -50,15 +51,19 @@ function taskRecencyMs(task: TaskSummary): number {
 export function railTaskRank(task: TaskSummary): number {
   if (taskNeedsYou(task)) return 0;
   if (taskProgress(task).advancing) return 1;
+  if (task.status === "delivered") return 3;
   return 2;
 }
 
-export function projectRailTasks(project: ProjectSummary, showDone = false): TaskSummary[] {
+export function projectRailTasks(project: ProjectSummary, showDone = false, nowMs = Date.now()): TaskSummary[] {
   return (project.tasks || [])
     .filter((task) => {
       if (taskNeedsYou(task)) return true;
       if (task.status === "canceled") return false;
-      return showDone || task.status !== "delivered";
+      if (task.status !== "delivered") return true;
+      if (showDone) return true;
+      const recencyMs = taskRecencyMs(task);
+      return recencyMs > 0 && nowMs - recencyMs <= RECENT_DONE_WINDOW_MS;
     })
     .sort((a, b) => railTaskRank(a) - railTaskRank(b) || taskRecencyMs(b) - taskRecencyMs(a) || b.number - a.number);
 }
@@ -112,7 +117,7 @@ export function RailTaskViewMenu({ view, onChange }: {
           </Dropdown.Item>
           <Dropdown.Separator className="menu-separator" />
           <Dropdown.Item className="menu-item rail-menu-option" onSelect={() => onChange({ ...view, showDone: !view.showDone })}>
-            <span>Show completed</span>
+            <span>Show all completed</span>
             {view.showDone && <Icon name="check" size={13} />}
           </Dropdown.Item>
         </Dropdown.Content>
@@ -155,7 +160,7 @@ function RailTaskItem({ task, bots, hostKey, activeTaskId, showLabel = true, onO
         </span>
         {firstTag && <span className="rail-task-label">{firstTag}</span>}
         <span className="rail-task-title">{task.title}</span>
-        {!taskNeeds && !taskWorking && <LiveTime at={updatedAt} compact className="rail-row-time" />}
+        {updatedAt && <LiveTime at={updatedAt} compact className="rail-row-time" />}
       </button>
     </div>
   );

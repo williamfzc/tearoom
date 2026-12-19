@@ -58,8 +58,7 @@ export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, ac
   const hasTasks = railTasks.length > 0;
   const latestAt = projectLatestActivityAt(project);
   const showWorkingSpinner = needs === 0 && working > 0 && !expanded;
-  const showTime = needs === 0 && working === 0 && Boolean(latestAt);
-  const hasTrailingSignal = needs > 0 || showWorkingSpinner || showTime;
+  const hasTrailingSignal = needs > 0 || showWorkingSpinner || Boolean(latestAt);
   const signalLabel = needs > 0
     ? `${needs} need your attention`
     : working > 0
@@ -81,7 +80,7 @@ export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, ac
           {hostLabel && hasTrailingSignal && <span className="rail-host-sep" aria-hidden="true">·</span>}
           {needs > 0 && <><span className="live-dot is-needs" aria-hidden="true" /><span className="rail-count-warn">{needs}</span></>}
           {showWorkingSpinner && <Icon name="spinner" size={11} className="spin-icon rail-project-spinner" />}
-          {showTime && <LiveTime at={latestAt} compact className="rail-row-time" />}
+          {latestAt && <LiveTime at={latestAt} compact className="rail-row-time" />}
         </button>
         {hasTasks && (
           <span className="rail-row-actions">
@@ -109,7 +108,7 @@ export function BotRow({ bot, hostKey, hostLabel, agents, current, drag, onSelec
   const live = botLiveState(bot);
   const isNeeds = bot.openAskCount > 0 || live.tone === "needs";
   const isWorking = !isNeeds && live.tone === "working";
-  const showTime = !isNeeds && !isWorking && Boolean(bot.lastActivityAt);
+  const hasTime = Boolean(bot.lastActivityAt);
   const workerTag = isWorking && bot.activeCount > 0 && !live.label.includes("worker")
     ? `${bot.activeCount} worker${bot.activeCount > 1 ? "s" : ""}`
     : "";
@@ -135,7 +134,7 @@ export function BotRow({ bot, hostKey, hostLabel, agents, current, drag, onSelec
         <BotAvatar name={bot.name} size={18} state="idle" className="rail-bot-avatar" />
         <span className="rail-bot-name">{bot.name}</span>
         {hostLabel && <span className="rail-host-tag">{hostLabel}</span>}
-        {hostLabel && (isNeeds || isWorking || showTime) && <span className="rail-host-sep" aria-hidden="true">·</span>}
+        {hostLabel && (isNeeds || isWorking || hasTime) && <span className="rail-host-sep" aria-hidden="true">·</span>}
         {isNeeds ? (
           <span className="rail-bot-indicators">
             <span className="live-dot is-needs" role="img" aria-label={bot.openAskCount > 0 ? needsYouLabel("ask") : live.label} title={statusText || live.label} />
@@ -144,9 +143,8 @@ export function BotRow({ bot, hostKey, hostLabel, agents, current, drag, onSelec
           <span className="rail-bot-indicators">
             <span className="rail-bot-working" role="img" aria-label={live.label} title={statusText || live.label}><Icon name="spinner" size={12} className="spin-icon" /></span>
           </span>
-        ) : showTime ? (
-          <LiveTime at={bot.lastActivityAt} compact className="rail-row-time" />
         ) : null}
+        {hasTime && <LiveTime at={bot.lastActivityAt} compact className="rail-row-time" />}
       </button>
       <span className="rail-row-actions">
         <RailRowMenu label={`Actions for ${bot.name}`} items={botMenuItems} />

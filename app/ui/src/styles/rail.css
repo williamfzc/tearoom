@@ -146,9 +146,10 @@
 }
 .rail-item-title, .rail-bot-name, .rail-task-title { flex: 1; }
 .rail-bot-avatar { width: 18px; height: 18px; border-radius: 50%; flex: none; }
-.rail-bot-indicators { width: 14px; display: inline-flex; align-items: center; justify-content: flex-end; flex: none; }
+.rail-bot-indicators { width: 14px; display: inline-flex; align-items: center; justify-content: flex-end; flex: none; transition: opacity var(--dur-fast) var(--ease-out); }
 .rail-bot-indicators:empty { display: none; }
 .rail-bot-working, .rail-task-spinner, .rail-project-spinner { color: var(--muted); display: inline-grid; place-items: center; flex: none; }
+.rail-project-spinner { transition: opacity var(--dur-fast) var(--ease-out); }
 
 .rail-need-item.is-needs { color: var(--ink); }
 .rail-need-cue { flex: none; max-width: 96px; font-size: var(--text-2xs); color: var(--warn); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
