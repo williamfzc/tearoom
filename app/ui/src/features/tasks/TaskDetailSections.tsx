@@ -1,13 +1,16 @@
-// Task goal, latest progress, Activity, Workers, and Files sections for the Side Peek.
+// Task goal, latest progress, Activity, Workers, Files, and Links sections for the Side Peek.
 // All section state and markup are owned by the React task feature.
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AttachmentRef, BotSummary, RecordDto, TaskDetail, TaskSummary, WorkerDto } from "../../ipc/types";
 import { TaskWorkers } from "./ActiveWorkers";
 import { TaskTimeline } from "./TaskTimeline";
+import { TaskLinks } from "./TaskLinks";
+import { extractLinks } from "./linkExtract";
 import { AttachmentLinks } from "../../components/Attachments";
 import type { PreviewTarget } from "../../components/MediaPreview";
 import { Icon } from "../../components/Icon";
+import { jumpToRecord } from "../../components/Reply";
 import { RichText, type TaskLinkProps } from "../../components/RichText";
 
 function RichValue({ label, value, className }: { label: string; value: string; className: string }) {
@@ -32,8 +35,8 @@ export function TaskOverview({ task }: { task: TaskSummary | TaskDetail }) {
   </dl>;
 }
 
-type TaskTab = "activity" | "workers" | "files";
-const TABS: TaskTab[] = ["activity", "workers", "files"];
+type TaskTab = "activity" | "workers" | "files" | "links";
+const TABS: TaskTab[] = ["activity", "workers", "files", "links"];
 const tabByTask = new Map<string, TaskTab>();
 
 export function TaskDetailSections({ hostKey = "local", task, loading, links, records, workers, bots, onReply, onOpenFile, onTerminal, mutate, renderFiles, pendingNotes = [] }: {
@@ -47,8 +50,14 @@ export function TaskDetailSections({ hostKey = "local", task, loading, links, re
 }) {
   const taskKey = `${hostKey}:${task.id}`;
   const [selected, setSelected] = useState<TaskTab>(() => tabByTask.get(taskKey) || "activity");
+  const activityRef = useRef<HTMLDivElement>(null);
   useEffect(() => { setSelected(tabByTask.get(taskKey) || "activity"); }, [taskKey]);
   const select = (value: TaskTab) => { tabByTask.set(taskKey, value); setSelected(value); };
+  const extractedLinks = useMemo(() => extractLinks(task.description, records), [task.description, records]);
+  const jumpToSeq = (seq: number) => {
+    select("activity");
+    window.requestAnimationFrame(() => jumpToRecord(activityRef.current, seq));
+  };
   const fileCount = "files" in task ? task.files.filter(Boolean).length : 0;
   const activeWorkers = workers.filter((worker) => ["pending", "launching", "running"].includes(worker.state));
   const liveTone = activeWorkers.some((worker) => worker.state === "running") ? "working"
@@ -59,6 +68,7 @@ export function TaskDetailSections({ hostKey = "local", task, loading, links, re
     { id: "activity", name: "task_activity", label: "Activity" },
     { id: "workers", name: "task_workers", label: workersLabel, tone: liveTone },
     { id: "files", name: "task_files", label: fileCount ? `Files ${fileCount}` : "Files" },
+    { id: "links", name: "task_links", label: extractedLinks.length ? `Links ${extractedLinks.length}` : "Links" },
   ];
   return <section className="task-content">
     <div className="task-tabs" role="tablist" aria-label="Task details">
@@ -74,7 +84,7 @@ export function TaskDetailSections({ hostKey = "local", task, loading, links, re
           event.preventDefault(); select(TABS[nextIndex]!);
           document.getElementById(`task-tab-${nextIndex}`)?.focus();
         }}>{tab.label}{tab.tone && <span className={`live-dot is-${tab.tone} tab-live-dot`} aria-hidden="true" />}</button>)}</div>
-    <div id="task-panel-0" className="task-tab-panel" role="tabpanel"
+    <div id="task-panel-0" ref={activityRef} className="task-tab-panel" role="tabpanel"
       aria-labelledby="task-tab-0" hidden={selected !== "activity"}>
       <TaskTimeline hostKey={hostKey} task={task} loading={loading} links={links} records={records} bots={bots} onReply={onReply} onOpenFile={onOpenFile} />
       {pendingNotes.map((item) => <article className="timeline-item timeline-message is-owner is-pending" key={item.key} aria-live="polite"><span className="timeline-rail"><span className="timeline-avatar">Y</span></span><div className="timeline-content"><div className="timeline-head"><span className="timeline-author">You</span><span>{item.seq == null ? "Sending…" : "Sent · refreshing…"}</span></div>{item.text && <RichText text={item.text} {...links} className="timeline-body" />}{item.attachments?.length ? <AttachmentLinks scope="task" id={task.id} refs={item.attachments} onOpenFile={onOpenFile} /> : null}</div></article>)}
@@ -85,5 +95,9 @@ export function TaskDetailSections({ hostKey = "local", task, loading, links, re
     </div>
     <div id="task-panel-2" className="task-tab-panel files-section" role="tabpanel"
       aria-labelledby="task-tab-2" hidden={selected !== "files"}>{renderFiles()}</div>
+    <div id="task-panel-3" className="task-tab-panel links-section" role="tabpanel"
+      aria-labelledby="task-tab-3" hidden={selected !== "links"}>
+      <TaskLinks taskId={task.id} links={extractedLinks} bots={bots} onJumpToSeq={jumpToSeq} onOpenFile={onOpenFile} />
+    </div>
   </section>;
 }

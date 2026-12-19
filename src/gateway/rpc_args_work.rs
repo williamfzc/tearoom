@@ -71,6 +71,12 @@ pub struct TaskPreviewArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LinkPreviewArgs {
+    pub url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PanelInfoArgs {
     pub project: Option<String>,
     pub task: Option<String>,

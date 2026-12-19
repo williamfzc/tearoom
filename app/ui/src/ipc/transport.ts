@@ -267,6 +267,7 @@ export const transport = {
   taskAttachmentUpload: (args: Args<"task_attachment_upload">) => call("task_attachment_upload", args),
   projectFilePreview: (args: Args<"project_file_preview">) => call("project_file_preview", args),
   taskPreview: (args: Args<"task_file_preview">) => call("task_file_preview", args),
+  linkPreview: (args: Args<"link_preview">) => call("link_preview", args),
   panelInfo: (args: PanelTarget & { includeContext?: boolean }, hostKey?: HostKey) =>
     callOnHost(hostKey ?? activeHostKey(), "panel_info", args),
   resetKnock: (args: Args<"reset_knock">) => call("reset_knock", args),
