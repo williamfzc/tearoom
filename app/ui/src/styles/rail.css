@@ -199,7 +199,7 @@
 .rail-task-subhead[aria-expanded="true"] .rail-subhead-chevron { transform: rotate(90deg); }
 .rail-task-sublabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-task-item {
-  width: 100%; min-height: 28px; display: flex; align-items: center; gap: var(--space-2); text-align: left;
+  position: relative; width: 100%; min-height: 28px; display: flex; align-items: center; gap: var(--space-2); text-align: left;
   border: 0; background: transparent; padding: 4px var(--space-2); border-radius: var(--radius-sm); cursor: pointer;
   font-size: var(--text-xs); color: var(--muted); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
@@ -210,12 +210,17 @@
 .rail-task-item.is-done { color: var(--faint); }
 .rail-task-item.is-done .rail-task-indicator { opacity: 0.7; }
 .rail-task-indicator { width: 12px; height: 12px; display: inline-grid; place-items: center; flex: none; }
-.rail-task-label {
-  flex: none; max-width: 68px; height: 16px; padding: 0 4px;
-  border-radius: var(--radius-sm); background: var(--surface-subtle);
-  color: var(--faint); font-size: var(--text-2xs); font-weight: 500; line-height: 16px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.rail-task-tag {
+  position: absolute; right: var(--space-3); top: 50%; transform: translateY(-50%);
+  max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-2xs); color: var(--muted); background: var(--hover);
+  padding: 0 4px; border-radius: var(--radius-sm);
+  opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out);
 }
+.rail-task-row:hover .rail-task-item:has(.rail-task-tag) .rail-row-time,
+.rail-task-item:focus-visible:has(.rail-task-tag) .rail-row-time { opacity: 0; }
+.rail-task-row:hover .rail-task-tag,
+.rail-task-item:focus-visible .rail-task-tag { opacity: 1; }
 .rail-task-more { align-self: flex-start; border: 0; background: transparent; padding: 3px var(--space-2); font-size: var(--text-2xs); color: var(--faint); cursor: pointer; border-radius: var(--radius-sm); }
 .rail-task-more:hover { color: var(--muted); background: var(--hover); }
 
@@ -231,4 +236,7 @@ body.is-rail-reordering, body.is-rail-reordering * { user-select: none; cursor: 
 @media (hover: none), (pointer: coarse) {
   .rail-add, .rail-head-btn, .rail-row-actions { opacity: 1; }
   .rail-row-actions { position: static; transform: none; pointer-events: auto; padding-left: 0; background: none; margin-right: 4px; }
+  .rail-task-row:hover .rail-task-item:has(.rail-task-tag) .rail-row-time,
+  .rail-task-item:focus-visible:has(.rail-task-tag) .rail-row-time { opacity: 1; }
+  .rail-task-tag { display: none; }
 }

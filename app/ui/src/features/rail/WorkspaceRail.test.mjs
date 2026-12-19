@@ -3,6 +3,7 @@
  *   node --test src/features/rail/WorkspaceRail.test.mjs
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import React from "react";
@@ -363,11 +364,12 @@ test("ProjectRow supports Label grouping with pulse-ordered collapsible headers,
   assert.match(html.slice(alphaIdx, suiteIdx), /class="rail-count-warn">1<\/span>/);
   assert.match(html.slice(zaoshuIdx, untaggedIdx), /class="rail-row-time"[^>]*>1d</);
   assert.match(html, /rail-task-item is-done/);
-  assert.doesNotMatch(html, /class="rail-task-label"/, "label-grouped rows should not duplicate the group subhead");
+  assert.doesNotMatch(html, /class="rail-task-label"/, "leading rail-task-label pill must be removed");
+  assert.doesNotMatch(html, /class="rail-task-tag"/, "label-grouped rows should not duplicate the group subhead");
   assert.match(html, /\+1 more/);
 });
 
-test("flat recency task rows render the first non-empty tag as a leading label badge before the title", () => {
+test("flat recency task rows keep title directly after indicator and reveal first non-empty #tag on hover/focus-visible", () => {
   const project = {
     id: "p-tags",
     title: "Core",
@@ -385,12 +387,23 @@ test("flat recency task rows render the first non-empty tag as a leading label b
     return html.slice(start, html.indexOf("</button>", start));
   };
   const taggedRow = sliceRow("t-tagged");
-  const labelIdx = taggedRow.indexOf('<span class="rail-task-label">ui</span>');
+  assert.doesNotMatch(taggedRow, /rail-task-label/);
+  assert.match(taggedRow, /<\/span><span class="rail-task-title">Fix header<\/span>/, "title must follow indicator directly");
   const titleIdx = taggedRow.indexOf('<span class="rail-task-title">Fix header</span>');
-  assert.ok(labelIdx > -1 && titleIdx > -1 && labelIdx < titleIdx, "leading label must appear before task title");
-  assert.doesNotMatch(taggedRow, />ux</);
+  const tagIdx = taggedRow.indexOf('<span class="rail-task-tag">#ui</span>');
+  assert.ok(titleIdx > -1 && tagIdx > -1 && titleIdx < tagIdx, "#tag must appear after task title");
+  assert.doesNotMatch(taggedRow, />#?ux</);
   const untaggedRow = sliceRow("t-untagged");
   assert.doesNotMatch(untaggedRow, /rail-task-label/);
+  assert.doesNotMatch(untaggedRow, /rail-task-tag/);
+  assert.match(untaggedRow, /<\/span><span class="rail-task-title">Plain task<\/span>/, "untagged title must follow indicator directly");
+
+  const railCss = readFileSync(new URL("../../styles/rail.css", import.meta.url), "utf8");
+  assert.match(railCss, /\.rail-task-item\s*\{[^}]*position:\s*relative;/);
+  assert.match(railCss, /\.rail-task-tag\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/);
+  assert.match(railCss, /\.rail-task-row:hover\s+\.rail-task-item:has\(\.rail-task-tag\)\s+\.rail-row-time,\s*\.rail-task-item:focus-visible:has\(\.rail-task-tag\)\s+\.rail-row-time\s*\{\s*opacity:\s*0;\s*\}/);
+  assert.match(railCss, /\.rail-task-row:hover\s+\.rail-task-tag,\s*\.rail-task-item:focus-visible\s+\.rail-task-tag\s*\{\s*opacity:\s*1;\s*\}/);
+  assert.match(railCss, /@media\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*\.rail-task-tag\s*\{\s*display:\s*none;\s*\}/);
 });
 
 test("rail ordering reorders keys cleanly, preserves unknown new items, and marks multi-item rows draggable", () => {

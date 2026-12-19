@@ -1,5 +1,5 @@
 // Expandable Project Task tree and view options in the left rail.
-// Defaults to a flat recency list with optional leading label pill and trailing relative times; optional Label grouping remains behind the filter menu.
+// Defaults to a flat recency list with trailing relative times and hover-revealed #tag; optional Label grouping remains behind the filter menu.
 import { useState } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { Icon } from "../../components/Icon";
@@ -158,9 +158,9 @@ function RailTaskItem({ task, bots, hostKey, activeTaskId, showLabel = true, onO
                 ? <Icon name="progress" size={12} />
                 : <span className={`live-dot is-${dotTone}`} />}
         </span>
-        {firstTag && <span className="rail-task-label">{firstTag}</span>}
         <span className="rail-task-title">{task.title}</span>
         {updatedAt && <LiveTime at={updatedAt} compact className="rail-row-time" />}
+        {firstTag && <span className="rail-task-tag">#{firstTag}</span>}
       </button>
     </div>
   );
