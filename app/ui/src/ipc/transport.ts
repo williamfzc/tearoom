@@ -12,15 +12,19 @@ import {
   httpRedeemInvite,
   httpRpc,
   httpSubscribeChanges,
+  formatDisconnectMessage,
+  HttpTransportError,
+  onDisconnect,
   onUnauthorized,
+  type DisconnectInfo,
   type SessionInfo,
   type TerminalHandle,
   type TerminalHandlers,
   type WorkspaceCapabilities,
 } from "./httpTransport";
 
-export type { SessionInfo, TerminalHandle, TerminalHandlers, WorkspaceCapabilities };
-export { onUnauthorized };
+export type { DisconnectInfo, SessionInfo, TerminalHandle, TerminalHandlers, WorkspaceCapabilities };
+export { formatDisconnectMessage, HttpTransportError, onDisconnect, onUnauthorized };
 
 export interface Channel<T> {
   onmessage: ((message: T) => void) | null;

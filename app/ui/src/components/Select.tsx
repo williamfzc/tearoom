@@ -131,15 +131,19 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         items[items.length - 1]?.focus({ preventScroll: true });
       }
     };
+    const initialWidth = window.innerWidth;
+    const onResize = () => {
+      if (window.innerWidth !== initialWidth) close(false);
+    };
     const dismiss = () => close(false);
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("resize", dismiss);
+    window.addEventListener("resize", onResize);
     window.addEventListener("blur", dismiss);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("blur", dismiss);
     };
   }, [open, close]);

@@ -2,7 +2,7 @@
 // Keeps route and host changes synchronous and publishes only the latest IPC read.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { activeHostKey, LOCAL_HOST_KEY, scopedKey, setActiveHost, subscribeActiveHost, subscribeHostRegistry, type HostKey, type HostSummary } from "../ipc/hosts";
-import { transport } from "../ipc/transport";
+import { formatDisconnectMessage, transport } from "../ipc/transport";
 import type { AgentDto, BotSummary, WorkspaceSnapshot } from "../ipc/types";
 import { syncThemeConfig, themeSyncEpoch } from "./appearance";
 import { classifyHostError, initialLocalEntry, mergeHostRegistry, snapshotHasLiveWork, type HostDirectoryEntry } from "./hostDirectory";
@@ -170,7 +170,7 @@ export function useWorkspace() {
     } catch (error) {
       if (token === sequence.current) {
         const status = classifyHostError(error);
-        const message = error instanceof Error ? error.message : String(error);
+        const message = formatDisconnectMessage(error);
         bgFailedAt.current.set(targetHost, Date.now());
         updateHostEntry(targetHost, {
           status,

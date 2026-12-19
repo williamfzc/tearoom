@@ -1,13 +1,15 @@
-//! Owns ephemeral phone invitations, single-use redemption, and browser session expiry.
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+//! Owns phone invitations, single-use redemption, and persistent multi-device sessions.
+//! Backed by `PairingStore` so paired devices survive app restarts and new QR codes.
 use sha2::{Digest, Sha256};
 use std::net::SocketAddrV4;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tearoom::gateway::pairing_store::{now_epoch, PairingStore};
 use url::Url;
 
 pub(super) const PORT: u16 = 7761;
 const INVITE_AGE: Duration = Duration::from_secs(120);
-pub(super) const SESSION_AGE: Duration = Duration::from_secs(8 * 60 * 60);
+pub(super) const SESSION_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 type Hash = [u8; 32];
 
@@ -15,18 +17,15 @@ pub(super) struct Pairing {
     pub origin: String,
     pub host: String,
     pub secure: bool,
+    store: Arc<PairingStore>,
     invite: Option<Invitation>,
-    session: Option<Session>,
+    epoch_ref_instant: Instant,
+    epoch_ref_unix: i64,
 }
 
 struct Invitation {
     expires: Instant,
     key: Hash,
-}
-
-struct Session {
-    key: Hash,
-    expires: Instant,
 }
 
 pub(super) struct Offer {
@@ -35,7 +34,13 @@ pub(super) struct Offer {
 }
 
 impl Pairing {
+    #[cfg(test)]
     pub fn new(value: &str) -> Result<Self, String> {
+        let store = PairingStore::open_memory().map_err(|error| error.to_string())?;
+        Self::with_store(value, Arc::new(store))
+    }
+
+    pub fn with_store(value: &str, store: Arc<PairingStore>) -> Result<Self, String> {
         if value.len() > 300 {
             return Err("The remote address is too long.".into());
         }
@@ -58,26 +63,53 @@ impl Pairing {
         }
         let origin = url.origin().ascii_serialization();
         let (_, host) = origin.split_once("://").ok_or("Invalid origin.")?;
-        Ok(Self::for_host(host.to_owned(), secure))
+        Ok(Self::for_host(host.to_owned(), secure, store))
     }
 
+    #[cfg(test)]
     pub fn lan(address: SocketAddrV4) -> Self {
-        Self::for_host(address.to_string(), false)
+        let store = PairingStore::open_memory().expect("in-memory pairing store");
+        Self::lan_with_store(address, Arc::new(store))
     }
 
-    fn for_host(host: String, secure: bool) -> Self {
+    pub fn lan_with_store(address: SocketAddrV4, store: Arc<PairingStore>) -> Self {
+        Self::for_host(address.to_string(), false, store)
+    }
+
+    fn for_host(host: String, secure: bool, store: Arc<PairingStore>) -> Self {
         let scheme = if secure { "https" } else { "http" };
         Self {
             origin: format!("{scheme}://{host}"),
             host,
             secure,
+            store,
             invite: None,
-            session: None,
+            epoch_ref_instant: Instant::now(),
+            epoch_ref_unix: now_epoch(),
         }
     }
 
+    pub fn store(&self) -> Arc<PairingStore> {
+        Arc::clone(&self.store)
+    }
+
+    fn to_epoch(&self, now: Instant) -> i64 {
+        let delta = now
+            .saturating_duration_since(self.epoch_ref_instant)
+            .as_secs() as i64;
+        self.epoch_ref_unix.saturating_add(delta)
+    }
+
+    fn is_unexpired(&self, created_at: i64, now_unix: i64) -> bool {
+        now_unix < created_at.saturating_add(SESSION_AGE.as_secs() as i64)
+    }
+
+    /// Creates a new single-use invitation without disconnecting existing paired devices.
     pub fn invite(&mut self) -> Result<Offer, String> {
-        let token = random_secret()?;
+        let (_, token, _) = self
+            .store
+            .create_invite("Phone", INVITE_AGE.as_secs())
+            .map_err(|error| error.to_string())?;
         self.invite = Some(Invitation {
             expires: Instant::now() + INVITE_AGE,
             key: hash(&token),
@@ -88,7 +120,17 @@ impl Pairing {
         })
     }
 
+    #[cfg(test)]
     pub fn redeem(&mut self, token: &str, now: Instant) -> Result<String, String> {
+        self.redeem_with_label(token, None, now)
+    }
+
+    pub fn redeem_with_label(
+        &mut self,
+        token: &str,
+        label: Option<&str>,
+        now: Instant,
+    ) -> Result<String, String> {
         let valid = self
             .invite
             .as_ref()
@@ -99,12 +141,15 @@ impl Pairing {
                     .into(),
             );
         }
-        let secret = random_secret()?;
+        let now_unix = self.to_epoch(now);
+        let (_, secret) = self
+            .store
+            .redeem_invite_at(token, label, now_unix)
+            .map_err(|_| {
+                "This link is invalid or has already been used. Generate a new one on the desktop."
+                    .to_owned()
+            })?;
         self.invite = None;
-        self.session = Some(Session {
-            key: hash(&secret),
-            expires: now + SESSION_AGE,
-        });
         Ok(secret)
     }
 
@@ -112,35 +157,52 @@ impl Pairing {
         self.invite = None;
     }
 
+    pub fn device_count(&self, now: Instant) -> usize {
+        let now_unix = self.to_epoch(now);
+        self.store
+            .list_devices()
+            .map(|rows| {
+                rows.into_iter()
+                    .filter(|row| row.revoked_at.is_none() && self.is_unexpired(row.created_at, now_unix))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
     pub fn connected(&self, now: Instant) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| now < session.expires)
+        self.device_count(now) > 0
     }
 
     pub fn authorized(&self, secret: &str, now: Instant) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| now < session.expires && hash(secret) == session.key)
+        let now_unix = self.to_epoch(now);
+        let Ok(Some(device_id)) = self.store.authenticate_at(secret, now_unix) else {
+            return false;
+        };
+        self.store
+            .list_devices()
+            .ok()
+            .and_then(|rows| rows.into_iter().find(|row| row.id == device_id))
+            .is_some_and(|row| row.revoked_at.is_none() && self.is_unexpired(row.created_at, now_unix))
     }
 
     pub fn logout(&mut self, secret: &str, now: Instant) {
-        if self.authorized(secret, now) {
-            self.session = None;
+        let now_unix = self.to_epoch(now);
+        if let Ok(Some(device_id)) = self.store.authenticate_at(secret, now_unix) {
+            let _ = self.store.revoke_device(&device_id);
+        }
+    }
+
+    pub fn revoke_all(&mut self) {
+        if let Ok(rows) = self.store.list_devices() {
+            for row in rows {
+                if row.revoked_at.is_none() {
+                    let _ = self.store.revoke_device(&row.id);
+                }
+            }
         }
     }
 }
 
 fn hash(secret: &str) -> Hash {
     Sha256::digest(secret.as_bytes()).into()
-}
-
-fn random_secret() -> Result<String, String> {
-    Ok(URL_SAFE_NO_PAD.encode(random_bytes::<32>()?))
-}
-
-fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
-    let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).map_err(|_| "Could not generate a secure pairing code.")?;
-    Ok(bytes)
 }

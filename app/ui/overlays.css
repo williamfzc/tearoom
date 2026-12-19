@@ -192,7 +192,7 @@ html, body, .app { overflow: hidden; }
 .bot-probe-row .helper-text { margin-top: 0; flex: 1 1 200px; min-width: 0; }
 .bot-probe-output { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-subtle); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.45; color: var(--muted); white-space: pre-wrap; word-break: break-word; max-height: 140px; overflow: auto; }
 @media (max-width: 768px) {
-  .side-peek.peek-overlay { inset: 0; width: 100%; height: 100dvh; border-left: 0; }
+  .side-peek.peek-overlay { inset: 0; width: 100%; height: 100%; border-left: 0; }
   .peek-bar-left > button { min-width: 44px; min-height: 44px; }
   .format-view[inert] { visibility: hidden; }
   .side-drawer-layer { position: fixed; inset: 0; width: 100%; height: 100dvh; z-index: 25; }

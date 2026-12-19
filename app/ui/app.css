@@ -15,7 +15,7 @@ body {
 .error { color: var(--danger); margin: var(--space-2) 0 0; font-size: var(--text-sm); max-width: var(--measure-ui); overflow-wrap: break-word; text-wrap: pretty; }
 .helper-text { margin: var(--space-1) 0 0; font-size: var(--text-xs); color: var(--faint); line-height: 1.4; max-width: var(--measure-ui); overflow-wrap: break-word; text-wrap: pretty; }
 button, input, textarea, select { font: inherit; color: inherit; }
-button { touch-action: manipulation; }
+button, .decision-option { touch-action: manipulation; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }

@@ -34,8 +34,27 @@ export interface SessionInfo {
   capabilities?: Partial<WorkspaceCapabilities> & { terminal?: boolean };
 }
 
+export type HttpErrorKind = "auth" | "off" | "network" | "http";
+
+export interface DisconnectInfo {
+  reason: "off" | "network";
+  message: string;
+}
+
+export class HttpTransportError extends Error {
+  readonly kind: HttpErrorKind;
+  readonly status?: number;
+  constructor(message: string, kind: HttpErrorKind, status?: number) {
+    super(message);
+    this.name = "HttpTransportError";
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
 const textEncoder = new TextEncoder();
 const unauthorizedListeners = new Set<(message: string) => void>();
+const disconnectListeners = new Set<(info: DisconnectInfo) => void>();
 let pinnedWorkspaceId: string | null = null;
 
 export function onUnauthorized(listener: (message: string) => void): () => void {
@@ -43,8 +62,25 @@ export function onUnauthorized(listener: (message: string) => void): () => void 
   return () => { unauthorizedListeners.delete(listener); };
 }
 
+export function onDisconnect(listener: (info: DisconnectInfo) => void): () => void {
+  disconnectListeners.add(listener);
+  return () => { disconnectListeners.delete(listener); };
+}
+
 function notifyUnauthorized(message: string) {
   for (const listener of unauthorizedListeners) listener(message);
+}
+
+function notifyDisconnect(info: DisconnectInfo) {
+  for (const listener of disconnectListeners) listener(info);
+}
+
+export function formatDisconnectMessage(error: unknown): string {
+  if (error instanceof HttpTransportError) {
+    if (error.kind === "off") return "Remote access is off on the desktop. Turn it on in Settings → Remote access, then retry.";
+    if (error.kind === "network") return "Connection lost to the desktop app. Check your network and retry.";
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function parseJsonSafe(res: Response): Promise<unknown> {
@@ -53,10 +89,20 @@ async function parseJsonSafe(res: Response): Promise<unknown> {
   try { return JSON.parse(text); } catch { return { error: text }; }
 }
 
+async function fetchSafe(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    const message = "Cannot reach the desktop app. Check your connection and try again.";
+    notifyDisconnect({ reason: "network", message });
+    throw new HttpTransportError(message, "network");
+  }
+}
+
 async function postJson<T>(url: string, body: unknown, notifyOn401 = true, sendWorkspaceId = true): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (sendWorkspaceId && pinnedWorkspaceId) headers["X-Tearoom-Workspace-Id"] = pinnedWorkspaceId;
-  const res = await fetch(url, {
+  const res = await fetchSafe(url, {
     method: "POST",
     credentials: "same-origin",
     headers,
@@ -65,8 +111,15 @@ async function postJson<T>(url: string, body: unknown, notifyOn401 = true, sendW
   const data = (await parseJsonSafe(res)) as { error?: string } | T;
   if (!res.ok) {
     const message = (data as { error?: string })?.error || `HTTP ${res.status}`;
-    if (res.status === 401 && notifyOn401) notifyUnauthorized(message);
-    throw new Error(message);
+    if (res.status === 401) {
+      if (notifyOn401) notifyUnauthorized(message);
+      throw new HttpTransportError(message, "auth", 401);
+    }
+    if (res.status === 503) {
+      notifyDisconnect({ reason: "off", message });
+      throw new HttpTransportError(message, "off", 503);
+    }
+    throw new HttpTransportError(message, "http", res.status);
   }
   return data as T;
 }
@@ -79,9 +132,16 @@ export function httpRpc<K extends keyof CommandArgs>(
 }
 
 export async function httpGetSession(): Promise<SessionInfo> {
-  const res = await fetch("/api/session", { credentials: "same-origin" });
+  const res = await fetchSafe("/api/session", { credentials: "same-origin" });
   const data = (await parseJsonSafe(res)) as SessionInfo & { error?: string };
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const message = data.error || `HTTP ${res.status}`;
+    if (res.status === 503) {
+      notifyDisconnect({ reason: "off", message });
+      throw new HttpTransportError(message, "off", 503);
+    }
+    throw new HttpTransportError(message, res.status === 401 ? "auth" : "http", res.status);
+  }
   pinnedWorkspaceId = data.paired && data.workspaceId ? data.workspaceId : null;
   return data;
 }

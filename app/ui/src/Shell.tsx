@@ -219,6 +219,8 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
         onRefresh={() => refresh({ forceAll: true })} onError={reportError} />}
       notice={<p id="workspace-notice" className="error workspace-notice" role="alert" hidden={!notice}>
         {notice}
+        {!actionError && readError && <button type="button" className="workspace-notice-action"
+          data-action="retry-connection" onClick={() => void refresh({ forceAll: true })}>Retry</button>}
         {!actionError && !readError && snapshot?.serviceError && <button type="button" className="workspace-notice-action"
           data-action="open-runtime-recovery" onClick={() => { navigate("settings", null); setRecoveryRequest((n) => n + 1); }}>Runtime &amp; recovery</button>}
       </p>}
