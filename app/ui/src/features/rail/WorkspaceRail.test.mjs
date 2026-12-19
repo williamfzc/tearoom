@@ -173,6 +173,7 @@ test("shows working task spinner, omits sub-row avatars and worker counts, and k
     },
     current: false, expanded: false, onToggle() {}, onSelect() {},
   }));
+  assert.match(needsCollapsed, /class="rail-item rail-project-item is-needs"/);
   assert.match(needsCollapsed, /live-dot is-needs/);
   assert.match(needsCollapsed, /class="rail-count-warn">1<\/span>/);
   assert.match(needsCollapsed, /class="rail-row-time"[^>]*>8m</);
@@ -437,6 +438,8 @@ test("ProjectRow supports Label grouping with pulse-ordered collapsible headers,
   assert.doesNotMatch(zaoshuSubhead, /class="rail-row-time"/, "open label group subhead omits duplicate timestamp");
   const alphaSubhead = html.slice(alphaIdx, html.indexOf("</button>", alphaIdx));
   assert.doesNotMatch(alphaSubhead, /class="rail-count-warn"/, "open label group subhead omits duplicate needs count");
+  assert.doesNotMatch(alphaSubhead, /\bis-needs\b/, "open label group subhead does not highlight while leaf row is visible");
+  assert.match(html.slice(alphaIdx, suiteIdx), /class="rail-task-item is-needs"/, "lowest visible leaf row lights up");
   assert.match(html.slice(zaoshuIdx, untaggedIdx), /class="rail-row-time"[^>]*>1d</);
   assert.match(html, /rail-task-item is-done/);
   assert.doesNotMatch(html, /class="rail-task-label"/, "leading rail-task-label pill must be removed");

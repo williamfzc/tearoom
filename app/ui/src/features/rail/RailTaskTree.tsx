@@ -214,7 +214,7 @@ export function RailTaskTree({ project, tasks, bots, hostKey, activeTaskId, view
         const extra = group.tasks.length - visible.length;
         return (
           <div key={group.key} className="rail-task-subgroup" data-rail-group={`label:${group.key}`}>
-            <button type="button" className="rail-task-subhead" aria-expanded={isOpen}
+            <button type="button" className={`rail-task-subhead${!isOpen && group.pulse.needs > 0 ? " is-needs" : ""}`} aria-expanded={isOpen}
               onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.key]: isOpen }))}>
               <Icon name="chevron" size={10} className="disclosure-chevron rail-subhead-chevron" />
               <span className="rail-task-sublabel">{group.label}</span>

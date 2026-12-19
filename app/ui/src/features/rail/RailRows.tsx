@@ -73,7 +73,7 @@ export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, ac
       <div className={`rail-row rail-project-row${current ? " is-current" : ""}${dragClass}`}
         data-rail-order-kind={drag?.orderKind} data-rail-order-key={drag?.orderKey}
         onPointerDown={drag?.onPointerDown} onClickCapture={drag?.onClickCapture}>
-        <button type="button" className="rail-item rail-project-item" data-project-id={project.id} data-host-key={hostKey}
+        <button type="button" className={`rail-item rail-project-item${showNeeds ? " is-needs" : ""}`} data-project-id={project.id} data-host-key={hostKey}
           aria-current={current ? "page" : undefined} onClick={onSelect}
           aria-label={signalLabel || hostLabel ? [project.title, hostLabel, signalLabel].filter(Boolean).join(", ") : undefined}>
           <span className="rail-item-icon" aria-hidden="true"><Icon name="project" size={14} /></span>
