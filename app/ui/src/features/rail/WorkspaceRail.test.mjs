@@ -427,6 +427,10 @@ test("ProjectRow supports Label grouping with pulse-ordered collapsible headers,
   assert.ok(alphaIdx > -1 && suiteIdx > -1 && zaoshuIdx > -1 && untaggedIdx > -1);
   assert.ok(alphaIdx < suiteIdx && suiteIdx < zaoshuIdx && zaoshuIdx < untaggedIdx, "label groups order needs -> working -> idle -> untagged");
   assert.match(html, /<button type="button" class="rail-task-subhead" aria-expanded="true">/);
+  const projectBtn = html.slice(html.indexOf('class="rail-item rail-project-item"'), html.indexOf("</button>", html.indexOf('class="rail-item rail-project-item"')));
+  assert.doesNotMatch(projectBtn, /class="rail-row-time"/, "expanded project row omits duplicate timestamp");
+  const zaoshuSubhead = html.slice(zaoshuIdx, html.indexOf("</button>", zaoshuIdx));
+  assert.doesNotMatch(zaoshuSubhead, /class="rail-row-time"/, "open label group subhead omits duplicate timestamp");
   assert.match(html.slice(alphaIdx, suiteIdx), /class="rail-count-warn">1<\/span>/);
   assert.match(html.slice(zaoshuIdx, untaggedIdx), /class="rail-row-time"[^>]*>1d</);
   assert.match(html, /rail-task-item is-done/);

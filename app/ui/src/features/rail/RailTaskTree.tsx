@@ -222,7 +222,7 @@ export function RailTaskTree({ project, tasks, bots, hostKey, activeTaskId, view
                 ? <><span className="live-dot is-needs" aria-hidden="true" /><span className="rail-count-warn">{group.pulse.needs}</span></>
                 : group.pulse.working > 0 && !isOpen
                   ? <Icon name="spinner" size={10} className="spin-icon rail-project-spinner" />
-                  : group.pulse.working === 0 && group.pulse.latestAt
+                  : !isOpen && group.pulse.working === 0 && group.pulse.latestAt
                     ? <LiveTime at={group.pulse.latestAt} compact className="rail-row-time" />
                     : null}
             </button>
