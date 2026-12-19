@@ -3,7 +3,7 @@ name = "tearoom"
 version = "0.5.0"
 edition = "2021"
 description = "A local-first multi-agent workspace built on herdr-core for coordinating AI coding Bots, Projects, Tasks, and isolated Workers"
-license = "MIT"
+license = "Apache-2.0"
 repository = "https://github.com/williamfzc/tearoom"
 keywords = ["herdr-core", "ai-agents", "multi-agent", "coding-agent", "local-first"]
 

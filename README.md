@@ -8,7 +8,7 @@
     <a href="https://github.com/williamfzc/tearoom/actions/workflows/test.yml"><img src="https://github.com/williamfzc/tearoom/actions/workflows/test.yml/badge.svg" alt="Test" /></a>
     <a href="docs/architecture/status.md"><img src="https://img.shields.io/badge/Status-Experimental%20(pre--1.0)-f59e0b" alt="Status: Experimental (pre-1.0)" /></a>
     <a href="https://github.com/herdrdev/herdr-core"><img src="https://img.shields.io/badge/Powered%20by-herdr--core-18181b" alt="Powered by herdr-core" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache-2.0" /></a>
   </p>
 </div>
 
@@ -180,4 +180,4 @@ make check-browser  # Playwright Chromium desktop renderer checks
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)
