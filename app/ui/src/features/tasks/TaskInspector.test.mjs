@@ -20,6 +20,9 @@ let ActiveWorkers;
 let TaskWorkers;
 let TaskWaitStrip;
 let cacheAttachmentPreview;
+let extractLinks;
+let TaskLinks;
+let FilePreviewDrawer;
 
 before(async () => {
   if (!globalThis.location) {
@@ -55,6 +58,9 @@ before(async () => {
   ({ ActiveWorkers, TaskWorkers } = await server.ssrLoadModule("/src/features/tasks/ActiveWorkers.tsx"));
   ({ TaskWaitStrip } = await server.ssrLoadModule("/src/features/tasks/TaskWaitStrip.tsx"));
   ({ cacheAttachmentPreview } = await server.ssrLoadModule("/src/components/Attachments.tsx"));
+  ({ extractLinks } = await server.ssrLoadModule("/src/features/tasks/linkExtract.ts"));
+  ({ TaskLinks } = await server.ssrLoadModule("/src/features/tasks/TaskLinks.tsx"));
+  ({ FilePreviewDrawer } = await server.ssrLoadModule("/src/components/MediaPreview.tsx"));
 });
 
 after(() => server.close());
@@ -254,4 +260,79 @@ test("TaskDetailSections renders inline image thumbnail in pending note card usi
   const src = readFileSync(fileURLToPath(new URL("./TaskInspector.tsx", import.meta.url)), "utf8");
   assert.match(src, /attachments:\s*attachments as AttachmentRef\[\]/);
   assert.match(src, /attachments:\s*item\.attachments/);
+});
+
+test("extractLinks deduplicates Goal and Record URLs, keeps Markdown labels, and tracks sources", () => {
+  const description = "See [Tearoom Docs](https://example.com/docs) and https://example.com/plain.";
+  const records = [
+    { seq: 2, author: "bot-pi", at: "2026-12-19T00:00:00Z", content: { text: "Dup https://example.com/docs and [https://example.com/bare](https://example.com/bare)" } },
+    { seq: 5, author: "owner", at: "2026-12-19T00:01:00Z", content: { ask: { text: "Check https://en.wikipedia.org/wiki/Rust_(programming_language)." } } },
+    { seq: 6, author: "bot-codex", at: "2026-12-19T00:02:00Z", content: { text: "```sh\ncurl https://ignored.example.com/in-code\n```" } },
+  ];
+  const links = extractLinks(description, records);
+  assert.equal(links.length, 4);
+  const docs = links.find((l) => l.url === "https://example.com/docs");
+  assert.ok(docs);
+  assert.equal(docs.title, "Tearoom Docs");
+  assert.equal(docs.count, 2);
+  assert.equal(docs.firstSeq, 2);
+  assert.equal(docs.lastSeq, 2);
+  assert.equal(docs.sources.length, 2);
+  const bare = links.find((l) => l.url === "https://example.com/bare");
+  assert.ok(bare);
+  assert.equal(bare.title, undefined);
+  const wiki = links.find((l) => l.url === "https://en.wikipedia.org/wiki/Rust_(programming_language)");
+  assert.ok(wiki);
+  assert.equal(links.some((l) => l.url.includes("ignored.example.com")), false);
+});
+
+test("TaskDetailSections renders Links tab count and TaskLinks renders safe cards with source jump and browser link", () => {
+  const records = [
+    { seq: 12, author: "bot-pi", at: "2026-12-19T00:00:00Z", content: { text: "Ref [Spec](https://example.com/spec)" } },
+  ];
+  const sectionHtml = renderToStaticMarkup(React.createElement(TaskDetailSections, {
+    task: sampleTask,
+    links: { tasks: [] },
+    records,
+    workers: [],
+    bots: sampleBots,
+    onReply: noop,
+    onOpenFile: noop,
+    mutate: noopAsync,
+    renderFiles: () => null,
+  }));
+  assert.match(sectionHtml, /id="task-tab-3"[^>]*>Links 1<\/button>/);
+  assert.match(sectionHtml, /id="task-panel-3"/);
+
+  const extracted = extractLinks(sampleTask.description, records);
+  const linksHtml = renderToStaticMarkup(React.createElement(TaskLinks, {
+    taskId: sampleTask.id,
+    links: extracted,
+    bots: sampleBots,
+    onJumpToSeq: noop,
+    onOpenFile: noop,
+  }));
+  assert.match(linksHtml, /class="link-card-title">Spec<\/span>/);
+  assert.match(linksHtml, /class="link-source-btn"[^>]*>@pi · e12<\/button>/);
+  assert.match(linksHtml, /<a class="link-open-btn" href="https:\/\/example\.com\/spec" target="_blank" rel="noopener noreferrer"/);
+
+  const drawerHtml = renderToStaticMarkup(React.createElement(FilePreviewDrawer, {
+    target: {
+      scope: "link",
+      id: sampleTask.id,
+      file: "https://example.com/spec",
+      url: "https://example.com/spec",
+      title: "Spec",
+      domain: "example.com",
+      description: "Summary text",
+      sourceLabel: "@pi · e12",
+    },
+    full: false,
+    onToggleFull: noop,
+    onClose: noop,
+  }));
+  assert.match(drawerHtml, /class="preview-card link-preview-card"/);
+  assert.match(drawerHtml, /Summary text/);
+  assert.match(drawerHtml, /href="https:\/\/example\.com\/spec" target="_blank" rel="noopener noreferrer">Open in browser<\/a>/);
+  assert.doesNotMatch(drawerHtml, /<iframe/);
 });

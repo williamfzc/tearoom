@@ -11,7 +11,19 @@ import { RichText } from "./RichText";
 
 export type PreviewTarget =
   | { scope: "task" | "project"; id: string; file: string; mime?: string; title?: string }
-  | { scope: "inline"; id: string; file: string; title: string; markdown: string };
+  | { scope: "inline"; id: string; file: string; title: string; markdown: string }
+  | {
+    scope: "link";
+    id: string;
+    file: string;
+    url: string;
+    title: string;
+    domain?: string;
+    siteName?: string;
+    description?: string;
+    sourceLabel?: string;
+    error?: string;
+  };
 
 const PREVIEWABLE = /\.(png|jpe?g|gif|webp|svg|html?|md|markdown|txt|log|json|mp4|webm)$/i;
 export function fileName(file: string | { name?: string; path?: string; file?: string }) { return typeof file === "string" ? file : file.name || file.path || file.file || ""; }
@@ -25,6 +37,11 @@ function useFilePreview(target: PreviewTarget | null, enabled: boolean) {
   const mime = target && "mime" in target ? target.mime : undefined;
   useEffect(() => {
     if (!enabled || !target) return;
+    if (target.scope === "link") {
+      setError("");
+      setResult(null);
+      return;
+    }
     if (target.scope === "inline") {
       setError("");
       setResult({ kind: "text", file: target.file, text: target.markdown });
@@ -87,12 +104,34 @@ export function FilePreviewDrawer({ target, full, onToggleFull, onClose }: {
       <span className="drawer-name mono">{target?.title || target?.file || "Preview"}</span>
       {target?.scope === "task" && transport.capabilities.openFiles && <button type="button" className="drawer-action"
         onClick={() => transport.taskFilesOpen({ task: target.id }).catch(() => {})}>Open folder</button>}
+      {target?.scope === "link" && /^https?:\/\//i.test(target.url) && <a className="drawer-action link-drawer-open"
+        href={target.url} target="_blank" rel="noopener noreferrer">Open in browser</a>}
     </div>
     <div className="drawer-preview-body">
-      {target && (error ? <p className="error">{error}</p> : !result ? <span className="inline-loading"><Icon name="spinner" size={14} className="spin-icon" />Loading preview…</span>
-        : <PreviewBody data={result} taskId={target.id} appearance={appearance} />)}
+      {target && (target.scope === "link"
+        ? <LinkPreviewBody target={target} />
+        : error ? <p className="error">{error}</p> : !result ? <span className="inline-loading"><Icon name="spinner" size={14} className="spin-icon" />Loading preview…</span>
+          : <PreviewBody data={result} taskId={target.id} appearance={appearance} />)}
     </div>
   </aside>;
+}
+
+function LinkPreviewBody({ target }: { target: Extract<PreviewTarget, { scope: "link" }> }) {
+  const safeUrl = /^https?:\/\//i.test(target.url) ? target.url : "";
+  return <div className="preview-card link-preview-card">
+    <div className="link-preview-meta">
+      <Icon name="globe" size={14} className="link-card-icon" />
+      <span>{target.siteName || target.domain || target.url}</span>
+      {target.sourceLabel && <span className="link-preview-source">· {target.sourceLabel}</span>}
+    </div>
+    <h2 className="link-preview-title">{target.title}</h2>
+    {target.description && <p className="link-preview-desc">{target.description}</p>}
+    {target.error && <p className="helper-text">Preview unavailable: {target.error}</p>}
+    <p className="link-preview-url mono">{target.url}</p>
+    {safeUrl && <div className="link-preview-actions">
+      <a className="primary link-preview-cta" href={safeUrl} target="_blank" rel="noopener noreferrer">Open in browser</a>
+    </div>}
+  </div>;
 }
 
 function PreviewBody({ data, taskId, appearance }: { data: FilePreview; taskId: string; appearance: string }) {

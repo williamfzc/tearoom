@@ -55,6 +55,7 @@ pub async fn desktop_dispatch(Path(command): Path<String>, body: Bytes) -> ApiRe
             | "worker_stop"
             | "project_file_preview"
             | "task_file_preview"
+            | "link_preview"
             | "panel_info"
             | "runtime_status"
             | "runtime_cleanup_orphan"

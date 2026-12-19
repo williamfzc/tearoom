@@ -105,6 +105,7 @@ mod desktop {
             scoped_files::task_attachment_upload,
             scoped_files::project_file_preview,
             scoped_files::task_file_preview,
+            scoped_files::link_preview,
             terminal::panel_info,
             terminal::attach_panel,
             terminal::terminal_write,

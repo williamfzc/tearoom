@@ -30,6 +30,7 @@ const paths: Record<string, string> = {
   filter: "M4 6h16M7 12h10M10 18h4",
   layers: "M12 3 3 7.5 12 12l9-4.5L12 3ZM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5",
   sidebar: "M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM9 3v18",
+  globe: "M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18",
 };
 const fills: Record<string, string> = {
   progress: "M12 6.5a5.5 5.5 0 0 1 0 11Z",
@@ -44,6 +45,7 @@ const circles: Record<string, [number, number, number][]> = {
   done: [[12, 12, 9]],
   canceled: [[12, 12, 9]],
   clock: [[12, 12, 9]],
+  globe: [[12, 12, 9]],
 };
 const dots: Record<string, [number, number, number][]> = {
   alert: [[12, 16, 1]],
@@ -57,7 +59,7 @@ export type IconName =
   | "done" | "canceled" | "attach" | "send" | "reply" | "spinner"
   | "expand" | "collapse" | "reset" | "menu" | "project"
   | "phone" | "cpu" | "pulse" | "clock" | "edit"
-  | "stop" | "grip" | "arrow-up" | "arrow-down" | "filter" | "layers" | "sidebar";
+  | "stop" | "grip" | "arrow-up" | "arrow-down" | "filter" | "layers" | "sidebar" | "globe";
 
 function syncSpinner(node: SVGSVGElement | null) {
   node?.getAnimations().forEach((animation) => { animation.startTime = 0; });

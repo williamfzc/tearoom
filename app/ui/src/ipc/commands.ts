@@ -6,6 +6,18 @@ import type {
   ScopedFiles, TaskDetail, TerminalEvent, ThemeConfig, WorkerDto, WorkerPolicy, WorkspaceSnapshot,
 } from "./types";
 
+export interface LinkPreview {
+  url: string;
+  finalUrl?: string;
+  domain: string;
+  title?: string | null;
+  description?: string | null;
+  siteName?: string | null;
+  ok: boolean;
+  nonHtml?: boolean;
+  error?: string;
+}
+
 export interface CommandArgs {
   workspace_snapshot: undefined;
   theme_update: { appearance?: string; theme?: string };
@@ -49,6 +61,7 @@ export interface CommandArgs {
   task_attachment_upload: { task: Id; name: string; mime: string; data: string };
   project_file_preview: { project: Id; file: string; mime?: string };
   task_file_preview: { task: Id; file: string; mime?: string };
+  link_preview: { url: string };
   panel_info: PanelTarget & { includeContext?: boolean };
   attach_panel: PanelTarget & { cols: number; rows: number; on: ChannelRef<TerminalEvent> | string };
   terminal_write: { session: number; data: string };
@@ -143,6 +156,7 @@ export interface CommandResult {
   bot_file_read: FileContent;
   project_file_preview: FilePreview;
   task_file_preview: FilePreview;
+  link_preview: LinkPreview;
   wake_create: RecordDto;
   wake_show: ProjectWake;
   queue_enqueue: QueuedMessageDto;

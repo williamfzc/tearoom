@@ -6,6 +6,8 @@ pub mod bot_commands;
 pub mod cli_runner;
 pub mod dashboard;
 mod dashboard_cards;
+pub mod link_preview;
+mod link_preview_html;
 pub mod project_commands;
 pub mod queue_commands;
 pub mod runtime_commands;

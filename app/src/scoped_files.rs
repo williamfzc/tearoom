@@ -54,3 +54,8 @@ pub async fn task_file_preview(
 ) -> Result<Value, String> {
     ws::task_file_preview(task, file, mime).await
 }
+
+#[tauri::command]
+pub async fn link_preview(url: String) -> Result<Value, String> {
+    tearoom::workspace::link_preview::link_preview(url).await
+}

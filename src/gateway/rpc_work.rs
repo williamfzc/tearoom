@@ -4,7 +4,7 @@ use super::rpc::{blocking, map_res, parse_args};
 use super::rpc_args::*;
 use super::rpc_args_work::*;
 use crate::workspace::{
-    project_commands, runtime_commands, scoped_files, task_commands, terminal_target,
+    link_preview, project_commands, runtime_commands, scoped_files, task_commands, terminal_target,
     wake_commands, worker_commands,
 };
 use axum::http::StatusCode;
@@ -171,6 +171,13 @@ pub async fn dispatch_secondary(command: &str, payload: Value) -> Option<ApiResu
                 Err(e) => return Some(Err(e)),
             };
             map_res(scoped_files::task_file_preview(a.task, a.file, a.mime).await)
+        }
+        "link_preview" => {
+            let a: LinkPreviewArgs = match parse_args(payload) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            map_res(link_preview::link_preview(a.url).await)
         }
         "panel_info" => {
             let a: PanelInfoArgs = match parse_args(payload) {
