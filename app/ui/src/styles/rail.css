@@ -209,6 +209,12 @@
 .rail-task-item.is-done { color: var(--faint); }
 .rail-task-item.is-done .rail-task-indicator { opacity: 0.7; }
 .rail-task-indicator { width: 12px; height: 12px; display: inline-grid; place-items: center; flex: none; }
+.rail-task-label {
+  flex: none; max-width: 68px; height: 16px; padding: 0 4px;
+  border-radius: var(--radius-sm); background: var(--surface-subtle);
+  color: var(--faint); font-size: var(--text-2xs); font-weight: 500; line-height: 16px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .rail-task-more { align-self: flex-start; border: 0; background: transparent; padding: 3px var(--space-2); font-size: var(--text-2xs); color: var(--faint); cursor: pointer; border-radius: var(--radius-sm); }
 .rail-task-more:hover { color: var(--muted); background: var(--hover); }
 

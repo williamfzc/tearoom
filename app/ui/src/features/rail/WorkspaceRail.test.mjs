@@ -306,7 +306,34 @@ test("ProjectRow supports Label grouping with pulse-ordered collapsible headers,
   assert.match(html.slice(alphaIdx, suiteIdx), /class="rail-count-warn">1<\/span>/);
   assert.match(html.slice(zaoshuIdx, untaggedIdx), /class="rail-row-time"[^>]*>1d</);
   assert.match(html, /rail-task-item is-done/);
+  assert.doesNotMatch(html, /class="rail-task-label"/, "label-grouped rows should not duplicate the group subhead");
   assert.match(html, /\+1 more/);
+});
+
+test("flat recency task rows render the first non-empty tag as a leading label badge before the title", () => {
+  const project = {
+    id: "p-tags",
+    title: "Core",
+    tasks: [
+      mkTask({ id: "t-tagged", number: 1, title: "Fix header", status: "todo", tags: ["  ", "ui", "ux"] }),
+      mkTask({ id: "t-untagged", number: 2, title: "Plain task", status: "todo", tags: [] }),
+    ],
+  };
+  const html = renderToStaticMarkup(React.createElement(ProjectRow, {
+    project, current: true, expanded: true, taskView: { groupBy: "time", showDone: false },
+    onToggle() {}, onSelect() {},
+  }));
+  const sliceRow = (id) => {
+    const start = html.indexOf(`data-rail-task-id="${id}"`);
+    return html.slice(start, html.indexOf("</button>", start));
+  };
+  const taggedRow = sliceRow("t-tagged");
+  const labelIdx = taggedRow.indexOf('<span class="rail-task-label">ui</span>');
+  const titleIdx = taggedRow.indexOf('<span class="rail-task-title">Fix header</span>');
+  assert.ok(labelIdx > -1 && titleIdx > -1 && labelIdx < titleIdx, "leading label must appear before task title");
+  assert.doesNotMatch(taggedRow, />ux</);
+  const untaggedRow = sliceRow("t-untagged");
+  assert.doesNotMatch(untaggedRow, /rail-task-label/);
 });
 
 test("rail ordering reorders keys cleanly, preserves unknown new items, and marks multi-item rows draggable", () => {

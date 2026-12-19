@@ -1,5 +1,5 @@
 // Expandable Project Task tree and view options in the left rail.
-// Defaults to a flat recency list with trailing relative times; optional Label grouping remains behind the filter menu.
+// Defaults to a flat recency list with optional leading label pill and trailing relative times; optional Label grouping remains behind the filter menu.
 import { useState } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { Icon } from "../../components/Icon";
@@ -121,9 +121,9 @@ export function RailTaskViewMenu({ view, onChange }: {
   );
 }
 
-function RailTaskItem({ task, bots, hostKey, activeTaskId, onOpenTask, onSelect }: {
+function RailTaskItem({ task, bots, hostKey, activeTaskId, showLabel = true, onOpenTask, onSelect }: {
   task: TaskSummary; bots: BotSummary[]; hostKey?: HostKey; activeTaskId?: string | null;
-  onOpenTask?: (taskId: string) => void; onSelect: () => void;
+  showLabel?: boolean; onOpenTask?: (taskId: string) => void; onSelect: () => void;
 }) {
   const taskNeeds = taskNeedsYou(task);
   const progress = taskProgress(task);
@@ -133,6 +133,7 @@ function RailTaskItem({ task, bots, hostKey, activeTaskId, onOpenTask, onSelect 
   const actorState = taskNeeds ? "needs" : taskWorking ? "working" : "idle";
   const actors = taskNeeds || taskWorking ? taskActorNames(task, bots, actorState) : [];
   const label = taskNeeds ? "Needs you" : isDone ? "Done" : progress.label;
+  const firstTag = showLabel ? (task.tags || []).find((t) => t.trim())?.trim() || "" : "";
   const active = activeTaskId === task.id;
   const updatedAt = task.latestActivity?.at || task.updated || task.created;
   const openAction = () => (onOpenTask ? onOpenTask(task.id) : onSelect());
@@ -152,6 +153,7 @@ function RailTaskItem({ task, bots, hostKey, activeTaskId, onOpenTask, onSelect 
                 ? <Icon name="progress" size={12} />
                 : <span className={`live-dot is-${dotTone}`} />}
         </span>
+        {firstTag && <span className="rail-task-label">{firstTag}</span>}
         <span className="rail-task-title">{task.title}</span>
         {!taskNeeds && !taskWorking && <LiveTime at={updatedAt} compact className="rail-row-time" />}
       </button>
@@ -224,7 +226,7 @@ export function RailTaskTree({ project, tasks, bots, hostKey, activeTaskId, view
                 {visible.map((task) => (
                   <li key={task.id}>
                     <RailTaskItem task={task} bots={bots} hostKey={hostKey}
-                      activeTaskId={activeTaskId} onOpenTask={onOpenTask} onSelect={onSelect} />
+                      activeTaskId={activeTaskId} showLabel={false} onOpenTask={onOpenTask} onSelect={onSelect} />
                   </li>
                 ))}
               </ul>

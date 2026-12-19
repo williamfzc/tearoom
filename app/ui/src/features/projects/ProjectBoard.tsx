@@ -12,7 +12,6 @@ import { transport } from "../../ipc/transport";
 import { needsYouLabel, taskStatusLabels } from "../../presentation";
 import { taskNeedReasons, taskNeedsYou, taskProgress, type TaskProgress } from "../../state/taskProgress";
 import type { BotSummary, LatestActivity, ProjectSummary, TaskSummary } from "../../ipc/types";
-import { ProjectTrackStrip } from "./ProjectTrackStrip";
 
 interface BoardTask extends Omit<TaskSummary, "latestActivity"> {
   status_note?: string;
@@ -278,11 +277,9 @@ export function ProjectBoard(props: Props) {
   useEffect(() => { onFilterStateChange?.(activeFilterCount); }, [activeFilterCount, onFilterStateChange]);
   const update = (next: Filters) => { boardFilters.set(boardKey, next); setFilters(next); };
   const toggleTag = (tag: string) => { const next = filters.tag === tag ? "all" : tag; update({ ...filters, tag: next }); if (next !== "all") onFiltersOpenChange?.(true); };
-  const toggleTrack = (tag: string) => update({ ...filters, tag: filters.tag === tag ? "all" : tag });
   const clear = () => { boardFilters.delete(boardKey); setFilters(emptyFilters); };
   return <section className="task-board">
     {filtersOpen && <TaskFilters tasks={tasks} value={filters} activeCount={activeFilterCount} update={update} onClear={clear} onClose={() => onFiltersOpenChange?.(false)} />}
-    {tasks.length > 0 && <ProjectTrackStrip tasks={tasks} activeTag={filters.tag} onSelectTag={toggleTrack} />}
     {tasks.length === 0
       ? !(project.openWakes || []).length && <div className="empty-panel"><p className="muted">
         {bots.length ? "No Tasks yet. Create a Task above or instruct a Bot from the left rail."
