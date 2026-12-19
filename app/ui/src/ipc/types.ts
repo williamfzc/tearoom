@@ -113,7 +113,8 @@ export interface WorkspaceSnapshot {
 
 export type AskOption = string | { label: string; description?: string; recommended?: boolean };
 export type AskQuestion = { question: string; options?: AskOption[] };
-export type OpenAsk = { seq: number; author: Id; text: string; options?: AskOption[]; questions?: AskQuestion[] };
+export type PolicyRequestPatch = { defaultAgent?: string; allow?: string[]; deny?: string[]; models?: Record<string, string | null> };
+export type OpenAsk = { seq: number; author: Id; text: string; options?: AskOption[]; questions?: AskQuestion[]; policy_request?: PolicyRequestPatch };
 export interface LatestActivity {
   kind: string;
   agent?: string;
@@ -136,6 +137,7 @@ export type RecordContent = string | {
   type?: string;
   mentions?: string[];
   ask?: { options?: AskOption[]; questions?: AskQuestion[] };
+  policy_request?: PolicyRequestPatch;
   wake?: Record<string, unknown>;
   [key: string]: unknown;
 };

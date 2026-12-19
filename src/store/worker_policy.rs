@@ -2,8 +2,12 @@
 //! runtimes are separate; this module only admits commands that spawn Workers.
 #[path = "worker_cooldown.rs"]
 mod worker_cooldown;
+#[path = "worker_policy_request.rs"]
+mod worker_policy_request;
 pub(crate) use worker_cooldown::record_cooldown_from_text_tx;
 pub use worker_cooldown::{detect_quota_limit, AgentCooldown, DEFAULT_COOLDOWN_SECS};
+pub(crate) use worker_policy_request::apply_owner_policy_approval_tx;
+pub use worker_policy_request::{WorkerPolicyPatch, POLICY_APPROVE_LABEL, POLICY_REJECT_LABEL};
 
 use super::streams::{append_tx, Stream};
 use super::Store;
@@ -250,41 +254,8 @@ impl Store {
     }
 
     pub fn save_worker_policy(&self, policy: &mut WorkerPolicy, actor: &str) -> Result<()> {
-        let mut seen = std::collections::HashSet::new();
-        for id in policy.agents.keys().chain(policy.priority.iter()) {
-            if canonical_agent(id) != Some(id.as_str()) {
-                bail!("invalid Worker Agent ID: {id:?}");
-            }
-        }
-        for id in &policy.priority {
-            if !policy.agents.contains_key(id) {
-                bail!("priority Agent {id:?} is not configured");
-            }
-            if !seen.insert(id) {
-                bail!("duplicate priority Agent: {id:?}");
-            }
-        }
-        policy.reconcile_priority();
-        if policy.allowed_agents().is_empty() {
-            bail!("at least one Worker Agent must be enabled");
-        }
-        for rule in policy.agents.values_mut() {
-            rule.model = rule
-                .model
-                .take()
-                .map(|model| model.trim().to_owned())
-                .filter(|model| !model.is_empty());
-        }
-        let value = serde_json::to_string(policy)?;
         let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO workspace_settings(key,value_json,updated_at,updated_by)
-             VALUES('worker_policy',?1,?2,?3)
-             ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,
-               updated_at=excluded.updated_at,updated_by=excluded.updated_by",
-            params![value, Utc::now().to_rfc3339(), actor],
-        )?;
-        Ok(())
+        save_worker_policy_tx(&conn, policy, actor)
     }
 
     pub fn validate_worker_command(&self, command: &[String], enforced: bool) -> Result<String> {
@@ -302,6 +273,47 @@ impl Store {
         }
         self.save_worker_policy(&mut policy, "owner").unwrap();
     }
+}
+
+pub(super) fn save_worker_policy_tx(
+    conn: &Connection,
+    policy: &mut WorkerPolicy,
+    actor: &str,
+) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for id in policy.agents.keys().chain(policy.priority.iter()) {
+        if canonical_agent(id) != Some(id.as_str()) {
+            bail!("invalid Worker Agent ID: {id:?}");
+        }
+    }
+    for id in &policy.priority {
+        if !policy.agents.contains_key(id) {
+            bail!("priority Agent {id:?} is not configured");
+        }
+        if !seen.insert(id) {
+            bail!("duplicate priority Agent: {id:?}");
+        }
+    }
+    policy.reconcile_priority();
+    if policy.allowed_agents().is_empty() {
+        bail!("at least one Worker Agent must be enabled");
+    }
+    for rule in policy.agents.values_mut() {
+        rule.model = rule
+            .model
+            .take()
+            .map(|model| model.trim().to_owned())
+            .filter(|model| !model.is_empty());
+    }
+    let value = serde_json::to_string(policy)?;
+    conn.execute(
+        "INSERT INTO workspace_settings(key,value_json,updated_at,updated_by)
+         VALUES('worker_policy',?1,?2,?3)
+         ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,
+           updated_at=excluded.updated_at,updated_by=excluded.updated_by",
+        params![value, Utc::now().to_rfc3339(), actor],
+    )?;
+    Ok(())
 }
 
 pub fn canonical_agent(program: &str) -> Option<&'static str> {

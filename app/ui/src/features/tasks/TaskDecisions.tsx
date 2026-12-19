@@ -26,6 +26,7 @@ export function TaskDecisions({ task, bots, links, mutate }: {
             question={ask.text}
             options={ask.options || []}
             questions={ask.questions}
+            policyRequest={Boolean(ask.policy_request)}
             links={links}
             onSubmit={(text) => mutate(() => transport.taskNote({
               task: task.id,

@@ -162,6 +162,7 @@ export function ThreadAskDock({
               question={question}
               options={Array.isArray(activeAsk.options) ? activeAsk.options : []}
               questions={Array.isArray(activeAsk.questions) ? activeAsk.questions : undefined}
+              policyRequest={Boolean(activeAsk.policy_request)}
               links={links}
               hideHeader
               onSubmit={(text) => act(() => transport.projectSend({

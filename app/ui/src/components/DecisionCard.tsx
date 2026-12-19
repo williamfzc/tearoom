@@ -28,6 +28,7 @@ export interface DecisionCardProps {
   question: string;
   options?: AskOption[];
   questions?: AskQuestion[];
+  policyRequest?: boolean;
   links?: TaskLinkProps;
   hideHeader?: boolean;
   onSubmit: (answer: string) => Promise<boolean>;
@@ -79,6 +80,7 @@ export function DecisionCard({
   question,
   options,
   questions,
+  policyRequest = false,
   links,
   hideHeader = false,
   onSubmit,
@@ -148,7 +150,7 @@ export function DecisionCard({
         <div className="decision-head">
           <span className="live-dot is-needs" aria-hidden="true" />
           <span className="decision-author">{authorLabel}</span>
-          <span className="decision-tag">Needs your answer</span>
+          <span className="decision-tag">{policyRequest ? "Policy request" : "Needs your answer"}</span>
           {multi && <span className="decision-progress">{activeIndex + 1} / {items.length}</span>}
         </div>
       )}

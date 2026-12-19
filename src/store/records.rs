@@ -12,6 +12,7 @@ use super::record_effects::{apply_wake_effects, apply_wake_firing, enqueue_menti
 use super::streams::{append_tx, used_key_tx, Stream};
 use super::task_events::with_woke_recipients;
 use super::tasks::resolve_task_tx;
+use super::worker_policy::apply_owner_policy_approval_tx;
 use super::Store;
 use crate::core::{AppendRequest, Record, RUNTIME_AUTHOR, WAKE_EVENT_TYPE};
 use anyhow::{bail, Result};
@@ -72,6 +73,7 @@ impl Store {
             }
             apply_wake_firing(tx, &project, &value)?;
             apply_wake_effects(tx, &project.id, &appended.record, &value)?;
+            apply_owner_policy_approval_tx(tx, Stream::Project, &project.id, &appended.record, &value)?;
             enqueue_mentions(tx, &project, &appended.record, &value)?;
         }
         Ok(appended.record)
@@ -172,6 +174,9 @@ impl Store {
             ..req
         };
         let appended = append_tx(tx, Stream::Task, &task.id, req)?;
+        if appended.fresh {
+            apply_owner_policy_approval_tx(tx, Stream::Task, &task.id, &appended.record, &value)?;
+        }
         if appended.fresh && !seen.is_empty() {
             let value: Value = serde_json::from_str(appended.record.content.get())?;
             let text = value

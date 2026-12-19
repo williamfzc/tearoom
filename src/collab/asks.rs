@@ -126,6 +126,9 @@ fn open_asks(records: &[Record]) -> Vec<Value> {
             {
                 item.insert("questions".into(), questions.clone());
             }
+            if let Some(policy_request) = value.get("policy_request").filter(|v| v.is_object()) {
+                item.insert("policy_request".into(), policy_request.clone());
+            }
             open.push(Value::Object(item));
         }
     }
