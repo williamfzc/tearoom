@@ -146,6 +146,16 @@ h4.md-h { font-size: var(--text-sm); color: var(--muted); }
 }
 .attachment-thumb:hover .attachment-thumb-remove, .attachment-thumb:focus-within .attachment-thumb-remove, .attachment-thumb-remove:focus-visible { opacity: 1; }
 .attachment-thumb-remove:hover { background: var(--hover); color: var(--ink); }
+.attachment-inline-thumb {
+  display: inline-flex; align-items: center; justify-content: center;
+  max-width: 220px; max-height: 160px; padding: 0; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface); cursor: zoom-in;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+.attachment-inline-thumb:hover { border-color: var(--border-strong); }
+.attachment-inline-thumb.is-loading { width: 96px; height: 64px; color: var(--muted); cursor: default; }
+.attachment-inline-thumb-img { display: block; max-width: 220px; max-height: 160px; width: auto; height: auto; object-fit: cover; }
 
 .wait-strip {
   display: grid; gap: var(--space-2); margin-top: var(--space-3);

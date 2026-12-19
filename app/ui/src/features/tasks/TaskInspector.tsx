@@ -215,7 +215,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     <TaskWaitStrip projectId={projectId} waitingWake={waitingWake} bots={bots}
       onWakeTerminal={onWakeTerminal} onRefresh={onRefresh} onError={onError} />
     <TaskBotThreads sessions={botSessions} bots={bots} onBotTerminal={onBotTerminal} />
-    <TaskDetailSections hostKey={hostKey} task={task} loading={loading} links={{ tasks, onTask }} records={records} workers={workers} bots={bots} onReply={onReply} onOpenFile={onOpenFile} onTerminal={onTerminal} mutate={mutate} renderFiles={() => files} pendingNotes={reconcilePendingMessages(pendingNotes.filter((item) => item.task === task.id), records).map((item) => ({ key: item.key, text: pendingDisplayText(item), seq: item.settledSeq }))} />
+    <TaskDetailSections hostKey={hostKey} task={task} loading={loading} links={{ tasks, onTask }} records={records} workers={workers} bots={bots} onReply={onReply} onOpenFile={onOpenFile} onTerminal={onTerminal} mutate={mutate} renderFiles={() => files} pendingNotes={reconcilePendingMessages(pendingNotes.filter((item) => item.task === task.id), records).map((item) => ({ key: item.key, text: pendingDisplayText(item), attachments: item.attachments, seq: item.settledSeq }))} />
   </div><div className="task-composer-dock">
     <ComposerQueueTray
       scope="task"
@@ -249,7 +249,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
           } catch (error) { setPendingQueue((items) => items.filter((entry) => entry.item.id !== key)); onError(error); throw error; }
           return;
         }
-        setPendingNotes((items) => [...items, { task: task.id, key, text, attachmentCount: attachments.length, replyTo, baselineSeq }]);
+        setPendingNotes((items) => [...items, { task: task.id, key, text, attachments: attachments as AttachmentRef[], attachmentCount: attachments.length, replyTo, baselineSeq }]);
         try {
           const saved = await transport.taskNote({ task: task.id, text, to: to?.length ? to : undefined, replyTo, attachments: attachments as AttachmentRef[], followUp, idempotencyKey: key });
           if (saved && typeof saved === "object" && "seq" in saved && typeof saved.seq === "number") setPendingNotes((items) => items.map((item) => item.key === key ? { ...item, settledSeq: saved.seq as number } : item));

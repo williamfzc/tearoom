@@ -19,6 +19,24 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
   "image/webp": "webp", "image/svg+xml": "svg", "image/bmp": "bmp", "image/tiff": "tiff",
 };
 
+const PREVIEW_CACHE_MAX = 64;
+const previewCache = new Map<string, string>();
+function previewKey(scope: "project" | "task", id: string, file: string) { return `${scope}:${id}:${file}`; }
+export function cacheAttachmentPreview(scope: "project" | "task", id: string, file: string, dataUrl: string) {
+  const key = previewKey(scope, id, file);
+  previewCache.delete(key);
+  previewCache.set(key, dataUrl);
+  while (previewCache.size > PREVIEW_CACHE_MAX) {
+    const oldest = previewCache.keys().next().value;
+    if (oldest === undefined) break;
+    previewCache.delete(oldest);
+  }
+}
+export function isInlineImageAttachment(ref: Pick<AttachmentRef, "mime">): boolean {
+  const mime = (ref.mime || "").toLowerCase();
+  return mime.startsWith("image/") && mime !== "image/svg+xml";
+}
+
 function textOnlyNamesFiles(plain: string, files: File[]): boolean {
   const lines = plain.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   return lines.length > 0 && lines.every((line) => files.some((file) => {
@@ -98,6 +116,7 @@ export const Attachments = forwardRef<AttachmentHandle, Props>(function Attachme
       const args = { name: file.name, mime, data: encoded };
       const uploaded = scope === "project" ? await transport.projectAttachmentUpload({ project: id, ...args }) : await transport.taskAttachmentUpload({ task: id, ...args });
       const attachment = uploaded as AttachmentRef;
+      if (previewUrl && attachment.file) cacheAttachmentPreview(scope, id, attachment.file, previewUrl);
       const duplicate = itemsRef.current.some((entry) => entry.id !== item.id && entry.status === "ready" && entry.ref?.file === attachment.file);
       if (duplicate) {
         setFeedback("Already attached.");
@@ -178,16 +197,56 @@ function dataUrlBlob(dataUrl: string, mime: string) {
   return new Blob([Uint8Array.from(binary, (char) => char.charCodeAt(0))], { type: mime || "application/octet-stream" });
 }
 
+function fetchAttachmentPreview(scope: "project" | "task", id: string, ref: AttachmentRef) {
+  return scope === "project"
+    ? transport.projectFilePreview({ project: id, file: ref.file, mime: ref.mime })
+    : transport.taskPreview({ task: id, file: ref.file, mime: ref.mime });
+}
+
+function AttachmentImageThumb({ scope, id, refItem }: { scope: "project" | "task"; id: string; refItem: AttachmentRef }) {
+  const key = previewKey(scope, id, refItem.file);
+  const [url, setUrl] = useState<string | null>(() => previewCache.get(key) ?? null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const cached = previewCache.get(key);
+    if (cached) { setUrl(cached); setFailed(false); return; }
+    let active = true;
+    fetchAttachmentPreview(scope, id, refItem).then((result: any) => {
+      if (!active) return;
+      if (result?.dataUrl) { cacheAttachmentPreview(scope, id, refItem.file, result.dataUrl); setUrl(result.dataUrl); }
+      else setFailed(true);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [key, scope, id, refItem.file, refItem.mime]);
+  if (failed) {
+    return <button type="button" data-drawer-trigger className="file-chip attachment-link" onClick={async (event) => {
+      const button = event.currentTarget; button.disabled = true;
+      try {
+        const result: any = await fetchAttachmentPreview(scope, id, refItem);
+        if (result?.dataUrl) { cacheAttachmentPreview(scope, id, refItem.file, result.dataUrl); setUrl(result.dataUrl); setFailed(false); openLightbox(refItem.name, result.dataUrl); }
+        else throw new Error(result?.reason || "Preview unavailable");
+      } catch (error) { button.title = String((error as Error).message || error); } finally { button.disabled = false; }
+    }}>{refItem.name}</button>;
+  }
+  if (!url) return <span className="attachment-inline-thumb is-loading" role="status" aria-label={`Loading ${refItem.name}`}><Icon name="spinner" size={13} className="spin-icon" /></span>;
+  return <button type="button" data-drawer-trigger className="attachment-inline-thumb" aria-label={`Preview ${refItem.name}`} title={refItem.name} onClick={() => openLightbox(refItem.name, url)}>
+    <img className="attachment-inline-thumb-img" src={url} alt={refItem.name} loading="lazy" decoding="async" />
+  </button>;
+}
+
 export function AttachmentLinks({ scope, id, refs, onOpenFile }: { scope: "project" | "task"; id: string; refs: AttachmentRef[]; onOpenFile?: (target: PreviewTarget) => void }) {
   if (!refs.length) return null;
-  return <div className="attachment-links">{refs.map((ref) => <button type="button" data-drawer-trigger className="file-chip attachment-link" key={`${ref.name}:${ref.file}`} onClick={async (event) => {
-    const button = event.currentTarget; button.disabled = true;
-    try { const result: any = scope === "project" ? await transport.projectFilePreview({ project: id, file: ref.file, mime: ref.mime }) : await transport.taskPreview({ task: id, file: ref.file, mime: ref.mime });
-      if (result.kind === "download" && result.dataUrl) downloadBlob(dataUrlBlob(result.dataUrl, result.mime || ref.mime), ref.name);
-      else if (result.dataUrl) openLightbox(ref.name, result.dataUrl);
-      else if ((result.text || result.html) && onOpenFile) onOpenFile({ scope, id, file: ref.file, mime: ref.mime, title: ref.name });
-      else if (result.text || result.html) downloadBlob(new Blob([result.text || result.html], { type: ref.mime || "text/plain" }), ref.name);
-      else throw new Error(result.reason || "Preview unavailable");
-    } catch (error) { button.title = String((error as Error).message || error); } finally { button.disabled = false; }
-  }}>{ref.name}</button>)}</div>;
+  return <div className="attachment-links">{refs.map((ref) => isInlineImageAttachment(ref)
+    ? <AttachmentImageThumb key={`${ref.name}:${ref.file}`} scope={scope} id={id} refItem={ref} />
+    : <button type="button" data-drawer-trigger className="file-chip attachment-link" key={`${ref.name}:${ref.file}`} onClick={async (event) => {
+      const button = event.currentTarget; button.disabled = true;
+      try {
+        const result: any = await fetchAttachmentPreview(scope, id, ref);
+        if (result.kind === "download" && result.dataUrl) downloadBlob(dataUrlBlob(result.dataUrl, result.mime || ref.mime), ref.name);
+        else if (result.dataUrl) openLightbox(ref.name, result.dataUrl);
+        else if ((result.text || result.html) && onOpenFile) onOpenFile({ scope, id, file: ref.file, mime: ref.mime, title: ref.name });
+        else if (result.text || result.html) downloadBlob(new Blob([result.text || result.html], { type: ref.mime || "text/plain" }), ref.name);
+        else throw new Error(result.reason || "Preview unavailable");
+      } catch (error) { button.title = String((error as Error).message || error); } finally { button.disabled = false; }
+    }}>{ref.name}</button>)}</div>;
 }

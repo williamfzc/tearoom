@@ -273,6 +273,24 @@ test("reconcilePendingMessages deduplicates attachment-only direct sends on poll
   assert.equal(pendingDisplayText({ text: "", attachmentCount: 1 }), "Attachment");
   assert.equal(pendingDisplayText({ text: "", attachmentCount: 2 }), "2 attachments");
   assert.equal(pendingDisplayText({ text: "caption", attachmentCount: 1 }), "caption");
+  assert.equal(pendingDisplayText({ text: "", attachments: [att("a.png")] }), "");
+  assert.equal(pendingDisplayText({ text: "caption", attachments: [att("a.png")] }), "caption");
+
+  // Pending item carrying full attachments reconciles using attachments.length
+  assert.deepEqual(
+    reconcilePendingMessages(
+      [{ key: "k-ref", text: "", attachments: [att("a.png")], baselineSeq: 10 }],
+      [rec(11, "owner", "", [att("a.png")])],
+    ),
+    [],
+  );
+  assert.deepEqual(
+    reconcilePendingMessages(
+      [{ key: "k-ref", text: "", attachments: [att("a.png"), att("b.png")], baselineSeq: 10 }],
+      [rec(11, "owner", "", [att("a.png")])],
+    ).map((item) => item.key),
+    ["k-ref"],
+  );
 
   // Single attachment-only send matched before ack
   assert.deepEqual(

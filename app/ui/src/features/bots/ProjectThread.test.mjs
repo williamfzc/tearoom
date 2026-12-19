@@ -23,6 +23,9 @@ let buildThreadTimeline;
 let buildMinimapTurns;
 let reconcilePendingMessages;
 let ComposerReplyBar;
+let AttachmentLinks;
+let cacheAttachmentPreview;
+let isInlineImageAttachment;
 
 before(async () => {
   if (!globalThis.location) {
@@ -61,6 +64,7 @@ before(async () => {
   ({ BotStatus } = await server.ssrLoadModule("/src/features/bots/BotDirectPage.tsx"));
   ({ reconcilePendingMessages } = await server.ssrLoadModule("/src/state/sendMode.ts"));
   ({ ComposerReplyBar } = await server.ssrLoadModule("/src/components/Composer.tsx"));
+  ({ AttachmentLinks, cacheAttachmentPreview, isInlineImageAttachment } = await server.ssrLoadModule("/src/components/Attachments.tsx"));
 });
 
 after(() => server.close());
@@ -436,5 +440,42 @@ test("ComposerReplyBar renders explicit dismissible Ask reply chip and distingui
   const threadSrc = readFileSync(fileURLToPath(new URL("./ProjectThread.tsx", import.meta.url)), "utf8");
   assert.match(threadSrc, /defaultAskReply=\{defaultAskReply\}/);
   assert.match(threadSrc, /activeSeq=\{activeAsk\?\.seq \?\? null\}/);
+});
+
+test("ThreadRecords renders inline cached image thumbnail in pending card without Attachment placeholder and preserves file chips for non-images", () => {
+  const imgAtt = { file: "files/shot.png", name: "shot.png", mime: "image/png", size: 42, sha256: "abc" };
+  const svgAtt = { file: "files/icon.svg", name: "icon.svg", mime: "image/svg+xml", size: 12, sha256: "def" };
+  const txtAtt = { file: "files/note.txt", name: "note.txt", mime: "text/plain", size: 8, sha256: "ghi" };
+  assert.equal(isInlineImageAttachment(imgAtt), true);
+  assert.equal(isInlineImageAttachment(svgAtt), false);
+  assert.equal(isInlineImageAttachment(txtAtt), false);
+  const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+  cacheAttachmentPreview("project", "p-direct", imgAtt.file, dataUrl);
+
+  const project = baseProject();
+  const pendingHtml = renderToStaticMarkup(React.createElement(ThreadRecords, {
+    timeline: [],
+    visiblePending: [{ key: "k-img", text: "", attachments: [imgAtt, txtAtt], baselineSeq: 0 }],
+    project,
+    members: bots,
+    names: new Map(bots.map((bot) => [bot.id, bot.name])),
+    links: { tasks: [] },
+    recordMap: new Map(),
+    composer: { current: null },
+    act: async () => true,
+  }));
+  assert.match(pendingHtml, /class="record-card is-owner is-pending"/);
+  assert.match(pendingHtml, /class="attachment-inline-thumb"[^>]*aria-label="Preview shot\.png"/);
+  assert.match(pendingHtml, /class="attachment-inline-thumb-img" src="data:image\/png;base64,iVBORw0KGgo="/);
+  assert.match(pendingHtml, /class="file-chip attachment-link">note\.txt<\/button>/);
+  assert.doesNotMatch(pendingHtml, />Attachment</);
+
+  const linksHtml = renderToStaticMarkup(React.createElement(AttachmentLinks, {
+    scope: "project",
+    id: "p-direct",
+    refs: [svgAtt],
+  }));
+  assert.match(linksHtml, /class="file-chip attachment-link">icon\.svg<\/button>/);
+  assert.doesNotMatch(linksHtml, /attachment-inline-thumb/);
 });
 

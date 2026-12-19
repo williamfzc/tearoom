@@ -15,9 +15,11 @@ let TaskBotThreads;
 let TaskHeading;
 let TaskMeta;
 let TaskOverview;
+let TaskDetailSections;
 let ActiveWorkers;
 let TaskWorkers;
 let TaskWaitStrip;
+let cacheAttachmentPreview;
 
 before(async () => {
   if (!globalThis.location) {
@@ -49,9 +51,10 @@ before(async () => {
   });
   ({ TaskBotThreads, TaskHeading } = await server.ssrLoadModule("/src/features/tasks/TaskInspector.tsx"));
   ({ TaskMeta } = await server.ssrLoadModule("/src/features/tasks/TaskMeta.tsx"));
-  ({ TaskOverview } = await server.ssrLoadModule("/src/features/tasks/TaskDetailSections.tsx"));
+  ({ TaskOverview, TaskDetailSections } = await server.ssrLoadModule("/src/features/tasks/TaskDetailSections.tsx"));
   ({ ActiveWorkers, TaskWorkers } = await server.ssrLoadModule("/src/features/tasks/ActiveWorkers.tsx"));
   ({ TaskWaitStrip } = await server.ssrLoadModule("/src/features/tasks/TaskWaitStrip.tsx"));
+  ({ cacheAttachmentPreview } = await server.ssrLoadModule("/src/components/Attachments.tsx"));
 });
 
 after(() => server.close());
@@ -202,4 +205,28 @@ test("TaskInspector binds Composer defaultAskReply to the latest open Ask", () =
   const src = readFileSync(fileURLToPath(new URL("./TaskInspector.tsx", import.meta.url)), "utf8");
   assert.match(src, /resolveActiveOpenAsk\(task\.openAsks,\s*\{\s*defaultSide:\s*"last"\s*\}\)/);
   assert.match(src, /defaultAskReply=\{defaultAskReply\}/);
+});
+
+test("TaskDetailSections renders inline image thumbnail in pending note card using cached preview", () => {
+  const imgAtt = { file: "files/task-shot.png", name: "task-shot.png", mime: "image/png", size: 64, sha256: "xyz" };
+  cacheAttachmentPreview("task", sampleTask.id, imgAtt.file, "data:image/png;base64,AAAA");
+  const html = renderToStaticMarkup(React.createElement(TaskDetailSections, {
+    task: sampleTask,
+    links: { tasks: [] },
+    records: [],
+    workers: [],
+    bots: sampleBots,
+    onReply: noop,
+    mutate: noopAsync,
+    renderFiles: () => null,
+    pendingNotes: [{ key: "n-1", text: "", attachments: [imgAtt] }],
+  }));
+  assert.match(html, /class="timeline-item timeline-message is-owner is-pending"/);
+  assert.match(html, /class="attachment-inline-thumb"[^>]*aria-label="Preview task-shot\.png"/);
+  assert.match(html, /src="data:image\/png;base64,AAAA"/);
+  assert.doesNotMatch(html, /class="timeline-body"/);
+
+  const src = readFileSync(fileURLToPath(new URL("./TaskInspector.tsx", import.meta.url)), "utf8");
+  assert.match(src, /attachments:\s*attachments as AttachmentRef\[\]/);
+  assert.match(src, /attachments:\s*item\.attachments/);
 });

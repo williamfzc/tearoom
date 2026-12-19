@@ -2,9 +2,10 @@
 // All section state and markup are owned by the React task feature.
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import type { BotSummary, RecordDto, TaskDetail, TaskSummary, WorkerDto } from "../../ipc/types";
+import type { AttachmentRef, BotSummary, RecordDto, TaskDetail, TaskSummary, WorkerDto } from "../../ipc/types";
 import { TaskWorkers } from "./ActiveWorkers";
 import { TaskTimeline } from "./TaskTimeline";
+import { AttachmentLinks } from "../../components/Attachments";
 import type { PreviewTarget } from "../../components/MediaPreview";
 import { Icon } from "../../components/Icon";
 import { RichText, type TaskLinkProps } from "../../components/RichText";
@@ -42,7 +43,7 @@ export function TaskDetailSections({ hostKey = "local", task, loading, links, re
   onTerminal?(workerId: string, label: string): void;
   mutate(operation: () => Promise<unknown>): Promise<boolean>;
   renderFiles: () => ReactNode;
-  pendingNotes?: Array<{ key: string; text: string; seq?: number }>;
+  pendingNotes?: Array<{ key: string; text: string; attachments?: AttachmentRef[]; seq?: number }>;
 }) {
   const taskKey = `${hostKey}:${task.id}`;
   const [selected, setSelected] = useState<TaskTab>(() => tabByTask.get(taskKey) || "activity");
@@ -76,7 +77,7 @@ export function TaskDetailSections({ hostKey = "local", task, loading, links, re
     <div id="task-panel-0" className="task-tab-panel" role="tabpanel"
       aria-labelledby="task-tab-0" hidden={selected !== "activity"}>
       <TaskTimeline hostKey={hostKey} task={task} loading={loading} links={links} records={records} bots={bots} onReply={onReply} onOpenFile={onOpenFile} />
-      {pendingNotes.map((item) => <article className="timeline-item timeline-message is-owner is-pending" key={item.key} aria-live="polite"><span className="timeline-rail"><span className="timeline-avatar">Y</span></span><div className="timeline-content"><div className="timeline-head"><span className="timeline-author">You</span><span>{item.seq == null ? "Sending…" : "Sent · refreshing…"}</span></div><RichText text={item.text} {...links} className="timeline-body" /></div></article>)}
+      {pendingNotes.map((item) => <article className="timeline-item timeline-message is-owner is-pending" key={item.key} aria-live="polite"><span className="timeline-rail"><span className="timeline-avatar">Y</span></span><div className="timeline-content"><div className="timeline-head"><span className="timeline-author">You</span><span>{item.seq == null ? "Sending…" : "Sent · refreshing…"}</span></div>{item.text && <RichText text={item.text} {...links} className="timeline-body" />}{item.attachments?.length ? <AttachmentLinks scope="task" id={task.id} refs={item.attachments} onOpenFile={onOpenFile} /> : null}</div></article>)}
     </div>
     <div id="task-panel-1" className="task-tab-panel" role="tabpanel"
       aria-labelledby="task-tab-1" hidden={selected !== "workers"}>

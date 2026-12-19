@@ -46,6 +46,7 @@ export interface PendingMessage {
   baselineSeq: number;
   settledSeq?: number;
   attachmentCount?: number;
+  attachments?: AttachmentRef[];
   replyTo?: number;
 }
 
@@ -135,7 +136,7 @@ function pendingMatchesRecord(
   const expectedText = item.text.trim();
   if (recordBodyText(record.content).trim() !== expectedText) return false;
   if (item.replyTo != null && contentReplyTo(record.content) !== item.replyTo) return false;
-  const expectedAtts = item.attachmentCount ?? 0;
+  const expectedAtts = item.attachments?.length ?? item.attachmentCount ?? 0;
   const actualAtts = contentAttachments(record.content).length;
   if (expectedAtts > 0) return actualAtts === expectedAtts;
   if (!expectedText) return actualAtts > 0;
@@ -143,8 +144,9 @@ function pendingMatchesRecord(
 }
 
 /** Display fallback for optimistic direct sends so attachment-only payloads stay empty for reconciliation. */
-export function pendingDisplayText(item: Pick<PendingMessage, "text" | "attachmentCount">): string {
+export function pendingDisplayText(item: Pick<PendingMessage, "text" | "attachmentCount" | "attachments">): string {
   if (item.text.trim()) return item.text;
+  if (item.attachments?.length) return "";
   const count = item.attachmentCount ?? 0;
   return count > 1 ? `${count} attachments` : "Attachment";
 }
