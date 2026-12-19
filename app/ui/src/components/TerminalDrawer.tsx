@@ -13,6 +13,19 @@ import { copyText, useContextMenu } from "./ContextMenu";
 import { Icon } from "./Icon";
 import { TerminalTouchBar } from "./TerminalTouchBar";
 
+export type TerminalDrawerMode = "split" | "full";
+export const TERMINAL_DRAWER_MODE_KEY = "tearoom.terminalDrawer.mode.v1";
+
+function drawerStorage(): Storage | null {
+  try { return (typeof window !== "undefined" && window.localStorage) || (typeof localStorage !== "undefined" ? localStorage : null); } catch { return null; }
+}
+export function readTerminalDrawerMode(): TerminalDrawerMode {
+  try { return drawerStorage()?.getItem(TERMINAL_DRAWER_MODE_KEY) === "full" ? "full" : "split"; } catch { return "split"; }
+}
+export function saveTerminalDrawerMode(mode: TerminalDrawerMode): void {
+  try { drawerStorage()?.setItem(TERMINAL_DRAWER_MODE_KEY, mode); } catch { /* Preference only. */ }
+}
+
 export interface TerminalDrawerHandle {
   readonly open: boolean;
   show(target: PanelTarget, label: string, hostKey?: HostKey): void;
@@ -53,8 +66,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   const [emptyMessage, setEmptyMessage] = useState("");
   const [stopVisible, setStopVisible] = useState(false);
   const [actionDisabled, setActionDisabled] = useState(false);
-  const [attached, setAttached] = useState(false);
-  const [full, setFull] = useState(false);
+  const [attached, setAttached] = useState(false), [full, setFull] = useState(() => readTerminalDrawerMode() === "full");
   const drawerRef = useRef<HTMLElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<PanelTarget | null>(null);
@@ -70,11 +82,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   const clearViewer = useCallback(() => {
     const current = viewer.current;
     if (current !== null) { viewer.current = null; current.close(); }
-    setAttached(false);
-    terminal.current?.dispose();
-    terminal.current = null;
-    fitAddon.current = null;
-    hostRef.current?.replaceChildren();
+    setAttached(false); terminal.current?.dispose(); terminal.current = null; fitAddon.current = null; hostRef.current?.replaceChildren();
   }, []);
 
   const fit = useCallback(() => {
@@ -102,7 +110,6 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     setFeedback("");
     setEmptyMessage("");
     setStopVisible(false);
-    setFull(false);
     if (restoreFocus && restore && previousFocus.current?.isConnected) previousFocus.current.focus({ preventScroll: true });
     previousFocus.current = null;
   }, [clearViewer]);
@@ -133,7 +140,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
 
   useImperativeHandle(ref, () => ({ get open() { return sessionRef.current !== null; }, show, close }), [close, show]);
   useLayoutEffect(() => { onModeChange?.(session ? full ? "full" : "split" : "closed"); }, [session, full, onModeChange]);
-  const setFullScreen = useCallback((next: boolean) => { setFull(next); fit(); }, [fit]);
+  const setFullScreen = useCallback((next: boolean) => { setFull(next); saveTerminalDrawerMode(next ? "full" : "split"); fit(); }, [fit]);
 
   const attach = useCallback(async (run: number, target: PanelTarget, hostKey: HostKey) => {
     await new Promise<void>((resolve) => {
@@ -203,35 +210,20 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     if (!session) return;
     const run = generation.current;
     void refresh(run, session.target, session.hostKey);
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = null;
-    };
+    return () => { if (timer.current) clearTimeout(timer.current); timer.current = null; };
   }, [refresh, session]);
   useEffect(() => {
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
     if (drawerRef.current) observer?.observe(drawerRef.current);
     if (hostRef.current) observer?.observe(hostRef.current);
-    const appearance = new MutationObserver(() => {
-      const current = terminal.current;
-      if (current) current.options.theme = terminalTheme();
-    });
+    const appearance = new MutationObserver(() => { if (terminal.current) terminal.current.options.theme = terminalTheme(); });
     appearance.observe(document.documentElement, { attributes: true, attributeFilter: ["data-appearance", "data-theme", "style"] });
-    const onVisibility = () => {
-      viewer.current?.focus(!document.hidden);
-      if (!document.hidden) fit();
-    };
-    window.addEventListener("resize", fit);
-    window.visualViewport?.addEventListener("resize", fit);
-    document.addEventListener("visibilitychange", onVisibility);
+    const onVisibility = () => { viewer.current?.focus(!document.hidden); if (!document.hidden) fit(); };
+    window.addEventListener("resize", fit); window.visualViewport?.addEventListener("resize", fit); document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      observer?.disconnect();
-      appearance.disconnect();
-      window.removeEventListener("resize", fit);
-      window.visualViewport?.removeEventListener("resize", fit);
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (timer.current) clearTimeout(timer.current);
-      clearViewer();
+      observer?.disconnect(); appearance.disconnect();
+      window.removeEventListener("resize", fit); window.visualViewport?.removeEventListener("resize", fit); document.removeEventListener("visibilitychange", onVisibility);
+      if (timer.current) clearTimeout(timer.current); clearViewer();
     };
   }, [clearViewer, fit]);
   useEffect(() => {
@@ -263,6 +255,9 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
     }
   };
 
+  const pasteClipboard = useCallback(async () => {
+    try { const text = await navigator.clipboard.readText(); if (text) viewer.current?.write(text); } catch { /* clipboard unavailable */ }
+  }, []);
   const openMenu = useContextMenu();
   const tone = statusTone(status.state);
   return (
@@ -280,7 +275,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
       <div id="drawer-feedback" className="drawer-feedback" role="status" hidden={!feedback}>{feedback}</div>
       <div id="drawer-term" className="drawer-term" onContextMenu={(event) => openMenu(event, [
         { label: "Copy", disabled: !terminal.current?.hasSelection(), action: () => copyText(terminal.current?.getSelection() ?? "") },
-        { label: "Paste", disabled: !viewer.current, action: async () => { try { const text = await navigator.clipboard.readText(); if (text) viewer.current?.write(text); } catch { /* clipboard unavailable */ } } },
+        { label: "Paste", disabled: !viewer.current, action: pasteClipboard },
         { kind: "separator" },
         { label: "Clear", disabled: !terminal.current, action: () => terminal.current?.clear() },
         { label: "Close terminal", action: close },
@@ -289,11 +284,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
         {emptyMessage ? <div className="drawer-empty">{emptyMessage}</div>
           : status.state === "connecting" && <div className="drawer-empty"><span className="inline-loading"><Icon name="spinner" size={14} className="spin-icon" />Connecting to terminal…</span></div>}
       </div>
-      {!emptyMessage && <TerminalTouchBar
-        disabled={!attached}
-        onSend={(data) => { viewer.current?.write(data); terminal.current?.focus(); }}
-        onPaste={async () => { try { const text = await navigator.clipboard.readText(); if (text) viewer.current?.write(text); } catch { /* clipboard unavailable */ } }}
-      />}
+      {!emptyMessage && <TerminalTouchBar disabled={!attached} onSend={(data) => { viewer.current?.write(data); terminal.current?.focus(); }} onPaste={pasteClipboard} />}
     </aside>
   );
 });

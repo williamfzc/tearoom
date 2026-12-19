@@ -327,7 +327,7 @@ test("ThreadRecords labels skipped asks as Skipped and never guesses Answered wi
   assert.doesNotMatch(unresolvedHtml, /<p class="record-meta">Skipped<\/p>/);
 });
 
-test("Direct Manipulation: WorkingStrip is a direct data-drawer-trigger button with trailing cue, and BotDirectPage drops permanent Terminal button", () => {
+test("Direct Manipulation: WorkingStrip is a direct data-drawer-trigger button with trailing cue, and BotDirectPage exposes standalone terminal icon without menu duplicate", () => {
   const stripHtml = renderToStaticMarkup(React.createElement(WorkingStrip, {
     projectId: "p-direct",
     names: new Map([["bot-1", "pi"]]),
@@ -345,8 +345,18 @@ test("Direct Manipulation: WorkingStrip is a direct data-drawer-trigger button w
   assert.match(statusHtml, /<button type="button" data-drawer-trigger="true" class="state-pill is-compact is-clickable is-needs"/);
 
   const pageSrc = readFileSync(fileURLToPath(new URL("./BotDirectPage.tsx", import.meta.url)), "utf8");
+  const headActionsMatch = pageSrc.match(/<div className="head-actions">([\s\S]*?)<\/div>/);
+  assert.ok(headActionsMatch, "expected .head-actions in BotDirectPage");
+  assert.match(headActionsMatch[1], /className="icon-button"\s+data-drawer-trigger\s+title="Open terminal \(⌘J\)"\s+aria-label="Open terminal"/);
+  assert.match(headActionsMatch[1], /<Icon name="terminal" \/>/);
+  assert.ok(
+    headActionsMatch[1].indexOf('aria-label="Open terminal"') < headActionsMatch[1].indexOf("<BotMenu"),
+    "expected standalone terminal button before BotMenu",
+  );
   assert.doesNotMatch(pageSrc, /head-term-btn/);
-  assert.match(pageSrc, /item\("Open terminal", "terminal"/);
+  assert.doesNotMatch(pageSrc, /item\("Open terminal", "terminal"/);
+  assert.match(pageSrc, /event\.key\.toLowerCase\(\) !== "j"/);
+  assert.match(pageSrc, /showSchedules && onOpenSettings && <DropdownMenu\.Separator/);
 });
 
 test("Direct Manipulation: running WakeCard clicks the label to open terminal without a separate terminal-trigger", () => {

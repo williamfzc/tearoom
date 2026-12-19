@@ -14,6 +14,9 @@ let resolveOutsidePointerDismiss;
 let DRAWER_KEEP_SELECTOR;
 let FilePreviewDrawer;
 let TerminalDrawer;
+let TERMINAL_DRAWER_MODE_KEY;
+let readTerminalDrawerMode;
+let saveTerminalDrawerMode;
 let TerminalTouchBar;
 let TOUCH_TERMINAL_KEYS;
 let ActiveWorkers;
@@ -51,7 +54,7 @@ before(async () => {
   });
   ({ resolveOutsidePointerDismiss, DRAWER_KEEP_SELECTOR } = await server.ssrLoadModule("/src/Shell.tsx"));
   ({ FilePreviewDrawer } = await server.ssrLoadModule("/src/components/MediaPreview.tsx"));
-  ({ TerminalDrawer } = await server.ssrLoadModule("/src/components/TerminalDrawer.tsx"));
+  ({ TerminalDrawer, TERMINAL_DRAWER_MODE_KEY, readTerminalDrawerMode, saveTerminalDrawerMode } = await server.ssrLoadModule("/src/components/TerminalDrawer.tsx"));
   ({ TerminalTouchBar, TOUCH_TERMINAL_KEYS } = await server.ssrLoadModule("/src/components/TerminalTouchBar.tsx"));
   ({ ActiveWorkers } = await server.ssrLoadModule("/src/features/tasks/ActiveWorkers.tsx"));
   ({ ProjectWakes } = await server.ssrLoadModule("/src/features/projects/ProjectWakes.tsx"));
@@ -133,6 +136,45 @@ test("TerminalDrawer places Close and Expand on the left, title in the middle, a
     closeIdx > -1 && expandIdx > closeIdx && titleIdx > expandIdx && statusIdx > titleIdx,
     "expected #drawer-close -> #drawer-fullscreen -> #drawer-title -> #drawer-status ordering",
   );
+});
+
+test("TerminalDrawer persists split/full mode preference in localStorage and falls back to split", () => {
+  const previous = globalThis.window.localStorage;
+  const store = new Map();
+  globalThis.window.localStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => { store.set(key, String(value)); },
+    removeItem: (key) => { store.delete(key); },
+  };
+  try {
+    assert.equal(readTerminalDrawerMode(), "split");
+    saveTerminalDrawerMode("full");
+    assert.equal(store.get(TERMINAL_DRAWER_MODE_KEY), "full");
+    assert.equal(readTerminalDrawerMode(), "full");
+    const fullMarkup = renderToStaticMarkup(React.createElement(TerminalDrawer, {}));
+    assert.match(fullMarkup, /class="drawer fullscreen"/);
+    assert.match(fullMarkup, /aria-label="Exit full screen"/);
+
+    saveTerminalDrawerMode("split");
+    assert.equal(store.get(TERMINAL_DRAWER_MODE_KEY), "split");
+    assert.equal(readTerminalDrawerMode(), "split");
+    const splitMarkup = renderToStaticMarkup(React.createElement(TerminalDrawer, {}));
+    assert.match(splitMarkup, /class="drawer"/);
+    assert.match(splitMarkup, /aria-label="Full screen"/);
+
+    store.set(TERMINAL_DRAWER_MODE_KEY, "invalid");
+    assert.equal(readTerminalDrawerMode(), "split");
+
+    globalThis.window.localStorage = {
+      getItem: () => { throw new Error("blocked"); },
+      setItem: () => { throw new Error("blocked"); },
+      removeItem: () => { throw new Error("blocked"); },
+    };
+    assert.equal(readTerminalDrawerMode(), "split");
+    assert.doesNotThrow(() => saveTerminalDrawerMode("full"));
+  } finally {
+    globalThis.window.localStorage = previous;
+  }
 });
 
 test("ActiveWorkers blocked Open terminal button carries data-drawer-trigger", () => {

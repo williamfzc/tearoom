@@ -2,7 +2,7 @@
  * Bot Direct Chat header and active thread.
  * Owns the Bot header (with inline Main/Side session tabs and `+` menu) and the active thread.
  */
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Icon } from "../../components/Icon";
 import { botLiveState, botSessionStoppable } from "../../state/liveState";
@@ -52,16 +52,15 @@ export function BotStatus({ bot, thread, project, onTerminal }: { bot: BotSummar
   return <span className={`state-pill is-compact is-${live.tone}`} title={live.detail || live.label}>{inner}</span>;
 }
 
-function BotMenu({ bot, showSchedules, feedback, onOpenTerminal, onOpenSchedules, onOpenSettings }: {
+function BotMenu({ bot, showSchedules, feedback, onOpenSchedules, onOpenSettings }: {
   bot: BotSummary;
   showSchedules?: boolean;
   feedback: string;
-  onOpenTerminal?: () => void;
   onOpenSchedules?: (bot: BotSummary) => void;
   onOpenSettings?: (bot: BotSummary) => void;
 }) {
   const [open, setOpen] = useState(false);
-  if (!onOpenTerminal && !showSchedules && !onOpenSettings) {
+  if (!showSchedules && !onOpenSettings) {
     return feedback ? <span className="bot-recovery-feedback" data-bot-feedback={bot.id} role="status">{feedback}</span> : null;
   }
   const item = (label: string, icon: string, action: () => void, name: string) =>
@@ -72,9 +71,8 @@ function BotMenu({ bot, showSchedules, feedback, onOpenTerminal, onOpenSchedules
         <Icon name="more" />
       </button></DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={5}>
-        {onOpenTerminal && item("Open terminal", "terminal", () => { setOpen(false); onOpenTerminal(); }, "terminal")}
         {showSchedules && item("Schedules", "clock", () => { setOpen(false); onOpenSchedules?.(bot); }, "schedules")}
-        {(onOpenTerminal || showSchedules) && onOpenSettings && <DropdownMenu.Separator className="menu-separator" />}
+        {showSchedules && onOpenSettings && <DropdownMenu.Separator className="menu-separator" />}
         {onOpenSettings && item("Settings", "settings", () => { setOpen(false); onOpenSettings(bot); }, "settings")}
       </DropdownMenu.Content></DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -88,12 +86,25 @@ export function BotDirectPage(props: Props) {
   const [resetting, setResetting] = useState(false);
   const [stopping, setStopping] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openTerminalRef = useRef<(() => void) | undefined>(undefined);
   const threadId = activeThreadId || bot?.directProjectId || "";
+  openTerminalRef.current = bot && threadId && onTerminal ? () => onTerminal(threadId, bot.id, bot.name) : undefined;
   useLayoutEffect(() => {
     setFeedback("");
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
   }, [threadId]);
   useLayoutEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.altKey || event.shiftKey) return;
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "j") return;
+      if (!openTerminalRef.current || document.querySelector("#modal-host")) return;
+      event.preventDefault();
+      openTerminalRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   if (!bot) return <section className="f6-canvas project-workspace is-thread bot-direct-page">
     <header className="f6-head" data-tauri-drag-region="deep"><div className="f6-head-left" /><div className="head-actions" /></header>
@@ -177,7 +188,19 @@ export function BotDirectPage(props: Props) {
             {`Schedules ${scheduleCount}`}
           </button>
         )}
-        {threadId && <BotMenu bot={bot} showSchedules={scheduleCount === 0} feedback={feedback} onOpenTerminal={openTerminal} onOpenSchedules={onOpenSchedules} onOpenSettings={onOpenSettings} />}
+        {openTerminal && (
+          <button
+            type="button"
+            className="icon-button"
+            data-drawer-trigger
+            title="Open terminal (⌘J)"
+            aria-label="Open terminal"
+            onClick={openTerminal}
+          >
+            <Icon name="terminal" />
+          </button>
+        )}
+        {threadId && <BotMenu bot={bot} showSchedules={scheduleCount === 0} feedback={feedback} onOpenSchedules={onOpenSchedules} onOpenSettings={onOpenSettings} />}
       </div>
     </header>
     <div className="bot-thread-host" data-bot-thread={bot.id} data-active-thread={threadId} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>
