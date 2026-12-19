@@ -3,7 +3,7 @@
 use super::blocked_panels::{panel_activities, panel_error, panel_states};
 use super::dashboard_cards::{bot_card, running_wakes_json, task_card};
 use crate::collab::needs::{project_reasons, TaskThreads};
-use crate::collab::task_open_asks;
+use crate::collab::{panel_name, project_open_asks, task_open_asks};
 use crate::core::{Project, Task, Worker};
 use crate::store::Store;
 use anyhow::Result;
