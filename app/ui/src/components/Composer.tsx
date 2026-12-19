@@ -250,7 +250,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <button type="button" className="icon-button composer-attach" aria-label="Attach files" title="Attach files" onClick={() => attachmentRef.current?.trigger()}><Icon name="attach" size={16} /></button>
         {props.description}
         {stopInSlot && props.stopAction?.pending && <span role="status">Stopping…</span>}
-        {props.stopAction && !stopInSlot && <button type="button" className="secondary composer-stop-inline" disabled={props.stopAction.pending} onClick={props.stopAction.onStop}>{stopLabel}</button>}
       </div>
       <button ref={submitRef} className={`${stopInSlot ? "secondary composer-stop" : "primary"} composer-send${busy ? " is-sending" : ""}`} type={stopInSlot ? "button" : "submit"} aria-label={stopInSlot ? stopLabel : props.submitLabel} title={stopInSlot ? stopLabel : props.submitLabel} onClick={stopInSlot ? props.stopAction?.onStop : undefined} disabled={stopInSlot ? props.stopAction?.pending : busy || Boolean(failure) || (!draft.text.trim() && !attachments.ready) || attachments.waiting > 0}>{stopInSlot ? <Icon name="stop" size={15} /> : busy ? <span className="send-spinner" aria-hidden="true"><Icon name="spinner" size={15} /></span> : <Icon name="send" size={15} />}</button>
     </div>
