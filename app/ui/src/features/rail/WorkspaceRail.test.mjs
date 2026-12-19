@@ -13,6 +13,8 @@ import { createServer } from "vite";
 let server;
 let WorkspaceRail;
 let ProjectRow;
+let readExpandedProjects;
+let saveExpandedProjects;
 let readRailTaskView;
 let projectRailTasks;
 let railTaskRank;
@@ -27,7 +29,7 @@ before(async () => {
     logLevel: "error",
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  ({ WorkspaceRail, ProjectRow } = await server.ssrLoadModule("/src/features/rail/WorkspaceRail.tsx"));
+  ({ WorkspaceRail, ProjectRow, readExpandedProjects, saveExpandedProjects } = await server.ssrLoadModule("/src/features/rail/WorkspaceRail.tsx"));
   ({ readRailTaskView, projectRailTasks, railTaskRank } = await server.ssrLoadModule("/src/features/rail/RailTaskTree.tsx"));
   ({ applyRailOrder, reorderKeys } = await server.ssrLoadModule("/src/features/rail/railOrder.ts"));
 });
@@ -262,19 +264,83 @@ test("projectRailTasks keeps delivered tasks from the last 24h by default and so
   );
 });
 
-test("non-current Projects default collapsed, task view defaults showDone=false with filter icon, and collapse button renders", () => {
+test("Projects default expanded across navigation unless explicitly collapsed, task view defaults showDone=false with filter icon, and collapse button renders", () => {
   assert.deepEqual(readRailTaskView(), { groupBy: "time", showDone: false });
   const projects = [
     { id: "p-1", title: "Alpha", tasks: [mkTask({ id: "t-a1", number: 1, title: "Alpha work", status: "in_progress" })] },
     { id: "p-2", title: "Beta", tasks: [mkTask({ id: "t-b1", number: 2, title: "Beta work", status: "in_progress" })] },
   ];
-  const html = renderRail({ selected: { kind: "project", id: "p-1" }, projects, onCollapse: () => {} });
-  assert.ok(html.includes('data-rail-task-id="t-a1"'), "current project should default expanded");
-  assert.ok(!html.includes('data-rail-task-id="t-b1"'), "non-current project should default collapsed");
-  assert.match(html, /id="rail-collapse-btn"/);
-  assert.match(html, /M4 6h16M7 12h10M10 18h4/);
-  const viaTask = renderRail({ selected: { kind: "bot", id: null }, activeTaskId: "t-b1", projects });
-  assert.ok(viaTask.includes('data-rail-task-id="t-b1"'), "project owning activeTaskId should default expanded");
+  const onProject = renderRail({ selected: { kind: "project", id: "p-1" }, projects, onCollapse: () => {} });
+  assert.ok(onProject.includes('data-rail-task-id="t-a1"'), "current project should default expanded");
+  assert.ok(onProject.includes('data-rail-task-id="t-b1"'), "other project with tasks should also default expanded");
+  assert.match(onProject, /id="rail-collapse-btn"/);
+  assert.match(onProject, /M4 6h16M7 12h10M10 18h4/);
+
+  const onBot = renderRail({ selected: { kind: "bot", id: "bot-1" }, projects });
+  assert.ok(onBot.includes('data-rail-task-id="t-a1"'), "project stays expanded when navigating to Bot direct chat");
+  assert.ok(onBot.includes('data-rail-task-id="t-b1"'), "other project stays expanded when navigating to Bot direct chat");
+
+  const onSettings = renderRail({ selected: { kind: "settings", id: null }, projects });
+  assert.ok(onSettings.includes('data-rail-task-id="t-a1"'), "project stays expanded when navigating to Settings");
+  assert.ok(onSettings.includes('data-rail-task-id="t-b1"'), "other project stays expanded when navigating to Settings");
+});
+
+test("readExpandedProjects and saveExpandedProjects persist boolean map safely and WorkspaceRail respects explicit false", () => {
+  const prevWindow = globalThis.window;
+  const store = new Map();
+  const mockWindow = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+    },
+  };
+  try {
+    delete globalThis.window;
+    assert.deepEqual(readExpandedProjects(), {});
+    assert.doesNotThrow(() => saveExpandedProjects({ "local:p-1": false }));
+
+    globalThis.window = mockWindow;
+    assert.deepEqual(readExpandedProjects(), {});
+
+    saveExpandedProjects({ "local:p-1": false, "local:p-2": true });
+    assert.deepEqual(readExpandedProjects(), { "local:p-1": false, "local:p-2": true });
+
+    const projects = [
+      { id: "p-1", title: "Alpha", tasks: [mkTask({ id: "t-a1", number: 1, title: "Alpha work", status: "in_progress" })] },
+      { id: "p-2", title: "Beta", tasks: [mkTask({ id: "t-b1", number: 2, title: "Beta work", status: "in_progress" })] },
+    ];
+    const onBot = renderRail({ selected: { kind: "bot", id: "bot-1" }, projects });
+    assert.ok(!onBot.includes('data-rail-task-id="t-a1"'), "explicitly collapsed project stays collapsed on Bot view");
+    assert.ok(onBot.includes('data-rail-task-id="t-b1"'), "expanded project stays expanded on Bot view");
+
+    const onProject = renderRail({ selected: { kind: "project", id: "p-1" }, projects });
+    assert.ok(!onProject.includes('data-rail-task-id="t-a1"'), "explicitly collapsed project stays collapsed even when selected");
+    assert.ok(onProject.includes('data-rail-task-id="t-b1"'), "expanded project stays expanded");
+
+    store.set("tearoom.rail.expandedProjects.v1", JSON.stringify({ ok: false, bad: "no", num: 1 }));
+    assert.deepEqual(readExpandedProjects(), { ok: false });
+
+    store.set("tearoom.rail.expandedProjects.v1", "{not-json");
+    assert.deepEqual(readExpandedProjects(), {});
+
+    store.set("tearoom.rail.expandedProjects.v1", "[]");
+    assert.deepEqual(readExpandedProjects(), {});
+
+    store.set("tearoom.rail.expandedProjects.v1", "null");
+    assert.deepEqual(readExpandedProjects(), {});
+
+    globalThis.window = {
+      localStorage: {
+        getItem: () => { throw new Error("storage blocked"); },
+        setItem: () => { throw new Error("storage blocked"); },
+      },
+    };
+    assert.deepEqual(readExpandedProjects(), {});
+    assert.doesNotThrow(() => saveExpandedProjects({ "local:p-1": false }));
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
 });
 
 test("multi-host rail merges Needs you, Bots, Projects, and unavailable homes with no host switcher", () => {

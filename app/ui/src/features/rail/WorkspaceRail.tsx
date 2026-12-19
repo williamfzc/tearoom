@@ -5,13 +5,41 @@ import { Icon } from "../../components/Icon";
 import { LOCAL_HOST_KEY, LOCAL_HOST_LABEL, type HostKey } from "../../ipc/hosts";
 import { transport } from "../../ipc/transport";
 import { combineHosts, type CombinedNeed, type HostDirectoryEntry } from "../../state/hostDirectory";
-import type { AgentDto, BotSummary, ProjectSummary, WorkspaceSnapshot } from "../../ipc/types";
+import type { AgentDto, BotSummary, WorkspaceSnapshot } from "../../ipc/types";
 import { RailNeedsSection, RailUnavailableHosts } from "./RailMultiHost";
 import { BotRow, ProjectRow } from "./RailRows";
 import { RailTaskViewMenu, readRailTaskView, saveRailTaskView, type RailTaskView } from "./RailTaskTree";
 import { applyRailOrder, useRailOrdering } from "./railOrder";
 
 export { ProjectRow } from "./RailRows";
+
+const EXPANDED_PROJECTS_KEY = "tearoom.rail.expandedProjects.v1";
+
+export function readExpandedProjects(): Record<string, boolean> {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(EXPANDED_PROJECTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === "boolean") out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveExpandedProjects(next: Record<string, boolean>): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(EXPANDED_PROJECTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
 
 interface RailProps {
   snapshot?: WorkspaceSnapshot; hosts?: HostDirectoryEntry[]; selectedHostKey?: HostKey;
@@ -31,7 +59,7 @@ export function WorkspaceRail({
   snapshot, hosts, selectedHostKey = LOCAL_HOST_KEY, selected, activeTaskId, agents,
   onNavigate, onOpenTask, onOpenNeed, onCreate, onBotTerminal, onOpenBotSchedules, onOpenBotSettings, onCollapse, onRefresh, onError,
 }: RailProps) {
-  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>(() => readExpandedProjects());
   const [taskView, setTaskView] = useState<RailTaskView>(() => readRailTaskView());
   const { botOrder, projectOrder, dragHandlersFor } = useRailOrdering();
   const updateTaskView = (next: RailTaskView) => { setTaskView(next); saveRailTaskView(next); };
@@ -44,14 +72,13 @@ export function WorkspaceRail({
   const botKeys = orderedBots.map((item) => item.key);
   const projectKeys = orderedProjects.map((item) => item.key);
 
-  const isProjectExpanded = (rowKey: string, hostKey: HostKey, project: ProjectSummary) => {
-    const manual = expandedProjects[rowKey];
-    if (manual !== undefined) return manual;
-    if (selectedHostKey === hostKey && selected.kind === "project" && selected.id === project.id) return true;
-    return Boolean(activeTaskId && selectedHostKey === hostKey && (project.tasks || []).some((task) => task.id === activeTaskId));
-  };
-  const toggleProject = (rowKey: string, hostKey: HostKey, project: ProjectSummary) =>
-    setExpandedProjects((prev) => ({ ...prev, [rowKey]: !isProjectExpanded(rowKey, hostKey, project) }));
+  const isProjectExpanded = (rowKey: string) => expandedProjects[rowKey] ?? true;
+  const toggleProject = (rowKey: string) =>
+    setExpandedProjects((prev) => {
+      const next = { ...prev, [rowKey]: !(prev[rowKey] ?? true) };
+      saveExpandedProjects(next);
+      return next;
+    });
   const newBotSession = async (hostKey: HostKey, bot: BotSummary) => {
     if (!bot.directProjectId) return;
     onError?.(null);
@@ -131,10 +158,10 @@ export function WorkspaceRail({
               hostLabel={combined.isMultiHost && ambiguous ? hostLabel : undefined}
               current={selectedHostKey === hostKey && selected.kind === "project" && selected.id === project.id}
               activeTaskId={selectedHostKey === hostKey ? activeTaskId : null}
-              expanded={isProjectExpanded(key, hostKey, project)}
+              expanded={isProjectExpanded(key)}
               taskView={taskView}
               drag={dragHandlersFor("projects", key, projectKeys)}
-              onToggle={() => toggleProject(key, hostKey, project)}
+              onToggle={() => toggleProject(key)}
               onSelect={() => onNavigate("project", project.id, hostKey)}
               onOpenTask={onOpenTask ? (taskId) => onOpenTask(project.id, taskId, hostKey) : undefined} /></li>)}
           </ul>
