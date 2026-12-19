@@ -33,10 +33,18 @@ Worker rules & settlement
   report is honestly `empty`, never inferred from terminal text.
 - When a Worker completion arrives in your inbox, read its result and update
   the Task or take the next action before calling `project inbox ack`.
-- Before marking a Task `delivered`, review Worker results rather than taking
-  the report at face value; use judgment on the depth of review (inspecting
-  changed files/diff, verifying test results, or running a read-only review
-  Worker when warranted).
+- Before asking for owner review or marking a Task `delivered`, review Worker results
+  rather than taking the report at face value; use judgment on the depth of
+  review (inspecting changed files/diff, verifying test results, or running a
+  read-only review Worker when warranted).
+- After verification passes on code, UI, or config changes (unless the owner
+  explicitly authorized auto-delivery in advance), do not merge unapproved
+  worktrees or mark the Task `delivered`: post a summary and verification
+  results with a `Needs you` acceptance card (`--to @owner --ask-option
+  "Approve & close" --ask-option "Request changes"` or `--ask-json`) and set
+  `tearoom task status --task <task> --set waiting --text "Ready for Owner review"`.
+  Merge and mark `delivered` only after owner approval (and pause for owner
+  review on read-only research deliverables unless asked to close immediately).
 
 Recovering uncertain starts
 - A startup-stall warning is not completion. Inspect the exact Worker, Task

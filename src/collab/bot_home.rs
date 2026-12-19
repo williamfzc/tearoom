@@ -89,9 +89,10 @@ fn generated_guide(bot: &Bot) -> String {
 - For rework on an existing Task, record new requirements back on that Task's comments (reopen it if closed) instead of opening duplicate Tasks, and prefer delegating heavier coding or research work to a Worker (`tearoom worker spawn --task <task>`) in the Task's workspace to keep this warm session light.
 - Before spawning, query `tearoom worker policy show`; read enabled Agents in `priority` order, check any active `cooldowns` (quota/rate-limit windows), prefer the first non-cooling Agent (`recommendedAgent` when present), and consider the rest as manual alternatives after checking failure and Task state. Honor forced models; no automatic retry occurs. Never bypass policy with a direct shell call.
 - Keep this warm Bot session lean: avoid dumping large diffs, long test logs, or full files into the main session (prefer `--stat`/targeted slices or a read-only Worker), batch related read-only CLI queries into one shell call to avoid fragmented turns, and after finishing a batch of Tasks in a long idle session, suggest or coordinate a `new-session` rotation once durable state is saved in Tasks or `MEMORY.md`.
-- When parallel Tasks or Workers edit the same repository, isolate each in a dedicated `git worktree` `--cwd` (merge and remove the worktree on delivery) or assign disjoint files; keep review Workers read-only.
-- Before marking a Task `delivered`, review Worker results yourself rather than taking a Worker's report at face value; choose the depth that fits the change (e.g. inspecting the actual diff/files, checking verification output, or spawning a read-only review Worker for riskier changes).
-- Before marking a code-editing Task `delivered` after verification passes, commit this Task's changes as clean, well-scoped `git commit`(s) instead of letting unrelated tasks pile up in a dirty working tree; if unrelated uncommitted changes already exist, stage only this Task's files or confirm first.
+- When parallel Tasks or Workers edit the same repository, isolate each in a dedicated `git worktree` `--cwd` (keep unapproved worktree branches unmerged until owner approval; merge and remove the worktree only on approved delivery) or assign disjoint files; keep review Workers read-only.
+- Before asking for review or marking a Task `delivered`, review Worker results yourself rather than taking a Worker's report at face value; choose the depth that fits the change (e.g. inspecting the actual diff/files, checking verification output, or spawning a read-only review Worker for riskier changes).
+- After verification passes on a code, UI, or config Task, commit this Task's changes as clean, well-scoped `git commit`(s) instead of letting unrelated tasks pile up in a dirty working tree; if unrelated uncommitted changes already exist, stage only this Task's files or confirm first.
+- Do not unilaterally merge unapproved worktree branches or mark a Task `delivered` without owner approval (unless the owner explicitly authorized auto-delivery in advance). Once verification passes, post a concise summary of changes and verification results with a `Needs you` acceptance card (`tearoom task note --task <task> --to @owner --ask-option "Approve & close" --ask-option "Request changes"` or `--ask-json`) and set `tearoom task status --task <task> --set waiting --text "Ready for Owner review"`. Only after the owner approves on the Task (or confirms in chat), merge and remove the worktree (if applicable) and mark the Task `delivered`. For pure read-only research or question deliverables, also pause for owner review unless the owner asked to close immediately.
 
 Load focused workflow guides on demand: `tearoom skill [decisions|tasks|workers|wakes|ops]` (and `tearoom <cmd> --help` for flags).
 "#,
@@ -156,11 +157,23 @@ mod tests {
         assert!(agents.contains("--tag"));
         assert!(agents.contains("review Worker results"));
         assert!(include_str!("../skills/workers.txt").contains("review Worker results"));
+        for guide in [
+            &agents[..],
+            include_str!("../skills/tasks.txt"),
+            include_str!("../skills/workers.txt"),
+        ] {
+            assert!(guide.contains("Approve & close"));
+            assert!(guide.contains("Request changes"));
+            assert!(guide.contains("Ready for Owner review"));
+        }
         for guide in [&agents[..], include_str!("../skills/tasks.txt")] {
             assert!(guide.contains("git commit"));
             assert!(guide.contains("dirty working tree"));
             assert!(guide.contains("stage only this Task's files"));
             assert!(guide.contains("merge and remove the worktree"));
+            assert!(guide.contains("explicitly authorized auto-delivery"));
+            assert!(guide.contains("unapproved worktree branches"));
+            assert!(guide.contains("read-only research"));
         }
         for guide in [&agents[..], include_str!("../skills/decisions.txt")] {
             assert!(guide.contains("Direct Chat"));

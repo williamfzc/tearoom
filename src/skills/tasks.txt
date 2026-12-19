@@ -34,8 +34,9 @@ Task lifecycle & handoffs
   When parallel Tasks edit the same repository, isolate each in a dedicated
   `git worktree` (`--cwd`) and bind it with
   `tearoom task update --task <task> --workspace <worktree-path>` so the Task
-  UI and subsequent Workers share that directory and branch;
-  merge and remove the worktree after delivery.
+  UI and subsequent Workers share that directory and branch; keep unapproved
+  worktree branches unmerged until approved, then merge and remove the worktree
+  after owner approval and delivery.
 - Keep goal and completion criteria in `--description`; update it with
   `task update --description` when requirements change.
 - For rework on an existing Task, record new requirements on that Task's
@@ -46,11 +47,25 @@ Task lifecycle & handoffs
   enqueue a handoff.
 - Check that the Task is open and still assigned to you before acting on a
   handoff.
-- Code delivery: when a Task modifies a Git repository and verification
-  passes, commit this Task's changes as clean, well-scoped `git commit`(s)
-  before marking the Task `delivered` (avoid letting unrelated tasks pile up
-  in a dirty working tree). If unrelated uncommitted changes already exist,
-  stage only this Task's files or confirm first.
+- Code delivery & owner acceptance gate:
+  - When a Task modifies code, UI, or config in a Git repository and
+    verification passes, commit this Task's changes as clean, well-scoped
+    `git commit`(s) (avoid letting unrelated tasks pile up in a
+    dirty working tree). If unrelated uncommitted changes already exist,
+    stage only this Task's files or confirm first.
+  - Unless the owner explicitly authorized auto-delivery in advance, do NOT
+    merge unapproved worktree branches or mark the Task `delivered` after
+    self-verification. Instead, post a concise summary of changes and
+    verification results with a `Needs you` acceptance card:
+    `tearoom task note --task <task> --to @owner --text "..." --ask-option "Approve & close" --ask-option "Request changes"`
+    (or `--ask-json`), and set
+    `tearoom task status --task <task> --set waiting --text "Ready for Owner review"`.
+  - Only after the owner approves on the Task (or confirms in chat),
+    merge and remove the worktree (if applicable) and mark the Task
+    `delivered`.
+  - For pure read-only research or question deliverables, also pause for owner
+    review with the same acceptance gate unless the owner explicitly asked to
+    close immediately.
 - Milestones & status:
   - Quiet heartbeat: `tearoom task note --task <task> --quiet --text "..."`
   - Status change (always include reason): `tearoom task status --task <task>
