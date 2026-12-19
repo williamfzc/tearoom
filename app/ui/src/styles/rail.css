@@ -196,6 +196,8 @@
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .rail-task-subhead:hover { background: var(--hover); color: var(--muted); }
+.rail-task-subhead.is-needs, .rail-task-subhead.is-needs:hover { color: var(--warn); }
+.rail-project-item.is-needs, .rail-project-item.is-needs:hover { color: var(--warn); }
 .rail-task-subhead[aria-expanded="true"] .rail-subhead-chevron { transform: rotate(90deg); }
 .rail-task-sublabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-task-item {
