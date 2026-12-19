@@ -105,7 +105,9 @@ test("keeps needsYou tasks visible (even if delivered), sorted first, and never 
   }
   assert.match(html, /\+2 more/);
   assert.ok(html.indexOf('data-rail-task-id="need-7"') < html.indexOf("+2 more"));
-  assert.match(html, /class="rail-row-btn rail-row-menu-btn"[^>]*aria-label="Actions for Core"/);
+  assert.match(html, /class="rail-row-actions"><button type="button" class="rail-row-btn rail-folder-toggle" aria-expanded="true"/);
+  assert.doesNotMatch(html, /Actions for Core/);
+  assert.doesNotMatch(html, /rail-row-menu-btn/);
 });
 
 test("shows working task spinner, omits sub-row avatars and worker counts, and uses relative time at rest", () => {
@@ -130,13 +132,14 @@ test("shows working task spinner, omits sub-row avatars and worker counts, and u
     const start = html.indexOf(`data-rail-task-id="${id}"`);
     return html.slice(start, html.indexOf("</div>", start));
   };
-  // Working task row has 1 spinner, no relative time, and a hover menu trigger.
+  // Working task row has 1 spinner, no relative time, and no hover action menu.
   const workRow = sliceRow("t-work");
   assert.equal((workRow.match(/spin-icon/g) || []).length, 1);
   assert.doesNotMatch(workRow, /live-dot/);
   assert.doesNotMatch(workRow, /bot-avatar/);
   assert.doesNotMatch(workRow, /rail-row-time/);
-  assert.match(workRow, /rail-row-menu-btn/);
+  assert.doesNotMatch(workRow, /rail-row-actions/);
+  assert.doesNotMatch(workRow, /rail-row-menu-btn/);
   const idleRow = sliceRow("t-idle");
   const todoRow = sliceRow("t-todo");
   assert.match(idleRow, /fill="currentColor" stroke="none"/);
@@ -146,17 +149,29 @@ test("shows working task spinner, omits sub-row avatars and worker counts, and u
   assert.doesNotMatch(idleRow, /spin-icon/);
 
   const collapsed = renderToStaticMarkup(React.createElement(ProjectRow, {
-    project, current: false, expanded: false, onToggle() {}, onSelect() {}, onNewTask() {}, onDelete() {},
+    project, current: false, expanded: false, onToggle() {}, onSelect() {},
   }));
   assert.match(collapsed, /rail-project-spinner/);
   assert.doesNotMatch(collapsed, /rail-task-spinner/);
+  assert.match(collapsed, /rail-row-actions/);
+  assert.match(collapsed, /rail-folder-toggle/);
+  assert.doesNotMatch(collapsed, /rail-row-menu-btn/);
 
   const restingCollapsed = renderToStaticMarkup(React.createElement(ProjectRow, {
     project: { id: "proj-rest", title: "Rest", tasks: [mkTask({ id: "t-rest", updated: nowIso })] },
-    current: false, expanded: false, onToggle() {}, onSelect() {}, onNewTask() {}, onDelete() {},
+    current: false, expanded: false, onToggle() {}, onSelect() {},
   }));
   assert.match(restingCollapsed, /class="rail-row-time"[^>]*>8m</);
   assert.doesNotMatch(restingCollapsed, /rail-count-muted/);
+
+  const emptyProject = renderToStaticMarkup(React.createElement(ProjectRow, {
+    project: { id: "proj-empty", title: "Empty", tasks: [], created: nowIso },
+    current: false, expanded: false, onToggle() {}, onSelect() {},
+  }));
+  assert.match(emptyProject, /class="rail-row-time"[^>]*>8m</);
+  assert.doesNotMatch(emptyProject, /rail-row-actions/);
+  assert.doesNotMatch(emptyProject, /rail-folder-toggle/);
+  assert.doesNotMatch(emptyProject, /rail-row-menu-btn/);
 });
 
 test("Bot row renders calm single-line row with one indicator or relative time and hover menu", () => {
@@ -279,7 +294,7 @@ test("ProjectRow supports Label grouping with pulse-ordered collapsible headers,
   };
   const html = renderToStaticMarkup(React.createElement(ProjectRow, {
     project, current: false, expanded: true, taskView: { groupBy: "label", showDone: true },
-    onToggle() {}, onSelect() {}, onNewTask() {}, onDelete() {},
+    onToggle() {}, onSelect() {},
   }));
   const alphaIdx = html.indexOf('data-rail-group="label:alpha"');
   const suiteIdx = html.indexOf('data-rail-group="label:testsuite"');

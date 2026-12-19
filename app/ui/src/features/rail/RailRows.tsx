@@ -47,13 +47,11 @@ function projectLatestActivityAt(project: ProjectSummary): string | null {
   return latestAt || project.created || null;
 }
 
-export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, activeTaskId, expanded, taskView = { groupBy: "time", showDone: true }, drag, onToggle, onSelect, onOpenTask, onNewTask, onDelete, onDeleteTask }: {
+export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, activeTaskId, expanded, taskView = { groupBy: "time", showDone: true }, drag, onToggle, onSelect, onOpenTask }: {
   project: ProjectSummary; bots?: BotSummary[]; hostKey?: HostKey; hostLabel?: string; current: boolean; activeTaskId?: string | null; expanded: boolean;
   taskView?: RailTaskView; drag?: RowDragHandlers;
-  onToggle: () => void; onSelect: () => void; onOpenTask?: (taskId: string) => void; onNewTask: () => void; onDelete: () => Promise<void>;
-  onDeleteTask?: (task: TaskSummary) => Promise<void>;
+  onToggle: () => void; onSelect: () => void; onOpenTask?: (taskId: string) => void;
 }) {
-  const openMenu = useContextMenu();
   const openTasks = openProjectTasks(project);
   const railTasks = projectRailTasks(project, taskView.showDone);
   const { needs, working } = projectRailCounts(project, openTasks);
@@ -67,13 +65,6 @@ export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, ac
     : working > 0
       ? `${working} task${working > 1 ? "s" : ""} working`
       : "";
-  const projectMenuItems: ContextMenuItem[] = [
-    ...(!current ? [{ label: "Open Project", action: onSelect }] : []),
-    ...(hasTasks ? [{ label: expanded ? "Collapse tasks" : "Expand tasks", action: onToggle }] : []),
-    { label: "New Task", action: onNewTask },
-    { kind: "separator" },
-    { label: "Delete Project", danger: true, action: onDelete },
-  ];
 
   const dragClass = `${drag?.isDragging ? " is-dragging" : ""}${drag?.dropPos ? ` is-drop-${drag.dropPos}` : ""}`;
   return (
@@ -83,7 +74,6 @@ export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, ac
         onPointerDown={drag?.onPointerDown} onClickCapture={drag?.onClickCapture}>
         <button type="button" className="rail-item rail-project-item" data-project-id={project.id} data-host-key={hostKey}
           aria-current={current ? "page" : undefined} onClick={onSelect}
-          onContextMenu={(event) => openMenu(event, projectMenuItems)}
           aria-label={signalLabel || hostLabel ? [project.title, hostLabel, signalLabel].filter(Boolean).join(", ") : undefined}>
           <span className="rail-item-icon" aria-hidden="true"><Icon name="project" size={14} /></span>
           <span className="rail-item-title">{project.title}</span>
@@ -93,20 +83,19 @@ export function ProjectRow({ project, bots = [], hostKey, hostLabel, current, ac
           {showWorkingSpinner && <Icon name="spinner" size={11} className="spin-icon rail-project-spinner" />}
           {showTime && <LiveTime at={latestAt} compact className="rail-row-time" />}
         </button>
-        <span className="rail-row-actions">
-          {hasTasks && (
+        {hasTasks && (
+          <span className="rail-row-actions">
             <button type="button" className="rail-row-btn rail-folder-toggle" aria-expanded={expanded}
               aria-label={`${expanded ? "Collapse" : "Expand"} ${project.title} tasks`}
               title={expanded ? "Collapse tasks" : "Expand tasks"} onClick={onToggle}>
               <Icon name="chevron" size={12} className="disclosure-chevron" />
             </button>
-          )}
-          <RailRowMenu label={`Actions for ${project.title}`} items={projectMenuItems} />
-        </span>
+          </span>
+        )}
       </div>
       {hasTasks && expanded && (
         <RailTaskTree project={project} tasks={railTasks} bots={bots} hostKey={hostKey}
-          activeTaskId={activeTaskId} view={taskView} onOpenTask={onOpenTask} onSelect={onSelect} onDeleteTask={onDeleteTask} />
+          activeTaskId={activeTaskId} view={taskView} onOpenTask={onOpenTask} onSelect={onSelect} />
       )}
     </div>
   );

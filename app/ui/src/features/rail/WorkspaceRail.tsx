@@ -2,11 +2,10 @@
 // Owns keyed Bot, Project, and multi-host Needs-you rows that route to each item's home.
 import { useState } from "react";
 import { Icon } from "../../components/Icon";
-import { useConfirm } from "../../components/WorkspaceDialog";
 import { LOCAL_HOST_KEY, LOCAL_HOST_LABEL, type HostKey } from "../../ipc/hosts";
 import { transport } from "../../ipc/transport";
 import { combineHosts, type CombinedNeed, type HostDirectoryEntry } from "../../state/hostDirectory";
-import type { AgentDto, BotSummary, ProjectSummary, TaskSummary, WorkspaceSnapshot } from "../../ipc/types";
+import type { AgentDto, BotSummary, ProjectSummary, WorkspaceSnapshot } from "../../ipc/types";
 import { RailNeedsSection, RailUnavailableHosts } from "./RailMultiHost";
 import { BotRow, ProjectRow } from "./RailRows";
 import { RailTaskViewMenu, readRailTaskView, saveRailTaskView, type RailTaskView } from "./RailTaskTree";
@@ -32,7 +31,6 @@ export function WorkspaceRail({
   snapshot, hosts, selectedHostKey = LOCAL_HOST_KEY, selected, activeTaskId, agents,
   onNavigate, onOpenTask, onOpenNeed, onCreate, onBotTerminal, onOpenBotSchedules, onOpenBotSettings, onCollapse, onRefresh, onError,
 }: RailProps) {
-  const confirm = useConfirm();
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [taskView, setTaskView] = useState<RailTaskView>(() => readRailTaskView());
   const { botOrder, projectOrder, dragHandlersFor } = useRailOrdering();
@@ -54,18 +52,6 @@ export function WorkspaceRail({
   };
   const toggleProject = (rowKey: string, hostKey: HostKey, project: ProjectSummary) =>
     setExpandedProjects((prev) => ({ ...prev, [rowKey]: !isProjectExpanded(rowKey, hostKey, project) }));
-  const deleteProject = async (hostKey: HostKey, hostLabel: string, project: ProjectSummary) => {
-    const scope = combined.isMultiHost ? `On ${hostLabel}: ` : "";
-    if (!await confirm({ title: `Delete Project “${project.title}”?`, message: `${scope}All Tasks, records, and the entire Project folder will be permanently removed.`, confirmLabel: "Delete Project", danger: true })) return;
-    onError?.(null);
-    try { await transport.forHost(hostKey).projectDelete({ project: project.id, confirm: true }); await onRefresh?.(); } catch (error) { onError?.(error); }
-  };
-  const deleteTask = async (hostKey: HostKey, hostLabel: string, task: TaskSummary) => {
-    const scope = combined.isMultiHost ? `On ${hostLabel}: ` : "";
-    if (!await confirm({ title: `Delete Task #${task.number}?`, message: `${scope}“${task.title}” and its records will be permanently removed.`, confirmLabel: "Delete Task", danger: true })) return;
-    onError?.(null);
-    try { await transport.forHost(hostKey).taskDelete({ task: task.id, confirm: true }); await onRefresh?.(); } catch (error) { onError?.(error); }
-  };
   const newBotSession = async (hostKey: HostKey, bot: BotSummary) => {
     if (!bot.directProjectId) return;
     onError?.(null);
@@ -150,10 +136,7 @@ export function WorkspaceRail({
               drag={dragHandlersFor("projects", key, projectKeys)}
               onToggle={() => toggleProject(key, hostKey, project)}
               onSelect={() => onNavigate("project", project.id, hostKey)}
-              onOpenTask={onOpenTask ? (taskId) => onOpenTask(project.id, taskId, hostKey) : undefined}
-              onNewTask={() => onCreate("task", project.id, hostKey)}
-              onDelete={() => deleteProject(hostKey, hostLabel, project)}
-              onDeleteTask={(task) => deleteTask(hostKey, hostLabel, task)} /></li>)}
+              onOpenTask={onOpenTask ? (taskId) => onOpenTask(project.id, taskId, hostKey) : undefined} /></li>)}
           </ul>
         </section>
         {combined.isMultiHost && <RailUnavailableHosts unavailable={combined.unavailable} onOpenSettings={() => onNavigate("settings", null, LOCAL_HOST_KEY)} />}

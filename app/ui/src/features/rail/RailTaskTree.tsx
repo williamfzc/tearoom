@@ -1,15 +1,13 @@
 // Expandable Project Task tree and view options in the left rail.
-// Defaults to a flat recency list with trailing relative times and hover actions; optional Label grouping remains behind the filter menu.
+// Defaults to a flat recency list with trailing relative times; optional Label grouping remains behind the filter menu.
 import { useState } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { Icon } from "../../components/Icon";
 import { LiveTime } from "../../components/LiveTime";
-import { copyText, useContextMenu, type ContextMenuItem } from "../../components/ContextMenu";
 import { taskActorNames } from "../../components/BotAvatar";
 import type { HostKey } from "../../ipc/hosts";
 import { taskGroupPulse, taskNeedsYou, taskProgress, taskPulseRank, type TaskGroupPulse } from "../../state/taskProgress";
 import type { BotSummary, ProjectSummary, TaskSummary } from "../../ipc/types";
-import { RailRowMenu } from "./RailRowMenu";
 
 export type RailTaskGroupBy = "time" | "label";
 export interface RailTaskView {
@@ -123,11 +121,10 @@ export function RailTaskViewMenu({ view, onChange }: {
   );
 }
 
-function RailTaskItem({ task, bots, hostKey, activeTaskId, onOpenTask, onSelect, onDeleteTask }: {
+function RailTaskItem({ task, bots, hostKey, activeTaskId, onOpenTask, onSelect }: {
   task: TaskSummary; bots: BotSummary[]; hostKey?: HostKey; activeTaskId?: string | null;
-  onOpenTask?: (taskId: string) => void; onSelect: () => void; onDeleteTask?: (task: TaskSummary) => Promise<void>;
+  onOpenTask?: (taskId: string) => void; onSelect: () => void;
 }) {
-  const openMenu = useContextMenu();
   const taskNeeds = taskNeedsYou(task);
   const progress = taskProgress(task);
   const taskWorking = !taskNeeds && progress.advancing;
@@ -139,20 +136,13 @@ function RailTaskItem({ task, bots, hostKey, activeTaskId, onOpenTask, onSelect,
   const active = activeTaskId === task.id;
   const updatedAt = task.latestActivity?.at || task.updated || task.created;
   const openAction = () => (onOpenTask ? onOpenTask(task.id) : onSelect());
-  const taskMenuItems: ContextMenuItem[] = [
-    ...(!active ? [{ label: "Open Task", action: openAction }] : []),
-    ...(task.number ? [{ label: `Copy #${task.number}`, action: () => copyText(`#${task.number}`) }] : []),
-    { label: "Copy title", action: () => copyText(task.title) },
-    ...(onDeleteTask ? [{ kind: "separator" as const }, { label: "Delete Task", danger: true, action: () => onDeleteTask(task) }] : []),
-  ];
   return (
     <div className={`rail-row rail-task-row${active ? " is-current" : ""}`}>
       <button type="button"
         className={`rail-task-item${taskWorking ? " is-active-work" : ""}${taskNeeds ? " is-needs" : ""}${isDone ? " is-done" : ""}`}
         data-rail-task-id={task.id} data-host-key={hostKey} aria-current={active ? "true" : undefined}
         title={`#${task.number} ${task.title}${actors.length || label ? ` · ${[actors.map((n) => `@${n}`).join(" "), label].filter(Boolean).join(" · ")}` : ""}`}
-        onClick={openAction}
-        onContextMenu={(event) => openMenu(event, taskMenuItems)}>
+        onClick={openAction}>
         <span className="rail-task-indicator" aria-hidden="true">
           {taskWorking
             ? <Icon name="spinner" size={12} className="spin-icon rail-task-spinner" />
@@ -165,17 +155,13 @@ function RailTaskItem({ task, bots, hostKey, activeTaskId, onOpenTask, onSelect,
         <span className="rail-task-title">{task.title}</span>
         {!taskNeeds && !taskWorking && <LiveTime at={updatedAt} compact className="rail-row-time" />}
       </button>
-      <span className="rail-row-actions">
-        <RailRowMenu label={`Actions for ${task.title}`} items={taskMenuItems} />
-      </span>
     </div>
   );
 }
 
-export function RailTaskTree({ project, tasks, bots, hostKey, activeTaskId, view, onOpenTask, onSelect, onDeleteTask }: {
+export function RailTaskTree({ project, tasks, bots, hostKey, activeTaskId, view, onOpenTask, onSelect }: {
   project: ProjectSummary; tasks: TaskSummary[]; bots: BotSummary[]; hostKey?: HostKey;
   activeTaskId?: string | null; view: RailTaskView; onOpenTask?: (taskId: string) => void; onSelect: () => void;
-  onDeleteTask?: (task: TaskSummary) => Promise<void>;
 }) {
   const [expandedAll, setExpandedAll] = useState<Record<string, boolean>>({});
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -190,7 +176,7 @@ export function RailTaskTree({ project, tasks, bots, hostKey, activeTaskId, view
           {visible.map((task) => (
             <li key={task.id}>
               <RailTaskItem task={task} bots={bots} hostKey={hostKey}
-                activeTaskId={activeTaskId} onOpenTask={onOpenTask} onSelect={onSelect} onDeleteTask={onDeleteTask} />
+                activeTaskId={activeTaskId} onOpenTask={onOpenTask} onSelect={onSelect} />
             </li>
           ))}
         </ul>
@@ -238,7 +224,7 @@ export function RailTaskTree({ project, tasks, bots, hostKey, activeTaskId, view
                 {visible.map((task) => (
                   <li key={task.id}>
                     <RailTaskItem task={task} bots={bots} hostKey={hostKey}
-                      activeTaskId={activeTaskId} onOpenTask={onOpenTask} onSelect={onSelect} onDeleteTask={onDeleteTask} />
+                      activeTaskId={activeTaskId} onOpenTask={onOpenTask} onSelect={onSelect} />
                   </li>
                 ))}
               </ul>
