@@ -137,6 +137,33 @@ pub async fn queue_send_now(scope_type: String, id: String) -> Result<Value, Str
     .await
 }
 
+pub async fn queue_steer_all(scope_type: String, scope_id: String) -> Result<Value, String> {
+    let scope = scope_noun(&scope_type)?;
+    cli_json(vec![
+        scope.into(),
+        "queue".into(),
+        "steer".into(),
+        format!("--{scope}"),
+        scope_id,
+    ])
+    .await
+}
+
+pub async fn queue_interrupt_and_send(
+    scope_type: String,
+    scope_id: String,
+    id: Option<String>,
+) -> Result<Value, String> {
+    let scope = scope_noun(&scope_type)?;
+    let mut args = vec![scope.into(), "queue".into(), "interrupt-send".into()];
+    if let Some(id) = id.filter(|s| !s.trim().is_empty()) {
+        args.extend(["--id".into(), id]);
+    } else {
+        args.extend([format!("--{scope}"), scope_id]);
+    }
+    cli_json(args).await
+}
+
 pub async fn queue_resume(
     scope_type: String,
     scope_id: String,

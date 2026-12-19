@@ -2,17 +2,17 @@
 //! Task Records. Messages wait here while a Bot is working so they can be
 //! edited, withdrawn, or steered before committing atomically to a Record + inbox.
 use super::{bot_threads::bot_direct_project_tx, bots::resolve_bot_tx, Store};
-use crate::core::{generate_id, AppendRequest, Record};
+use crate::core::{generate_id, Record};
 use anyhow::{bail, Result};
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod sql;
 use sql::{
-    find_next_unpaused_tx, get_staged_tx, list_matching_tx, read_staged_row, resolve_scope_tx,
-    resolve_target_bots_tx, SELECT_COLS,
+    commit_staged_tx, find_next_unpaused_tx, get_staged_tx, list_matching_tx, read_staged_row,
+    resolve_scope_tx, resolve_target_bots_tx, SELECT_COLS,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,7 +169,7 @@ impl Store {
         let Some(staged) = find_next_unpaused_tx(&tx, scope_type, Some(&scope_id), &bot_id)? else {
             return Ok(None);
         };
-        let record = self.commit_staged_tx(&tx, &staged)?;
+        let record = commit_staged_tx(self, &tx, &staged)?;
         tx.commit()?;
         Ok(Some(PoppedStaged { staged, record }))
     }
@@ -188,7 +188,7 @@ impl Store {
         let Some(staged) = next else {
             return Ok(None);
         };
-        let record = self.commit_staged_tx(&tx, &staged)?;
+        let record = commit_staged_tx(self, &tx, &staged)?;
         tx.commit()?;
         Ok(Some(PoppedStaged { staged, record }))
     }
@@ -197,9 +197,30 @@ impl Store {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let staged = get_staged_tx(&tx, id)?;
-        let record = self.commit_staged_tx(&tx, &staged)?;
+        let record = commit_staged_tx(self, &tx, &staged)?;
         tx.commit()?;
         Ok(PoppedStaged { staged, record })
+    }
+
+    /// Atomically commit all staged messages in a scope (even when paused) in
+    /// FIFO position order so callers can deliver a single coalesced nudge or
+    /// interrupt instead of N sequential pastes.
+    pub fn send_now_staged_scope(
+        &self,
+        scope_type: QueueScope,
+        scope_ref: &str,
+    ) -> Result<Vec<PoppedStaged>> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let scope_id = resolve_scope_tx(&tx, scope_type, scope_ref)?;
+        let items = list_matching_tx(&tx, scope_type, Some(&scope_id))?;
+        let mut popped = Vec::with_capacity(items.len());
+        for staged in items {
+            let record = commit_staged_tx(self, &tx, &staged)?;
+            popped.push(PoppedStaged { staged, record });
+        }
+        tx.commit()?;
+        Ok(popped)
     }
 
     pub fn pause_staged_scope(
@@ -267,29 +288,6 @@ impl Store {
         }
         tx.commit()?;
         Ok(changed)
-    }
-
-    fn commit_staged_tx(&self, tx: &Transaction<'_>, staged: &StagedMessage) -> Result<Record> {
-        if tx.execute(
-            "DELETE FROM staged_messages WHERE id=?1",
-            params![staged.id],
-        )? == 0
-        {
-            bail!("staged message {:?} no longer exists", staged.id);
-        }
-        let content_str = serde_json::to_string(&staged.content)?;
-        let req = AppendRequest {
-            author: &staged.author,
-            content: &content_str,
-            idempotency_key: "",
-            allow_runtime_author: false,
-        };
-        match staged.scope_type {
-            QueueScope::Project => self.append_project_tx(tx, &staged.scope_id, req),
-            QueueScope::Task => {
-                self.append_task_comment_tx(tx, &staged.scope_id, req, &staged.target_bots)
-            }
-        }
     }
 }
 
@@ -422,5 +420,43 @@ mod tests {
         let inbox = store.inbox(&direct, &bot.id, false).unwrap();
         assert_eq!(inbox.len(), 1);
         assert!(inbox[0].summary.contains("urgent steer"));
+    }
+
+    #[test]
+    fn send_now_staged_scope_commits_all_items_fifo_even_when_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        let bot = store.create_bot("Agy", &["echo".into()]).unwrap();
+        let project = store
+            .create_project("Ops", std::slice::from_ref(&bot.id))
+            .unwrap();
+        for text in ["first", "second", "third"] {
+            store
+                .enqueue_staged(EnqueueStagedRequest {
+                    scope_type: QueueScope::Project,
+                    scope_id: &project.id,
+                    author: OWNER_AUTHOR,
+                    target_bots: std::slice::from_ref(&bot.id),
+                    content: &json!({"text": text, "mentions": [&bot.id]}),
+                })
+                .unwrap();
+        }
+        store
+            .pause_staged_scope(QueueScope::Project, &project.id, Some(&bot.id))
+            .unwrap();
+
+        let popped = store
+            .send_now_staged_scope(QueueScope::Project, &project.id)
+            .unwrap();
+        let texts: Vec<_> = popped
+            .iter()
+            .map(|p| p.staged.content["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, vec!["first", "second", "third"]);
+        assert!(store
+            .list_staged_messages(QueueScope::Project, &project.id)
+            .unwrap()
+            .is_empty());
+        assert_eq!(store.inbox(&project.id, &bot.id, false).unwrap().len(), 3);
     }
 }

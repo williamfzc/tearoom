@@ -197,6 +197,32 @@ fn format_previews(
     format!("{}\n", lines.join("\n"))
 }
 
+/// Compact inline preview for `follow_up.rs`, reusing the same bounds and
+/// sanitization as the idle doorbell. Returns `(preview_block, ack_seq)`.
+pub(super) fn inline_preview(
+    store: &Store,
+    project_id: &str,
+    bot_id: &str,
+) -> (Option<String>, String) {
+    let Ok(items) = store.inbox(project_id, bot_id, false) else {
+        return (None, "INBOX_SEQ".to_owned());
+    };
+    let ack_seq = items
+        .iter()
+        .map(|i| i.inbox_seq)
+        .max()
+        .map_or_else(|| "INBOX_SEQ".to_owned(), |s| s.to_string());
+    let preview = (!items.is_empty() && items.len() <= MAX_PREVIEW_ITEMS).then(|| {
+        format_previews(
+            Some(store),
+            &items,
+            MAX_ITEM_PREVIEW_CHARS,
+            MAX_TOTAL_PREVIEW_CHARS,
+        )
+    });
+    (preview, ack_seq)
+}
+
 pub(super) fn build_project_doorbell(
     store: &Store,
     old: &BotMailbox,

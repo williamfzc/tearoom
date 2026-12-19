@@ -175,7 +175,11 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     flushingQueue.current = true;
     onError(null);
     try {
-      await steerQueuedMessages(queuedMessages, (item) => transport.queueSendNow({ scopeType: "task", id: item.id }));
+      await steerQueuedMessages(
+        queuedMessages,
+        (item) => transport.queueSendNow({ scopeType: "task", id: item.id }),
+        () => transport.queueSteerAll({ scopeType: "task", scopeId: task.id }),
+      );
     } catch (error) {
       onError(error);
     } finally {
@@ -183,6 +187,8 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       await onRefresh();
     }
   };
+  const interruptQueued = (id?: string) => mutate(() => transport.queueInterruptAndSend({ scopeType: "task", scopeId: task.id, id }));
+  const hasWorkingBot = workingBotIds.size > 0;
   const taskStatus = async (set: string, text: string) => {
     if (retryStatus.current?.set !== set || retryStatus.current.text !== text) retryStatus.current = { set, text, key: idempotency("task-status") };
     const saved = await mutate(() => transport.taskStatus({ task: task.id, set: set as ProjectStatus, text, idempotencyKey: retryStatus.current!.key }));
@@ -225,6 +231,8 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       hasComposerDraft={() => Boolean(composer.current?.hasDraft())}
       onSendNow={(item) => mutate(() => transport.queueSendNow({ scopeType: "task", id: item.id }))}
       onSendAllNow={queuedMessages.length ? sendQueuedNow : undefined}
+      onInterruptItem={hasWorkingBot ? (item) => interruptQueued(item.id) : undefined}
+      onInterruptAndSend={hasWorkingBot && queuedMessages.length ? () => interruptQueued() : undefined}
       onEdit={editQueued}
       onCancel={(item) => mutate(() => transport.queueCancel({ scopeType: "task", id: item.id }))}
       onResume={() => mutate(() => transport.queueResume({ scopeType: "task", scopeId: task.id }))}

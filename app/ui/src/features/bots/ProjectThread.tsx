@@ -161,17 +161,13 @@ export function ProjectThread({ hostKey = "local", project, loading, records, bo
   };
   const sendQueuedNow = async () => {
     if (flushingQueue.current || !queuedMessages.length) return;
-    flushingQueue.current = true;
-    onError?.(null);
-    try {
-      await steerQueuedMessages(queuedMessages, (item) => transport.queueSendNow({ scopeType: "project", id: item.id }));
-    } catch (error) {
-      onError?.(error);
-    } finally {
-      flushingQueue.current = false;
-      await onRefresh?.();
-    }
+    flushingQueue.current = true; onError?.(null);
+    try { await steerQueuedMessages(queuedMessages, (item) => transport.queueSendNow({ scopeType: "project", id: item.id }), () => transport.queueSteerAll({ scopeType: "project", scopeId: project.id })); }
+    catch (error) { onError?.(error); }
+    finally { flushingQueue.current = false; await onRefresh?.(); }
   };
+  const interruptQueued = (id?: string) => act(() => transport.queueInterruptAndSend({ scopeType: "project", scopeId: project.id, id }));
+  const hasWorkingBot = workingBotIds.size > 0;
   return <section className="thread-view">
     {(project.botSessions || []).filter((session) => session.attention).map((session) => <Attention key={session.bot} session={session} project={project.id} name={names.get(session.bot) || session.bot} onTerminal={onTerminal} act={act} />)}
     <div className="thread-timeline">
@@ -191,6 +187,8 @@ export function ProjectThread({ hostKey = "local", project, loading, records, bo
         hasComposerDraft={() => Boolean(composer.current?.hasDraft())}
         onSendNow={(item) => act(() => transport.queueSendNow({ scopeType: "project", id: item.id }))}
         onSendAllNow={queuedMessages.length ? sendQueuedNow : undefined}
+        onInterruptItem={hasWorkingBot ? (item) => interruptQueued(item.id) : undefined}
+        onInterruptAndSend={hasWorkingBot && queuedMessages.length ? () => interruptQueued() : undefined}
         onEdit={editQueued}
         onCancel={(item) => act(() => transport.queueCancel({ scopeType: "project", id: item.id }))}
         onResume={() => act(() => transport.queueResume({ scopeType: "project", scopeId: project.id }))}

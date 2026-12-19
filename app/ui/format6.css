@@ -129,6 +129,11 @@
 .composer-queue-title { font-weight: 500; color: var(--muted); }
 .composer-queue-paused { color: var(--faint); }
 .composer-queue-hint { margin-left: auto; color: var(--faint); }
+.composer-queue-head-actions { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); }
+.composer-queue-head-btn { padding: 2px var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-size: var(--text-2xs); cursor: pointer; white-space: nowrap; }
+.composer-queue-head-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); color: var(--ink); }
+.composer-queue-head-btn.is-interrupt { color: var(--ink); }
+.composer-queue-head-btn:disabled { opacity: 0.5; cursor: default; }
 .composer-queue-resume { margin-left: auto; padding: 2px var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: var(--text-2xs); cursor: pointer; }
 .composer-queue-resume:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); }
 .composer-queue-list { list-style: none; margin: 0; padding: 2px 0; max-height: 156px; overflow-y: auto; }

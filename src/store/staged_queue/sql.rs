@@ -139,3 +139,30 @@ pub(super) fn read_staged_row(row: &Row<'_>) -> rusqlite::Result<StagedMessage> 
         updated: row.get(9)?,
     })
 }
+
+pub(super) fn commit_staged_tx(
+    store: &Store,
+    tx: &rusqlite::Transaction<'_>,
+    staged: &StagedMessage,
+) -> Result<crate::core::Record> {
+    if tx.execute(
+        "DELETE FROM staged_messages WHERE id=?1",
+        params![staged.id],
+    )? == 0
+    {
+        bail!("staged message {:?} no longer exists", staged.id);
+    }
+    let content_str = serde_json::to_string(&staged.content)?;
+    let req = crate::core::AppendRequest {
+        author: &staged.author,
+        content: &content_str,
+        idempotency_key: "",
+        allow_runtime_author: false,
+    };
+    match staged.scope_type {
+        QueueScope::Project => store.append_project_tx(tx, &staged.scope_id, req),
+        QueueScope::Task => {
+            store.append_task_comment_tx(tx, &staged.scope_id, req, &staged.target_bots)
+        }
+    }
+}

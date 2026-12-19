@@ -1,14 +1,15 @@
 //! Staged queue CLI subcommands shared by `tearoom project queue` and
 //! `tearoom task queue`.
 use super::{author, open_store, parse, print_json, refuse_worker, require};
-use crate::collab::follow_up;
 use crate::store::staged_queue::{EnqueueStagedRequest, QueueScope, StagedMessage};
 use crate::store::Store;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
 mod content;
+mod deliver;
 use content::{apply_reply_and_attachments, build_content, resolve_targets};
+use deliver::{interrupt_send, send_now, steer_all};
 
 pub(super) fn project_queue(args: &[String]) -> Result<()> {
     dispatch(QueueScope::Project, args)
@@ -20,7 +21,8 @@ pub(super) fn task_queue(args: &[String]) -> Result<()> {
 
 fn dispatch(scope: QueueScope, args: &[String]) -> Result<()> {
     let noun = scope.as_str();
-    let usage = format!("Usage: tearoom {noun} queue <list|add|edit|remove|send-now|resume>");
+    let usage =
+        format!("Usage: tearoom {noun} queue <list|add|edit|remove|send-now|steer|interrupt-send|resume>");
     let Some((action, rest)) = args.split_first() else {
         bail!("{usage}");
     };
@@ -34,6 +36,8 @@ fn dispatch(scope: QueueScope, args: &[String]) -> Result<()> {
         "edit" => edit(scope, rest),
         "remove" => remove(scope, rest),
         "send-now" => send_now(scope, rest),
+        "steer" => steer_all(scope, rest),
+        "interrupt-send" => interrupt_send(scope, rest),
         "resume" => resume(scope, rest),
         _ => bail!("unknown {noun} queue command {action:?}"),
     }
@@ -177,25 +181,6 @@ fn remove(scope: QueueScope, raw: &[String]) -> Result<()> {
     print_json(&json!({"id": removed.id, "removed": true, "message": removed}))
 }
 
-fn send_now(scope: QueueScope, raw: &[String]) -> Result<()> {
-    let Some((store, existing)) =
-        parse_id_cmd(scope, raw, "send-now", "send queued messages immediately")?
-    else {
-        return Ok(());
-    };
-    let popped = store.send_now_staged_message(&existing.id)?;
-    if !popped.staged.target_bots.is_empty() {
-        let seq = popped.record.seq;
-        super::service::activate(store.root()).with_context(|| {
-            format!("Record e{seq} is saved but the local service did not start")
-        })?;
-    }
-    let delivered = deliver_follow_up(&store, scope, &popped.staged);
-    print_json(
-        &json!({"id": popped.staged.id, "record": popped.record, "followUpDelivered": delivered}),
-    )
-}
-
 fn resume(scope: QueueScope, raw: &[String]) -> Result<()> {
     let flag = scope.as_str();
     let a = parse(raw, &[flag, "bot"], &[])?;
@@ -214,25 +199,6 @@ fn resume(scope: QueueScope, raw: &[String]) -> Result<()> {
         let _ = super::service::activate(store.root());
     }
     print_json(&json!({"resumed": resumed}))
-}
-
-fn deliver_follow_up(store: &Store, scope: QueueScope, staged: &StagedMessage) -> usize {
-    if staged.target_bots.is_empty() {
-        return 0;
-    }
-    let res = super::hc_runtime(store).and_then(|runtime| match scope {
-        QueueScope::Project => {
-            follow_up::deliver_project(store, &runtime, &staged.scope_id, &staged.target_bots)
-        }
-        QueueScope::Task => {
-            let task = store.resolve_task(&staged.scope_id)?;
-            follow_up::deliver_task(store, &runtime, &task, &staged.target_bots)
-        }
-    });
-    res.unwrap_or_else(|err| {
-        eprintln!("follow-up not delivered: {err:#}");
-        0
-    })
 }
 
 fn load_scoped(store: &Store, scope: QueueScope, id: &str) -> Result<StagedMessage> {

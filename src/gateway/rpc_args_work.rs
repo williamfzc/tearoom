@@ -161,6 +161,21 @@ pub struct QueueItemArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct QueueScopeArgs {
+    pub scope_type: String,
+    pub scope_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct QueueInterruptArgs {
+    pub scope_type: String,
+    pub scope_id: String,
+    pub id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct QueueResumeArgs {
     pub scope_type: String,
     pub scope_id: String,

@@ -285,6 +285,8 @@ export const transport = {
   queueUpdate: (args: Args<"queue_update">) => call("queue_update", args),
   queueCancel: (args: Args<"queue_cancel">) => call("queue_cancel", args),
   queueSendNow: (args: Args<"queue_send_now">) => call("queue_send_now", args),
+  queueSteerAll: (args: Args<"queue_steer_all">) => call("queue_steer_all", args),
+  queueInterruptAndSend: (args: Args<"queue_interrupt_and_send">) => call("queue_interrupt_and_send", args),
   queueResume: (args: Args<"queue_resume">) => call("queue_resume", args),
 };
 

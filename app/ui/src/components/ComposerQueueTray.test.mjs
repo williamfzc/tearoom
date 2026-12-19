@@ -12,6 +12,7 @@ import { createServer } from "vite";
 let server;
 let ComposerQueueTray;
 let steerQueuedMessages;
+let formatQueueDeliveryFeedback;
 let reconcilePendingQueue;
 
 before(async () => {
@@ -22,7 +23,7 @@ before(async () => {
     logLevel: "error",
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  ({ ComposerQueueTray, steerQueuedMessages } = await server.ssrLoadModule("/src/components/ComposerQueueTray.tsx"));
+  ({ ComposerQueueTray, steerQueuedMessages, formatQueueDeliveryFeedback } = await server.ssrLoadModule("/src/components/ComposerQueueTray.tsx"));
   ({ reconcilePendingQueue } = await server.ssrLoadModule("/src/state/sendMode.ts"));
 });
 
@@ -131,7 +132,7 @@ test("renders queued items with index, preview text, attachment/reply badges, an
   assert.match(markup, /Reply/);
   assert.match(markup, /2 attachments/);
   assert.match(markup, /2 files/);
-  assert.match(markup, /aria-label="Send now"/);
+  assert.match(markup, /aria-label="Steer now"/);
   assert.match(markup, /aria-label="Edit queued message"/);
   assert.match(markup, /aria-label="Remove queued message"/);
   assert.doesNotMatch(markup, /composer-queue-paused/);
@@ -159,26 +160,70 @@ test("renders paused status and Resume action when any queued item is paused", (
   assert.doesNotMatch(withoutResume, /composer-queue-resume/);
 });
 
-test("renders quiet Cmd+Enter hint only when onSendAllNow is available and not replaced by Resume", () => {
+test("renders Steer and Interrupt & send actions distinctly when not paused", () => {
   const withSteer = render({
     items: [makeItem({ id: "msg-1" })],
     onSendAllNow: noop,
+    onInterruptAndSend: noop,
+    onInterruptItem: noop,
   });
-  assert.match(withSteer, /<span class="composer-queue-hint">⌘↵ send now<\/span>/);
-  assert.match(withSteer, /title="Send now \(⌘↵\)"/);
+  assert.match(withSteer, /Steer \(⌘↵\)/);
+  assert.match(withSteer, /Interrupt &amp; send/);
+  assert.match(withSteer, /aria-label="Interrupt and send"/);
+  assert.match(withSteer, /title="Steer at next safe boundary \(⌘↵\)"/);
+
+  const multiSteer = render({
+    items: [makeItem({ id: "msg-1" }), makeItem({ id: "msg-2", position: 2 })],
+    onSendAllNow: noop,
+  });
+  assert.match(multiSteer, /Steer all \(⌘↵\)/);
+  assert.doesNotMatch(multiSteer, /Interrupt &amp; send/);
 
   const withoutSteer = render({
     items: [makeItem({ id: "msg-1" })],
   });
-  assert.doesNotMatch(withoutSteer, /composer-queue-hint/);
+  assert.doesNotMatch(withoutSteer, /composer-queue-head-actions/);
 
   const pausedWithResume = render({
     items: [makeItem({ id: "msg-1", paused: true })],
     onSendAllNow: noop,
+    onInterruptAndSend: noop,
     onResume: noop,
   });
   assert.match(pausedWithResume, /composer-queue-resume/);
-  assert.doesNotMatch(pausedWithResume, /composer-queue-hint/);
+  assert.doesNotMatch(pausedWithResume, /composer-queue-head-actions/);
+});
+
+test("steerQueuedMessages uses a single coalesced steerAll call when provided", async () => {
+  const seen = [];
+  const items = [
+    makeItem({ id: "msg-1", position: 1 }),
+    makeItem({ id: "msg-2", position: 2 }),
+  ];
+  await steerQueuedMessages(
+    items,
+    async (item) => { seen.push(`single:${item.id}`); },
+    async () => { seen.push("coalesced"); },
+  );
+  assert.deepEqual(seen, ["coalesced"]);
+});
+
+test("formatQueueDeliveryFeedback reports honest steer and interrupt receipts", () => {
+  assert.equal(formatQueueDeliveryFeedback({ followUpStatus: "nudged" }), "Steered running bot (next safe boundary)");
+  assert.equal(
+    formatQueueDeliveryFeedback({ followUpStatus: "queued_for_pump", followUpRejected: 1 }),
+    "Bot not accepting steer · queued for next turn",
+  );
+  assert.equal(formatQueueDeliveryFeedback({ followUpStatus: "queued_for_pump" }), "Queued for next inbox turn");
+  assert.equal(
+    formatQueueDeliveryFeedback({ deliveryStatus: "interrupted_queued_for_pump", interruptOutcomes: [{ outcome: "stopped" }] }),
+    "Interrupted turn · queued to send",
+  );
+  assert.equal(
+    formatQueueDeliveryFeedback({ deliveryStatus: "interrupted_queued_for_pump", interruptOutcomes: [{ outcome: "still_working" }] }),
+    "Interrupt sent · queued to send when idle",
+  );
+  assert.equal(formatQueueDeliveryFeedback(null), null);
 });
 
 test("steerQueuedMessages flushes queued items sequentially in FIFO order", async () => {

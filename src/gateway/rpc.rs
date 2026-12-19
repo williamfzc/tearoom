@@ -2,8 +2,8 @@
 use super::auth::{api_error, ApiError, ApiResult};
 use super::rpc_args::*;
 use super::rpc_args_work::{
-    ProjectUploadArgs, QueueEnqueueArgs, QueueItemArgs, QueueResumeArgs, QueueUpdateArgs,
-    TaskUploadArgs,
+    ProjectUploadArgs, QueueEnqueueArgs, QueueInterruptArgs, QueueItemArgs, QueueResumeArgs,
+    QueueScopeArgs, QueueUpdateArgs, TaskUploadArgs,
 };
 use super::rpc_work::dispatch_secondary;
 use crate::workspace::{
@@ -39,6 +39,8 @@ pub async fn desktop_dispatch(Path(command): Path<String>, body: Bytes) -> ApiRe
             | "queue_update"
             | "queue_cancel"
             | "queue_send_now"
+            | "queue_steer_all"
+            | "queue_interrupt_and_send"
             | "queue_resume"
             | "task_create"
             | "task_update"
@@ -220,33 +222,11 @@ pub async fn dispatch(Path(command): Path<String>, body: Bytes) -> ApiResult {
         }
         "queue_enqueue" => {
             let a: QueueEnqueueArgs = parse_args(payload)?;
-            map_res(
-                queue_commands::queue_enqueue(
-                    a.scope_type,
-                    a.scope_id,
-                    a.text,
-                    a.to,
-                    a.reply_to,
-                    a.attachments,
-                )
-                .await,
-            )
+            map_res(queue_commands::queue_enqueue(a.scope_type, a.scope_id, a.text, a.to, a.reply_to, a.attachments).await)
         }
         "queue_update" => {
             let a: QueueUpdateArgs = parse_args(payload)?;
-            map_res(
-                queue_commands::queue_update(
-                    a.scope_type,
-                    a.id,
-                    a.text,
-                    a.to,
-                    a.reply_to,
-                    a.clear_reply_to,
-                    a.attachments,
-                    a.clear_attachments,
-                )
-                .await,
-            )
+            map_res(queue_commands::queue_update(a.scope_type, a.id, a.text, a.to, a.reply_to, a.clear_reply_to, a.attachments, a.clear_attachments).await)
         }
         "queue_cancel" => {
             let a: QueueItemArgs = parse_args(payload)?;
@@ -255,6 +235,14 @@ pub async fn dispatch(Path(command): Path<String>, body: Bytes) -> ApiResult {
         "queue_send_now" => {
             let a: QueueItemArgs = parse_args(payload)?;
             map_res(queue_commands::queue_send_now(a.scope_type, a.id).await)
+        }
+        "queue_steer_all" => {
+            let a: QueueScopeArgs = parse_args(payload)?;
+            map_res(queue_commands::queue_steer_all(a.scope_type, a.scope_id).await)
+        }
+        "queue_interrupt_and_send" => {
+            let a: QueueInterruptArgs = parse_args(payload)?;
+            map_res(queue_commands::queue_interrupt_and_send(a.scope_type, a.scope_id, a.id).await)
         }
         "queue_resume" => {
             let a: QueueResumeArgs = parse_args(payload)?;

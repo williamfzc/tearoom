@@ -89,6 +89,8 @@ export interface CommandArgs {
   queue_update: { scopeType: QueueScopeType; id: Id; text?: string; to?: Id[]; replyTo?: number; clearReplyTo?: boolean; attachments?: AttachmentRef[]; clearAttachments?: boolean };
   queue_cancel: { scopeType: QueueScopeType; id: Id };
   queue_send_now: { scopeType: QueueScopeType; id: Id };
+  queue_steer_all: { scopeType: QueueScopeType; scopeId: Id };
+  queue_interrupt_and_send: { scopeType: QueueScopeType; scopeId: Id; id?: Id };
   queue_resume: { scopeType: QueueScopeType; scopeId: Id; bot?: Id };
 }
 
@@ -146,7 +148,31 @@ export interface CommandResult {
   queue_enqueue: QueuedMessageDto;
   queue_update: QueuedMessageDto;
   queue_cancel: { id: Id; deleted?: boolean };
-  queue_send_now: { staged?: QueuedMessageDto; record?: RecordDto };
+  queue_send_now: {
+    id?: Id;
+    staged?: QueuedMessageDto;
+    record?: RecordDto;
+    followUpDelivered?: number;
+    followUpStatus?: "nudged" | "queued_for_pump" | "no_targets";
+    followUpQueuedForPump?: number;
+    followUpRejected?: number;
+  };
+  queue_steer_all: {
+    ids?: Id[];
+    records?: RecordDto[];
+    followUpDelivered?: number;
+    followUpStatus?: "nudged" | "queued_for_pump" | "no_targets";
+    followUpQueuedForPump?: number;
+    followUpRejected?: number;
+  };
+  queue_interrupt_and_send: {
+    ids?: Id[];
+    records?: RecordDto[];
+    interrupted?: number;
+    interruptOutcomes?: Array<{ bot: Id; outcome: string }>;
+    queuedForPump?: number;
+    deliveryStatus?: "interrupted_queued_for_pump" | "queued_for_pump" | "no_targets";
+  };
   queue_resume: { resumed?: number };
   [command: string]: unknown;
 }

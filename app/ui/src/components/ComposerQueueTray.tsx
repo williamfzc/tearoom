@@ -8,6 +8,30 @@ import type { QueuedMessageDto, QueueScopeType } from "../ipc/types";
 import { isQueueSteerKey } from "../state/sendMode";
 import { Icon } from "./Icon";
 
+export interface QueueDeliveryReceipt {
+  followUpStatus?: "nudged" | "queued_for_pump" | "no_targets";
+  followUpRejected?: number;
+  deliveryStatus?: "interrupted_queued_for_pump" | "queued_for_pump" | "no_targets";
+  interruptOutcomes?: Array<{ outcome: string }>;
+}
+
+/** Honest, user-facing summary of a steer or interrupt-and-send receipt. */
+export function formatQueueDeliveryFeedback(receipt: unknown): string | null {
+  if (!receipt || typeof receipt !== "object") return null;
+  const r = receipt as QueueDeliveryReceipt;
+  if (r.deliveryStatus === "interrupted_queued_for_pump") {
+    const stillWorking = r.interruptOutcomes?.some((o) => o.outcome === "still_working");
+    return stillWorking ? "Interrupt sent · queued to send when idle" : "Interrupted turn · queued to send";
+  }
+  if (r.followUpStatus === "nudged") return "Steered running bot (next safe boundary)";
+  if (r.followUpStatus === "queued_for_pump" || r.deliveryStatus === "queued_for_pump") {
+    return (r.followUpRejected ?? 0) > 0
+      ? "Bot not accepting steer · queued for next turn"
+      : "Queued for next inbox turn";
+  }
+  return null;
+}
+
 export interface ComposerQueueTrayProps {
   scope: QueueScopeType;
   scopeId: string;
@@ -16,16 +40,24 @@ export interface ComposerQueueTrayProps {
   hasComposerDraft?: () => boolean;
   onSendNow(item: QueuedMessageDto): Promise<unknown> | unknown;
   onSendAllNow?(): Promise<unknown> | unknown;
+  onInterruptItem?(item: QueuedMessageDto): Promise<unknown> | unknown;
+  onInterruptAndSend?(): Promise<unknown> | unknown;
   onEdit(item: QueuedMessageDto, nextText?: string): Promise<boolean | void> | boolean | void;
   onCancel(item: QueuedMessageDto): Promise<unknown> | unknown;
   onResume?(): Promise<unknown> | unknown;
 }
 
-/** Flush queued messages sequentially in FIFO order as immediate follow-ups. */
+/** Flush queued messages via a single coalesced steer call when available, else FIFO sequentially. */
 export async function steerQueuedMessages(
   items: readonly QueuedMessageDto[],
   sendNow: (item: QueuedMessageDto) => Promise<unknown> | unknown,
+  steerAll?: () => Promise<unknown> | unknown,
 ): Promise<void> {
+  if (!items.length) return;
+  if (steerAll) {
+    await steerAll();
+    return;
+  }
   for (const item of items) {
     await sendNow(item);
   }
@@ -46,6 +78,8 @@ export function ComposerQueueTray({
   hasComposerDraft,
   onSendNow,
   onSendAllNow,
+  onInterruptItem,
+  onInterruptAndSend,
   onEdit,
   onCancel,
   onResume,
@@ -118,6 +152,16 @@ export function ComposerQueueTray({
     }
   };
 
+  const handleInterruptAll = async () => {
+    if (!onInterruptAndSend || flushing || busyId) return;
+    setFlushing(true);
+    try {
+      await onInterruptAndSend();
+    } finally {
+      setFlushing(false);
+    }
+  };
+
   const handleTrayKey = (event: KeyboardEvent<HTMLElement>) => {
     if (editingId) return;
     const target = event.target as HTMLElement | null;
@@ -140,17 +184,23 @@ export function ComposerQueueTray({
         <span className="composer-queue-title">Queued · {items.length}</span>
         {anyPaused && <span className="composer-queue-paused">Paused</span>}
         {anyPaused && onResume ? (
-          <button
-            type="button"
-            className="composer-queue-resume"
-            disabled={resuming || flushing}
-            onClick={() => void handleResume()}
-          >
+          <button type="button" className="composer-queue-resume" disabled={resuming || flushing} onClick={() => void handleResume()}>
             {resuming ? "Resuming…" : "Resume"}
           </button>
-        ) : (
-          onSendAllNow && <span className="composer-queue-hint">⌘↵ send now</span>
-        )}
+        ) : (onSendAllNow || onInterruptAndSend) ? (
+          <div className="composer-queue-head-actions">
+            {onSendAllNow && (
+              <button type="button" className="composer-queue-head-btn" title="Steer queued messages at next safe boundary (⌘↵)" disabled={flushing || Boolean(busyId)} onClick={() => void handleSendAllNow()}>
+                {items.length > 1 ? "Steer all (⌘↵)" : "Steer (⌘↵)"}
+              </button>
+            )}
+            {onInterruptAndSend && (
+              <button type="button" className="composer-queue-head-btn is-interrupt" title="Abort current turn (Esc) and send queued messages" disabled={flushing || Boolean(busyId)} onClick={() => void handleInterruptAll()}>
+                Interrupt &amp; send
+              </button>
+            )}
+          </div>
+        ) : null}
       </div>
       <ol className="composer-queue-list">
         {items.map((item, index) => {
@@ -206,36 +256,12 @@ export function ComposerQueueTray({
                     {hasReply && <span className="composer-queue-badge">Reply</span>}
                   </div>
                   <div className="composer-queue-actions">
-                    <button
-                      type="button"
-                      className="composer-queue-btn"
-                      aria-label="Send now"
-                      title="Send now (⌘↵)"
-                      disabled={busy}
-                      onClick={() => void runItem(item.id, () => onSendNow(item))}
-                    >
-                      <Icon name="send" size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="composer-queue-btn"
-                      aria-label="Edit queued message"
-                      title="Edit"
-                      disabled={busy}
-                      onClick={() => startEdit(item)}
-                    >
-                      <Icon name="edit" size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="composer-queue-btn"
-                      aria-label="Remove queued message"
-                      title="Remove"
-                      disabled={busy}
-                      onClick={() => void runItem(item.id, () => onCancel(item))}
-                    >
-                      <Icon name="close" size={13} />
-                    </button>
+                    <button type="button" className="composer-queue-btn" aria-label="Steer now" title="Steer at next safe boundary (⌘↵)" disabled={busy} onClick={() => void runItem(item.id, () => onSendNow(item))}><Icon name="send" size={13} /></button>
+                    {onInterruptItem && (
+                      <button type="button" className="composer-queue-btn" aria-label="Interrupt and send" title="Interrupt turn (Esc) and send" disabled={busy} onClick={() => void runItem(item.id, () => onInterruptItem(item))}><Icon name="stop" size={13} /></button>
+                    )}
+                    <button type="button" className="composer-queue-btn" aria-label="Edit queued message" title="Edit" disabled={busy} onClick={() => startEdit(item)}><Icon name="edit" size={13} /></button>
+                    <button type="button" className="composer-queue-btn" aria-label="Remove queued message" title="Remove" disabled={busy} onClick={() => void runItem(item.id, () => onCancel(item))}><Icon name="close" size={13} /></button>
                   </div>
                 </>
               )}

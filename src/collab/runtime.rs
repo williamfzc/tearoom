@@ -86,6 +86,12 @@ pub trait Runtime {
         Ok(SubmitResult::default())
     }
 
+    /// Send an interrupt (`Esc` for status-reporting CLIs, else `Ctrl+C`) to a
+    /// working terminal and return the raw `hc` outcome string when available.
+    fn interrupt(&self, _panel: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Exit evidence for a finished panel, if hc still retains it.
     fn exited(&self, _panel: &str) -> Result<Option<String>> {
         Ok(None)
@@ -250,6 +256,19 @@ impl Runtime for HcRuntime {
     fn submit_follow_up(&self, panel: &str, text: &str) -> Result<SubmitResult> {
         // `if: working` is a guard, not a wait: a refusal just leaves it to the pump.
         self.send_terminal(json!({"terminal": panel, "text": text, "if": "working"}))
+    }
+
+    fn interrupt(&self, panel: &str) -> Result<Option<String>> {
+        let result = self.client.call_existing(
+            "terminal.interrupt",
+            json!({"terminal": panel}),
+            self.timeout,
+        )?;
+        Ok(result["outcome"]
+            .as_str()
+            .or_else(|| result["status"].as_str())
+            .or_else(|| result["state"].as_str())
+            .map(str::to_owned))
     }
 
     fn exited(&self, panel: &str) -> Result<Option<String>> {
