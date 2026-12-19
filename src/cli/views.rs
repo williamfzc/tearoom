@@ -297,7 +297,12 @@ mod tests {
         let waiting = store
             .create_task(&project.id, "Waiting decision", "", &[])
             .unwrap();
-        let mention = json!({"text": "Status for owner", "mentions": ["owner"]}).to_string();
+        let mention = json!({
+            "text": "Status for owner",
+            "mentions": ["owner"],
+            "ask": {"options": ["Ack"]}
+        })
+        .to_string();
         for (idx, task) in [&delivered, &canceled, &waiting].iter().enumerate() {
             store
                 .append_task(

@@ -75,24 +75,22 @@ fn validate_options(options: &Value, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Project asks carry an explicit `ask` object. Addressing the owner alone
-/// delivers an ordinary message.
 /// Asks a Project holds open: structured `ask` Records addressing `owner`,
 /// cleared only by an Owner Record carrying `reply_to` naming the ask's seq.
+/// Addressing `owner` alone delivers an ordinary message.
 pub fn project_open_asks(records: &[Record]) -> Vec<Value> {
-    open_asks(records, true)
+    open_asks(records)
 }
 
-/// Asks a Task holds open: comment Records addressing `owner`. Structured `ask`
-/// cards require an explicit Owner `reply_to`; legacy unstructured `@owner`
-/// comments also clear on an unreferenced Owner comment when at the top of the
-/// stack (never crossing over a structured card).
+/// Asks a Task holds open: structured `ask` Records addressing `owner`,
+/// cleared only by an Owner Record carrying `reply_to` naming the ask's seq.
+/// Ordinary `@owner` comments (with or without `quiet`) do not open an ask card.
 pub fn task_open_asks(records: &[Record]) -> Vec<Value> {
-    open_asks(records, false)
+    open_asks(records)
 }
 
-fn open_asks(records: &[Record], require_ask_object: bool) -> Vec<Value> {
-    let mut open: Vec<(Value, bool)> = Vec::new();
+fn open_asks(records: &[Record]) -> Vec<Value> {
+    let mut open: Vec<Value> = Vec::new();
     for record in records {
         let Ok(value) = serde_json::from_str::<Value>(record.content.get()) else {
             continue;
@@ -106,13 +104,8 @@ fn open_asks(records: &[Record], require_ask_object: bool) -> Vec<Value> {
             continue;
         }
         if record.author == OWNER_AUTHOR {
-            match value.get("reply_to").and_then(Value::as_u64) {
-                Some(seq) => open.retain(|(ask, _)| ask["seq"].as_u64() != Some(seq)),
-                None => {
-                    if open.last().is_some_and(|(_, structured)| !structured) {
-                        open.pop();
-                    }
-                }
+            if let Some(seq) = value.get("reply_to").and_then(Value::as_u64) {
+                open.retain(|ask| ask["seq"].as_u64() != Some(seq));
             }
             continue;
         }
@@ -121,7 +114,7 @@ fn open_asks(records: &[Record], require_ask_object: bool) -> Vec<Value> {
             .and_then(Value::as_array)
             .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(OWNER_AUTHOR)));
         let is_structured = value.get("ask").is_some_and(Value::is_object);
-        if addresses_owner && (!require_ask_object || is_structured) {
+        if addresses_owner && is_structured {
             let mut item = Map::new();
             item.insert("seq".into(), json!(record.seq));
             item.insert("author".into(), json!(record.author));
@@ -133,10 +126,10 @@ fn open_asks(records: &[Record], require_ask_object: bool) -> Vec<Value> {
             {
                 item.insert("questions".into(), questions.clone());
             }
-            open.push((Value::Object(item), is_structured));
+            open.push(Value::Object(item));
         }
     }
-    open.into_iter().map(|(ask, _)| ask).collect()
+    open
 }
 
 #[cfg(test)]
@@ -248,15 +241,20 @@ mod tests {
     }
 
     #[test]
-    fn task_mixed_stack_closes_top_legacy_ask_without_crossing_structured_card() {
+    fn task_open_asks_require_explicit_ask_object_and_reply_to() {
         let records = vec![
             rec(
                 1,
                 "bot-1",
-                json!({"text": "Legacy question?", "mentions": ["owner"]}),
+                json!({"text": "Ordinary status update", "mentions": ["owner"]}),
             ),
             rec(
                 2,
+                "bot-1",
+                json!({"text": "Quiet FYI for owner", "mentions": ["owner"], "quiet": true}),
+            ),
+            rec(
+                3,
                 "bot-1",
                 json!({
                     "text": "Structured card?",
@@ -264,18 +262,16 @@ mod tests {
                     "ask": {"options": ["Go", "Hold"]}
                 }),
             ),
-            // Unreferenced owner comment must not close #2 nor jump past #2 to close #1.
-            rec(3, "owner", json!({"text": "Side note without reply_to"})),
+            // Unreferenced owner comment must not close #3.
+            rec(4, "owner", json!({"text": "Side note without reply_to"})),
         ];
         let asks = task_open_asks(&records);
-        assert_eq!(asks.len(), 2);
-        assert_eq!(asks[0]["seq"], 1);
-        assert_eq!(asks[1]["seq"], 2);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0]["seq"], 3);
+        assert_eq!(project_open_asks(&records), asks);
 
-        // Closing #2 explicitly leaves #1 on top; a subsequent unreferenced owner reply closes #1.
         let mut cleared = records.clone();
-        cleared.push(rec(4, "owner", json!({"text": "Go", "reply_to": 2})));
-        cleared.push(rec(5, "owner", json!({"text": "Answered legacy question"})));
+        cleared.push(rec(5, "owner", json!({"text": "Go", "reply_to": 3})));
         assert!(task_open_asks(&cleared).is_empty());
     }
 

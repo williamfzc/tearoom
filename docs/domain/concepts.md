@@ -134,9 +134,9 @@ Rules for Tasks:
 - **Task-scoped asks:** a Bot calling `task note --to @owner` with
   `--ask-option` or `--ask-json` writes a structured Task ask raising
   `Needs you` (`ask`) until cleared by an explicit owner `task note --reply-to`
-  reply (including `--ask-action skip --quiet`); legacy unstructured `@owner`
-  Task comments also clear on an unreferenced owner comment when at the top of
-  the open-ask stack (never crossing over a structured card). Closed Tasks
+  reply (including `--ask-action skip --quiet`); ordinary `@owner` Task
+  comments without an explicit `ask` object (with or without `--quiet`) do not
+  open an ask card. Closed Tasks
   (`delivered` / `canceled`) suppress open asks and `Needs you`.
 - **Explicit status with atomic audit:**
   - Newly created Tasks start in `todo` (waking nobody).

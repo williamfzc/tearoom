@@ -329,7 +329,12 @@ mod tests {
         .iter()
         .enumerate()
         {
-            let ask = json!({"text": text, "mentions": ["owner"]}).to_string();
+            let ask = json!({
+                "text": text,
+                "mentions": ["owner"],
+                "ask": {"options": ["Ack"]}
+            })
+            .to_string();
             store
                 .append_task(
                     &task.id,
