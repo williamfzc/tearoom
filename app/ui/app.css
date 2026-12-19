@@ -81,9 +81,10 @@ select.text-input {
 .editable-title { cursor: text; border-radius: var(--radius-sm); padding: 2px var(--space-1); margin-left: calc(-1 * var(--space-1)); transition: background-color var(--dur-fast) var(--ease-out); }
 .editable-title:hover { background: var(--hover); }
 .md-h { margin: var(--space-2) 0 var(--space-1); font-weight: 600; line-height: 1.35; }
+h1.md-h { font-size: var(--text-lg); }
 h2.md-h { font-size: var(--text-md); }
 h3.md-h { font-size: var(--text-base); }
-h4.md-h { font-size: var(--text-sm); color: var(--muted); }
+h4.md-h, h5.md-h, h6.md-h { font-size: var(--text-sm); color: var(--muted); }
 .md-list { margin: var(--space-1) 0 var(--space-2); padding-left: var(--space-5); }
 .md-list li { margin: 2px 0; }
 .md-task-item { list-style: none; margin-left: calc(-1 * var(--space-4)); display: flex; align-items: baseline; gap: var(--space-2); }
@@ -92,6 +93,18 @@ h4.md-h { font-size: var(--text-sm); color: var(--muted); }
   display: inline-grid; place-items: center; font-size: var(--text-2xs); flex: none; color: transparent;
 }
 .md-check.checked { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.md-blockquote {
+  margin: var(--space-2) 0; padding: var(--space-1) var(--space-3);
+  border-left: 2px solid var(--border-strong); color: var(--muted);
+}
+.md-blockquote > p { margin: 0 0 var(--space-1); }
+.md-blockquote > p:last-child { margin-bottom: 0; }
+.md-hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-3) 0; }
+.md-del { color: var(--muted); text-decoration: line-through; }
+.md-table-wrap { margin: var(--space-2) 0; overflow-x: auto; max-width: 100%; }
+.md-table { border-collapse: collapse; font-size: var(--text-sm); line-height: 1.45; }
+.md-table th, .md-table td { border: 1px solid var(--border); padding: var(--space-1) var(--space-2); text-align: left; vertical-align: top; }
+.md-table th { background: var(--surface-subtle); font-weight: 600; color: var(--ink); white-space: nowrap; }
 .record-text a, .task-description a { color: var(--accent); text-underline-offset: 2px; }
 .record-text code, .task-description code, .timeline-body code {
   font-family: var(--font-mono); font-size: var(--text-xs); background: var(--surface-subtle); padding: 2px var(--space-1); border-radius: var(--radius-sm); overflow-wrap: anywhere;
