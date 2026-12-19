@@ -196,3 +196,29 @@ test("TaskRow renders up to 3 tags as native button pills without nested buttons
   assert.doesNotMatch(overflow, />#d<\/button>/);
   assert.match(overflow, /class="task-tag-pill is-more" title="#d, #e">\+2<\/span>/);
 });
+
+test("ProjectTrackStrip hides below 2 open tags and renders pulse-ordered tracks with finished-only tags excluded", () => {
+  const single = render([
+    task({ id: "t-1", number: 1, status: "in_progress", tags: ["ui"], workers: { active: 1, running: 1 } }),
+    task({ id: "t-2", number: 2, status: "delivered", tags: ["done-only"], workers: { active: 0 } }),
+  ]);
+  assert.doesNotMatch(single, /class="project-track-strip"/);
+
+  const staleAt = new Date(Date.now() - 26 * 3_600_000).toISOString();
+  const multi = render([
+    task({ id: "t-idle", number: 1, status: "todo", tags: ["infra"], workers: { active: 0 }, updated: staleAt }),
+    task({ id: "t-work", number: 2, status: "in_progress", tags: ["ui"], workers: { active: 1, running: 1 } }),
+    task({ id: "t-need", number: 3, status: "waiting", tags: ["ux"], needsYou: [{ reason: "ask" }], workers: { active: 0 } }),
+    task({ id: "t-done", number: 4, status: "delivered", tags: ["legacy"], workers: { active: 0 } }),
+  ]);
+  assert.match(multi, /class="project-track-strip"/);
+  const uxIdx = multi.indexOf('data-track-tag="ux"');
+  const uiIdx = multi.indexOf('data-track-tag="ui"');
+  const infraIdx = multi.indexOf('data-track-tag="infra"');
+  assert.ok(uxIdx > -1 && uiIdx > -1 && infraIdx > -1);
+  assert.ok(uxIdx < uiIdx && uiIdx < infraIdx, "tracks should order needs -> working -> idle");
+  assert.doesNotMatch(multi, /data-track-tag="legacy"/);
+  assert.match(multi.slice(uxIdx, uiIdx), /live-dot is-needs/);
+  assert.match(multi.slice(uiIdx, infraIdx), /track-pill-spinner/);
+  assert.match(multi.slice(infraIdx), /class="track-pill-meta"[^>]*>1d</);
+});

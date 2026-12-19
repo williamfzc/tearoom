@@ -194,27 +194,20 @@ export function taskActorNames(
 }
 
 export function BotAvatarStack({
-  names, size = 18, max = 3, state = "idle", workerCount, className,
+  names, size = 18, max = 3, state = "idle", className,
 }: {
-  names: string[]; size?: number; max?: number; state?: BotAvatarState; workerCount?: number; className?: string;
+  names: string[]; size?: number; max?: number; state?: BotAvatarState; className?: string;
 }) {
   const visible = names.slice(0, max);
   const extra = names.length - visible.length;
-  const showWorkers = workerCount != null && workerCount > 1;
-  if (!visible.length && !showWorkers) return null;
-  const titleParts = [
-    ...names.map((n) => `@${n}`),
-    ...(showWorkers ? [`${workerCount} workers`] : []),
-  ];
+  if (!visible.length) return null;
+  const titleParts = names.map((n) => `@${n}`);
   return (
     <span className={["bot-avatar-stack", className].filter(Boolean).join(" ")} title={titleParts.join(" · ")}>
-      {visible.length > 0 && (
-        <span className="bot-avatar-group">
-          {visible.map((name) => <BotAvatar key={name} name={name} size={size} state={state} />)}
-          {extra > 0 && <span className="bot-avatar-more">+{extra}</span>}
-        </span>
-      )}
-      {showWorkers && <span className="worker-count-chip" aria-label={`${workerCount} workers`}>×{workerCount}</span>}
+      <span className="bot-avatar-group">
+        {visible.map((name) => <BotAvatar key={name} name={name} size={size} state={state} />)}
+        {extra > 0 && <span className="bot-avatar-more">+{extra}</span>}
+      </span>
     </span>
   );
 }

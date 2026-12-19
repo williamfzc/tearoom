@@ -39,16 +39,16 @@ test("botAvatarSpec is deterministic, case-insensitive, and overrides palette on
       ["codex"],
     );
 
-    // BotAvatarStack renders orbit ring for working, ×N only when workerCount > 1, and +N overflow.
+    // BotAvatarStack renders orbit ring for working and +N overflow without worker-count chips.
     const workingHtml = renderToStaticMarkup(React.createElement(BotAvatarStack, {
-      names: ["claude", "codex", "reviewer"], size: 18, max: 2, state: "working", workerCount: 3,
+      names: ["claude", "codex", "reviewer"], size: 18, max: 2, state: "working",
     }));
     assert.match(workingHtml, /bot-orbit-g/);
     assert.match(workingHtml, /\+1/);
-    assert.match(workingHtml, /×3/);
+    assert.doesNotMatch(workingHtml, /worker-count-chip/);
 
     const singleWorkerHtml = renderToStaticMarkup(React.createElement(BotAvatarStack, {
-      names: ["claude"], size: 18, state: "working", workerCount: 1,
+      names: ["claude"], size: 18, state: "working",
     }));
     assert.doesNotMatch(singleWorkerHtml, /worker-count-chip/);
   } finally {

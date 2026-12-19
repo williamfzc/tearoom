@@ -87,7 +87,7 @@ export function useRailOrdering() {
     },
     onPointerDown: (event) => {
       if (keys.length <= 1 || event.button !== 0) return;
-      if ((event.target as Element | null)?.closest(".rail-folder-toggle")) return;
+      if ((event.target as Element | null)?.closest(".rail-row-actions, .rail-folder-toggle")) return;
       cleanupRef.current?.();
       const pointerId = event.pointerId;
       const startY = event.clientY;

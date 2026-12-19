@@ -53,10 +53,6 @@ button:hover .direct-cue, button:focus-visible .direct-cue,
 .bot-avatar-group { display: inline-flex; align-items: center; }
 .bot-avatar-group > .bot-avatar + .bot-avatar { margin-left: -4px; box-shadow: 0 0 0 1.5px var(--bg); }
 .bot-avatar-more { margin-left: 3px; font-size: var(--text-2xs); color: var(--faint); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.worker-count-chip {
-  font-size: var(--text-2xs); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 600;
-  color: var(--ink); background: var(--surface-subtle); padding: 0 5px; line-height: 16px; border-radius: 999px; flex: none;
-}
 .task-row-side > .task-signal-row {
   display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; overflow: visible; min-width: 0;
 }
@@ -69,11 +65,11 @@ button:hover .direct-cue, button:focus-visible .direct-cue,
 .bot-eyes-g { transform-box: fill-box; transform-origin: center; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .rail-bot-item:hover .bot-eyes-g,
+  .rail-bot-row:hover .bot-eyes-g,
   .rail-bot-item:focus-visible .bot-eyes-g,
   .thread-empty:hover .bot-eyes-g,
   .timeline-message:hover .bot-eyes-g { animation: bot-blink 340ms var(--ease-in-out) 1; }
-  .rail-bot-item:hover .bot-face-g,
+  .rail-bot-row:hover .bot-face-g,
   .rail-bot-item:focus-visible .bot-face-g,
   .thread-empty:hover .bot-face-g { transform: translateY(-0.7px); }
   .bot-avatar.is-working .bot-orbit-g { animation: spin 1.6s linear infinite; }

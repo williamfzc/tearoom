@@ -1,13 +1,92 @@
-//! Task card and active-Wake projections for `workspace_snapshot`.
-//! Keeps `dashboard.rs` focused on workspace-level Bot and Project assembly.
+//! Bot, Task card, and active-Wake projections for `workspace_snapshot`.
+//! Keeps `dashboard.rs` focused on workspace-level assembly.
 use crate::collab::needs::{task_reasons, TaskThreads};
 use crate::collab::wake_records::project_open_wakes;
+use crate::collab::{panel_name, project_open_asks};
 use crate::core::{Bot, Project, Record, Task, Worker};
 use crate::store::wake_rows::WakeRunRow;
 use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+pub(super) fn bot_card(
+    store: &Store,
+    b: &Bot,
+    members: usize,
+    active: usize,
+    panels: (&BTreeMap<String, String>, &BTreeMap<String, String>),
+    direct_ids: &mut BTreeMap<String, String>,
+) -> Result<Value> {
+    let direct_id = store.bot_direct_project(&b.id).ok().flatten();
+    let sides = store.list_bot_side_projects(&b.id)?;
+    let mut threads = Vec::with_capacity(1 + sides.len());
+    let mut open_asks = Vec::new();
+    let mut unread: u64 = 0;
+    let mut attention = String::new();
+    let mut status: Option<String> = None;
+    let mut activity: Option<String> = None;
+    let mut last_activity_at: Option<String> = None;
+    let mut best_rank: u8 = 0;
+    let mut inspect = |pid: &str, title: &str, kind: &str, created: &str| -> Result<()> {
+        direct_ids.insert(pid.to_owned(), b.id.clone());
+        let mailbox = store
+            .bot_mailboxes(Some(pid))
+            .ok()
+            .and_then(|rows| rows.into_iter().find(|row| row.bot_id == b.id));
+        let panel = panel_name(store.root(), pid, &b.id).ok();
+        let records = store.read_project(pid, 0, None)?;
+        if let Some(at) = records.last().map(|r| r.at.as_str()) {
+            if last_activity_at.as_deref().is_none_or(|cur| at > cur) {
+                last_activity_at = Some(at.to_owned());
+            }
+        }
+        let asks = project_open_asks(&records);
+        let st = panel.as_deref().and_then(|p| panels.0.get(p).cloned());
+        let act = panel.as_deref().and_then(|p| panels.1.get(p).cloned());
+        let u = mailbox.as_ref().map_or(0, |m| m.unread);
+        let att = mailbox.as_ref().map_or("", |m| m.attention.as_str());
+        threads.push(json!({
+            "id": pid, "title": title, "kind": kind, "live": st.is_some(),
+            "status": st, "activity": act, "unread": u, "attention": att,
+            "openAskCount": asks.len(), "recordCount": records.len(), "created": created,
+        }));
+        open_asks.extend(asks);
+        unread += u;
+        if attention.is_empty() && !att.is_empty() {
+            attention = att.to_owned();
+        }
+        let rank = match st.as_deref() {
+            Some("blocked" | "error") => 3,
+            Some("working") => 2,
+            _ if kind == "main" => 1,
+            _ => 0,
+        };
+        if rank > best_rank {
+            best_rank = rank;
+            status = st;
+            activity = act;
+        }
+        Ok(())
+    };
+    if let Some(ref did) = direct_id {
+        let created = store
+            .get_project(did)?
+            .map(|p| p.created)
+            .unwrap_or_else(|| b.created.clone());
+        inspect(did, "Main", "main", &created)?;
+    }
+    for side in &sides {
+        inspect(&side.id, &side.title, "side", &side.created)?;
+    }
+    Ok(json!({
+        "id": b.id, "name": b.name, "command": b.command, "home": store.bot_home_dir(&b.id),
+        "projectCount": members, "activeCount": active, "directProjectId": direct_id,
+        "threads": threads, "openAskCount": open_asks.len(), "openAsks": open_asks,
+        "unread": unread, "attention": attention, "status": status, "activity": activity,
+        "lastActivityAt": last_activity_at,
+    }))
+}
 
 pub(super) fn task_card(
     store: &Store,

@@ -1,9 +1,9 @@
 //! Format-6 workspace read projection for the navigation rail and Home overview.
 //! Store rows remain canonical; joins live-derived counts via `needs`.
 use super::blocked_panels::{panel_activities, panel_error, panel_states};
-use super::dashboard_cards::{running_wakes_json, task_card};
+use super::dashboard_cards::{bot_card, running_wakes_json, task_card};
 use crate::collab::needs::{project_reasons, TaskThreads};
-use crate::collab::{panel_name, project_open_asks, task_open_asks};
+use crate::collab::task_open_asks;
 use crate::core::{Project, Task, Worker};
 use crate::store::Store;
 use anyhow::Result;
@@ -122,77 +122,6 @@ pub(crate) fn snapshot_json_at(root: &Path) -> Result<Value> {
         "workspaceTags": tags, "workerPolicy": store.worker_policy()?,
         "theme": crate::store::theme::read_theme_config(store.root()),
         "bots": bot_json, "projects": project_json, "runningWakes": running_wakes
-    }))
-}
-
-fn bot_card(
-    store: &Store,
-    b: &crate::core::Bot,
-    members: usize,
-    active: usize,
-    panels: (&BTreeMap<String, String>, &BTreeMap<String, String>),
-    direct_ids: &mut BTreeMap<String, String>,
-) -> Result<Value> {
-    let direct_id = store.bot_direct_project(&b.id).ok().flatten();
-    let sides = store.list_bot_side_projects(&b.id)?;
-    let mut threads = Vec::with_capacity(1 + sides.len());
-    let mut open_asks = Vec::new();
-    let mut unread: u64 = 0;
-    let mut attention = String::new();
-    let mut status: Option<String> = None;
-    let mut activity: Option<String> = None;
-    let mut best_rank: u8 = 0;
-    let mut inspect = |pid: &str, title: &str, kind: &str, created: &str| -> Result<()> {
-        direct_ids.insert(pid.to_owned(), b.id.clone());
-        let mailbox = store
-            .bot_mailboxes(Some(pid))
-            .ok()
-            .and_then(|rows| rows.into_iter().find(|row| row.bot_id == b.id));
-        let panel = panel_name(store.root(), pid, &b.id).ok();
-        let records = store.read_project(pid, 0, None)?;
-        let asks = project_open_asks(&records);
-        let st = panel.as_deref().and_then(|p| panels.0.get(p).cloned());
-        let act = panel.as_deref().and_then(|p| panels.1.get(p).cloned());
-        let u = mailbox.as_ref().map_or(0, |m| m.unread);
-        let att = mailbox.as_ref().map_or("", |m| m.attention.as_str());
-        threads.push(json!({
-            "id": pid, "title": title, "kind": kind, "live": st.is_some(),
-            "status": st, "activity": act, "unread": u, "attention": att,
-            "openAskCount": asks.len(), "recordCount": records.len(), "created": created,
-        }));
-        open_asks.extend(asks);
-        unread += u;
-        if attention.is_empty() && !att.is_empty() {
-            attention = att.to_owned();
-        }
-        let rank = match st.as_deref() {
-            Some("blocked" | "error") => 3,
-            Some("working") => 2,
-            _ if kind == "main" => 1,
-            _ => 0,
-        };
-        if rank > best_rank {
-            best_rank = rank;
-            status = st;
-            activity = act;
-        }
-        Ok(())
-    };
-    if let Some(ref did) = direct_id {
-        let created = store
-            .get_project(did)?
-            .map(|p| p.created)
-            .unwrap_or_else(|| b.created.clone());
-        inspect(did, "Main", "main", &created)?;
-    }
-    for side in &sides {
-        inspect(&side.id, &side.title, "side", &side.created)?;
-    }
-    Ok(json!({
-        "id": b.id, "name": b.name, "command": b.command, "home": store.bot_home_dir(&b.id),
-        "projectCount": members, "activeCount": active, "directProjectId": direct_id,
-        "threads": threads, "openAskCount": open_asks.len(), "openAsks": open_asks,
-        "unread": unread, "attention": attention, "status": status, "activity": activity,
     }))
 }
 
@@ -349,6 +278,8 @@ mod tests {
         assert_eq!(empty["theme"]["theme"], "celadon");
 
         let store = Store::open_or_init(dir.path()).unwrap();
+        let empty_bot = store.create_bot("Quiet", &["pi".into()]).unwrap();
+        let _ = &empty_bot;
         let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
         let direct_id = store.bot_direct_project(&bot.id).unwrap().unwrap();
         let ask_rec = store
@@ -370,9 +301,23 @@ mod tests {
 
         let idle_snap = snapshot_json_at(dir.path()).unwrap();
         assert_eq!(idle_snap["runningWakes"], json!([]));
-        assert_eq!(idle_snap["bots"][0]["openAskCount"], 1);
-        assert_eq!(idle_snap["bots"][0]["openAsks"][0]["seq"], ask_rec.seq);
-        assert_eq!(idle_snap["bots"][0]["openAsks"][0]["text"], "Ship release?");
+        let quiet_row = idle_snap["bots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "Quiet")
+            .unwrap();
+        let lead_row = idle_snap["bots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "Lead")
+            .unwrap();
+        assert!(quiet_row["lastActivityAt"].is_null());
+        assert_eq!(lead_row["lastActivityAt"], ask_rec.at);
+        assert_eq!(lead_row["openAskCount"], 1);
+        assert_eq!(lead_row["openAsks"][0]["seq"], ask_rec.seq);
+        assert_eq!(lead_row["openAsks"][0]["text"], "Ship release?");
 
         let project = store
             .create_project("Alpha", std::slice::from_ref(&bot.id))
@@ -426,7 +371,7 @@ mod tests {
         let side = store
             .create_bot_side_project(&bot.id, Some("Side QA"))
             .unwrap();
-        store
+        let side_rec = store
             .append_project(
                 &side.id,
                 AppendRequest {
@@ -444,7 +389,14 @@ mod tests {
             .unwrap();
         let with_side = snapshot_json_at(dir.path()).unwrap();
         assert_eq!(with_side["projects"].as_array().unwrap().len(), 1);
-        let threads = with_side["bots"][0]["threads"].as_array().unwrap();
+        let lead_with_side = with_side["bots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "Lead")
+            .unwrap();
+        assert_eq!(lead_with_side["lastActivityAt"], side_rec.at);
+        let threads = lead_with_side["threads"].as_array().unwrap();
         assert_eq!(threads.len(), 2);
         assert_eq!(threads[0]["kind"], "main");
         assert_eq!(threads[0]["openAskCount"], 1);
@@ -452,13 +404,15 @@ mod tests {
         assert_eq!(threads[1]["kind"], "side");
         assert_eq!(threads[1]["title"], "Side QA");
         assert_eq!(threads[1]["openAskCount"], 1);
-        assert_eq!(with_side["bots"][0]["openAskCount"], 2);
+        assert_eq!(lead_with_side["openAskCount"], 2);
     }
 
     #[test]
     fn delivered_and_canceled_tasks_are_excluded_from_needs_you() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_or_init(dir.path()).unwrap();
+        let empty_bot = store.create_bot("Quiet", &["pi".into()]).unwrap();
+        let _ = &empty_bot;
         let bot = store.create_bot("Lead", &["pi".into()]).unwrap();
         let project = store
             .create_project_with_description(

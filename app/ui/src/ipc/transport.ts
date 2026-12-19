@@ -205,6 +205,7 @@ export const transport = {
     projectDetail: (args: Args<"project_detail">) => callOnHost(hostKey, "project_detail", args),
     projectRecords: (args: Args<"project_records">) => callOnHost(hostKey, "project_records", args),
     taskCreate: (args: Args<"task_create">) => callOnHost(hostKey, "task_create", args),
+    taskDelete: (args: Args<"task_delete">) => callOnHost(hostKey, "task_delete", args),
     taskDetail: (args: Args<"task_detail">) => callOnHost(hostKey, "task_detail", args),
     taskRecords: (args: Args<"task_records">) => callOnHost(hostKey, "task_records", args),
     workerList: (args: Args<"worker_list">) => callOnHost(hostKey, "worker_list", args),

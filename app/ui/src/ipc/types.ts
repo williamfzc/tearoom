@@ -74,6 +74,7 @@ export interface BotSummary {
   attention: string;
   status: LivePanelState;
   activity?: string | null;
+  lastActivityAt?: string | null;
   activeCount: number;
 }
 export interface RunningWakeSummary {

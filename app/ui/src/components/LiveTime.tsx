@@ -20,11 +20,11 @@ function subscribe(listener: () => void) {
   };
 }
 
-export function LiveTime({ at, since, className }: {
-  at?: string | null; since?: number | null; className?: string;
+export function LiveTime({ at, since, compact, className }: {
+  at?: string | null; since?: number | null; compact?: boolean; className?: string;
 }) {
-  useSyncExternalStore(subscribe, () => tick);
+  useSyncExternalStore(subscribe, () => tick, () => 0);
   if (since != null) return <span className={className ?? "live-elapsed"} data-live-since={since}>{formatDuration(since)}</span>;
   if (!at) return null;
-  return <span className={className} data-relative-time={at} title={formatFullTime(at)}>{formatRelativeTime(at)}</span>;
+  return <span className={className} data-relative-time={at} title={formatFullTime(at)}>{formatRelativeTime(at, { compact })}</span>;
 }

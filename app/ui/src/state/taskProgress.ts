@@ -87,3 +87,85 @@ export function taskProgress(task: TaskProgressInput): TaskProgress {
       return { ...idle, phase: "todo", tone: "off", label: "To do" };
   }
 }
+
+export interface TaskGroupPulse {
+  needs: number;
+  working: number;
+  open: number;
+  tone: "needs" | "working" | "idle";
+  latestAt: string | null;
+}
+
+export interface TaskLabelPulse extends TaskGroupPulse {
+  tag: string;
+}
+
+export type TaskPulseInput = {
+  status?: string;
+  workers?: TaskSummary["workers"];
+  needsYou?: Array<string | { reason?: string }>;
+  openAsks?: unknown[];
+  updated?: string;
+  created?: string;
+  latestActivity?: { at?: string } | null;
+  tags?: string[];
+};
+
+const PULSE_RANK: Record<TaskGroupPulse["tone"], number> = { needs: 0, working: 1, idle: 2 };
+
+export function taskPulseRank(tone: TaskGroupPulse["tone"]): number {
+  return PULSE_RANK[tone];
+}
+
+const isOpenTask = (task: TaskPulseInput) =>
+  (task.status !== "delivered" && task.status !== "canceled") || taskNeedsYou(task);
+
+export function taskGroupPulse(tasks: TaskPulseInput[]): TaskGroupPulse {
+  let needs = 0;
+  let working = 0;
+  let open = 0;
+  let latestAt: string | null = null;
+  let latestMs = -1;
+  for (const task of tasks) {
+    const taskNeeds = taskNeedsYou(task);
+    if (taskNeeds) needs += 1;
+    else if (taskProgress({ status: (task.status || "todo") as TaskSummary["status"], workers: task.workers! }).advancing) working += 1;
+    if (isOpenTask(task)) open += 1;
+    const candidate = task.latestActivity?.at || task.updated || task.created;
+    if (candidate) {
+      const ms = Date.parse(candidate);
+      if (!Number.isNaN(ms) && ms > latestMs) {
+        latestMs = ms;
+        latestAt = candidate;
+      }
+    }
+  }
+  const tone: TaskGroupPulse["tone"] = needs > 0 ? "needs" : working > 0 ? "working" : "idle";
+  return { needs, working, open, tone, latestAt };
+}
+
+export function summarizeTaskLabels(tasks: TaskPulseInput[]): TaskLabelPulse[] {
+  const buckets = new Map<string, TaskPulseInput[]>();
+  for (const task of tasks) {
+    if (!isOpenTask(task)) continue;
+    const seen = new Set<string>();
+    for (const raw of task.tags || []) {
+      const tag = raw.trim();
+      if (!tag || seen.has(tag)) continue;
+      seen.add(tag);
+      const list = buckets.get(tag) || [];
+      list.push(task);
+      buckets.set(tag, list);
+    }
+  }
+  return Array.from(buckets.entries())
+    .map(([tag, list]) => ({ tag, ...taskGroupPulse(list) }))
+    .sort((a, b) => {
+      const rankDiff = PULSE_RANK[a.tone] - PULSE_RANK[b.tone];
+      if (rankDiff !== 0) return rankDiff;
+      const aMs = a.latestAt ? Date.parse(a.latestAt) : -1;
+      const bMs = b.latestAt ? Date.parse(b.latestAt) : -1;
+      if (bMs !== aMs) return bMs - aMs;
+      return a.tag.localeCompare(b.tag);
+    });
+}

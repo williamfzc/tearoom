@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { taskProgress } from "./taskProgress.ts";
+import { summarizeTaskLabels, taskGroupPulse, taskProgress } from "./taskProgress.ts";
 
 const counts = (partial) => ({ active: 0, settled: 0, pending: 0, launching: 0, running: 0, ...partial });
 const task = (status, workers) => ({ status, workers });
@@ -63,4 +63,31 @@ test("older snapshots without phase tallies count active as running", () => {
   assert.equal(progress.phase, "running");
   assert.equal(progress.running, 2);
   assert.equal(progress.label, "2 workers running");
+});
+
+test("taskGroupPulse summarizes needs, working, open count, and latest timestamp", () => {
+  const pulse = taskGroupPulse([
+    { status: "in_progress", workers: counts({ active: 1, running: 1 }), updated: "2026-12-19T01:00:00Z" },
+    { status: "waiting", workers: counts({}), openAsks: [{ seq: 1 }], latestActivity: { at: "2026-12-19T03:00:00Z" } },
+    { status: "delivered", workers: counts({}), updated: "2026-12-19T05:00:00Z" },
+  ]);
+  assert.deepEqual(pulse, {
+    needs: 1, working: 1, open: 2, tone: "needs", latestAt: "2026-12-19T05:00:00Z",
+  });
+});
+
+test("summarizeTaskLabels orders needs > working > idle, attributes multi-tag tasks, and drops finished-only tags", () => {
+  const tracks = summarizeTaskLabels([
+    { status: "todo", workers: counts({}), tags: ["infra", "infra"], updated: "2026-12-18T10:00:00Z" },
+    { status: "in_progress", workers: counts({ active: 1, running: 1 }), tags: ["ui", "core"], updated: "2026-12-19T02:00:00Z" },
+    { status: "waiting", workers: counts({}), needsYou: [{ reason: "ask" }], tags: ["ux"], updated: "2026-12-19T01:00:00Z" },
+    { status: "delivered", workers: counts({}), tags: ["done-only"], updated: "2026-12-19T06:00:00Z" },
+  ]);
+  assert.deepEqual(tracks.map((t) => [t.tag, t.tone, t.open]), [
+    ["ux", "needs", 1],
+    ["core", "working", 1],
+    ["ui", "working", 1],
+    ["infra", "idle", 1],
+  ]);
+  assert.equal(tracks[3].latestAt, "2026-12-18T10:00:00Z");
 });

@@ -19,12 +19,12 @@ export const taskStatusLabels: Record<string, string> = {
   delivered: "Delivered", canceled: "Canceled", reopened: "Reopen",
 };
 
-export function formatRelativeTime(iso?: string | null) {
+export function formatRelativeTime(iso?: string | null, options?: { compact?: boolean }) {
   if (!iso) return "";
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return "";
   const secs = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (secs < 60) return "Just now";
+  if (secs < 60) return options?.compact ? "now" : "Just now";
   const mins = Math.floor(secs / 60);
   if (mins < 60) return `${mins}m`;
   const hrs = Math.floor(mins / 60);

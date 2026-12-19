@@ -32,7 +32,7 @@ function makeFixture(appearance = "dark") {
     {
       id: "t-1", number: 14, projectId: "proj-core", title: "Choose sidebar navigation hierarchy",
       description: "Align Bot, Project, and Needs you flows across desktop and mobile without duplicating the Task Board.",
-      status: "waiting", tags: ["ui", "ux"], assignees: ["bot-ada"],
+      status: "waiting", tags: ["ux"], assignees: ["bot-ada"],
       openAsks: [{ seq: 2, author: "bot-ada", text: "Pick the default sidebar task disclosure mode:", options: ["Keep Time/Label tree, hide Done by default", "Flat active tasks only"] }],
       needsYou: [{ reason: "ask", seq: 2 }], workers: { active: 0, settled: 1 }, updated: iso(0.2), created: iso(3),
     },
@@ -48,7 +48,7 @@ function makeFixture(appearance = "dark") {
     },
     {
       id: "t-4", number: 11, projectId: "proj-core", title: "Fix drag-and-drop edge drop target",
-      status: "todo", tags: ["ui"], assignees: [], openAsks: [], needsYou: [],
+      status: "todo", tags: ["infra"], assignees: [], openAsks: [], needsYou: [],
       workers: { active: 0, settled: 0 }, updated: iso(26), created: iso(30),
     },
     {
@@ -87,12 +87,12 @@ function makeFixture(appearance = "dark") {
       },
       {
         id: "bot-kai", name: "Kai", directProjectId: "dp-kai", command: ["pi"],
-        status: { state: "idle" }, openAskCount: 0, openAsks: [], unread: 0, attention: "", activeCount: 0,
+        status: { state: "idle" }, lastActivityAt: iso(0.3), openAskCount: 0, openAsks: [], unread: 0, attention: "", activeCount: 0,
         threads: [{ id: "dp-kai", title: "Main", kind: "main", live: true, status: { state: "idle" }, openAskCount: 0, unread: 0, attention: "", recordCount: 2 }],
       },
       {
         id: "bot-milo", name: "Milo Research & Ops", directProjectId: "dp-milo", command: ["gemini"],
-        status: null, openAskCount: 0, openAsks: [], unread: 0, attention: "", activeCount: 0,
+        status: null, lastActivityAt: iso(26), openAskCount: 0, openAsks: [], unread: 0, attention: "", activeCount: 0,
         threads: [{ id: "dp-milo", title: "Main", kind: "main", live: false, status: null, openAskCount: 0, unread: 0, attention: "", recordCount: 0 }],
       },
     ],
@@ -138,7 +138,7 @@ function makeFixture(appearance = "dark") {
     bots: [
       {
         id: "bot-ada-r", name: "Ada", directProjectId: "dp-ada-r", command: ["claude"],
-        status: { state: "idle" }, openAskCount: 0, openAsks: [], unread: 0, attention: "", activeCount: 0,
+        status: { state: "idle" }, lastActivityAt: iso(4), openAskCount: 0, openAsks: [], unread: 0, attention: "", activeCount: 0,
         threads: [{ id: "dp-ada-r", title: "Main", kind: "main", live: true, status: { state: "idle" }, openAskCount: 0, unread: 0, attention: "", recordCount: 1 }],
       },
       {
@@ -288,6 +288,16 @@ async function main() {
       act: async (page) => {
         await page.locator("#mobile-nav-toggle").click();
         await page.waitForSelector("#workspace-rail");
+      },
+    });
+    await runScene("10-dark-rail-label-crop.png", {
+      appearance: "dark",
+      clipRail: true,
+      act: async (page) => {
+        await selectCore(page);
+        await page.locator(".rail-view-trigger").click({ force: true });
+        await page.locator('.rail-view-menu [role="menuitem"]', { hasText: "Label" }).click();
+        await page.waitForSelector('[data-rail-group^="label:"]');
       },
     });
   } finally {

@@ -207,6 +207,20 @@ button.task-workspace-path.is-clickable:hover { background: var(--hover); }
   font-size: var(--text-xs); outline: none;
 }
 .task-composer-dock .composer-queue-tray { border-color: var(--border); border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.project-track-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: var(--space-4); }
+.track-pill {
+  height: 26px; padding: 0 9px; border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: transparent; color: var(--muted); font-size: var(--text-xs); font-weight: 500;
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.track-pill:hover { background: var(--hover); border-color: var(--border-strong); color: var(--ink); }
+.track-pill.is-active { background: var(--active-tint); border-color: var(--border-strong); color: var(--ink); }
+.track-pill.is-needs { color: var(--ink); }
+.track-pill-label { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-pill-spinner { color: var(--muted); flex: none; }
+.track-pill-meta { font-size: var(--text-2xs); color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
+.track-pill-meta.is-needs { color: var(--warn); font-family: var(--font-mono); font-weight: 600; }
 @media (pointer: coarse) {
   .assignee-remove, .task-tag-remove { min-width: 32px; min-height: 32px; }
   .assignee-add, .task-tag-add, .status-select.select-trigger, .task-tab, button.task-workspace-path.is-clickable, .peek-title-trigger { min-height: 36px; }
