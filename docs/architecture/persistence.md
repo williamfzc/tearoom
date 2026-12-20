@@ -129,6 +129,12 @@ Invariants:
 - **I-TASK-2 (Safety):** A Task bound to `waiting_wake_seq` can only leave `waiting` through that exact Wake or by closing the Task.
 - **I-TASK-3 (Safety):** Closed Tasks never admit new Workers or direct transitions to `todo`/`waiting` without an explicit `reopened` transition.
 
+Deleting a Task or Project removes its staged messages in the deletion
+transaction. On open, the Store pauses any messages left by older writers
+whose Task or Project no longer exists. This preserves the content without
+blocking delivery to other Tasks. Project and Bot deletion use the [Worker deletion guard](workers.md#state-machine-and-invariants)
+before cascading through owned Tasks.
+
 ## Clean-break cutover discipline
 
 Schema versions are gated by `PRAGMA user_version = 6` on `tearoom.sqlite`.

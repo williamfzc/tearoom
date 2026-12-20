@@ -157,7 +157,9 @@ knocks**:
    Task-scoped items targeting that Bot when stopping its Direct Project),
    acknowledges all currently unread `bot_inbox` rows so the service does not
    immediately relaunch the Bot, stops the `hc` panel, and resets knock state;
-   `queue resume` clears the pause flag so auto-dequeue resumes.
+   `queue resume` clears the pause flag so auto-dequeue resumes. Removing a
+   Bot from a Project pauses that Bot's staged messages in the Project.
+   Resuming requires restoring membership or editing the targets.
 
 ## Trust framing
 

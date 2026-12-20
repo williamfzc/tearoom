@@ -1,11 +1,15 @@
 //! Project lifecycle and ordered Bot membership. A Project owns its Tasks
 //! and Record stream by foreign key, so deleting it ends them together.
 use super::bots::resolve_bot_tx;
+use super::staged_queue::pause_staged_for_bot_tx;
+#[path = "scope_deletion.rs"]
+mod scope_deletion;
 use super::Store;
 use crate::core::{generate_id, valid_id, Project};
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+pub(super) use scope_deletion::{ensure_task_workers_released_tx, prepare_project_delete_tx};
 use std::fs;
 
 /// The `projects` columns in the order `read_project` reads them.
@@ -114,8 +118,7 @@ impl Store {
         rows.into_iter().map(|p| with_members(&conn, p)).collect()
     }
 
-    /// Edit the title and optional Bot membership. Direct and side-session Projects
-    /// keep their sole Bot; user Projects may stay empty.
+    /// Edit the title and optional Bot membership.
     pub fn update_project(
         &self,
         project_ref: &str,
@@ -181,6 +184,7 @@ impl Store {
                 "DELETE FROM project_bots WHERE project_id=?1 AND bot_id=?2",
                 params![project.id, bot.id],
             )?;
+            pause_staged_for_bot_tx(&tx, &bot.id, Some(&project.id))?;
         }
         let project = resolve_project_tx(&tx, &project.id)?;
         tx.commit()?;
@@ -196,11 +200,7 @@ impl Store {
         if project.direct_bot_id.is_some() {
             bail!("cannot delete a Bot's direct chat directly; delete the Bot instead");
         }
-        let mut statement = tx.prepare("SELECT id FROM tasks WHERE project_id=?1")?;
-        let tasks = statement
-            .query_map([&project.id], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        drop(statement);
+        let tasks = prepare_project_delete_tx(&tx, &project.id)?;
         tx.execute("DELETE FROM projects WHERE id=?1", [&project.id])?;
         tx.commit()?;
         drop(conn);

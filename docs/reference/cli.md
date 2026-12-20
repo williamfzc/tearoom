@@ -39,12 +39,12 @@ tearoom project delete --project <project> [--confirm]
 tearoom project restart --project <project> --bot <bot> [--confirm] [--new-session | --stop]
 tearoom project new-session --project <project> --bot <bot> --confirm
 tearoom project compact --project <project> --bot <bot> [--text <instructions>]
-tearoom project send --project <project> [--text <text>] [--attachment <json>...] [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--idempotency-key <key>]
-tearoom project send --project <project> --json <json> [--as <author>] [--follow-up] [--idempotency-key <key>]
+tearoom project send --project <project> [--text <text>] [--attachment <json>...] [--as <author>] [--to @<bot|owner>,...] [--quiet] [--follow-up] [--reply-to <seq> [--cancel]] [--idempotency-key <key>] [--ack-up-to <inbox-seq>]
+tearoom project send --project <project> --json <json> [--as <author>] [--follow-up] [--idempotency-key <key>] [--ack-up-to <inbox-seq>]
 tearoom project read --project <project> [--after e<seq>] [--tail <n>]
 tearoom project inbox --project <project> [--bot <bot>] [--all]
 tearoom project inbox ack --project <project> [--bot <bot>] --up-to <inbox-seq>
-tearoom project queue <list|add|edit|remove|send-now|resume> [--project <project> | --id <id>] [...]
+tearoom project queue <list|add|edit|remove|send-now|steer|interrupt-send|resume> [--project <project> | --id <id>] [...]
 
 tearoom task create --project <project> --title <title> [--description <text>] [--workspace <dir>] [--tag <tag>...] [--assign <bot>...] [--handoff]
 tearoom task update --task <task> [--title <new-title>] [--description <text>] [--workspace <dir>] [--add-tag <tag>...] [--remove-tag <tag>...] [--assign <bot>...] [--unassign <bot>...] [--handoff]
@@ -52,9 +52,9 @@ tearoom task status --task <task> --set <todo|in_progress|waiting|delivered|canc
 tearoom task list [--project <project>] [--status <todo|in_progress|waiting|delivered|canceled|needs_you>] [--tag <tag>...] [--query <text>]
 tearoom task show --task <task> [--observe]
 tearoom task delete --task <task> [--confirm]
-tearoom task note --task <task> [--text <text>] [--attachment <json>...] [--as <author>] [--to @<bot|owner>...] [--ask-option <label>... | --ask-json <json>] [--ask-action skip] [--quiet] [--follow-up] [--reply-to <seq>] [--idempotency-key <key>]
+tearoom task note --task <task> [--text <text>] [--attachment <json>...] [--as <author>] [--to @<bot|owner>...] [--ask-option <label>... | --ask-json <json>] [--ask-action skip] [--quiet] [--follow-up] [--reply-to <seq>] [--idempotency-key <key>] [--ack-up-to <inbox-seq> [--project <project>]]
 tearoom task read --task <task> [--after e<seq>] [--tail <n>]
-tearoom task queue <list|add|edit|remove|send-now|resume> [--task <task> | --id <id>] [...]
+tearoom task queue <list|add|edit|remove|send-now|steer|interrupt-send|resume> [--task <task> | --id <id>] [...]
 tearoom task inbox --task <task> [--bot <bot>] [--all]
 tearoom task inbox ack --task <task> [--bot <bot>] --up-to <inbox-seq>
 tearoom task restart --task <task> --bot <bot> [--confirm] [--new-session]
@@ -62,6 +62,7 @@ tearoom task new-session --task <task> --bot <bot> --confirm
 
 tearoom worker spawn --task <task> (--agent <preset> [--model <model>] | --command <program> [--arg <arg>...]) --prompt <text> [--cwd <dir>] [--idempotency-key <key>]
 tearoom worker policy [show]
+tearoom worker policy request (--task <task> | --project <project>) [--allow <agent>...] [--deny <agent>...] [--default-agent <agent>] [--model <agent>=<model>...] [--reason <text>] [--as <author>] [--idempotency-key <key>]
 tearoom worker policy set (--json <policy-json> | [--default-agent <agent>] [--priority <agent,...>] [--allow <agent>...] [--deny <agent>...] [--model <agent>=<model>...] [--allow-custom-command <true|false>] [--worktree-prompt <true|false>]) [--as owner]
 tearoom worker report [--worker <worker>] --text <text> [--idempotency-key <key>]
 tearoom worker list [--task <task>] [--state <pending|launching|running|done|empty|failed|canceled|lost|unconfirmed|active>]
@@ -193,8 +194,15 @@ in the target's `files/` directory. Passing a path does not upload it.
   request. The command returns JSON for `--new-session` / `--stop` and human
   status lines for a plain restart.
 - `project delete --project <p> [--confirm]` removes the Project, its Tasks,
-  Records, `bot_inbox`, the entire Project folder and managed Task folders (stopping active Workers/wakes
-  on the next tick); requires `--confirm`.
+  Records, staged messages, `bot_inbox`, the Project folder and managed Task
+  folders. It requires `--confirm` and refuses deletion while a Task still
+  has Workers awaiting launch, settlement or terminal cleanup.
+- With `--ack-up-to <inbox-seq>`, a Bot acknowledges its inbox through that
+  positive sequence after `project send` or `task note` writes the Record.
+  The result includes `acknowledged`. A Task note resolves the inbox Project
+  from `--project`, then `TEAROOM_PROJECT`, then the Bot's Direct Project.
+  The write and acknowledgment are separate commits. Reuse the idempotency
+  key if acknowledgment fails after the write.
 - `project send` appends a Record to `project_records`:
   - `--to @<bot|owner>,...` resolves explicit `mentions` on write: each Bot
     target atomically inserts an unread item into `bot_inbox` and activates the
@@ -228,7 +236,7 @@ in the target's `files/` directory. Passing a path does not upload it.
   explicitly marks `bot_inbox` rows with `inbox_seq <= <inbox-seq>` as
   acknowledged, resetting knock retry backoff without ever touching items that
   arrived after `<inbox-seq>`.
-- `project queue <list|add|edit|remove|send-now|resume>` manages staged
+- `project queue <list|add|edit|remove|send-now|steer|interrupt-send|resume>` manages staged
   messages (`staged_messages`) queued for a Project while a Bot is working:
   - `list --project <p>` prints queued items as JSONL.
   - `add --project <p> --text <text> [--to @<bot>,...] [--reply-to <seq>] [--attachment <json>...] [--as <author>]`
@@ -239,6 +247,11 @@ in the target's `files/` directory. Passing a path does not upload it.
   - `remove --id <id>` deletes a staged item without posting it.
   - `send-now --id <id>` immediately commits the staged item as a Record +
     `bot_inbox` row and best-effort sends a `[TEAROOM FOLLOW-UP]` nudge.
+  - `steer --project <p>` commits the whole queue in order, including paused
+    items, and attempts a follow-up for each distinct target Bot.
+  - `interrupt-send (--id <id> | --project <p>)` commits one item or the
+    whole queue before attempting interruption. Check `interruptOutcomes`
+    and `queuedForPump` for delivery.
   - `resume --project <p> [--bot <bot>]` unpauses items paused by
     `project restart --stop` and activates the service.
 
@@ -294,7 +307,7 @@ in the target's `files/` directory. Passing a path does not upload it.
   with a Task-aware follow-up prompt; everything else waits for the doorbell.
 - `task read --task <t> [--after e<seq>] [--tail <n>]` prints JSONL Task
   Records purely without saving any cursor.
-- `task queue <list|add|edit|remove|send-now|resume>` manages staged Task
+- `task queue <list|add|edit|remove|send-now|steer|interrupt-send|resume>` manages staged Task
   comments (`staged_messages`) with the same subcommands as `project queue`
   (`--task <task>` for `list`/`add`/`resume`, `--id <id>` for
   `edit`/`remove`/`send-now`).
@@ -308,6 +321,9 @@ in the target's `files/` directory. Passing a path does not upload it.
 
 ## Workers
 
+- `worker policy request` validates a proposed change against the current
+  policy and posts a structured Ask to exactly one Task or Project. Posting
+  the request leaves the policy unchanged.
 - `worker policy [show]` prints the workspace Worker admission policy as JSON
   (`defaultAgent`, ordered `priority`, per-Agent `allowed`/`model`, `allowCustomCommand`,
   `worktreePrompt`), plus — whenever active usage or rate-limit cooldowns exist

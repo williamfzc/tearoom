@@ -14,6 +14,7 @@ use sql::{
     commit_staged_tx, find_next_unpaused_tx, get_staged_tx, list_matching_tx, read_staged_row,
     resolve_scope_tx, resolve_target_bots_tx, SELECT_COLS,
 };
+pub(super) use sql::{delete_staged_scope_tx, pause_orphaned_messages, pause_staged_for_bot_tx};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -279,6 +280,9 @@ impl Store {
                     .is_some_and(|b| !msg.target_bots.iter().any(|id| id == b))
             {
                 continue;
+            }
+            if !paused {
+                resolve_target_bots_tx(&tx, msg.scope_type, &msg.scope_id, &msg.target_bots)?;
             }
             tx.execute(
                 "UPDATE staged_messages SET paused=?2, updated=?3 WHERE id=?1",

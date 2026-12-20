@@ -73,7 +73,13 @@ impl Store {
             }
             apply_wake_firing(tx, &project, &value)?;
             apply_wake_effects(tx, &project.id, &appended.record, &value)?;
-            apply_owner_policy_approval_tx(tx, Stream::Project, &project.id, &appended.record, &value)?;
+            apply_owner_policy_approval_tx(
+                tx,
+                Stream::Project,
+                &project.id,
+                &appended.record,
+                &value,
+            )?;
             enqueue_mentions(tx, &project, &appended.record, &value)?;
         }
         Ok(appended.record)

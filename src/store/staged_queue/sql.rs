@@ -5,6 +5,7 @@ use crate::store::{
     attachments, bots::resolve_bot_tx, projects::resolve_project_tx, tasks::resolve_task_tx, Store,
 };
 use anyhow::{anyhow, bail, Result};
+use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 use serde_json::Value;
 
@@ -165,4 +166,53 @@ pub(super) fn commit_staged_tx(
             store.append_task_comment_tx(tx, &staged.scope_id, req, &staged.target_bots)
         }
     }
+}
+
+/// Remove queued messages with their deleted scope in the same transaction.
+pub(in crate::store) fn delete_staged_scope_tx(
+    tx: &rusqlite::Transaction<'_>,
+    scope: QueueScope,
+    id: &str,
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM staged_messages WHERE scope_type=?1 AND scope_id=?2",
+        params![scope.as_str(), id],
+    )?;
+    Ok(())
+}
+
+/// Preserve queued content when its target Bot leaves or is deleted.
+pub(in crate::store) fn pause_staged_for_bot_tx(
+    tx: &rusqlite::Transaction<'_>,
+    bot: &str,
+    project: Option<&str>,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE staged_messages SET paused=1,updated=?3
+         WHERE paused=0 AND (?2 IS NULL OR (scope_type='project' AND scope_id=?2))
+           AND EXISTS (SELECT 1 FROM json_each(target_bots_json) WHERE value=?1)",
+        params![bot, project, Utc::now().to_rfc3339()],
+    )?;
+    Ok(())
+}
+
+/// Older Format-6 writers could delete a scope without its queue. Keep
+/// that content recoverable and out of the cross-Task delivery order.
+pub(in crate::store) fn pause_orphaned_messages(conn: &rusqlite::Connection) -> Result<()> {
+    const ORPHAN: &str = "paused=0 AND (
+        (scope_type='task' AND NOT EXISTS (SELECT 1 FROM tasks WHERE id=scope_id)) OR
+        (scope_type='project' AND NOT EXISTS (SELECT 1 FROM projects WHERE id=scope_id)))";
+    // A normal workspace open must not take a write lock.
+    let found: bool = conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM staged_messages WHERE {ORPHAN})"),
+        [],
+        |row| row.get(0),
+    )?;
+    if found {
+        conn.execute(
+            &format!("UPDATE staged_messages SET paused=1,updated=?1 WHERE {ORPHAN}"),
+            [Utc::now().to_rfc3339()],
+        )?;
+    }
+    Ok(())
 }

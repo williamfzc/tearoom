@@ -74,6 +74,7 @@ impl Store {
         let mut conn = open_conn(&db, false)?;
         check_version(&conn)?;
         ensure_schema_extensions(&mut conn, &root)?;
+        staged_queue::pause_orphaned_messages(&conn)?;
         identity::ensure_workspace_id(&conn)?;
         Ok(Self {
             root,

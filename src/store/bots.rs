@@ -1,4 +1,6 @@
 //! Bot persistence: global identity CRUD and safe Project membership guards.
+use super::projects::prepare_project_delete_tx;
+use super::staged_queue::pause_staged_for_bot_tx;
 use super::Store;
 use crate::core::{generate_id, valid_bot_name, valid_id, Bot};
 use anyhow::{bail, Context, Result};
@@ -128,14 +130,20 @@ impl Store {
             .query_map([&bot.id], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
+        let mut owned_tasks = Vec::new();
         for pid in &owned_ids {
+            owned_tasks.extend(prepare_project_delete_tx(&tx, pid)?);
             tx.execute("DELETE FROM projects WHERE id=?1", [pid])?;
         }
+        pause_staged_for_bot_tx(&tx, &bot.id, None)?;
         tx.execute("DELETE FROM bots WHERE id=?1", [&bot.id])?;
         tx.commit()?;
         drop(conn);
-        for pid in owned_ids {
-            let dir = self.project_dir(&pid);
+        for dir in owned_ids.iter().map(|id| self.project_dir(id)).chain(
+            owned_tasks
+                .iter()
+                .map(|id| self.root.join("tasks").join(id)),
+        ) {
             if dir.exists() {
                 fs::remove_dir_all(dir)?;
             }

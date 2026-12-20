@@ -1,7 +1,8 @@
 //! Task lifecycle: indexed work items with tags and a per-Task artifact
 //! directory. Status itself changes only through `task_status.rs`.
 use super::bots::resolve_bot_tx;
-use super::projects::{next_counter, resolve_project_tx};
+use super::projects::{ensure_task_workers_released_tx, next_counter, resolve_project_tx};
+use super::staged_queue::{delete_staged_scope_tx, QueueScope};
 use super::task_assignees::assignees;
 use super::task_handoffs::append_task_created_tx;
 use super::task_workspace::normalize_workspace;
@@ -188,18 +189,8 @@ impl Store {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let task = resolve_task_tx(&tx, task_ref)?;
-        let live: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM workers WHERE task_id=?1
-                           AND (state IN ('pending','launching','running') OR cleaned_up=0))",
-            [&task.id],
-            |r| r.get(0),
-        )?;
-        if live {
-            bail!(
-                "Task {:?} still has Workers holding terminals; stop them or close the Task first",
-                task.id
-            );
-        }
+        ensure_task_workers_released_tx(&tx, &task.id)?;
+        delete_staged_scope_tx(&tx, QueueScope::Task, &task.id)?;
         tx.execute("DELETE FROM tasks WHERE id=?1", [&task.id])?;
         tx.commit()?;
         drop(conn);
