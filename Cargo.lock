@@ -3976,7 +3976,7 @@ dependencies = [
 
 [[package]]
 name = "tearoom"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4004,7 +4004,7 @@ dependencies = [
 
 [[package]]
 name = "tearoom-app"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
