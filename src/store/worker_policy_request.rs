@@ -286,7 +286,9 @@ mod tests {
             models: BTreeMap::from([("agy".into(), Some("gemini-2.5-pro".into()))]),
             ..Default::default()
         };
-        let ask_body = patch.build_ask_record(Some("Need agy for task")).to_string();
+        let ask_body = patch
+            .build_ask_record(Some("Need agy for task"))
+            .to_string();
         let ask = store
             .append_task(
                 &task.id,

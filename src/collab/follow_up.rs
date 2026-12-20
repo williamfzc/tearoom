@@ -163,8 +163,7 @@ pub fn deliver_project(
             runtime.bot_terminal(&panel, project_id, bot)?
         {
             let (preview, ack_seq) = doorbell::inline_preview(store, project_id, bot);
-            let prompt =
-                project_prompt_with_preview(project_id, bot, preview.as_deref(), &ack_seq);
+            let prompt = project_prompt_with_preview(project_id, bot, preview.as_deref(), &ack_seq);
             receipt.record_submit(&runtime.submit_follow_up(&address, &prompt)?);
         } else {
             receipt.queued_for_pump += 1;
@@ -381,8 +380,9 @@ mod tests {
                     &project,
                     AppendRequest {
                         author: OWNER_AUTHOR,
-                        content: &serde_json::json!({"text": format!("msg {i}"), "mentions": [&bot]})
-                            .to_string(),
+                        content:
+                            &serde_json::json!({"text": format!("msg {i}"), "mentions": [&bot]})
+                                .to_string(),
                         idempotency_key: &format!("k{i}"),
                         allow_runtime_author: false,
                     },
@@ -456,8 +456,8 @@ mod tests {
     fn interrupt_project_and_task_only_signal_working_sessions() {
         let (_dir, store, project, bot) = seeded();
         let working = StatusRuntime::new(PanelStatus::Working);
-        let receipt = interrupt_project(&store, &working, &project, std::slice::from_ref(&bot))
-            .unwrap();
+        let receipt =
+            interrupt_project(&store, &working, &project, std::slice::from_ref(&bot)).unwrap();
         assert_eq!(receipt.interrupted, 1);
         assert_eq!(receipt.queued_for_pump, 1);
         assert_eq!(receipt.delivery_status, "interrupted_queued_for_pump");
@@ -465,8 +465,7 @@ mod tests {
         assert_eq!(working.interrupts.borrow().len(), 1);
 
         let idle = StatusRuntime::new(PanelStatus::Idle);
-        let receipt =
-            interrupt_task(&store, &idle, std::slice::from_ref(&bot)).unwrap();
+        let receipt = interrupt_task(&store, &idle, std::slice::from_ref(&bot)).unwrap();
         assert_eq!(receipt.interrupted, 0);
         assert_eq!(receipt.queued_for_pump, 1);
         assert_eq!(receipt.delivery_status, "queued_for_pump");

@@ -548,28 +548,46 @@ mod tests {
         let activities = BTreeMap::new();
 
         // 1. Fresh worker_blocked (< 45s): suppressed on both project & task cards.
-        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        let card =
+            project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
         assert_eq!(card["needsYou"], json!([]));
         assert_eq!(card["tasks"][0]["needsYou"], json!([]));
 
         // 2. Owner worker_input does not accelerate escalation while < 45s.
         store
-            .record_worker_input(&worker.id, OWNER_AUTHOR, "keys", json!(["Enter"]), "blocked", "peek")
+            .record_worker_input(
+                &worker.id,
+                OWNER_AUTHOR,
+                "keys",
+                json!(["Enter"]),
+                "blocked",
+                "peek",
+            )
             .unwrap();
         set_record_at("worker_input", OWNER_AUTHOR, 10);
-        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        let card =
+            project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
         assert_eq!(card["needsYou"], json!([]));
 
         // 3. Fresh Bot worker_input (< 5s): no flicker while terminal transitions.
         store
-            .record_worker_input(&worker.id, &bot.id, "keys", json!(["Enter"]), "blocked", "trust")
+            .record_worker_input(
+                &worker.id,
+                &bot.id,
+                "keys",
+                json!(["Enter"]),
+                "blocked",
+                "trust",
+            )
             .unwrap();
-        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        let card =
+            project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
         assert_eq!(card["needsYou"], json!([]));
 
         // 4. Bot worker_input >= 5s ago (while blocked < 45s): escalates immediately.
         set_record_at("worker_input", &bot.id, 6);
-        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        let card =
+            project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
         assert_eq!(
             card["needsYou"],
             json!([{"reason":"blocked","worker":worker.id,"state":"blocked"}])
@@ -599,7 +617,8 @@ mod tests {
         let workers = store.list_workers(None).unwrap();
         states.clear();
         states.insert(quiet_worker.panel.clone(), "blocked".to_owned());
-        let card = project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
+        let card =
+            project_card(&store, &project, (&tasks, &workers), (&states, &activities)).unwrap();
         assert_eq!(
             card["needsYou"],
             json!([{"reason":"blocked","worker":quiet_worker.id,"state":"blocked"}])

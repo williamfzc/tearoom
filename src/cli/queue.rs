@@ -21,8 +21,9 @@ pub(super) fn task_queue(args: &[String]) -> Result<()> {
 
 fn dispatch(scope: QueueScope, args: &[String]) -> Result<()> {
     let noun = scope.as_str();
-    let usage =
-        format!("Usage: tearoom {noun} queue <list|add|edit|remove|send-now|steer|interrupt-send|resume>");
+    let usage = format!(
+        "Usage: tearoom {noun} queue <list|add|edit|remove|send-now|steer|interrupt-send|resume>"
+    );
     let Some((action, rest)) = args.split_first() else {
         bail!("{usage}");
     };

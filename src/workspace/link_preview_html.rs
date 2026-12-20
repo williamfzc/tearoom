@@ -27,7 +27,9 @@ fn decode_entities(input: &str) -> String {
             "apos" | "#39" => Some('\''),
             "nbsp" => Some(' '),
             _ if ent.starts_with("#x") || ent.starts_with("#X") => {
-                u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32)
+                u32::from_str_radix(&ent[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
             }
             _ if ent.starts_with('#') => ent[1..].parse::<u32>().ok().and_then(char::from_u32),
             _ => None,
@@ -62,7 +64,10 @@ fn extract_attr(tag: &str, name: &str) -> Option<String> {
     while let Some(pos) = lower[search..].find(name) {
         let idx = search + pos;
         let before_ok = idx == 0
-            || matches!(lower.as_bytes()[idx - 1], b' ' | b'\t' | b'\n' | b'\r' | b'/');
+            || matches!(
+                lower.as_bytes()[idx - 1],
+                b' ' | b'\t' | b'\n' | b'\r' | b'/'
+            );
         let after = idx + name.len();
         search = after;
         if !before_ok {

@@ -122,9 +122,9 @@ fn policy_request(raw: &[String]) -> Result<()> {
     }
     let normalize_canonical = |raw: &str, flag: &str| -> Result<String> {
         let trimmed = raw.trim();
-        canonical_agent(trimmed)
-            .map(str::to_owned)
-            .ok_or_else(|| anyhow!("{flag} must name a canonical built-in Worker Agent, got {trimmed:?}"))
+        canonical_agent(trimmed).map(str::to_owned).ok_or_else(|| {
+            anyhow!("{flag} must name a canonical built-in Worker Agent, got {trimmed:?}")
+        })
     };
     let mut patch = WorkerPolicyPatch::default();
     for v in a.repeated.get("allow").into_iter().flatten() {

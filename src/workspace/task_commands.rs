@@ -282,7 +282,9 @@ fn detail_in(store: &Store, reference: &str, states: &BTreeMap<String, String>) 
         let blocks = store.worker_block_states(&workers)?;
         let threads =
             TaskThreads::with_worker_blocks(&blocks, chrono::Utc::now().timestamp_millis());
-        task_reasons(&asks, &workers, threads, |p| states.get(p).map(String::as_str))
+        task_reasons(&asks, &workers, threads, |p| {
+            states.get(p).map(String::as_str)
+        })
     });
     Ok(out)
 }

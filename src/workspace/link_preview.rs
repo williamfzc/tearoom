@@ -33,21 +33,19 @@ fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
 
 fn cache_get(url: &str) -> Option<Value> {
     let mut map = cache().lock().ok()?;
-    let now = Instant::now();
-    if let Some(entry) = map.get(url) {
-        if now.duration_since(entry.at) < entry.ttl {
-            return Some(entry.value.clone());
-        }
-        map.remove(url);
+    let entry = map.get(url)?;
+    if entry.at.elapsed() < entry.ttl {
+        return Some(entry.value.clone());
     }
+    map.remove(url);
     None
 }
 
 fn cache_put(url: &str, value: Value, ok: bool) {
     let Ok(mut map) = cache().lock() else { return };
-    let now = Instant::now();
+    let at = Instant::now();
     if map.len() >= MAX_CACHE_ENTRIES {
-        map.retain(|_, v| now.duration_since(v.at) < v.ttl);
+        map.retain(|_, v| at.duration_since(v.at) < v.ttl);
         if map.len() >= MAX_CACHE_ENTRIES {
             if let Some(oldest) = map.iter().min_by_key(|(_, v)| v.at).map(|(k, _)| k.clone()) {
                 map.remove(&oldest);
@@ -55,7 +53,8 @@ fn cache_put(url: &str, value: Value, ok: bool) {
         }
     }
     let ttl = if ok { OK_TTL } else { ERR_TTL };
-    map.insert(url.to_owned(), CacheEntry { at: now, ttl, value });
+    let entry = CacheEntry { at, ttl, value };
+    map.insert(url.to_owned(), entry);
 }
 
 /// Validate scheme, host, userinfo, and port for safe public HTTP(S) fetching.
@@ -71,8 +70,13 @@ pub fn validate_url(raw: &str) -> Result<(Url, String, u16), String> {
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("URL userinfo is not allowed".into());
     }
-    let host = parsed.host_str().filter(|h| !h.is_empty()).ok_or("URL host is required")?;
-    let port = parsed.port_or_known_default().ok_or("URL port is invalid")?;
+    let host = parsed
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or("URL host is required")?;
+    let port = parsed
+        .port_or_known_default()
+        .ok_or("URL port is invalid")?;
     if !matches!(port, 80 | 443) {
         return Err(format!("Port {port} is not allowed for link previews"));
     }
@@ -152,7 +156,10 @@ fn parse_headers(headers: &[u8]) -> (Option<u16>, Option<String>, Option<String>
     for (idx, line) in text.lines().enumerate() {
         let trimmed = line.trim_end_matches('\r');
         if idx == 0 {
-            status = trimmed.split_whitespace().nth(1).and_then(|s| s.parse::<u16>().ok());
+            status = trimmed
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u16>().ok());
         } else if let Some((k, v)) = trimmed.split_once(':') {
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim();
@@ -166,20 +173,27 @@ fn parse_headers(headers: &[u8]) -> (Option<u16>, Option<String>, Option<String>
     (status, location, content_type)
 }
 
-async fn fetch_once(url: &Url, host: &str, port: u16, ip: IpAddr) -> Result<(Option<u16>, Option<String>, Option<String>, Vec<u8>), String> {
+async fn fetch_once(
+    url: &Url,
+    host: &str,
+    port: u16,
+    ip: IpAddr,
+) -> Result<(Option<u16>, Option<String>, Option<String>, Vec<u8>), String> {
     let resolve_entry = match ip {
         IpAddr::V4(v4) => format!("{host}:{port}:{v4}"),
         IpAddr::V6(v6) => format!("{host}:{port}:[{v6}]"),
     };
     let mut child = Command::new("curl")
+        .args(["-sS", "--no-progress-meter", "-i"])
+        .args(["--max-time", "4", "--connect-timeout", "3"])
+        .arg("--max-filesize")
+        .arg(MAX_BYTES.to_string())
+        .args(["--proto", "=http,https", "-A", USER_AGENT])
         .args([
-            "-sS", "--no-progress-meter", "-i", "--max-time", "4", "--connect-timeout", "3",
-            "--max-filesize", "262144", "--proto", "=http,https",
-            "-A", USER_AGENT,
-            "-H", "Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
-            "--resolve", &resolve_entry,
-            url.as_str(),
+            "-H",
+            "Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
         ])
+        .args(["--resolve", &resolve_entry, url.as_str()])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -227,17 +241,20 @@ pub async fn link_preview(raw_url: String) -> Result<Value, String> {
 
     for _hop in 0..=MAX_REDIRECTS {
         let ip = resolve_public_ip(&host, port).await?;
-        let (status, location, content_type, body) = match fetch_once(&current_url, &host, port, ip).await {
-            Ok(res) => res,
-            Err(err) => {
-                let val = fallback_value(&cache_key, current_url.as_str(), &host, err);
-                cache_put(&cache_key, val.clone(), false);
-                return Ok(val);
-            }
-        };
+        let (status, location, content_type, body) =
+            match fetch_once(&current_url, &host, port, ip).await {
+                Ok(res) => res,
+                Err(err) => {
+                    let val = fallback_value(&cache_key, current_url.as_str(), &host, err);
+                    cache_put(&cache_key, val.clone(), false);
+                    return Ok(val);
+                }
+            };
         if matches!(status, Some(301 | 302 | 303 | 307 | 308)) {
             let Some(loc) = location else { break };
-            let next = current_url.join(&loc).map_err(|e| format!("Invalid redirect: {e}"))?;
+            let next = current_url
+                .join(&loc)
+                .map_err(|e| format!("Invalid redirect: {e}"))?;
             (current_url, host, port) = validate_url(next.as_str())?;
             continue;
         }
@@ -270,7 +287,12 @@ pub async fn link_preview(raw_url: String) -> Result<Value, String> {
         return Ok(val);
     }
 
-    let val = fallback_value(&cache_key, current_url.as_str(), &host, "Too many redirects".into());
+    let val = fallback_value(
+        &cache_key,
+        current_url.as_str(),
+        &host,
+        "Too many redirects".into(),
+    );
     cache_put(&cache_key, val.clone(), false);
     Ok(val)
 }
@@ -294,15 +316,30 @@ mod tests {
     #[test]
     fn blocks_private_and_loopback_ips() {
         for blocked in [
-            "127.0.0.1", "10.0.0.1", "172.16.5.4", "192.168.1.1",
-            "169.254.169.254", "0.0.0.0", "100.64.0.1", "224.0.0.1",
-            "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1",
-            "::ffff:127.0.0.1", "::ffff:192.168.0.1",
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.5.4",
+            "192.168.1.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "224.0.0.1",
+            "::1",
+            "::",
+            "fc00::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:192.168.0.1",
         ] {
             let ip: IpAddr = blocked.parse().unwrap();
             assert!(is_blocked_ip(ip), "expected {ip} to be blocked");
         }
-        for allowed in ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946"] {
+        for allowed in [
+            "93.184.216.34",
+            "1.1.1.1",
+            "2606:2800:220:1:248:1893:25c8:1946",
+        ] {
             let ip: IpAddr = allowed.parse().unwrap();
             assert!(!is_blocked_ip(ip), "expected {ip} to be allowed");
         }
@@ -325,8 +362,14 @@ mod tests {
 
     #[tokio::test]
     async fn link_preview_rejects_ssrf_and_invalid_urls() {
-        assert!(link_preview("http://127.0.0.1/secret".into()).await.is_err());
-        assert!(link_preview("http://169.254.169.254/latest/meta-data/".into()).await.is_err());
+        assert!(link_preview("http://127.0.0.1/secret".into())
+            .await
+            .is_err());
+        assert!(
+            link_preview("http://169.254.169.254/latest/meta-data/".into())
+                .await
+                .is_err()
+        );
         assert!(link_preview("http://localhost/".into()).await.is_err());
         assert!(link_preview("file:///etc/hosts".into()).await.is_err());
     }
