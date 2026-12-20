@@ -4,7 +4,7 @@ use crate::workspace::blocked_panels::panel_fingerprint;
 use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Extension;
-use futures_util::stream::Stream;
+use futures_util::{Stream, StreamExt};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
 use std::convert::Infallible;
@@ -97,10 +97,10 @@ pub fn desktop_sse_events(
     state: GatewayState,
     is_active: impl Fn() -> bool + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let mut rx = state.events_tx.subscribe();
-    let initial = state.revision.load(Ordering::SeqCst);
-    let stream = async_stream(&state, is_active, initial, &mut rx);
-    let _ = &rx;
+    let mut draining = state.draining.subscribe();
+    let stream = async_stream(state, is_active).take_until(async move {
+        let _ = draining.wait_for(|stop| *stop).await;
+    });
     Sse::new(stream).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(20))
@@ -108,14 +108,19 @@ pub fn desktop_sse_events(
     )
 }
 
+impl GatewayState {
+    /// End long-lived HTTP responses before Axum waits for connections to drain.
+    pub fn drain_events(&self) {
+        self.draining.send_replace(true);
+    }
+}
+
 fn async_stream(
-    state: &GatewayState,
+    state: GatewayState,
     is_active: impl Fn() -> bool + Send + 'static,
-    initial: u64,
-    rx: &mut tokio::sync::broadcast::Receiver<u64>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
-    let state = state.clone();
-    let mut rx = rx.resubscribe();
+    let mut rx = state.events_tx.subscribe();
+    let initial = state.revision.load(Ordering::SeqCst);
     let (tx, out) = tokio::sync::mpsc::channel(16);
     tokio::spawn(async move {
         if !is_active() || tx.send(Ok(change_event(initial))).await.is_err() {
@@ -124,6 +129,7 @@ fn async_stream(
         let mut check = tokio::time::interval(Duration::from_secs(5));
         loop {
             tokio::select! {
+                _ = tx.closed() => break,
                 msg = rx.recv() => {
                     match msg {
                         Ok(rev) => {

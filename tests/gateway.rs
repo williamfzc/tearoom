@@ -360,6 +360,49 @@ async fn csrf_cookie_auth_revocation_and_desktop_command_refusal() {
 }
 
 #[tokio::test]
+async fn shutdown_drains_an_open_event_stream_without_client_disconnect() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let pairings = Arc::new(PairingStore::open(dir.path()).unwrap());
+    let state = GatewayState::new(
+        pairings.clone(),
+        dir.path().to_owned(),
+        &format!("http://{addr}"),
+        None,
+        None,
+    )
+    .unwrap();
+    let (_, invite, _) = pairings.create_invite("browser", 120).unwrap();
+    let (_, token) = pairings.redeem_invite(&invite, None).unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router(state.clone()))
+            .with_graceful_shutdown(async move {
+                stopped.await.unwrap();
+                state.drain_events();
+            })
+            .await
+            .unwrap();
+    });
+    let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let request = format!(
+        "GET /api/events HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\n\r\n"
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut client, request.as_bytes())
+        .await
+        .unwrap();
+    assert!(read_until_contains(&mut client, "event: change")
+        .await
+        .contains("event: change"));
+    stop.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), server)
+        .await
+        .expect("SSE kept the listener alive")
+        .unwrap();
+}
+
+#[tokio::test]
 async fn bearer_auth_ws_ticket_single_use_and_sse_revision_bump() {
     let dir = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

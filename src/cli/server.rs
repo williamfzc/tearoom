@@ -114,8 +114,11 @@ async fn cmd_serve(args: &[String]) -> Result<()> {
         "tearoom server listening on http://{bind_addr} (advertise={advertise}, workspace={})",
         root.display()
     );
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown_signal())
+    axum::serve(listener, router(state.clone()))
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            state.drain_events();
+        })
         .await?;
     Ok(())
 }
