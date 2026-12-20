@@ -5,19 +5,14 @@ mod worker_block_states;
 #[path = "worker_signals.rs"]
 mod worker_signals;
 
-use super::inbox::validate_worker_caller_tx;
+#[path = "worker_spawn.rs"]
+mod worker_spawn;
+
 use super::streams::{append_tx, append_validated_tx, content_tx, used_key_tx, Stream};
-use super::task_events::{worker_done_json, worker_spawn_json, TaskStatusMeta};
-use super::task_status::transition_task_tx;
-use super::tasks::resolve_task_tx;
-use super::worker_launch::{
-    load_worker_tx, replayed_spawn_tx, report_text_tx, same_report, spawn_notify_policy_tx,
-    worker_panel,
-};
+use super::task_events::worker_done_json;
+use super::worker_launch::{load_worker_tx, report_text_tx, same_report, spawn_notify_policy_tx};
 use super::Store;
-use crate::core::{
-    generate_id, AppendRequest, TaskStatus, Worker, WorkerState, OWNER_AUTHOR, RUNTIME_AUTHOR,
-};
+use crate::core::{AppendRequest, Worker, WorkerState, RUNTIME_AUTHOR};
 use anyhow::{bail, Result};
 use chrono::Utc;
 use rusqlite::{params, TransactionBehavior};
@@ -28,123 +23,6 @@ pub use super::worker_launch::WorkerSpawn;
 pub use worker_block_states::WorkerBlockState;
 
 impl Store {
-    /// Admit one Worker. Promoting a `todo` Task, the `task_status` audit,
-    /// the `worker_spawn` Record, and the `workers` row land in one
-    /// transaction; a retry under the same key returns the original Worker.
-    pub fn spawn_worker(&self, req: &WorkerSpawn) -> Result<Worker> {
-        self.spawn_worker_with_notify(req, None)
-    }
-
-    pub fn spawn_worker_with_notify(
-        &self,
-        req: &WorkerSpawn,
-        notify: Option<&str>,
-    ) -> Result<Worker> {
-        self.spawn_worker_with_meta(req, notify, None)
-    }
-
-    pub fn spawn_worker_with_meta(
-        &self,
-        req: &WorkerSpawn,
-        notify: Option<&str>,
-        wake_source: Option<(u64, u64)>,
-    ) -> Result<Worker> {
-        if req.command.first().is_none_or(|arg| arg.trim().is_empty()) {
-            bail!("worker command is required");
-        }
-        if req.prompt.trim().is_empty() {
-            bail!("worker prompt is required");
-        }
-        let author = req.caller_bot_id.as_deref().unwrap_or(OWNER_AUTHOR);
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let task = resolve_task_tx(&tx, &req.task)?;
-        let used = used_key_tx(&tx, Stream::Task, &task.id, author, &req.idempotency_key)?;
-        if let Some(seq) = used {
-            let worker = replayed_spawn_tx(&tx, &task.id, seq, req)?;
-            tx.commit()?;
-            return Ok(worker);
-        }
-        if task.status.is_closed() {
-            bail!("Task {:?} is closed", task.id);
-        }
-        validate_worker_caller_tx(
-            &tx,
-            req.caller_project_id.as_deref(),
-            req.caller_task_id.as_deref(),
-            req.caller_bot_id.as_deref(),
-        )?;
-        let tx = super::worker_policy::admit_spawn_tx(
-            tx,
-            &task.id,
-            author,
-            &req.command,
-            req.caller_bot_id.is_some() || wake_source.is_some(),
-            wake_source.is_some(),
-        )?;
-        let id = generate_id("", "w");
-        if task.status == TaskStatus::Todo {
-            let meta = TaskStatusMeta {
-                trigger: "worker_spawn",
-                wake_seq: wake_source.map(|(s, _)| s),
-                wake_occurrence: wake_source.map(|(_, o)| o),
-                ..Default::default()
-            };
-            transition_task_tx(
-                &tx,
-                &task,
-                TaskStatus::InProgress,
-                "worker spawned",
-                None,
-                None,
-                if wake_source.is_some() {
-                    RUNTIME_AUTHOR
-                } else {
-                    author
-                },
-                "",
-                &meta,
-            )?;
-        }
-        let spawn = worker_spawn_json(&id, req, notify, wake_source);
-        let record = append_tx(
-            &tx,
-            Stream::Task,
-            &task.id,
-            AppendRequest {
-                author: if wake_source.is_some() {
-                    RUNTIME_AUTHOR
-                } else {
-                    author
-                },
-                content: &spawn,
-                idempotency_key: &req.idempotency_key,
-                allow_runtime_author: wake_source.is_some(),
-            },
-        )?
-        .record;
-        tx.execute(
-            "INSERT INTO workers
-               (id,task_id,caller_project_id,caller_task_id,caller_bot_id,command_json,cwd,panel,state,prompt_seq,created)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending',?9,?10)",
-            params![
-                id,
-                task.id,
-                req.caller_project_id,
-                req.caller_task_id,
-                req.caller_bot_id,
-                serde_json::to_string(&req.command)?,
-                req.cwd,
-                worker_panel(&id),
-                record.seq as i64,
-                Utc::now().to_rfc3339(),
-            ],
-        )?;
-        let worker = load_worker_tx(&tx, &id)?;
-        tx.commit()?;
-        Ok(worker)
-    }
-
     /// Record the Worker's explicit result on its bound Task. A Worker may
     /// report more than once while running — settlement freezes the last —
     /// and a retry under the same key lands the same Record.
@@ -161,7 +39,9 @@ impl Store {
                 if !same_report(&first, text) {
                     bail!("idempotency conflict for key {idempotency_key:?}");
                 }
-                seq
+                // A replay acknowledges the original report without changing
+                // the latest result or a result already frozen at settlement.
+                return Ok(seq);
             }
             None => {
                 let inline_launch =
@@ -295,5 +175,109 @@ impl Store {
         let worker = load_worker_tx(&tx, id)?;
         tx.commit()?;
         Ok(worker)
+    }
+}
+
+#[cfg(test)]
+mod reliability_tests {
+    use super::*;
+    use crate::core::TaskStatus;
+
+    #[test]
+    fn replayed_reports_preserve_the_latest_and_frozen_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let project = store.create_project("Project", &[]).unwrap();
+        let task = store.create_task(&project.id, "Task", "", &[]).unwrap();
+        let worker = store
+            .spawn_worker(&WorkerSpawn {
+                task: task.id,
+                command: vec!["mock".into()],
+                cwd: dir.path().display().to_string(),
+                prompt: "Check".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(store.claim_worker_launch(&worker.id).unwrap());
+        store
+            .set_worker_running(&worker.id, Some("t1"), Some(0), 1)
+            .unwrap();
+        let first = store.report_worker(&worker.id, "First", "first").unwrap();
+        let last = store.report_worker(&worker.id, "Last", "last").unwrap();
+        assert_eq!(
+            store.report_worker(&worker.id, "First", "first").unwrap(),
+            first
+        );
+        assert_eq!(
+            store.get_worker(&worker.id).unwrap().unwrap().result_seq,
+            Some(last)
+        );
+        store.stop_worker(&worker.id, "Stop").unwrap();
+        store
+            .settle_worker(&worker.id, WorkerState::Canceled, None, None, None)
+            .unwrap();
+        assert_eq!(
+            store.report_worker(&worker.id, "First", "first").unwrap(),
+            first
+        );
+        assert_eq!(
+            store.get_worker(&worker.id).unwrap().unwrap().result_seq,
+            None
+        );
+    }
+
+    #[test]
+    fn wake_worker_and_firing_commit_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_or_init(dir.path()).unwrap();
+        store.allow_all_worker_commands_for_tests();
+        let project = store.create_project("Project", &[]).unwrap();
+        let task = store.create_task(&project.id, "Task", "", &[]).unwrap();
+        let spawn = WorkerSpawn {
+            task: task.id.clone(),
+            command: vec!["mock".into()],
+            cwd: dir.path().display().to_string(),
+            prompt: "Check".into(),
+            idempotency_key: "wake-worker:1".into(),
+            ..Default::default()
+        };
+        let firing = r#"{"type":"wake_event","source_seq":1,"wake_event":{"occurrence":1}}"#;
+        let request = |author| AppendRequest {
+            author,
+            content: firing,
+            idempotency_key: "firing:1",
+            allow_runtime_author: true,
+        };
+        assert!(store
+            .spawn_worker_for_wake(&spawn, "always", (1, 1), &project.id, request("unknown"))
+            .is_err());
+        assert!(store.list_workers(Some(&task.id)).unwrap().is_empty());
+        assert_eq!(
+            store.get_task(&task.id).unwrap().unwrap().status,
+            TaskStatus::Todo
+        );
+        assert!(store.read_project(&project.id, 0, None).unwrap().is_empty());
+        let worker = store
+            .spawn_worker_for_wake(
+                &spawn,
+                "always",
+                (1, 1),
+                &project.id,
+                request(RUNTIME_AUTHOR),
+            )
+            .unwrap();
+        let replay = store
+            .spawn_worker_for_wake(
+                &spawn,
+                "always",
+                (1, 1),
+                &project.id,
+                request(RUNTIME_AUTHOR),
+            )
+            .unwrap();
+        assert_eq!(worker.id, replay.id);
+        assert_eq!(store.list_workers(Some(&task.id)).unwrap().len(), 1);
+        assert_eq!(store.read_project(&project.id, 0, None).unwrap().len(), 1);
     }
 }

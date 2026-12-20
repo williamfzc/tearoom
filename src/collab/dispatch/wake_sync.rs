@@ -6,7 +6,9 @@
 //! the only full read is at service start, whose row reconcile lives in
 //! `wake_reconcile.rs`.
 
-use super::super::wake_records::{project_open_wakes, OpenWake, WAKE_EVENT_TYPE};
+use super::super::wake_records::{
+    project_open_wakes, OpenWake, MANUAL_OCCURRENCE_BASE, WAKE_EVENT_TYPE,
+};
 use super::wake_reconcile::start_attempted;
 use crate::core::{Project, Record};
 use crate::store::Store;
@@ -218,10 +220,15 @@ impl WakeScheduler {
         running: Option<Running>,
     ) -> Result<()> {
         if let Some(t) = self.tracked_mut(project_id, seq) {
-            t.attempted = t.attempted.max(attempted);
+            if attempted < MANUAL_OCCURRENCE_BASE {
+                t.attempted = t.attempted.max(attempted);
+            }
             t.running = running;
         }
-        store.set_wake_attempted(project_id, seq, attempted)
+        if attempted < MANUAL_OCCURRENCE_BASE {
+            store.set_wake_attempted(project_id, seq, attempted)?;
+        }
+        Ok(())
     }
 
     /// Drops a closed wake's tracking, after its command was dealt with.

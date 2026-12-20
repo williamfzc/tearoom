@@ -6,14 +6,14 @@
 //! `wake_launch.rs`; the row-driven cleanup in `wake_reconcile.rs`.
 
 use super::super::wake_records::{OpenWake, WakeOutcome};
-use super::super::wakes::{WakeClause, WakeNotify, WakeWorkerSpec};
+use super::super::wakes::{WakeClause, WakeNotify};
 use super::wake_runtime::{
     resolve_cwd, wake_terminal_name, worker_prompt_with_precheck, WakeProc, WakeTermFacts,
 };
 use super::wake_sync::{Ended, Running, WakeScheduler};
-use crate::core::RUNTIME_AUTHOR;
+use crate::core::{AppendRequest, RUNTIME_AUTHOR};
 use crate::store::{workers::WorkerSpawn, Store};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset, Utc};
 
 /// One due occurrence the scheduler chose to run or fire.
@@ -184,10 +184,11 @@ pub(super) fn spawn_wake_worker(
     project_id: &str,
     wake: &OpenWake,
     occurrence: u64,
-    spec: &WakeWorkerSpec,
     outcome: &WakeOutcome,
     recipients: &[String],
-) -> Result<()> {
+    firing: AppendRequest<'_>,
+) -> Result<Option<String>> {
+    let spec = wake.clause.worker.as_ref().context("Wake has no Worker")?;
     let task_id = wake_worker_task(store, project_id, wake, occurrence)?;
     let cwd = spec
         .cwd
@@ -230,23 +231,30 @@ pub(super) fn spawn_wake_worker(
         caller_bot_id,
         idempotency_key: format!("wake-worker:{project_id}:{}:{occurrence}", wake.seq),
     };
-    store.spawn_worker_with_meta(
+    let spawned = store.spawn_worker_for_wake(
         &req,
-        Some(spec.notify.as_str()),
-        Some((wake.seq, occurrence)),
-    )?;
-    Ok(())
+        spec.notify.as_str(),
+        (wake.seq, occurrence),
+        project_id,
+        firing,
+    );
+    if let Err(error) = spawned {
+        // The owner may close the Task after it was selected, including
+        // between the creation of a tagged Task and this transaction.
+        if store
+            .get_task(&req.task)?
+            .is_some_and(|task| task.status.is_closed())
+        {
+            return Ok(Some(format!("Task {:?} is closed", req.task)));
+        }
+        return Err(error);
+    }
+    Ok(None)
 }
 
 fn wake_worker_task(store: &Store, project_id: &str, wake: &OpenWake, occ: u64) -> Result<String> {
-    if let Some(task) = wake
-        .clause
-        .task
-        .as_deref()
-        .and_then(|id| store.resolve_task(id).ok())
-        .filter(|t| !t.status.is_closed())
-    {
-        return Ok(task.id);
+    if let Some(task) = wake.clause.task.as_deref() {
+        return Ok(store.resolve_task(task)?.id);
     }
     let tag = format!("wake-{}-{occ}", wake.seq);
     if let Some(task) = store

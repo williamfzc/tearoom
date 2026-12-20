@@ -2125,4 +2125,124 @@ mod tests {
                 .to_rfc3339()
         );
     }
+
+    #[test]
+    fn manual_triggers_do_not_shift_scheduled_progress_even_after_restart() {
+        for command in [false, true] {
+            for restart in [false, true] {
+                let mut f = fixture();
+                let mut clause = json!({"every": 60});
+                if command {
+                    clause["run"] = json!({"command": ["check"]});
+                }
+                let wake = write_wake(&mut f, clause);
+                let trigger = write_record(
+                    &mut f,
+                    json!({"text": "run now", "reply_to": wake.seq, "wake_control": "trigger"}),
+                );
+                tick(&mut f, &[], at(1));
+                if command {
+                    let row = f.store.list_wake_runs(Some(&f.project)).unwrap().remove(0);
+                    f.runtime.finish_terminal_at(
+                        &row.name,
+                        Some(0),
+                        "exited",
+                        row.started_ms + 100,
+                    );
+                }
+                if restart {
+                    // Simulate progress written by the old scheduler as well.
+                    f.store
+                        .set_wake_attempted(
+                            &f.project,
+                            wake.seq,
+                            MANUAL_OCCURRENCE_BASE + trigger.seq,
+                        )
+                        .unwrap();
+                    f.scheduler = WakeScheduler::default();
+                }
+                tick(&mut f, &[], at(2));
+                tick(&mut f, &[], at(61));
+                if command {
+                    let rows = f.store.list_wake_runs(Some(&f.project)).unwrap();
+                    assert!(
+                        rows.iter().any(|row| row.occurrence == 1),
+                        "scheduled command after manual trigger"
+                    );
+                } else {
+                    assert!(
+                        firings(&f).contains(&(wake.seq, 1)),
+                        "scheduled firing after manual trigger"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn denied_wake_worker_fires_once_without_creating_a_task_or_retrying() {
+        let mut f = fixture();
+        let mut policy = crate::store::worker_policy::WorkerPolicy::default();
+        f.store
+            .save_worker_policy(&mut policy, crate::core::OWNER_AUTHOR)
+            .unwrap();
+        let wake = write_wake(
+            &mut f,
+            json!({
+                "every": 60,
+                "worker": {"command": ["unapproved-command"], "prompt": "Check"}
+            }),
+        );
+        tick(&mut f, &[], at(61));
+        tick(&mut f, &[], at(62));
+        assert_eq!(firings(&f), [(wake.seq, 1)]);
+        assert!(f.store.list_workers(None).unwrap().is_empty());
+        assert!(f
+            .store
+            .list_tasks(Some(&f.project), None)
+            .unwrap()
+            .is_empty());
+        assert!(firing_text_of(&f, wake.seq).contains("could not start Worker"));
+    }
+
+    #[test]
+    fn a_closed_tagged_task_fails_the_wake_without_relaunching_or_retrying() {
+        let mut f = fixture();
+        let wake = write_wake(
+            &mut f,
+            json!({"every": 60, "worker": {"command": ["mock"], "prompt": "Check"}}),
+        );
+        let task = f
+            .store
+            .create_task(
+                &f.project,
+                "Previously created",
+                "",
+                &["wake".into(), format!("wake-{}-1", wake.seq)],
+            )
+            .unwrap();
+        f.store
+            .transition_task(
+                &task.id,
+                crate::core::TaskStatus::Canceled,
+                "Owner canceled",
+                crate::core::OWNER_AUTHOR,
+                "",
+            )
+            .unwrap();
+        tick(&mut f, &[], at(61));
+        tick(&mut f, &[], at(62));
+        assert_eq!(firings(&f), [(wake.seq, 1)]);
+        assert_eq!(endings(&f), ["failed"]);
+        assert!(firing_text_of(&f, wake.seq).contains("is closed"));
+        assert!(f.store.list_workers(None).unwrap().is_empty());
+        assert_eq!(f.store.list_tasks(Some(&f.project), None).unwrap().len(), 1);
+        assert!(f
+            .store
+            .get_task(&task.id)
+            .unwrap()
+            .unwrap()
+            .status
+            .is_closed());
+    }
 }

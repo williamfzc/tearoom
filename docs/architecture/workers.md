@@ -273,11 +273,12 @@ Invariants:
 - **I-WORKER-STARTUP (Safety):** A startup warning does not submit, settle, or
   stop a Worker; at most one warning is recorded per Worker across restarts.
 - **I-WORKER-1 (Safety):** Terminal states (`done`, `empty`, `failed`, `canceled`, `lost`, `unconfirmed`) never re-enter active states; `settle_worker` is idempotent.
-- **I-WORKER-2 (Safety):** Once `stop_requested == true`, `report_worker` is refused so no orphan `worker_report` Record can land after cancellation intent.
+- **I-WORKER-2 (Safety):** Once `stop_requested == true`, new reports are refused. Replaying an existing report returns its sequence without changing the latest or settled result.
 - **I-WORKER-3 (Liveness):** Concurrent `stop_requested` during `launching → running` converges cleanly to `canceled` + `cleaned_up = true` without aborting `Dispatcher::pump`.
 - **I-WORKER-4 (Safety):** `working → blocked → idle` never implicitly settles a Worker; only an armed `working → idle`/`done` edge or process exit settles it.
 - **I-WORKER-5 (Liveness):** Inline-prompt Workers may report while `launching`, covering a command that finishes before the `hc` launch reply; interactive Workers still require `running`.
 - **I-WORKER-6 (Safety):** Settlement makes its `done`/`empty` decision from `result_seq` read in the same transaction as `worker_done`; a stale Dispatcher snapshot cannot discard a committed report.
+- Task, Project, and Bot-owned Project deletion all refuse while a Task's Workers still hold terminals. The shared deletion guard lives in `src/store/scope_deletion.rs`.
 
 ## Proof plan
 

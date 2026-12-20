@@ -257,14 +257,16 @@ pub fn firing_content(
     )
 }
 
-/// The firing text: the wake's own text without a command; with one, that
-/// plus the outcome (`exited …`, `killed (…)`, `could not start (…)`, the
-/// deadline — which never claims a kill that has not happened — and the
-/// timeout, whose status arrives evidence-derived from `wake_settle.rs`: a
-/// stop intent alone words no kill, and nothing but hc's reason attributes
-/// an end to the stop.
+/// Include command outcomes and Worker refusals. Only hc evidence from
+/// `wake_settle` may attribute an exit to a timeout, never stop intent alone.
 pub fn firing_text(text: &str, clause: &WakeClause, outcome: &WakeOutcome) -> String {
     let Some(run) = &clause.run else {
+        if outcome.ending == WakeEnding::Failed && clause.worker.is_some() {
+            return format!(
+                "{text} — could not start Worker ({})",
+                outcome.signal.as_deref().unwrap_or("launch refused")
+            );
+        }
         return text.to_owned();
     };
     let after = format_hms(outcome.duration_ms.unwrap_or(0));

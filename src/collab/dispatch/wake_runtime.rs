@@ -216,26 +216,70 @@ pub fn fire(
     outcome: &WakeOutcome,
     recipients: &[String],
 ) -> anyhow::Result<()> {
+    if let (Some(spec), WakeEnding::Fired) = (&wake.clause.worker, outcome.ending) {
+        if let Err(reason) = store.worker_policy()?.validate_command(&spec.command, true) {
+            return fire_worker_refusal(
+                store, project_id, wake, occurrence, outcome, recipients, reason,
+            );
+        }
+    }
     let mut clause = wake.clause.clone();
     clause.to = recipients.to_owned();
     let (content, key) = firing_content(
         project_id, wake.seq, occurrence, &wake.text, &clause, outcome,
     );
-    store.append_project(
-        project_id,
-        AppendRequest {
-            author: RUNTIME_AUTHOR,
-            content: &content,
-            idempotency_key: &key,
-            allow_runtime_author: true,
-        },
-    )?;
+    let firing = AppendRequest {
+        author: RUNTIME_AUTHOR,
+        content: &content,
+        idempotency_key: &key,
+        allow_runtime_author: true,
+    };
     if let (Some(spec), WakeEnding::Fired) = (&wake.clause.worker, outcome.ending) {
-        super::wake_run::spawn_wake_worker(
-            store, project_id, wake, occurrence, spec, outcome, recipients,
-        )?;
+        let result = super::wake_run::spawn_wake_worker(
+            store, project_id, wake, occurrence, outcome, recipients, firing,
+        );
+        match result {
+            Ok(None) => {}
+            Ok(Some(reason)) => {
+                return fire_worker_refusal(
+                    store,
+                    project_id,
+                    wake,
+                    occurrence,
+                    outcome,
+                    recipients,
+                    anyhow::anyhow!(reason),
+                );
+            }
+            Err(error) => {
+                // The owner may have changed policy since the first check.
+                if let Err(reason) = store.worker_policy()?.validate_command(&spec.command, true) {
+                    return fire_worker_refusal(
+                        store, project_id, wake, occurrence, outcome, recipients, reason,
+                    );
+                }
+                return Err(error);
+            }
+        }
+    } else {
+        store.append_project(project_id, firing)?;
     }
     Ok(())
+}
+
+fn fire_worker_refusal(
+    store: &Store,
+    project_id: &str,
+    wake: &OpenWake,
+    occurrence: u64,
+    outcome: &WakeOutcome,
+    recipients: &[String],
+    reason: anyhow::Error,
+) -> Result<()> {
+    let mut failed = outcome.clone();
+    failed.ending = WakeEnding::Failed;
+    failed.signal = Some(format!("{reason:#}"));
+    fire(store, project_id, wake, occurrence, &failed, recipients)
 }
 
 pub(super) fn worker_prompt_with_precheck(prompt: &str, output: &str) -> String {

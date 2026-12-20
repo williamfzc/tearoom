@@ -7,7 +7,7 @@
 //! The tracked state it reads and updates lives in `wake_sync.rs`; the
 //! lifecycle it settles in `wake_run.rs`.
 
-use super::super::wake_records::WAKE_EVENT_TYPE;
+use super::super::wake_records::{MANUAL_OCCURRENCE_BASE, WAKE_EVENT_TYPE};
 use super::wake_launch::LAUNCH_GRACE_MS;
 use super::wake_runtime::{Settled, WakeEnd, WakeProc, WakeRunRow};
 use super::wake_sync::{Ended, Running, WakeScheduler};
@@ -114,14 +114,9 @@ impl WakeScheduler {
         Ok(())
     }
 
-    /// The restart reconcile over the persisted rows, in this order per row
-    /// whose wake is still tracked: a firing already appended settles the
-    /// row `fired` without a second one; a settled row is history; a live
-    /// terminal is adopted; a finished terminal or row settles from its
-    /// facts — the row's values win, the terminal fills the gaps — and its
-    /// terminal goes only after that; an unfinished row with no terminal
-    /// waits for `follow` on the next tick. A row whose wake is no longer
-    /// tracked is a pending cleanup: the pass owns it, this tick included.
+    /// Reconcile tracked rows from firing and terminal facts. Adopt live
+    /// terminals, settle finished ones, and leave missing launches to `follow`.
+    /// The cleanup pass owns rows whose wakes are no longer tracked.
     pub(super) fn reconcile_runs(
         &mut self,
         store: &Store,
@@ -180,7 +175,6 @@ impl WakeScheduler {
             let term = terms.iter().find(|term| term.matches(&row));
             if term.is_some_and(|term| term.live) {
                 if let Some(t) = self.tracked_mut(&row.project_id, row.wake_seq) {
-                    t.attempted = t.attempted.max(row.occurrence);
                     t.running = Some(Running {
                         occurrence: row.occurrence,
                         started_ms: row.started_ms,
@@ -263,19 +257,28 @@ pub(super) fn start_attempted(
     let from_rows = store
         .list_wake_runs(Some(project_id))?
         .iter()
-        .filter(|row| row.wake_seq == wake_seq)
+        .filter(|row| row.wake_seq == wake_seq && row.occurrence < MANUAL_OCCURRENCE_BASE)
         .map(|row| row.occurrence)
         .max()
         .unwrap_or(0);
     let from_firings = records
         .iter()
         .filter_map(|record| firing_occurrence(record, wake_seq))
+        .filter(|occurrence| *occurrence < MANUAL_OCCURRENCE_BASE)
         .max()
         .unwrap_or(0);
-    Ok(store
-        .wake_attempted(project_id, wake_seq)?
-        .max(from_rows)
-        .max(from_firings))
+    // Older versions could persist a manual trigger as scheduled progress.
+    let progress = store.wake_attempted(project_id, wake_seq)?;
+    let scheduled = if progress < MANUAL_OCCURRENCE_BASE {
+        progress
+    } else {
+        0
+    };
+    let scheduled = scheduled.max(from_rows).max(from_firings);
+    if progress >= MANUAL_OCCURRENCE_BASE {
+        store.repair_wake_attempted(project_id, wake_seq, progress, scheduled)?;
+    }
+    Ok(scheduled)
 }
 
 /// The occurrence of the runtime's trusted firing of `wake_seq` in `record`,

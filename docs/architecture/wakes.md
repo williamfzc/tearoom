@@ -184,6 +184,8 @@ Invariants:
 - **I-WAKE-1 (Safety):** Firing persistence order is strictly `append firing Record → finish wake_runs row → mark occurrence attempted → remove terminal`, so crashes replay idempotently without double-firing.
 - **I-WAKE-2 (Safety):** A replaced or stale Wake firing never resumes a Task whose `waiting_wake_seq` no longer equals that Wake's `seq`.
 - **I-WAKE-3 (Safety):** Timeout attribution requires observed `hc` termination evidence; a persisted kill intent alone never fabricates a `killed (timeout)` outcome.
+- **I-WAKE-4 (Safety):** Manual triggers use a separate occurrence range and never advance scheduled progress, including during restart reconciliation.
+- **I-WAKE-5 (Safety):** A firing that starts a Worker and its Worker row commit in one transaction. A rejected Worker policy or closed target Task records a failed firing without creating a Worker or retrying the occurrence.
 
 ## Proof plan (E10)
 

@@ -162,6 +162,21 @@ impl Store {
         Ok(())
     }
 
+    /// Replace an invalid progress value only if it has not changed since read.
+    pub(crate) fn repair_wake_attempted(
+        &self,
+        project_id: &str,
+        wake_seq: u64,
+        old: u64,
+        scheduled: u64,
+    ) -> Result<()> {
+        self.conn()?.execute(
+            "UPDATE wake_progress SET attempted=?4 WHERE project_id=?1 AND wake_seq=?2 AND attempted=?3",
+            params![project_id, wake_seq as i64, old as i64, scheduled as i64],
+        )?;
+        Ok(())
+    }
+
     fn run(&self, predicate: &str, args: impl rusqlite::Params) -> Result<Option<WakeRunRow>> {
         Ok(self
             .conn()?
