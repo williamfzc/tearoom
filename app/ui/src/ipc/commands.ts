@@ -76,6 +76,7 @@ export interface CommandArgs {
   remote_status: undefined;
   remote_start: { origin?: string };
   remote_cancel: undefined;
+  remote_revoke: { deviceId: string };
   remote_stop: undefined;
   host_list: undefined;
   host_pair: { invite: string; label?: string };
@@ -131,9 +132,11 @@ export interface CommandResult {
   runtime_status: RuntimeStatus;
   runtime_cleanup_orphan: { killed: string };
   runtime_cleanup_finished: { removed: number; errors: string[] };
-  remote_status: { origin: string | null; connected: boolean; active?: boolean; deviceCount?: number };
+  remote_status: { origin: string | null; connected: boolean; active: boolean; deviceCount: number; invitePending: boolean;
+    devices: Array<{ id: string; label: string; pairedAt: number; expiresAt: number }> };
   remote_start: { url: string; qr: string; expiresIn: number };
   remote_cancel: void;
+  remote_revoke: void;
   remote_stop: void;
   host_list: Array<{ workspaceId: string; label: string; origin: string; deviceId: string; pairedAt: string }>;
   host_pair: { workspaceId: string; label: string; origin: string; deviceId: string; pairedAt: string };

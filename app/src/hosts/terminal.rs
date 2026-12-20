@@ -102,7 +102,7 @@ impl RemoteTerminalState {
         on: Channel<Value>,
     ) -> Result<Value> {
         let generation = self.begin()?;
-        let host = runtime.ensure_verified(root, workspace_id).await?;
+        let (host, connection) = runtime.ensure_verified(root, workspace_id).await?;
         let ticket_url = format!("{}/api/ws-ticket", host.origin);
         let resp = runtime
             .http()
@@ -112,13 +112,14 @@ impl RemoteTerminalState {
             .send()
             .await
             .map_err(|err| {
-                runtime.clear_continuity(workspace_id);
+                let _ = runtime.clear_continuity(workspace_id, &connection);
                 anyhow::anyhow!("Request WS ticket from {}: {err}", host.origin)
             })?;
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
         runtime.check_status(
             workspace_id,
+            &connection,
             &host.origin,
             status,
             &body,

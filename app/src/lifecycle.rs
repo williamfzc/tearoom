@@ -166,7 +166,7 @@ fn spawn_quit_sequence<R: Runtime>(app: AppHandle<R>, quit: Arc<QuitCoordinator>
         }
         quit.mark_cleaning();
         if let Some(remote) = app.try_state::<RemoteState>() {
-            remote.stop();
+            remote.shutdown();
         }
         shutdown_background_services();
         quit.mark_ready_to_exit();

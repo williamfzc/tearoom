@@ -109,6 +109,21 @@ async fn boundary(State(state): State<RemoteState>, request: Request, next: Next
 
 async fn authenticated(State(state): State<RemoteState>, request: Request, next: Next) -> Response {
     if paired(&state, request.headers()) {
+        if let Some(expected) = request
+            .headers()
+            .get("x-tearoom-workspace-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            let observed = local_workspace_id(&state).unwrap_or_default();
+            if observed != expected {
+                return (StatusCode::CONFLICT, Json(json!({
+                    "error": format!("Workspace mismatch: server serves `{observed}` instead of `{expected}`."),
+                    "workspaceId": observed,
+                }))).into_response();
+            }
+        }
         next.run(request).await
     } else {
         error(
@@ -128,13 +143,14 @@ fn paired(state: &RemoteState, headers: &HeaderMap) -> bool {
 
 async fn session(State(state): State<RemoteState>, headers: HeaderMap) -> Json<Value> {
     let is_paired = paired(&state, &headers);
-    let workspace_id = is_paired.then(local_workspace_id).flatten();
+    let workspace_id = is_paired.then(|| local_workspace_id(&state)).flatten();
     Json(json!({
         "paired": is_paired,
         "workspaceId": workspace_id,
         "mode": "remote",
         "host": state.lock().pairing.as_ref().map(|pairing| pairing.origin.clone()),
-        "capabilities": { "openFiles": false, "localRemoteControl": false, "terminal": false }
+        "allowedCommands": gateway::DESKTOP_COMMANDS,
+        "capabilities": { "openFiles": false, "localRemoteControl": false, "terminal": false, "setTaskWorkspace": false }
     }))
 }
 
@@ -155,11 +171,14 @@ async fn redeem(
     let secret = pairing
         .redeem_with_label(&request.token, request._label.as_deref(), Instant::now())
         .map_err(denied)?;
+    let secure = pairing.secure;
+    drop(remote);
     Ok(set_cookie(
         true,
         &secret,
         SESSION_AGE.as_secs(),
-        pairing.secure,
+        secure,
+        local_workspace_id(&state),
     ))
 }
 
@@ -167,9 +186,11 @@ async fn logout(State(state): State<RemoteState>, headers: HeaderMap) -> Result<
     let mut remote = state.lock();
     let pairing = remote.pairing.as_mut().ok_or_else(off)?;
     if let Some(secret) = cookie(&headers, pairing.secure) {
-        pairing.logout(secret, Instant::now());
+        pairing
+            .logout(secret, Instant::now())
+            .map_err(|message| error(StatusCode::INTERNAL_SERVER_ERROR, message))?;
     }
-    Ok(set_cookie(false, "", 0, pairing.secure))
+    Ok(set_cookie(false, "", 0, pairing.secure, None))
 }
 
 fn denied(message: String) -> Error {
@@ -202,17 +223,22 @@ fn cookie(headers: &HeaderMap, secure: bool) -> Option<&str> {
         .find_map(|(name, value)| (name == cookie_name(secure)).then_some(value))
 }
 
-fn local_workspace_id() -> Option<String> {
-    let root = tearoom::store::Store::workspace_root().ok()?;
+fn local_workspace_id(state: &RemoteState) -> Option<String> {
+    let root = state.lock().workspace_root().ok()?;
     tearoom::store::Store::workspace_id_at(&root)
 }
 
-fn set_cookie(paired: bool, value: &str, age: u64, secure: bool) -> Response {
+fn set_cookie(
+    paired: bool,
+    value: &str,
+    age: u64,
+    secure: bool,
+    workspace_id: Option<String>,
+) -> Response {
     let name = cookie_name(secure);
     let secure = if secure { "; Secure" } else { "" };
     let cookie =
         format!("{name}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}");
-    let workspace_id = paired.then(local_workspace_id).flatten();
     (
         [(header::SET_COOKIE, cookie)],
         Json(json!({ "paired": paired, "workspaceId": workspace_id })),

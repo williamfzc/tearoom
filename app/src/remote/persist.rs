@@ -55,8 +55,12 @@ pub(super) fn save_config(workspace_root: &Path, config: &RemoteConfig) -> Resul
     fs::rename(&tmp, &path).map_err(|error| error.to_string())
 }
 
-pub(super) fn clear_config(workspace_root: &Path) {
-    let _ = fs::remove_file(config_path(workspace_root));
+pub(super) fn clear_config(workspace_root: &Path) -> Result<(), String> {
+    match fs::remove_file(config_path(workspace_root)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 pub(super) fn bind(address: SocketAddrV4) -> Result<TcpListener, String> {

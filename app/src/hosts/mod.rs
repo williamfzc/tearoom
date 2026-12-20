@@ -5,6 +5,8 @@ pub mod store;
 pub mod terminal;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_continuity;
 
 use client::HostRuntime;
 use serde_json::{json, Value};

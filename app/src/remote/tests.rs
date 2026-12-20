@@ -170,6 +170,9 @@ async fn one_tap_invitation_pairs_once_and_revokes_access() {
     .2;
     assert_eq!(session["paired"], true);
     assert_eq!(session["capabilities"]["terminal"], false);
+    let commands = session["allowedCommands"].as_array().unwrap();
+    assert!(commands.contains(&json!("task_note")));
+    assert!(!commands.contains(&json!("bot_create")));
     let response = app
         .clone()
         .oneshot(
@@ -272,7 +275,7 @@ async fn one_tap_invitation_pairs_once_and_revokes_access() {
         .0,
         StatusCode::NOT_FOUND
     );
-    state.stop();
+    state.stop().unwrap();
     assert_eq!(
         call(
             app,

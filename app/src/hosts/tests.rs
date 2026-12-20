@@ -101,6 +101,17 @@ async fn pair_rpc_and_block_writes_when_remote_workspace_is_replaced() {
         Some(new_ws_id.as_str())
     );
 
+    // A subsequent health check cannot clear a mismatch.
+    let sticky = runtime
+        .check(client_dir.path(), &expected_ws_id)
+        .await
+        .unwrap();
+    assert_eq!(sticky.status, "mismatch");
+    assert!(runtime
+        .ensure_verified(client_dir.path(), &expected_ws_id)
+        .await
+        .is_err());
+
     // Removing the host cleans up local storage and revokes the device on the server.
     runtime
         .remove(client_dir.path(), &expected_ws_id)
@@ -109,4 +120,128 @@ async fn pair_rpc_and_block_writes_when_remote_workspace_is_replaced() {
     assert!(list_hosts(client_dir.path()).unwrap().is_empty());
 
     server.abort();
+}
+
+#[tokio::test]
+async fn old_responses_cannot_block_a_repaired_host() {
+    use axum::{
+        http::StatusCode,
+        routing::{get, post},
+        Json, Router,
+    };
+    use tokio::sync::{mpsc, watch};
+
+    let client_dir = tempfile::tempdir().unwrap();
+    let (entered_tx, mut entered_rx) = mpsc::unbounded_channel();
+    let (release_tx, release_rx) = watch::channel(false);
+    let health_entered = entered_tx.clone();
+    let health_release = release_rx.clone();
+    let rpc_entered = entered_tx.clone();
+    let rpc_release = release_rx.clone();
+    let old = Router::new()
+        .route(
+            "/api/pair",
+            post(|| async {
+                Json(json!({"deviceId":"old-device","token":"old-token","workspaceId":"same-home"}))
+            }),
+        )
+        .route(
+            "/api/session",
+            get(move || {
+                let entered = health_entered.clone();
+                let mut release = health_release.clone();
+                async move {
+                    entered.send(()).unwrap();
+                    while !*release.borrow() {
+                        release.changed().await.unwrap();
+                    }
+                    Json(json!({"paired":true,"workspaceId":"replacement"}))
+                }
+            }),
+        )
+        .route(
+            "/api/rpc/project_create",
+            post(move || {
+                let entered = rpc_entered.clone();
+                let mut release = rpc_release.clone();
+                async move {
+                    entered.send(()).unwrap();
+                    while !*release.borrow() {
+                        release.changed().await.unwrap();
+                    }
+                    (
+                        StatusCode::CONFLICT,
+                        Json(json!({"workspaceId":"replacement"})),
+                    )
+                }
+            }),
+        );
+    let new = Router::new()
+        .route(
+            "/api/pair",
+            post(|| async {
+                Json(json!({"deviceId":"new-device","token":"new-token","workspaceId":"same-home"}))
+            }),
+        )
+        .route(
+            "/api/session",
+            get(|| async { Json(json!({"paired":true,"workspaceId":"same-home"})) }),
+        );
+    let old_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let new_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let old_origin = format!("http://{}", old_listener.local_addr().unwrap());
+    let new_origin = format!("http://{}", new_listener.local_addr().unwrap());
+    let old_server = tokio::spawn(async move { axum::serve(old_listener, old).await.unwrap() });
+    let new_server = tokio::spawn(async move { axum::serve(new_listener, new).await.unwrap() });
+    let runtime = Arc::new(HostRuntime::new());
+    runtime
+        .pair(
+            client_dir.path(),
+            &format!("{old_origin}/#invite=old"),
+            None,
+        )
+        .await
+        .unwrap();
+    let root = client_dir.path().to_owned();
+    let health_runtime = Arc::clone(&runtime);
+    let health_root = root.clone();
+    let health = tokio::spawn(async move { health_runtime.check(&health_root, "same-home").await });
+    let rpc_runtime = Arc::clone(&runtime);
+    let rpc = tokio::spawn(async move {
+        rpc_runtime
+            .rpc(&root, "same-home", "project_create", json!({"title":"old"}))
+            .await
+    });
+    for _ in 0..2 {
+        tokio::time::timeout(std::time::Duration::from_secs(5), entered_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    runtime
+        .pair(
+            client_dir.path(),
+            &format!("{new_origin}/#invite=new"),
+            None,
+        )
+        .await
+        .unwrap();
+    release_tx.send(true).unwrap();
+    assert!(health.await.unwrap().is_err());
+    assert!(rpc.await.unwrap().is_err());
+    let (host, _) = runtime
+        .ensure_verified(client_dir.path(), "same-home")
+        .await
+        .unwrap();
+    assert_eq!(host.origin, new_origin);
+    assert_eq!(
+        runtime
+            .check(client_dir.path(), "same-home")
+            .await
+            .unwrap()
+            .status,
+        "online"
+    );
+    old_server.abort();
+    new_server.abort();
 }

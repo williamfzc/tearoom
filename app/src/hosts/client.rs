@@ -10,8 +10,11 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+#[path = "client_health.rs"]
+mod health;
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
@@ -22,9 +25,15 @@ enum Continuity {
     Mismatch { observed: String },
 }
 
+#[derive(Default)]
+struct Connection {
+    generation: Arc<()>,
+    continuity: Option<Continuity>,
+}
+
 pub struct HostRuntime {
     client: Client,
-    continuity: Mutex<HashMap<String, Continuity>>,
+    connections: Mutex<HashMap<String, Connection>>,
 }
 
 impl Default for HostRuntime {
@@ -41,7 +50,7 @@ impl HostRuntime {
             .expect("build reqwest client");
         Self {
             client,
-            continuity: Mutex::new(HashMap::new()),
+            connections: Mutex::new(HashMap::new()),
         }
     }
 
@@ -101,109 +110,60 @@ impl HostRuntime {
             token: bearer,
             paired_at: Utc::now().to_rfc3339(),
         };
+        let mut connections = self.lock_connections();
         let summary = upsert_host(root, entry)?;
-        self.set_continuity(&workspace_id, Continuity::Verified { origin });
+        // A new pairing invalidates all responses from the previous connection.
+        connections.insert(
+            workspace_id,
+            Connection {
+                generation: Arc::new(()),
+                continuity: Some(Continuity::Verified { origin }),
+            },
+        );
         Ok(summary)
     }
 
-    pub async fn check(&self, root: &Path, workspace_id: &str) -> Result<HostHealth> {
+    fn load_host(&self, root: &Path, workspace_id: &str) -> Result<(StoredHost, Arc<()>)> {
+        let mut connections = self.lock_connections();
         let host = get_host(root, workspace_id)?
             .with_context(|| format!("Unknown remote server `{workspace_id}`."))?;
-        self.verify_host(&host).await
+        let connection = connections.entry(workspace_id.to_owned()).or_default();
+        Ok((host, Arc::clone(&connection.generation)))
     }
 
-    pub async fn ensure_verified(&self, root: &Path, workspace_id: &str) -> Result<StoredHost> {
-        let host = get_host(root, workspace_id)?
-            .with_context(|| format!("Unknown remote server `{workspace_id}`."))?;
-        let cached = self.lock_continuity().get(workspace_id).cloned();
+    pub async fn check(&self, root: &Path, workspace_id: &str) -> Result<HostHealth> {
+        let (host, generation) = self.load_host(root, workspace_id)?;
+        self.verify_host(&host, &generation).await
+    }
+
+    pub async fn ensure_verified(
+        &self,
+        root: &Path,
+        workspace_id: &str,
+    ) -> Result<(StoredHost, Arc<()>)> {
+        let (host, generation) = self.load_host(root, workspace_id)?;
+        let cached = self.with_continuity(workspace_id, &generation, |state| state.clone())?;
         match cached {
-            Some(Continuity::Verified { origin }) if origin == host.origin => Ok(host),
+            Some(Continuity::Verified { origin }) if origin == host.origin => Ok((host, generation)),
             Some(Continuity::Mismatch { observed }) => bail!(
                 "Blocked: {} now serves workspace `{observed}` instead of `{workspace_id}`. Remove and pair again explicitly.",
                 host.origin
             ),
             _ => {
-                let health = self.verify_host(&host).await?;
+                let health = self.verify_host(&host, &generation).await?;
                 if health.status == "online" {
-                    return Ok(host);
+                    return Ok((host, generation));
                 }
-                let err = health
-                    .error
-                    .unwrap_or_else(|| format!("Remote server is {}.", health.status));
+                let err = health.error.unwrap_or_else(|| format!("Remote server is {}.", health.status));
                 bail!("{err}");
             }
         }
     }
 
-    async fn verify_host(&self, host: &StoredHost) -> Result<HostHealth> {
-        let id = &host.workspace_id;
-        let resp = match self
-            .client
-            .get(format!("{}/api/session", host.origin))
-            .timeout(CHECK_TIMEOUT)
-            .bearer_auth(&host.token)
-            .send()
-            .await
-        {
-            Ok(resp) => resp,
-            Err(err) => {
-                self.clear_continuity(id);
-                return Ok(HostHealth::new(
-                    id,
-                    "offline",
-                    Some(format!("Cannot reach {}: {err}", host.origin)),
-                    None,
-                ));
-            }
-        };
-        let status = resp.status();
-        let code = status.as_u16();
-        let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-        if code != 401 && !status.is_success() {
-            self.clear_continuity(id);
-            let msg = body["error"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("Remote server returned HTTP {code}"));
-            return Ok(HostHealth::new(id, "offline", Some(msg), None));
-        }
-        if code == 401 || body["paired"].as_bool() != Some(true) {
-            self.clear_continuity(id);
-            return Ok(HostHealth::new(
-                id,
-                "revoked",
-                Some("This device pairing was revoked on the remote server.".into()),
-                None,
-            ));
-        }
-        let observed = body["workspaceId"].as_str().unwrap_or("").to_owned();
-        if observed != *id {
-            self.set_continuity(
-                id,
-                Continuity::Mismatch {
-                    observed: observed.clone(),
-                },
-            );
-            let msg = format!("Workspace mismatch: {} now serves `{observed}` instead of `{id}`. Writes are blocked.", host.origin);
-            return Ok(HostHealth::new(
-                id,
-                "mismatch",
-                Some(msg),
-                (!observed.is_empty()).then_some(observed),
-            ));
-        }
-        self.set_continuity(
-            id,
-            Continuity::Verified {
-                origin: host.origin.clone(),
-            },
-        );
-        Ok(HostHealth::new(id, "online", None, Some(observed)))
-    }
-
     pub(crate) fn check_status(
         &self,
         workspace_id: &str,
+        generation: &Arc<()>,
         origin: &str,
         status: reqwest::StatusCode,
         body: &Value,
@@ -212,16 +172,15 @@ impl HostRuntime {
         match status.as_u16() {
             409 => {
                 let obs = body["workspaceId"].as_str().unwrap_or("").to_owned();
-                self.set_continuity(
-                    workspace_id,
-                    Continuity::Mismatch {
+                self.with_continuity(workspace_id, generation, |state| {
+                    *state = Some(Continuity::Mismatch {
                         observed: obs.clone(),
-                    },
-                );
+                    });
+                })?;
                 bail!("Blocked: {origin} now serves workspace `{obs}` instead of `{workspace_id}`. Remove and pair again explicitly.");
             }
             401 => {
-                self.clear_continuity(workspace_id);
+                self.clear_continuity(workspace_id, generation)?;
                 let detail = body["error"]
                     .as_str()
                     .unwrap_or("Remote pairing was revoked or expired.");
@@ -248,7 +207,7 @@ impl HostRuntime {
         {
             bail!("Invalid remote RPC command `{command}`.");
         }
-        let host = self.ensure_verified(root, workspace_id).await?;
+        let (host, generation) = self.ensure_verified(root, workspace_id).await?;
         let url = format!("{}/api/rpc/{command}", host.origin);
         let resp = self
             .client
@@ -259,19 +218,31 @@ impl HostRuntime {
             .send()
             .await
             .map_err(|err| {
-                self.clear_continuity(workspace_id);
+                let _ = self.clear_continuity(workspace_id, &generation);
                 anyhow::anyhow!("Cannot reach {}: {err}", host.origin)
             })?;
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
         let fallback = format!("Remote server returned HTTP {}", status.as_u16());
-        self.check_status(workspace_id, &host.origin, status, &body, &fallback)?;
+        self.check_status(
+            workspace_id,
+            &generation,
+            &host.origin,
+            status,
+            &body,
+            &fallback,
+        )?;
         Ok(body)
     }
 
     pub async fn remove(&self, root: &Path, workspace_id: &str) -> Result<()> {
-        self.clear_continuity(workspace_id);
-        if let Some(host) = remove_host(root, workspace_id)? {
+        let removed = {
+            let mut connections = self.lock_connections();
+            let removed = remove_host(root, workspace_id)?;
+            connections.remove(workspace_id);
+            removed
+        };
+        if let Some(host) = removed {
             let url = format!("{}/api/logout", host.origin);
             let _ = self
                 .client
@@ -284,14 +255,29 @@ impl HostRuntime {
         Ok(())
     }
 
-    fn lock_continuity(&self) -> std::sync::MutexGuard<'_, HashMap<String, Continuity>> {
-        self.continuity.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock_connections(&self) -> std::sync::MutexGuard<'_, HashMap<String, Connection>> {
+        self.connections.lock().unwrap_or_else(|e| e.into_inner())
     }
-    fn set_continuity(&self, workspace_id: &str, state: Continuity) {
-        self.lock_continuity()
-            .insert(workspace_id.to_owned(), state);
+
+    fn with_continuity<T>(
+        &self,
+        workspace_id: &str,
+        generation: &Arc<()>,
+        update: impl FnOnce(&mut Option<Continuity>) -> T,
+    ) -> Result<T> {
+        let mut connections = self.lock_connections();
+        let connection = connections
+            .get_mut(workspace_id)
+            .filter(|connection| Arc::ptr_eq(&connection.generation, generation))
+            .context("Remote pairing changed while the request was in flight.")?;
+        Ok(update(&mut connection.continuity))
     }
-    pub(crate) fn clear_continuity(&self, workspace_id: &str) {
-        self.lock_continuity().remove(workspace_id);
+
+    pub(crate) fn clear_continuity(&self, workspace_id: &str, generation: &Arc<()>) -> Result<()> {
+        self.with_continuity(workspace_id, generation, |state| {
+            if !matches!(state, Some(Continuity::Mismatch { .. })) {
+                *state = None;
+            }
+        })
     }
 }

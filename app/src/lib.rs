@@ -69,6 +69,7 @@ mod desktop {
             remote::remote_status,
             remote::remote_start,
             remote::remote_cancel,
+            remote::remote_revoke,
             remote::remote_stop,
             hosts::host_list,
             hosts::host_pair,

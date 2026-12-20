@@ -18,54 +18,7 @@ use serde_json::Value;
 
 /// Desktop remote is restricted to workspace operations, not local process control.
 pub async fn desktop_dispatch(Path(command): Path<String>, body: Bytes) -> ApiResult {
-    if !matches!(
-        command.as_str(),
-        "workspace_snapshot"
-            | "theme_update"
-            | "available_agents"
-            | "bot_thread_create"
-            | "bot_thread_close"
-            | "project_create"
-            | "project_update"
-            | "project_delete"
-            | "project_restart"
-            | "project_new_session"
-            | "project_compact"
-            | "project_detail"
-            | "project_records"
-            | "project_send"
-            | "reset_knock"
-            | "queue_enqueue"
-            | "queue_update"
-            | "queue_cancel"
-            | "queue_send_now"
-            | "queue_steer_all"
-            | "queue_interrupt_and_send"
-            | "queue_resume"
-            | "task_create"
-            | "task_update"
-            | "task_status"
-            | "task_note"
-            | "task_delete"
-            | "task_detail"
-            | "task_records"
-            | "task_bot_restart"
-            | "task_bot_new_session"
-            | "worker_list"
-            | "worker_stop"
-            | "project_file_preview"
-            | "task_file_preview"
-            | "link_preview"
-            | "panel_info"
-            | "runtime_status"
-            | "runtime_cleanup_orphan"
-            | "runtime_cleanup_finished"
-            | "wake_show"
-            | "wake_pause"
-            | "wake_resume"
-            | "wake_trigger"
-            | "wake_cancel"
-    ) {
+    if !super::DESKTOP_COMMANDS.contains(&command.as_str()) {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "Command is unavailable to remote clients.",
@@ -223,11 +176,33 @@ pub async fn dispatch(Path(command): Path<String>, body: Bytes) -> ApiResult {
         }
         "queue_enqueue" => {
             let a: QueueEnqueueArgs = parse_args(payload)?;
-            map_res(queue_commands::queue_enqueue(a.scope_type, a.scope_id, a.text, a.to, a.reply_to, a.attachments).await)
+            map_res(
+                queue_commands::queue_enqueue(
+                    a.scope_type,
+                    a.scope_id,
+                    a.text,
+                    a.to,
+                    a.reply_to,
+                    a.attachments,
+                )
+                .await,
+            )
         }
         "queue_update" => {
             let a: QueueUpdateArgs = parse_args(payload)?;
-            map_res(queue_commands::queue_update(a.scope_type, a.id, a.text, a.to, a.reply_to, a.clear_reply_to, a.attachments, a.clear_attachments).await)
+            map_res(
+                queue_commands::queue_update(
+                    a.scope_type,
+                    a.id,
+                    a.text,
+                    a.to,
+                    a.reply_to,
+                    a.clear_reply_to,
+                    a.attachments,
+                    a.clear_attachments,
+                )
+                .await,
+            )
         }
         "queue_cancel" => {
             let a: QueueItemArgs = parse_args(payload)?;

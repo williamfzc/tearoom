@@ -161,7 +161,8 @@ and the headless gateway serve the React bundle. Their permissions differ
 
 Exposing full Bot, Worker, and terminal operations grants OS-user
 shell-equivalent capability on the server host. The headless gateway stores
-per-device credentials separately from the desktop's temporary phone session.
+per-device credentials separately from the desktop's browser pairing store.
+See [desktop browser access](../reference/app.md#browser-remote-access) for device lifetime and disconnect controls.
 
 1. **One-time invite (`tearoom server pair`):** running `tearoom server pair` on the server
    (without restarting `tearoom server serve`) generates a strong random single-use
@@ -173,7 +174,10 @@ per-device credentials separately from the desktop's temporary phone session.
    creation time, and last-seen timestamp). Any device can be listed or revoked
    immediately via `tearoom server pair list` and `tearoom server pair revoke <id>`.
 3. **Request & WS auth:**
-   - Phone/browser clients use `HttpOnly; SameSite=Strict` session cookies paired
+   - Desktop-hosted browser RPC and event requests check a supplied
+     `X-Tearoom-Workspace-Id` against the current Store and return `409` with
+     the observed ID on mismatch. Headless browser clients use
+     `HttpOnly; SameSite=Strict` session cookies paired
      with `Host`/`Origin` validation against CSRF. Headless gateways name
      cookies by advertised scheme and port so pairing or logging out on
      one port preserves the other session. HTTP 7761 and HTTPS 443 retain
@@ -194,13 +198,25 @@ per-device credentials separately from the desktop's temporary phone session.
 
 ### State machine and invariants
 
+- **Gateway shutdown.** Before waiting for HTTP connections to drain, the
+  [server](../../src/cli/server.rs) ends all [event streams](../../src/gateway/events.rs).
+  A browser may stay open through a restart. Closing a stream releases its
+  subscription even if no further changes occur.
+- **Desktop listener.** Adding a device reuses the active address. Canceling
+  an invitation preserves paired devices and stops an unused listener.
+  A normal quit preserves configuration, but startup restores listening only
+  with a valid grant. **Disconnect all** revokes every grant and removes the
+  configuration. Disconnecting one device preserves other grants and any
+  pending invitation. With neither left, the listener stops. A browser logout
+  alone can leave an active listener with no grants.
 - **Desktop continuity guard (`HostRuntime` in `app/src/hosts/client.rs`):**
   each paired host's in-memory continuity state is `unverified`,
   `Verified { origin }`, or `Mismatch { observed }`. Any `409 Conflict` from
   HTTP RPC or `/api/ws-ticket` pins `Mismatch` and blocks subsequent writes and
   terminal attaches until the user removes and re-pairs the host. Any `401` or
   transport error clears cached `Verified` state so the next check re-proves
-  identity.
+  identity. A late health check cannot clear a mismatch. Responses from a
+  previous pairing cannot update its replacement.
 - **Desktop directory status (`HostDirectoryEntry` in `app/ui/src/state/hostDirectory.ts`):**
   each paired host transitions across `loading`, `online`, `offline`,
   `revoked` (`401`), and `mismatch` (`409`). Only `online` hosts appear as

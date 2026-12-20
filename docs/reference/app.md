@@ -17,19 +17,25 @@ Remaining acceptance for the Format-6 desktop is tracked in
 
 ## Browser remote access
 
-The desktop can share its current workspace with one phone browser on a
+The desktop can share its current workspace with several paired browsers on a
 trusted local network. Put the phone and desktop on the same Wi-Fi network.
 Open **Settings → Remote access → Connect phone**, then scan the QR code or
 open the link on the phone. The link goes directly to the desktop over HTTP on
 its local IPv4 address. It expires after two minutes and can be used once.
 
-Leaving Settings cancels a pending invitation. A paired phone can reload
-without scanning again. The session lasts up to eight hours and ends when the
-desktop disconnects it, the browser logs out, or the desktop app exits.
+Leaving Settings cancels a pending invitation. A paired browser can reload
+without scanning again for up to 30 days. Add device creates a new single-use
+invitation on the current listener, including a custom HTTPS origin. The paired
+device list shows each device's pairing date and expiry and lets you disconnect
+one device. Disconnecting the last device also closes remote access unless an
+invitation is still valid. **Disconnect all**
+revokes all paired devices and disables remote access. Quitting the app closes
+the listener, then restores it on the next launch while valid paired devices
+remain. A browser can also log out its own session.
 
 The desktop-hosted browser can read conversations, reply to Decisions,
 update Tasks, upload attachments and preview Project or Task files. Its
-[allowed operations](../../src/gateway/rpc.rs) also include stopping
+[allowed operations](../../src/gateway/mod.rs) also include stopping
 Workers and cleaning up orphaned or finished sessions. It cannot attach a
 terminal, launch a Worker directly, change Bot commands or set a local Task
 workspace path.
@@ -92,13 +98,12 @@ Task workspaces) from **Bots** (direct conversational command centers):
     session** tabs (`side_bot_id`): a clean single-row header (Bot name, live
     status pill only while active or needing attention, a quiet inline
     `.bot-model-badge` Agent/model summary when configured, `Schedules N` when
-    standing wakes exist, and a single `⋯` **Bot menu** with **Open terminal**,
-    **Schedules** when empty, and **Settings**),
-    a compact **Session tab bar** directly below the
-    header (**Main** permanent tab, closable **Side** tabs with double-click
-    inline rename, silent-at-rest live dots and unread/ask badges, and a `+`
-    session menu offering **New side session** and **New main session** /
-    **Reset this session**), a
+    standing wakes exist, an **Open terminal** header button (⌘J), and a
+    `⋯` **Bot menu** with **Schedules** when empty and **Settings**),
+    a compact inline **Session tab bar** in the header when Side sessions
+    exist. It includes **Main**, closable **Side** tabs with double-click
+    inline rename, live dots and unread/ask badges. The `+` menu offers
+    **New side session** and **New main session** / **Reset this session**. A
     left-aligned Markdown stream
     with inline cross-project `#number` Task links, up to nine minimal right-edge
     navigation ticks on scrollable 6+ turn threads (opening their turn preview leftward for clicking or
@@ -212,9 +217,10 @@ Task workspaces) from **Bots** (direct conversational command centers):
   (`titleBarStyle: "Overlay"`, `hiddenTitle: true`).
 - **Unified menus and selects:** right-clicking suppresses the WebView/browser
   default menu across the workspace and opens Tearoom's floating context menu
-  for Projects, Bots, Tasks, Bot session tabs, messages, terminals, text
-  selections, and editable inputs (`Esc` or outside click dismisses without
-  closing the active sheet). All select dropdowns share the same floating menu
+  for Bots, Bot session tabs, messages, terminals, text selections, and
+  editable inputs. Project and Task rail rows use navigation without a context
+  menu, while Task board cards retain their menu. `Esc` or an outside click
+  dismisses the menu without closing the active sheet. All select dropdowns share the same floating menu
   surface, checkmark indicator, and keyboard navigation as `⋯` and context
   menus rather than falling back to OS-native popups.
 

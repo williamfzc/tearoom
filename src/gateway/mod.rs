@@ -33,6 +33,56 @@ fn upload_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT))
 }
 
+/// Shared by desktop HTTP dispatch and the paired browser's action controls.
+/// Attachment uploads have dedicated routes outside this dispatcher.
+pub const DESKTOP_COMMANDS: &[&str] = &[
+    "workspace_snapshot",
+    "theme_update",
+    "available_agents",
+    "bot_thread_create",
+    "bot_thread_close",
+    "project_create",
+    "project_update",
+    "project_delete",
+    "project_restart",
+    "project_new_session",
+    "project_compact",
+    "project_detail",
+    "project_records",
+    "project_send",
+    "reset_knock",
+    "queue_enqueue",
+    "queue_update",
+    "queue_cancel",
+    "queue_send_now",
+    "queue_steer_all",
+    "queue_interrupt_and_send",
+    "queue_resume",
+    "task_create",
+    "task_update",
+    "task_status",
+    "task_note",
+    "task_delete",
+    "task_detail",
+    "task_records",
+    "task_bot_restart",
+    "task_bot_new_session",
+    "worker_list",
+    "worker_stop",
+    "project_file_preview",
+    "task_file_preview",
+    "link_preview",
+    "panel_info",
+    "runtime_status",
+    "runtime_cleanup_orphan",
+    "runtime_cleanup_finished",
+    "wake_show",
+    "wake_pause",
+    "wake_resume",
+    "wake_trigger",
+    "wake_cancel",
+];
+
 /// Shared desktop RPC routes. The caller must apply its own authentication and boundary.
 pub fn desktop_rpc_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     upload_routes().route("/api/rpc/{command}", post(rpc::desktop_dispatch))

@@ -1,5 +1,6 @@
 //! Owns phone invitations, single-use redemption, and persistent multi-device sessions.
 //! Backed by `PairingStore` so paired devices survive app restarts and new QR codes.
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::net::SocketAddrV4;
 use std::sync::Arc;
@@ -31,6 +32,16 @@ struct Invitation {
 pub(super) struct Offer {
     pub url: String,
     pub expires_in: u64,
+}
+
+/// A paired browser's public identity and the end of its access window.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Device {
+    pub(super) id: String,
+    label: String,
+    paired_at: i64,
+    expires_at: i64,
 }
 
 impl Pairing {
@@ -157,16 +168,43 @@ impl Pairing {
         self.invite = None;
     }
 
+    pub fn invite_pending(&self, now: Instant) -> bool {
+        self.invite
+            .as_ref()
+            .is_some_and(|invite| now < invite.expires)
+    }
+
     pub fn device_count(&self, now: Instant) -> usize {
+        self.devices(now).map_or(0, |devices| devices.len())
+    }
+
+    pub fn devices(&self, now: Instant) -> Result<Vec<Device>, String> {
         let now_unix = self.to_epoch(now);
-        self.store
+        let rows = self
+            .store
             .list_devices()
-            .map(|rows| {
-                rows.into_iter()
-                    .filter(|row| row.revoked_at.is_none() && self.is_unexpired(row.created_at, now_unix))
-                    .count()
+            .map_err(|error| error.to_string())?;
+        Ok(rows
+            .into_iter()
+            .filter(|row| row.revoked_at.is_none() && self.is_unexpired(row.created_at, now_unix))
+            .map(|row| Device {
+                id: row.id,
+                label: row.label,
+                paired_at: row.created_at,
+                expires_at: row.created_at.saturating_add(SESSION_AGE.as_secs() as i64),
             })
-            .unwrap_or(0)
+            .collect())
+    }
+
+    pub fn revoke_device(&self, device_id: &str) -> Result<(), String> {
+        let revoked = self
+            .store
+            .revoke_device(device_id)
+            .map_err(|error| error.to_string())?;
+        if !revoked {
+            return Err("Paired device was not found or was already disconnected.".into());
+        }
+        Ok(())
     }
 
     pub fn connected(&self, now: Instant) -> bool {
@@ -182,24 +220,35 @@ impl Pairing {
             .list_devices()
             .ok()
             .and_then(|rows| rows.into_iter().find(|row| row.id == device_id))
-            .is_some_and(|row| row.revoked_at.is_none() && self.is_unexpired(row.created_at, now_unix))
+            .is_some_and(|row| {
+                row.revoked_at.is_none() && self.is_unexpired(row.created_at, now_unix)
+            })
     }
 
-    pub fn logout(&mut self, secret: &str, now: Instant) {
+    pub fn logout(&mut self, secret: &str, now: Instant) -> Result<(), String> {
         let now_unix = self.to_epoch(now);
-        if let Ok(Some(device_id)) = self.store.authenticate_at(secret, now_unix) {
-            let _ = self.store.revoke_device(&device_id);
+        if let Some(device_id) = self
+            .store
+            .authenticate_at(secret, now_unix)
+            .map_err(|e| e.to_string())?
+        {
+            self.store
+                .revoke_device(&device_id)
+                .map_err(|e| e.to_string())?;
         }
+        Ok(())
     }
 
-    pub fn revoke_all(&mut self) {
-        if let Ok(rows) = self.store.list_devices() {
-            for row in rows {
-                if row.revoked_at.is_none() {
-                    let _ = self.store.revoke_device(&row.id);
-                }
+    pub fn revoke_all(&mut self) -> Result<(), String> {
+        let rows = self.store.list_devices().map_err(|e| e.to_string())?;
+        for row in rows {
+            if row.revoked_at.is_none() {
+                self.store
+                    .revoke_device(&row.id)
+                    .map_err(|e| e.to_string())?;
             }
         }
+        Ok(())
     }
 }
 
