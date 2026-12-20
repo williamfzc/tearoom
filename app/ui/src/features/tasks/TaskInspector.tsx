@@ -206,7 +206,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
     <header className="peek-bar" data-tauri-drag-region="deep"><div className="peek-bar-left"><button className="icon-button" aria-label="Close Task" type="button" onClick={onClose}><Icon name="close" size={15} /></button>{hostLabel && <span className="host-context-label">{hostLabel}</span>}{projectTitle && <span className="peek-project">{projectTitle}</span>}<span className="f6-number">#{task.number || ""}</span></div>
       <div className="head-actions"><DropdownMenu.Root modal={false}><DropdownMenu.Trigger className="icon-button" aria-label="Task menu" title="Task menu"><Icon name="more" /></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu-panel floating-menu" align="end" sideOffset={4}>
         <DropdownMenu.Item className="menu-item" onSelect={() => setEditing((value) => !value)}>Edit title &amp; criteria</DropdownMenu.Item>
-        {!task.workspace?.trim() && <DropdownMenu.Item className="menu-item" onSelect={() => setEditingWorkspace(true)}>Set workspace…</DropdownMenu.Item>}
+        {transport.capabilities.setTaskWorkspace !== false && !task.workspace?.trim() && <DropdownMenu.Item className="menu-item" onSelect={() => setEditingWorkspace(true)}>Set workspace…</DropdownMenu.Item>}
         <DropdownMenu.Separator className="menu-separator" />
         <DropdownMenu.Item className="menu-item danger" onSelect={async () => { const scope = hostLabel ? `On ${hostLabel}: ` : ""; if (await confirm({ title: `Delete Task #${task.number}?`, message: `${scope}“${task.title}” and its records will be permanently removed.`, confirmLabel: "Delete Task", danger: true })) { await transport.taskDelete({ task: task.id, confirm: true }); await onDelete(task.id); } }}>Delete Task</DropdownMenu.Item>
       </DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
@@ -217,7 +217,7 @@ export function TaskInspector(props: TaskInspectorProps): ReactNode {
       unassign={(id) => mutate(() => transport.taskUpdate({ task: task.id, unassignBots: [id] }))}
       addTag={(tag) => mutate(() => transport.taskUpdate({ task: task.id, addTags: [tag] }))}
       removeTag={(tag) => mutate(() => transport.taskUpdate({ task: task.id, removeTags: [tag] }))}
-      workspace={(path) => mutate(() => transport.taskUpdate({ task: task.id, workspace: path }))}
+      workspace={transport.capabilities.setTaskWorkspace === false ? undefined : (path) => mutate(() => transport.taskUpdate({ task: task.id, workspace: path }))}
       editingWorkspace={editingWorkspace} onEditingWorkspaceChange={setEditingWorkspace}
       openWorkspace={transport.capabilities.openFiles ? () => { void transport.taskWorkspaceOpen({ task: task.id }).catch(onError); } : undefined} />
     <TaskOverview task={task} />

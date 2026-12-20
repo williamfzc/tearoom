@@ -34,6 +34,7 @@ export function WorkspaceSettings({ path, hostLabel, agents = [], policy = DEFAU
   const [sendMode, setPreferredSendMode] = useState(sendModePreference());
   const [sendModeFeedback, setSendModeFeedback] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
+  const canEditPolicy = transport.supports("worker_policy_update");
   const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0].id);
   async function copyPath(input: HTMLInputElement) {
     try {
@@ -50,7 +51,7 @@ export function WorkspaceSettings({ path, hostLabel, agents = [], policy = DEFAU
       <header className="f6-head" data-tauri-drag-region="deep"><div className="f6-head-left"><h1 className="room-title" tabIndex={-1}>Settings</h1>{hostLabel && <span className="host-context-label">{hostLabel}</span>}</div></header>
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
-          {SETTINGS_SECTIONS.map((section) => (
+          {SETTINGS_SECTIONS.filter((section) => section.id !== "settings-agents" || canEditPolicy).map((section) => (
             <button key={section.id} type="button" className="settings-nav-item"
               aria-current={activeSection === section.id ? "location" : undefined}
               onClick={() => {
@@ -113,7 +114,7 @@ export function WorkspaceSettings({ path, hostLabel, agents = [], policy = DEFAU
           <div id="settings-remote">
             {transport.capabilities.isRemote ? <RemoteSessionInfo /> : <>{transport.capabilities.localRemoteControl && <RemoteAccess />}<RemoteServers /></>}
           </div>
-          <div id="settings-agents"><WorkerAccess initialAgents={agents} policy={policy || DEFAULT_POLICY} onSave={onSave} /></div>
+          {canEditPolicy && <div id="settings-agents"><WorkerAccess initialAgents={agents} policy={policy || DEFAULT_POLICY} onSave={onSave} /></div>}
           <div id="settings-advanced" onFocus={() => setActiveSection("settings-advanced")}><RuntimeRecovery openRequest={recoveryRequest} onRecovered={onRecovered} /></div>
         </div>
       </div>

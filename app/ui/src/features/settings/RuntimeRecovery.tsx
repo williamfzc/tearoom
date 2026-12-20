@@ -110,7 +110,7 @@ export function RuntimeRecovery({ openRequest, onRecovered }: { openRequest?: nu
           </li>)}
         </ul>}
         <p className="runtime-status-error" role="alert" hidden={!runtimeError}>{runtimeError}</p>
-        <div className="runtime-actions">
+        {transport.supports("service_restart") && transport.supports("hc_restart") && <div className="runtime-actions">
           <button type="button" className="secondary" data-action="restart-service" disabled={busy}
             onClick={() => void operate(transport.serviceRestart, "Tearoom service restarted.")}>Restart service</button>
           <button type="button" className={`secondary${armed ? " danger" : ""}`} data-action="restart-hc" disabled={busy}
@@ -119,7 +119,7 @@ export function RuntimeRecovery({ openRequest, onRecovered }: { openRequest?: nu
               void operate(() => transport.hcRestart({ confirm: true }), "hc core restarted. Bot sessions will start again on their next delivery.");
             }}>{armed ? "Confirm restart hc core" : "Restart hc core"}</button>
           {armed && <span className="runtime-hc-confirm">Active terminals will close. Confirm to restart hc.</span>}
-        </div>
+        </div>}
         <p className="helper-text settings-feedback" role="status">{feedback}</p>
       </div>
     </details>

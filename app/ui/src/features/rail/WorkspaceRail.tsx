@@ -125,8 +125,8 @@ export function WorkspaceRail({
         <section className="rail-group" aria-label="Bots">
           <div className="rail-group-head">
             <span className="rail-section">Bots</span>
-            <button id="add-bot-btn" className="rail-add" type="button" aria-label="New Bot"
-              title="New Bot" onClick={() => onCreate("bot")}><Icon name="plus" size={14} /></button>
+            {transport.supports("bot_create") && <button id="add-bot-btn" className="rail-add" type="button" aria-label="New Bot"
+              title="New Bot" onClick={() => onCreate("bot")}><Icon name="plus" size={14} /></button>}
           </div>
           <ul id="rail-bots" className="rail-list" role="list">
             {orderedBots.map(({ key, hostKey, hostLabel, bot, ambiguous }) => <li key={key}><BotRow bot={bot}
@@ -138,7 +138,7 @@ export function WorkspaceRail({
               onSelect={() => onNavigate("bot", bot.id, hostKey)}
               onTerminal={onBotTerminal && bot.directProjectId ? () => onBotTerminal(bot.directProjectId, bot.id, bot.name, hostKey) : undefined}
               onSchedules={onOpenBotSchedules ? () => onOpenBotSchedules(bot, hostKey) : undefined}
-              onSettings={onOpenBotSettings ? () => onOpenBotSettings(bot, hostKey) : undefined}
+              onSettings={transport.supports("bot_update") && onOpenBotSettings ? () => onOpenBotSettings(bot, hostKey) : undefined}
               onNewSession={bot.directProjectId ? () => newBotSession(hostKey, bot) : undefined} /></li>)}
           </ul>
         </section>

@@ -42,7 +42,7 @@ async function runScenario(browser, { name, body, options = {} }) {
   await context.addInitScript(() => {
     window.addEventListener("unhandledrejection", (e) => console.error("UNHANDLED", String(e.reason?.stack || e.reason)));
   });
-  await context.addInitScript((uninstalledAgents) => {
+  if (!options.browserSession) await context.addInitScript((uninstalledAgents) => {
     const state = {
       initialized: false, nextProject: 1, nextTask: 1, nextWorker: 1,
       bots: [], projects: [], tasks: [], workers: [], projectRecords: new Map(),
@@ -57,7 +57,7 @@ async function runScenario(browser, { name, body, options = {} }) {
         return { appearance: "system", theme: "celadon" };
       })(),
       workerPolicy: { defaultAgent: "pi", priority: ["pi"], allowCustomCommand: false, agents: { pi: { allowed: true, model: null } } },
-      // Mirrors app/src/remote/mod.rs RemoteState: one invite plus one session.
+      // One outstanding invitation can coexist with authorized devices.
       // suppressConnected lets a test hold the renderer's status stale until cancel.
       remote: { origin: null, connected: false, suppressConnected: false },
       remoteHosts: [],
@@ -774,25 +774,39 @@ async function runScenario(browser, { name, body, options = {} }) {
         }
         if (command === "worker_stop") { const item = state.workers.find((x) => x.id === args.worker); item.state = "canceled"; return item; }
         if (command === "remote_status") {
-          return { origin: state.remote.origin, connected: state.remote.connected && !state.remote.suppressConnected };
+          const connected = state.remote.connected && !state.remote.suppressConnected;
+          const labels = connected ? (state.remote.tablet ? ["Phone", "Tablet"] : ["Phone"]) : [];
+          const devices = labels.map((label, index) => ({
+            label, id: `device-${index}`, pairedAt: 1797724800, expiresAt: 1800316800,
+          }));
+          return { origin: state.remote.origin, connected, active: Boolean(state.remote.origin),
+            invitePending: Boolean(state.remote.pending), deviceCount: devices.length, devices };
+        }
+        if (command === "remote_revoke") {
+          if (args.deviceId !== "device-1") throw new Error("Wrong device");
+          state.remote.tablet = false;
+          return;
         }
         if (command === "remote_start") {
-          state.remote.origin = args.origin || "http://127.0.0.1:7761";
-          state.remote.connected = false;
+          state.remote.origin = args.origin || state.remote.origin || "http://127.0.0.1:7761";
+          state.remote.pending = true;
           state.remote.suppressConnected = false;
           return {
-            url: `${state.remote.origin}/pair?token=mock-invite`,
+            url: `${state.remote.origin}/#invite=mock-invite`,
             qr: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/veUAAAAASUVORK5CYII=",
             expiresIn: 120,
           };
         }
         if (command === "remote_cancel") {
+          state.remote.pending = false;
+          if (!state.remote.connected) state.remote.origin = null;
           // RemoteState::cancel drops a pending invite but returns early when a
           // session is already connected, so the session survives.
           state.remote.suppressConnected = false;
           return;
         }
         if (command === "remote_stop") {
+          state.remote.pending = false;
           state.remote.connected = false;
           state.remote.suppressConnected = false;
           state.remote.origin = null;
@@ -1043,8 +1057,8 @@ scenario("Projects, Bot Direct Chat, attachments, and Task Workers", async (page
   check("a failed upload stays in the draft and offers retry", await projectSend.isDisabled());
   await retryUpload.click();
   await projectSend.click();
-  await page.getByRole("button", { name: "diagram.png", exact: true }).click();
-  await page.getByRole("img", { name: "diagram.png" }).waitFor();
+  await page.getByRole("button", { name: "Preview diagram.png", exact: true }).click();
+  await page.locator(".preview-lightbox").getByRole("img", { name: "diagram.png" }).waitFor();
   await page.keyboard.press("Escape");
   await page.waitForSelector(".preview-lightbox", { state: "detached" });
   check("Escape closes the image lightbox without leaving the conversation",
@@ -1426,8 +1440,7 @@ scenario("Deliverable HTML preview and Terminal target switching", async (page, 
   await page.waitForSelector("#workspace-view .bot-direct-page");
   const viewWidthBeforeTerminal = await page.evaluate(() => document.getElementById("workspace-view").getBoundingClientRect().width);
   const openBotTerminal = async () => {
-    await page.getByRole("button", { name: "Bot menu", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Open terminal", exact: true }).click();
+    await page.locator(".bot-direct-page .head-actions").getByRole("button", { name: "Open terminal", exact: true }).click();
   };
   await openBotTerminal();
   await page.waitForSelector("#drawer:not([hidden])");
@@ -1924,15 +1937,33 @@ scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboar
   await remoteCancel.waitFor();
   await page.evaluate(() => window.__MOCK__.armConnectedRemote());
   await remoteCancel.click();
-  const disconnect = remote.getByRole("button", { name: "Disconnect", exact: true });
+  const disconnect = remote.getByRole("button", { name: "Disconnect all", exact: true });
   await disconnect.waitFor();
-  check("cancel while a phone session is live reconciles to Connected and keeps the session",
-    (await remote.textContent()).includes("Connected")
+  check("cancel while a phone session is live preserves the paired device",
+    (await remote.textContent()).includes("1 paired device")
     && (await remote.getByText("Pairing invitation canceled.", { exact: true }).count()) === 0);
+  await remote.getByRole("button", { name: "Add device" }).click();
+  const qr = remote.getByRole("img", { name: "QR code for remote device pairing" });
+  await qr.waitFor();
+  await page.evaluate(() => { window.__STATE__.remote.tablet = true; window.__STATE__.remote.pending = false; });
+  await qr.waitFor({ state: "hidden" });
+  check("a consumed invitation disappears while remote access stays on", await disconnect.isVisible());
+  await remote.getByText("Paired devices", { exact: true }).click();
+  const tablet = remote.getByRole("button", { name: "Disconnect Tablet (device-1)" });
+  const phone = remote.getByRole("button", { name: "Disconnect Phone (device-0)" });
+  await tablet.waitFor();
+  check("both devices show grant expiry", await remote.getByText(/Paired .*Expires /).count() === 2);
+  await tablet.click();
+  await tablet.waitFor({ state: "detached" });
+  check("revoking the tablet keeps the phone paired", await phone.isVisible()
+    && (await remote.textContent()).includes("1 paired device"));
+  await page.evaluate(() => { window.__STATE__.remote.connected = false; });
+  await remote.getByText(/No paired devices/).waitFor();
+  check("an active listener can be stopped after the last phone logs out", await disconnect.isVisible());
   await disconnect.click();
   await remote.getByRole("button", { name: "Connect phone", exact: true }).waitFor();
   check("Disconnect ends the remote session and returns to pairing",
-    (await remote.getByRole("button", { name: "Disconnect", exact: true }).count()) === 0);
+    (await remote.getByRole("button", { name: "Disconnect all", exact: true }).count()) === 0);
   await remote.getByRole("button", { name: "Connect phone", exact: true }).click();
   await remote.getByRole("button", { name: "Cancel", exact: true }).waitFor();
   await remote.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -1984,6 +2015,11 @@ scenario("Agent picker, Settings, Appearance, Remote pairing, and narrow keyboar
   await page.keyboard.press("Escape");
   await row.waitFor();
   check("Escape returns keyboard focus to the originating Task row", await row.evaluate((node) => node === document.activeElement));
+  await page.setViewportSize({ width: 390, height: 844 });
+  check("phone Project heading fits beside accessible compact actions",
+    await page.locator(".project-title-trigger").evaluate((title) =>
+      title.scrollWidth <= title.clientWidth + 1 && title.clientWidth <= title.parentElement.clientWidth + 1)
+    && await page.getByRole("button", { name: "Group tasks", exact: true }).isVisible());
 }, { viewport: { width: 760, height: 620 }, colorScheme: "dark", reducedMotion: true });
 
 scenario("Unified composer: mentions, IME, multiline, undo, and drafts", async (page, check) => {
@@ -2347,14 +2383,14 @@ scenario("Bot Direct Chat session tab bar, side tabs, and Main reset", async (pa
     directId: window.__STATE__.bots[0].directProjectId,
   }));
 
-  await page.waitForSelector(".bot-tab-bar [role='tab']");
+  await page.waitForSelector(".bot-tab-bar .bot-tab-add");
   const mainTab = page.locator(".bot-tab-bar").getByRole("tab", { name: "Main" });
   const newSessionBtn = page.locator(".bot-tab-bar").getByRole("button", { name: "New session", exact: true });
   await newSessionBtn.click();
   const hasMenuItems = await page.getByRole("menuitem", { name: "New side session", exact: true }).isVisible()
     && await page.getByRole("menuitem", { name: "New main session", exact: true }).isVisible();
-  check("Main tab is active by default and + opens New side session / New main session menu",
-    await mainTab.getAttribute("aria-selected") === "true" && await newSessionBtn.isVisible() && hasMenuItems);
+  check("Main alone hides the tab strip and + offers both session actions",
+    await mainTab.count() === 0 && await newSessionBtn.isVisible() && hasMenuItems);
   await page.keyboard.press("Escape");
 
   await page.evaluate(([project, bot]) => window.__TAURI_INTERNALS__.invoke("project_send", {
@@ -2462,8 +2498,8 @@ scenario("Bot Direct Chat session tab bar, side tabs, and Main reset", async (pa
   await page.getByText("Main topic alpha", { exact: true }).waitFor();
   check("closing a non-empty side tab confirms deletion and returns cleanly to Main",
     sawConfirm
-    && await mainTab.getAttribute("aria-selected") === "true"
-    && await page.locator(".bot-tab-bar [role='tab']").count() === 1);
+    && await newSessionBtn.isVisible()
+    && await page.locator(".bot-tab-bar [role='tab']").count() === 0);
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
 
 scenario("Desktop context menus replace browser default across workspace", async (page, check) => {
@@ -2493,16 +2529,20 @@ scenario("Desktop context menus replace browser default across workspace", async
   check("empty chrome prevents default browser context menu and renders no popup",
     chromePrevented && await page.locator(".context-menu").count() === 0);
 
-  // 2. Right-clicking a Project row in the rail opens Project actions; Escape dismisses.
-  await page.locator(`#rail-projects [data-project-id="${projectId}"]`).click({ button: "right" });
+  // Project actions live in the workspace header, outside the navigation rail.
+  const projectRow = page.locator(`#rail-projects [data-project-id="${projectId}"]`);
+  await projectRow.click({ button: "right" });
   const menu = page.locator(".context-menu");
-  await menu.waitFor();
-  check("Project row context menu offers Open Project, New Task, and Delete Project",
-    await menu.getByRole("menuitem", { name: "Open Project" }).isVisible()
-    && await menu.getByRole("menuitem", { name: "New Task" }).isVisible()
-    && await menu.getByRole("menuitem", { name: "Delete Project" }).isVisible());
+  check("Project rail right-click leaves navigation unchanged",
+    await menu.count() === 0 && await page.locator(".bot-direct-page").isVisible());
+  await projectRow.click();
+  await page.getByRole("button", { name: "Project menu" }).click();
+  const deleteProject = page.getByRole("menuitem", { name: "Delete Project" });
+  await deleteProject.waitFor();
+  check("Project header offers New Task and Delete Project",
+    await page.getByRole("button", { name: /New Task/ }).first().isVisible());
   await page.keyboard.press("Escape");
-  check("Escape dismisses context menu cleanly", await menu.count() === 0);
+  await deleteProject.waitFor({ state: "hidden" });
 
   // 3. Right-clicking a Bot row in the rail opens Bot actions and launches Settings.
   await page.locator(`#rail-bots [data-bot-id="${botId}"]`).click({ button: "right" });
@@ -2557,6 +2597,30 @@ scenario("Desktop context menus replace browser default across workspace", async
   check("Open Task in context menu opens Task Side Peek",
     await page.locator("#peek-title").textContent() === "Inspect context menu");
 }, { viewport: { width: 1280, height: 820 }, colorScheme: "dark" });
+
+scenario("Desktop-hosted browser respects the paired session command list", async (page, check) => {
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/events") return route.fulfill({ status: 204 });
+    const data = {
+      "/api/session": { paired: true, workspaceId: "desktop", capabilities: { terminal: false, setTaskWorkspace: false },
+        allowedCommands: ["workspace_snapshot", "available_agents", "project_create", "runtime_status"] },
+      "/api/rpc/workspace_snapshot": { home: "/test", initialized: true, projects: [], bots: [], workspaceTags: [] },
+      "/api/rpc/available_agents": { agents: [], templates: [] },
+      "/api/rpc/runtime_status": { service: { running: true }, hc: { reachable: true } },
+    }[path];
+    return data ? route.fulfill({ json: data }) : route.fulfill({ status: 403, json: { error: "Unavailable" } });
+  });
+  await page.goto(baseUrl);
+  await page.locator("#add-project-btn").waitFor();
+  check("phone can create a Project without being offered Bot creation",
+    await page.getByRole("button", { name: /New Bot/ }).count() === 0);
+  await page.locator("#workspace-settings-button").click();
+  await page.locator(".runtime-recovery-details summary").click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).last().waitFor();
+  check("phone can inspect runtime without Worker policy or restart actions",
+    await page.locator("#settings-agents, [data-action='restart-service'], [data-action='restart-hc']").count() === 0);
+}, { browserSession: true });
 
 scenario("Stage 3 multi-host combined navigation, direct jump, draft isolation, and contextual create", async (page, check) => {
   await page.goto(baseUrl, { waitUntil: "networkidle" });

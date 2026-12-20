@@ -6,11 +6,13 @@ import { useState, type FormEvent } from "react";
 import { Icon } from "../../components/Icon";
 import { Select } from "../../components/Select";
 import { idempotency, transport } from "../../ipc/transport";
+import type { HostKey } from "../../ipc/hosts";
 import type { AgentDto, BotSummary, ProjectWake, WorkerPolicy } from "../../ipc/types";
 import { formatCommandArgv, parseCommandArgv, wakeNextRunLabel, wakeScheduleLabel } from "../../presentation";
 
 interface Props {
   bot: BotSummary;
+  hostKey: HostKey;
   wakes: ProjectWake[];
   agents: AgentDto[];
   workerPolicy?: WorkerPolicy;
@@ -23,7 +25,8 @@ const localTimezone = () => {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
 };
 
-export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, onWakeTerminal, onChanged }: Props) {
+export function BotSchedulesModal({ bot, hostKey, wakes, agents, workerPolicy, onCancel, onWakeTerminal, onChanged }: Props) {
+  const host = transport.forHost(hostKey);
   const workerAgents = workerPolicy
     ? workerPolicy.priority.flatMap((id) => {
       const agent = agents.find((item) => item.id === id && item.installed && workerPolicy.agents[id]?.allowed);
@@ -84,7 +87,7 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
     };
     setBusyKey("create"); setError("");
     try {
-      await transport.wakeCreate(payload);
+      await host.wakeCreate(payload);
       await onChanged();
       setText(""); setWorkerPrompt(""); setPrecheckCmd(""); setCreating(false);
     } catch (err) {
@@ -96,7 +99,7 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
     <div className="modal-head">
       <h2>@{bot.name} · Schedules</h2>
       <div className="head-actions">
-        {!creating && (
+        {transport.supports("wake_create") && !creating && (
           <button type="button" className="primary" onClick={() => { setError(""); setCreating(true); }}>
             + New schedule
           </button>
@@ -181,13 +184,13 @@ export function BotSchedulesModal({ bot, wakes, agents, workerPolicy, onCancel, 
           </details>}
           <div className="schedule-actions">
             <button type="button" className="secondary" disabled={Boolean(busyKey)}
-              onClick={() => void runAction(`${wake.seq}:toggle`, () => (wake.paused ? transport.wakeResume : transport.wakePause)({ project: bot.directProjectId, wakeSeq: wake.seq }))}>
+              onClick={() => void runAction(`${wake.seq}:toggle`, () => (wake.paused ? host.wakeResume : host.wakePause)({ project: bot.directProjectId, wakeSeq: wake.seq }))}>
               {wake.paused ? "Resume" : "Pause"}
             </button>
             <button type="button" className="secondary" disabled={Boolean(busyKey)}
-              onClick={() => void runAction(`${wake.seq}:run`, () => transport.wakeTrigger({ project: bot.directProjectId, wakeSeq: wake.seq }))}>Run now</button>
+              onClick={() => void runAction(`${wake.seq}:run`, () => host.wakeTrigger({ project: bot.directProjectId, wakeSeq: wake.seq }))}>Run now</button>
             <button type="button" className="secondary" disabled={Boolean(busyKey)}
-              onClick={() => void runAction(`${wake.seq}:cancel`, () => transport.wakeCancel({ project: bot.directProjectId, wakeSeq: wake.seq, idempotencyKey: idempotency("wake-cancel") }))}>Cancel</button>
+              onClick={() => void runAction(`${wake.seq}:cancel`, () => host.wakeCancel({ project: bot.directProjectId, wakeSeq: wake.seq, idempotencyKey: idempotency("wake-cancel") }))}>Cancel</button>
           </div>
         </article>;
       })}

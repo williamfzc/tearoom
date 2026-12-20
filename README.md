@@ -31,7 +31,7 @@ Tearoom lets you coordinate **Claude Code**, **OpenAI Codex**, **OpenCode**, **P
 - **Scheduled Wakes:** attach one-shot, interval, `cron` (with IANA timezone), or command-triggered Wakes to Projects, Bots, or waiting Tasks.
 - **Local-first by design:** one single-user SQLite + Markdown workspace under `~/.tearoom` (overridable via `TEAROOM_HOME`), with no hosted backend required.
 
-Each deployment works independently today. A phone or computer browser can open each reachable [paired endpoint](docs/reference/app.md#browser-remote-access) separately. A combined view and direct Bot communication across deployments are [design targets](docs/product.md#deployment-and-access).
+Each deployment works independently today. A phone or computer browser can open each reachable [paired endpoint](docs/reference/app.md#browser-remote-access) separately. The [desktop app](docs/architecture/status.md#server-and-laptop) combines Local and paired servers in one sidebar. Direct Bot communication between deployments remains a [design target](docs/product.md#deployment-and-access).
 
 ## Built on `herdr-core`
 

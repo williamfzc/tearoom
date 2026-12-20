@@ -2,7 +2,7 @@
 // Fetches the selected Project and Task records through the typed Tauri boundary.
 import { activeHostKey, type HostKey } from "../ipc/hosts";
 import { transport } from "../ipc/transport";
-import type { ProjectDetail, RecordDto, TaskDetail, WorkerDto } from "../ipc/types";
+import type { BotSummary, ProjectDetail, RecordDto, TaskDetail, WorkerDto } from "../ipc/types";
 
 export interface ProjectRead {
   hostKey: HostKey;
@@ -47,4 +47,22 @@ export function readWorkspaceSelection(
     projectId ? readProject(hostKey, projectId) : null,
     taskId ? readTask(hostKey, taskId) : null,
   ]);
+}
+
+/** A newer read of the same home supersedes both foreground and background reads. */
+export function createHostReadVersions() {
+  const reads = new Map<HostKey, symbol>();
+  return {
+    begin(key: HostKey) {
+      const version = Symbol();
+      reads.set(key, version);
+      return () => reads.get(key) === version;
+    },
+    reset() { reads.clear(); },
+  };
+}
+
+export function resolveBotThread(bot: BotSummary, preferred?: string | null): string {
+  if (preferred && (preferred === bot.directProjectId || bot.threads?.some((t) => t.id === preferred))) return preferred;
+  return bot.directProjectId;
 }

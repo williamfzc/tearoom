@@ -3,16 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { activeHostKey, LOCAL_HOST_KEY, scopedKey, setActiveHost, subscribeActiveHost, subscribeHostRegistry, type HostKey, type HostSummary } from "../ipc/hosts";
 import { formatDisconnectMessage, transport } from "../ipc/transport";
-import type { AgentDto, BotSummary, WorkspaceSnapshot } from "../ipc/types";
+import type { AgentDto, WorkspaceSnapshot } from "../ipc/types";
 import { syncThemeConfig, themeSyncEpoch } from "./appearance";
 import { classifyHostError, initialLocalEntry, mergeHostRegistry, snapshotHasLiveWork, type HostDirectoryEntry } from "./hostDirectory";
-import { readWorkspaceSelection, type ProjectRead, type TaskRead } from "./workspace-reads";
+import { createHostReadVersions, readWorkspaceSelection, resolveBotThread, type ProjectRead, type TaskRead } from "./workspace-reads";
 
 export type Route = { kind: "empty" | "settings" | "project" | "bot"; id: string | null };
 interface Selection { hostKey: HostKey; route: Route; taskId: string | null }
 const emptyRoute: Route = { kind: "empty", id: null };
 const REMOTE_RETRY_BACKOFF_MS = 15_000;
-
 function defaultRoute(snapshot: WorkspaceSnapshot): Route {
   if (snapshot.projects.length > 0) return { kind: "project", id: snapshot.projects[0]!.id };
   if (snapshot.bots.length > 0) return { kind: "bot", id: snapshot.bots[0]!.id };
@@ -26,11 +25,6 @@ function survivingRoute(snapshot: WorkspaceSnapshot, route: Route): Route {
   return defaultRoute(snapshot);
 }
 
-export function resolveBotThread(bot: BotSummary, preferred?: string | null): string {
-  if (preferred && (preferred === bot.directProjectId || bot.threads?.some((t) => t.id === preferred))) return preferred;
-  return bot.directProjectId;
-}
-
 export function useWorkspace() {
   const [selection, setSelection] = useState<Selection>({ hostKey: LOCAL_HOST_KEY, route: emptyRoute, taskId: null });
   const [hosts, setHosts] = useState<HostDirectoryEntry[]>(() => [initialLocalEntry()]);
@@ -39,17 +33,20 @@ export function useWorkspace() {
   const [projectRead, setProjectRead] = useState<ProjectRead | null>(null);
   const [taskRead, setTaskRead] = useState<TaskRead | null>(null);
   const [readError, setReadError] = useState("");
+  const [registryError, setRegistryError] = useState("");
   const selected = useRef(selection);
   const hostsRef = useRef(hosts);
   const activeThreads = useRef(botThreads);
   const cachedAgents = useRef(agentsByHost);
   const sequence = useRef(0);
   const registryEpoch = useRef(0);
+  const registryRequest = useRef(0);
+  const hostReads = useRef(createHostReadVersions());
   const pending = useRef(false);
   const dirty = useRef(false);
   const liveWork = useRef(false);
   const suppressHostSync = useRef(false);
-  const bgInFlight = useRef(new Set<HostKey>());
+  const bgInFlight = useRef(new Map<HostKey, () => boolean>());
   const bgFailedAt = useRef(new Map<HostKey, number>());
 
   const updateHostEntry = useCallback((key: HostKey, patch: Partial<HostDirectoryEntry>) => {
@@ -85,6 +82,10 @@ export function useWorkspace() {
   const select = useCallback((route: Route, taskId: string | null, hostKey?: HostKey) => {
     const prev = selected.current;
     const nextHost = hostKey ?? prev.hostKey;
+    if (!hostsRef.current.some((entry) => entry.key === nextHost)) {
+      setReadError("This server is no longer paired.");
+      return;
+    }
     const hostChanged = prev.hostKey !== nextHost;
     if (hostChanged || prev.route.kind !== route.kind || prev.route.id !== route.id || prev.taskId !== taskId) {
       sequence.current += 1;
@@ -106,15 +107,16 @@ export function useWorkspace() {
       if (entry.key === activeKey || bgInFlight.current.has(entry.key)) continue;
       const failedAt = bgFailedAt.current.get(entry.key);
       if (!forceAll && entry.kind === "remote" && failedAt && now - failedAt < REMOTE_RETRY_BACKOFF_MS) continue;
-      bgInFlight.current.add(entry.key);
+      const current = hostReads.current.begin(entry.key);
+      bgInFlight.current.set(entry.key, current);
       const themeEpoch = entry.key === LOCAL_HOST_KEY ? themeSyncEpoch() : 0;
       void transport.forHost(entry.key).snapshot().then((data) => {
-        if (epoch !== registryEpoch.current) return;
+        if (epoch !== registryEpoch.current || !current()) return;
         bgFailedAt.current.delete(entry.key);
         if (entry.key === LOCAL_HOST_KEY && data.theme) syncThemeConfig(data.theme, themeEpoch);
         updateHostEntry(entry.key, { status: "online", error: undefined, snapshot: data });
       }).catch((error) => {
-        if (epoch !== registryEpoch.current) return;
+        if (epoch !== registryEpoch.current || !current()) return;
         const status = classifyHostError(error);
         bgFailedAt.current.set(entry.key, Date.now());
         updateHostEntry(entry.key, {
@@ -122,13 +124,17 @@ export function useWorkspace() {
           error: error instanceof Error ? error.message : String(error),
           ...(status === "revoked" || status === "mismatch" ? { snapshot: undefined } : {}),
         });
-      }).finally(() => { bgInFlight.current.delete(entry.key); });
+      }).finally(() => {
+        if (bgInFlight.current.get(entry.key) === current) bgInFlight.current.delete(entry.key);
+      });
     }
   }, [updateHostEntry]);
 
   const refresh = useCallback(async (options?: { forceAll?: boolean }) => {
     const token = ++sequence.current;
     const targetHost = selected.current.hostKey;
+    const current = hostReads.current.begin(targetHost);
+    bgInFlight.current.delete(targetHost);
     const themeEpoch = themeSyncEpoch();
     pending.current = true;
     dirty.current = false;
@@ -139,7 +145,7 @@ export function useWorkspace() {
         hostTransport.snapshot(),
         cachedAgents.current[targetHost]?.length ? null : hostTransport.agents().catch(() => null),
       ]);
-      if (token !== sequence.current) return;
+      if (token !== sequence.current || !current()) return;
       bgFailedAt.current.delete(targetHost);
       if (targetHost === LOCAL_HOST_KEY && data.theme) syncThemeConfig(data.theme, themeEpoch);
       if (discovered?.agents.length) {
@@ -160,7 +166,7 @@ export function useWorkspace() {
         setBotThreads(activeThreads.current);
       }
       const [project, task] = await readWorkspaceSelection(projectId, taskId, targetHost);
-      if (token !== sequence.current) return;
+      if (token !== sequence.current || !current()) return;
       setProjectRead(project);
       setTaskRead(task);
       liveWork.current = hostsRef.current.some((entry) => snapshotHasLiveWork(entry.snapshot))
@@ -168,7 +174,7 @@ export function useWorkspace() {
         || Boolean(task?.workers.some((w) => w.state === "running" || w.state === "launching" || w.state === "pending"));
       setReadError("");
     } catch (error) {
-      if (token === sequence.current) {
+      if (token === sequence.current && current()) {
         const status = classifyHostError(error);
         const message = formatDisconnectMessage(error);
         bgFailedAt.current.set(targetHost, Date.now());
@@ -192,12 +198,29 @@ export function useWorkspace() {
       if (forceRefresh) void refresh({ forceAll: true });
       return;
     }
-    const list = await transport.listHosts().catch(() => [] as HostSummary[]);
+    const request = ++registryRequest.current;
+    let list: HostSummary[];
+    try {
+      list = await transport.listHosts();
+    } catch (error) {
+      if (request === registryRequest.current) {
+        setRegistryError(`Could not read paired servers: ${formatDisconnectMessage(error)}`);
+        if (forceRefresh) void refresh({ forceAll: true });
+      }
+      return;
+    }
+    if (request !== registryRequest.current) return;
+    setRegistryError("");
     registryEpoch.current += 1;
+    hostReads.current.reset();
+    bgInFlight.current.clear();
     const merged = mergeHostRegistry(hostsRef.current, list);
     hostsRef.current = merged;
     setHosts(merged);
     if (!merged.some((entry) => entry.key === selected.current.hostKey)) {
+      sequence.current += 1;
+      pending.current = false;
+      dirty.current = false;
       syncTransportHost(LOCAL_HOST_KEY);
       setProjectRead(null);
       setTaskRead(null);
@@ -265,18 +288,11 @@ export function useWorkspace() {
   const activeEntry = hosts.find((entry) => entry.key === selection.hostKey);
   const localEntry = hosts.find((entry) => entry.key === LOCAL_HOST_KEY);
   return {
-    ...selection,
-    hosts,
-    activeHostEntry: activeEntry,
-    localSnapshot: localEntry?.snapshot,
-    botThreads,
-    snapshot: activeEntry?.snapshot,
-    agents: agentsByHost[selection.hostKey] ?? [],
-    projectRead,
-    taskRead,
-    readError,
-    select,
-    selectBotThread,
-    refresh,
+    ...selection, hosts, activeHostEntry: activeEntry, localSnapshot: localEntry?.snapshot,
+    botThreads, snapshot: activeEntry?.snapshot, agents: agentsByHost[selection.hostKey] ?? [],
+    projectRead, taskRead,
+    readError: readError || registryError,
+    select, selectBotThread, refresh,
+    retryConnection: () => syncRegistry(true),
   };
 }

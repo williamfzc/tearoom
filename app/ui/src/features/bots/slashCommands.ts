@@ -28,7 +28,7 @@ export function availableSlashCommands({ bot, agents, session }: {
         ? `Session is ${status}`
         : undefined;
   return [
-    { name: "model", usage: "/model [name]", description: "Show or switch Bot model (restarts session)" },
+    { name: "model", usage: transport.supports("bot_update") ? "/model [name]" : "/model", description: transport.supports("bot_update") ? "Show or switch Bot model (restarts session)" : "Show Bot model" },
     { name: "compact", usage: "/compact [note]", description: "Compact live session context via hc", disabledReason: compactReason },
     { name: "new", usage: "/new", description: "Start a fresh Bot session" },
   ];
@@ -59,11 +59,11 @@ export async function executeSlashCommand({
     await onRefresh?.();
     return true;
   }
-  if (!parsed.arg) {
+  if (!parsed.arg || !transport.supports("bot_update")) {
     const configured = parseBotCommand(bot.command, agents).model;
     const parts = [
       configured ? `Configured model: ${configured}` : "Model: CLI default",
-      "Use /model <name> to switch.",
+      transport.supports("bot_update") ? "Use /model <name> to switch." : "Change the model on the desktop.",
     ];
     onFeedback(parts.join(" · "));
     return true;

@@ -76,11 +76,11 @@ manual restart remains available via
   and blocks RPC writes on mismatch or revocation, while desktop drafts, view
   keys, and terminal sessions stay scoped to `(hostKey, id)` and purge on host
   removal. Browser multi-origin state remains open.
-- **Remote controls.** Browser terminal actions follow gateway capabilities.
-  Other controls still need the same treatment. Compare Bot creation,
-  Worker policy changes and service restart in the shared UI against the
-  [desktop allowlist](../../src/gateway/rpc.rs). Keep enforcement
-  on the server.
+- **Remote controls.** The desktop-hosted browser receives the
+  [desktop RPC allowlist](../../src/gateway/mod.rs) at session lookup.
+  The UI uses it to hide unavailable Bot, schedule, Worker policy and restart
+  controls. Terminal access and Task workspace edits have separate capabilities.
+  Each gateway enforces its own permissions on the server.
 - **Collaboration.** There is no deployment-to-deployment message path.
   [Membership and Task assignment](../../src/store/schema.rs) require local
   Bot rows, [author checks](../../src/store/streams.rs) resolve local IDs and

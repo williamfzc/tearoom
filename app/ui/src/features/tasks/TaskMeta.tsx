@@ -31,7 +31,7 @@ export function TaskMeta({ task, bots, status, assign, unassign, addTag, removeT
   unassign(botId: string): Promise<boolean>;
   addTag?(tag: string): Promise<boolean>;
   removeTag?(tag: string): Promise<boolean>;
-  workspace(path: string): Promise<boolean>;
+  workspace?(path: string): Promise<boolean>;
   editingWorkspace?: boolean;
   onEditingWorkspaceChange?(open: boolean): void;
   openWorkspace?: () => void;
@@ -177,7 +177,7 @@ function compactWorkspacePath(full: string, isAuto: boolean): string {
 
 function TaskWorkspace({ task, save, editing: controlledEditing, onEditingChange, onOpen }: {
   task: TaskSummary | TaskDetail;
-  save(path: string): Promise<boolean>;
+  save?(path: string): Promise<boolean>;
   editing?: boolean;
   onEditingChange?(open: boolean): void;
   onOpen?: () => void;
@@ -199,12 +199,12 @@ function TaskWorkspace({ task, save, editing: controlledEditing, onEditingChange
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    if (await save(draft.trim())) setEditing(false);
+    if (await save?.(draft.trim())) setEditing(false);
     setBusy(false);
   };
   return <>
     <span className="meta-label">Workspace</span>
-    {custom && !editing ? (
+    {custom && save && !editing ? (
       <div className="task-workspace-strip">
         <button type="button" className="task-workspace-path is-clickable"
           title={onOpen ? `${fullPath} — click to open folder` : `${fullPath} — click to edit workspace`}
@@ -218,7 +218,7 @@ function TaskWorkspace({ task, save, editing: controlledEditing, onEditingChange
     ) : (
       <span className="task-workspace-path muted" title={fullPath}>{label}</span>
     )}
-    {editing && <form className="task-status-form task-workspace-form" onKeyDown={(event) => {
+    {save && editing && <form className="task-status-form task-workspace-form" onKeyDown={(event) => {
       if (event.key !== "Escape") return;
       event.preventDefault(); setEditing(false);
     }} onSubmit={(event) => void submit(event)}>

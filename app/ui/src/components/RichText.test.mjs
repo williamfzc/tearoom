@@ -188,7 +188,7 @@ test("#N task links resolve in text, tables, blockquotes, and respect guards", (
   assert.match(html("| item | #14 |\n| --- | --- |\n| ref | #14 |", props), /<td><button[^>]+data-task-id="t1"/);
   assert.match(html("**#14**", props), /<strong><button[^>]+data-task-id="t1"/);
 
-  for (const skipped of ["PR #14", "commit #14", "step #14", "line #14", "foo#14"]) {
+  for (const skipped of ["PR #14", "**PR** #14", "*commit* #14", "commit #14", "step #14", "line #14", "foo#14"]) {
     assert.doesNotMatch(html(skipped, props), /data-task-id="t1"/);
   }
   assert.doesNotMatch(html("`#14`", props), /<button\b/);

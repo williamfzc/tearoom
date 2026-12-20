@@ -109,7 +109,7 @@ export function BotDirectPage(props: Props) {
   if (!bot) return <section className="f6-canvas project-workspace is-thread bot-direct-page">
     <header className="f6-head" data-tauri-drag-region="deep"><div className="f6-head-left" /><div className="head-actions" /></header>
     <div className="empty-panel"><p className="muted">No bots yet. Create a Bot to connect an Agent CLI.</p>
-      <button type="button" className="primary" onClick={onAddBot}>+ New Bot</button></div>
+      {transport.supports("bot_create") && <button type="button" className="primary" onClick={onAddBot}>+ New Bot</button>}</div>
   </section>;
 
   const activeThread = bot.threads?.find((t) => t.id === threadId);
@@ -200,7 +200,7 @@ export function BotDirectPage(props: Props) {
             <Icon name="terminal" />
           </button>
         )}
-        {threadId && <BotMenu bot={bot} showSchedules={scheduleCount === 0} feedback={feedback} onOpenSchedules={onOpenSchedules} onOpenSettings={onOpenSettings} />}
+        {threadId && <BotMenu bot={bot} showSchedules={scheduleCount === 0} feedback={feedback} onOpenSchedules={onOpenSchedules} onOpenSettings={transport.supports("bot_update") ? onOpenSettings : undefined} />}
       </div>
     </header>
     <div className="bot-thread-host" data-bot-thread={bot.id} data-active-thread={threadId} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}>

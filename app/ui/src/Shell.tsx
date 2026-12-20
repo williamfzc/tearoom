@@ -1,6 +1,7 @@
 // React desktop workspace in the Outside UI layer.
 // Owns multi-host navigation, modal selection, and focus transfers between views.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { transport } from "./ipc/transport";
 import { LOCAL_HOST_KEY, LOCAL_HOST_LABEL, scopedKey, type HostKey } from "./ipc/hosts";
 import type { BotSummary, TaskSummary } from "./ipc/types";
 import { WorkspacePanes } from "./components/WorkspacePanes";
@@ -18,14 +19,15 @@ import { TaskInspector } from "./features/tasks/TaskInspector";
 import { WorkspaceSettings } from "./features/settings/WorkspaceSettings";
 import { combineHosts, hostStatusLabel, type CombinedNeed } from "./state/hostDirectory";
 import { DRAWER_KEEP_SELECTOR, OPEN_POPOVER_SELECTOR, resolveOutsidePointerDismiss, type OverlayDismissTarget } from "./state/overlayDismiss";
-import { resolveBotThread, useWorkspace, type Route } from "./state/useWorkspace";
+import { useWorkspace, type Route } from "./state/useWorkspace";
+import { resolveBotThread } from "./state/workspace-reads";
 
 export { DRAWER_KEEP_SELECTOR, OPEN_POPOVER_SELECTOR, resolveOutsidePointerDismiss, type OverlayDismissTarget };
 
 type Modal =
   | { kind: CreateKind; projectId?: string; hostKey?: HostKey }
-  | { kind: "bot-settings"; bot: BotSummary }
-  | { kind: "bot-schedules"; bot: BotSummary };
+  | { kind: "bot-settings"; bot: BotSummary; hostKey: HostKey }
+  | { kind: "bot-schedules"; bot: BotSummary; hostKey: HostKey };
 
 function focus(selector: string) {
   document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
@@ -34,7 +36,7 @@ function focus(selector: string) {
 export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
   const {
     hostKey, hosts, activeHostEntry, localSnapshot, snapshot, agents, route, taskId,
-    botThreads, projectRead, taskRead, readError, select, selectBotThread, refresh,
+    botThreads, projectRead, taskRead, readError, select, selectBotThread, refresh, retryConnection,
   } = useWorkspace();
   const [modal, setModal] = useState<Modal | null>(null);
   const [actionError, setActionError] = useState("");
@@ -213,14 +215,14 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
       rail={<WorkspaceRail snapshot={snapshot ?? localSnapshot} hosts={hosts} selectedHostKey={hostKey} selected={route}
         activeTaskId={taskId} agents={agents} onNavigate={navigate} onOpenTask={openTaskOnHost} onOpenNeed={openNeed}
         onCreate={openCreate} onBotTerminal={openBotTerminal}
-        onOpenBotSchedules={(bot, targetHost) => { navigate("bot", bot.id, targetHost); selectBotThread(bot.id, bot.directProjectId, targetHost); openModal({ kind: "bot-schedules", bot }); }}
-        onOpenBotSettings={(bot, targetHost) => { if (targetHost && targetHost !== hostKey) navigate("bot", bot.id, targetHost); openModal({ kind: "bot-settings", bot }); }}
+        onOpenBotSchedules={(bot, targetHost) => { navigate("bot", bot.id, targetHost); selectBotThread(bot.id, bot.directProjectId, targetHost); openModal({ kind: "bot-schedules", bot, hostKey: targetHost ?? hostKey }); }}
+        onOpenBotSettings={(bot, targetHost) => { if (targetHost && targetHost !== hostKey) navigate("bot", bot.id, targetHost); openModal({ kind: "bot-settings", bot, hostKey: targetHost ?? hostKey }); }}
         onCollapse={() => updateRailCollapsed(true)}
         onRefresh={() => refresh({ forceAll: true })} onError={reportError} />}
       notice={<p id="workspace-notice" className="error workspace-notice" role="alert" hidden={!notice}>
         {notice}
         {!actionError && readError && <button type="button" className="workspace-notice-action"
-          data-action="retry-connection" onClick={() => void refresh({ forceAll: true })}>Retry</button>}
+          data-action="retry-connection" onClick={() => void retryConnection()}>Retry</button>}
         {!actionError && !readError && snapshot?.serviceError && <button type="button" className="workspace-notice-action"
           data-action="open-runtime-recovery" onClick={() => { navigate("settings", null); setRecoveryRequest((n) => n + 1); }}>Runtime &amp; recovery</button>}
       </p>}
@@ -253,9 +255,9 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
         onTask={openTask} onOpenFile={openFile} onTerminal={openBotTerminal} onWakeTerminal={openWakeTerminal}
         onOpenSchedules={(bot) => {
           if (activeBotThreadId && activeBotThreadId !== bot.directProjectId) switchBotThread(bot.id, bot.directProjectId);
-          openModal({ kind: "bot-schedules", bot });
+          openModal({ kind: "bot-schedules", bot, hostKey });
         }}
-        onOpenSettings={(bot) => openModal({ kind: "bot-settings", bot })}
+        onOpenSettings={(bot) => openModal({ kind: "bot-settings", bot, hostKey })}
         onAddBot={() => openCreate("bot")} onRefresh={refresh} onError={reportError} />
       : activeProject ? <ProjectWorkspace key={scopedKey(hostKey, activeProject.id)} hostKey={hostKey} hostLabel={activeHostLabel}
         project={activeProject} detail={currentProjectRead?.detail} bots={bots} activeTaskId={taskId}
@@ -265,19 +267,21 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
         <h1 className="room-title">Start your workspace</h1>
         <div className="inline-form">
           <button type="button" className="primary" onClick={() => openCreate("project")}>New Project</button>
-          <button type="button" className="secondary" onClick={() => openCreate("bot")}>New Bot</button>
+          {transport.supports("bot_create") && <button type="button" className="secondary" onClick={() => openCreate("bot")}>New Bot</button>}
         </div>
       </section>}
     </WorkspacePanes>
     {modal && <WorkspaceDialog label={modal.kind === "bot-settings" ? `${modal.bot.name} Settings` : modal.kind === "bot-schedules" ? `${modal.bot.name} Schedules` : `New ${modal.kind}`}
       returnFocus={modalFocus} onClose={() => setModal(null)}>
-      {modal.kind === "bot-settings" ? <BotSettingsModal bot={modal.bot} agents={agents}
+      {modal.kind === "bot-settings" ? <BotSettingsModal bot={modal.bot} hostKey={modal.hostKey}
         onCancel={() => setModal(null)} onSaved={async () => { setModal(null); await refresh(); }}
         onDeleted={async () => { navigate("empty", null); await refresh(); }} />
-      : modal.kind === "bot-schedules" ? <BotSchedulesModal bot={modal.bot}
+      : modal.kind === "bot-schedules" ? <BotSchedulesModal bot={modal.bot} hostKey={modal.hostKey}
         wakes={currentProjectRead?.id === modal.bot.directProjectId ? (currentProjectRead.detail.openWakes ?? []) : []}
         agents={agents} workerPolicy={settingsSnapshot?.workerPolicy} onCancel={() => setModal(null)}
-        onWakeTerminal={openWakeTerminal} onChanged={refresh} />
+        onWakeTerminal={terminalAccess ? ((project, seq, occurrence) => {
+          closePreview(); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`, modal.hostKey);
+        }) : undefined} onChanged={refresh} />
       : <CreateModal kind={modal.kind} snapshot={snapshot ?? localSnapshot} hosts={hosts} activeHostKey={hostKey}
         routeKind={route.kind} pinnedHostKey={modal.hostKey} projectId={modal.projectId} onCancel={() => setModal(null)}
         onBot={async (created, targetHost) => { navigate("bot", created.id, targetHost); }}

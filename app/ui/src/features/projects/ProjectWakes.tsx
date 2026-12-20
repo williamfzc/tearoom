@@ -136,7 +136,8 @@ function InlineWakeForm({ project, projectBots = [], bots, onCancel, onRefresh, 
 export function ProjectWakes({ wakes, projectBots, creating = false, onStartCreate, onStopCreate, ...props }: Props) {
   const [open, setOpen] = useState(true);
   const [localCreating, setLocalCreating] = useState(false);
-  const showForm = creating || localCreating;
+  const canCreate = transport.supports("wake_create");
+  const showForm = canCreate && (creating || localCreating);
   const projectWakes = wakes.filter((wake) => !wake.task);
   if (!projectWakes.length && !showForm) return null;
   const startCreate = () => {
@@ -153,7 +154,7 @@ export function ProjectWakes({ wakes, projectBots, creating = false, onStartCrea
     <summary className="group-title wake-group-title">
       <span>Schedules {projectWakes.length}</span>
       <span className="wake-group-controls">
-        {!showForm && props.bots.length > 0 && (
+        {canCreate && !showForm && props.bots.length > 0 && (
           <button type="button" className="wake-add-btn" aria-label="Add schedule" title="Add schedule"
             onClick={(event) => { event.preventDefault(); event.stopPropagation(); startCreate(); }}>
             <Icon name="plus" size={13} />

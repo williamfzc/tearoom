@@ -19,6 +19,7 @@ export interface TerminalHandlers {
 }
 
 export interface WorkspaceCapabilities {
+  readonly setTaskWorkspace?: boolean;
   readonly openFiles: boolean;
   readonly localRemoteControl: boolean;
   readonly isRemote: boolean;
@@ -27,6 +28,7 @@ export interface WorkspaceCapabilities {
 
 export interface SessionInfo {
   paired: boolean;
+  allowedCommands?: string[];
   deviceId?: string | null;
   workspaceId?: string | null;
   host?: string;
@@ -55,6 +57,12 @@ export class HttpTransportError extends Error {
 const textEncoder = new TextEncoder();
 const unauthorizedListeners = new Set<(message: string) => void>();
 const disconnectListeners = new Set<(info: DisconnectInfo) => void>();
+export let canSetTaskWorkspace = true;
+let allowedCommands: Set<string> | null = null;
+export function httpSupports(command: keyof CommandArgs): boolean {
+  return allowedCommands === null || allowedCommands.has(command);
+}
+
 let pinnedWorkspaceId: string | null = null;
 
 export function onUnauthorized(listener: (message: string) => void): () => void {
@@ -142,6 +150,8 @@ export async function httpGetSession(): Promise<SessionInfo> {
     }
     throw new HttpTransportError(message, res.status === 401 ? "auth" : "http", res.status);
   }
+  canSetTaskWorkspace = data.capabilities?.setTaskWorkspace !== false;
+  allowedCommands = data.allowedCommands ? new Set(data.allowedCommands) : null;
   pinnedWorkspaceId = data.paired && data.workspaceId ? data.workspaceId : null;
   return data;
 }
@@ -189,6 +199,21 @@ export async function httpOpenTerminal(
   const ws = new WebSocket(`${proto}//${location.host}/ws/terminal?ticket=${encodeURIComponent(ticket)}`);
   ws.binaryType = "arraybuffer";
   let closed = false;
+  let attached = false;
+  let resolveAttach!: () => void;
+  let rejectAttach!: (error: Error) => void;
+  const ready = new Promise<void>((resolve, reject) => { resolveAttach = resolve; rejectAttach = reject; });
+  const timeout = setTimeout(() => {
+    if (attached || closed) return;
+    closed = true;
+    rejectAttach(new Error("Timed out connecting to the terminal."));
+    ws.close();
+  }, 30_000);
+  const failAttach = (reason: string) => {
+    clearTimeout(timeout);
+    closed = true;
+    rejectAttach(new Error(reason));
+  };
 
   ws.addEventListener("open", () => {
     if (closed) { ws.close(); return; }
@@ -203,7 +228,12 @@ export async function httpOpenTerminal(
     if (typeof event.data === "string") {
       try {
         const frame = JSON.parse(event.data) as { t?: string; reason?: string };
-        if (frame.t === "close") {
+        if (frame.t === "attached" && !attached) {
+          attached = true;
+          clearTimeout(timeout);
+          resolveAttach();
+        } else if (frame.t === "close") {
+          if (!attached) { failAttach(frame.reason || "Could not attach to the terminal."); ws.close(); return; }
           closed = true;
           handlers.onClose(frame.reason || "Detached");
           ws.close();
@@ -214,15 +244,18 @@ export async function httpOpenTerminal(
     }
   });
   ws.addEventListener("error", () => {
+    if (!attached && !closed) { failAttach("Could not connect to the terminal socket."); ws.close(); return; }
     if (!closed) handlers.onError?.("Terminal socket error.");
   });
   ws.addEventListener("close", (event) => {
     if (closed) return;
     closed = true;
     if (event.code === 4001) notifyUnauthorized(event.reason || "Device revoked.");
+    if (!attached) { clearTimeout(timeout); rejectAttach(new Error(event.reason || "Could not attach to the terminal.")); return; }
     handlers.onClose(event.reason || "Detached");
   });
 
+  await ready;
   return {
     write(data) {
       if (closed || ws.readyState !== WebSocket.OPEN) return;

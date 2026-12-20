@@ -3,10 +3,11 @@
  * Preserves `invoke`, `createChannel`, and `idempotency` for Tauri and browser checks.
  */
 import type { PanelTarget, TerminalEvent } from "./types";
+import { hostTransport } from "./hostTransport";
 import type { CommandArgs, CommandResult } from "./commands";
 import { activeHostKey, getActiveHost, LOCAL_HOST_KEY, notifyHostRegistryChanged, notifyHostRemoved, setActiveHost, type HostKey } from "./hosts";
 import {
-  httpGetSession,
+  httpGetSession, httpSupports, canSetTaskWorkspace,
   httpLogout,
   httpOpenTerminal,
   httpRedeemInvite,
@@ -170,6 +171,7 @@ async function tauriOpenTerminal(
 }
 
 export const transport = {
+  supports: (command: keyof CommandArgs) => isTauriRuntime() || httpSupports(command),
   get capabilities(): WorkspaceCapabilities {
     if (isTauriRuntime()) {
       const active = getActiveHost();
@@ -178,7 +180,7 @@ export const transport = {
       }
       return { openFiles: true, localRemoteControl: true, isRemote: false };
     }
-    return { openFiles: false, localRemoteControl: false, isRemote: true, host: typeof location !== "undefined" ? location.origin : undefined };
+    return { openFiles: false, localRemoteControl: false, isRemote: true, setTaskWorkspace: canSetTaskWorkspace, host: typeof location !== "undefined" ? location.origin : undefined };
   },
   listHosts: () => (isTauriRuntime() ? invoke("host_list") : Promise.resolve([])),
   pairHost: async (invite: string, label?: string) => {
@@ -196,28 +198,7 @@ export const transport = {
     notifyHostRemoved(workspaceId);
     notifyHostRegistryChanged();
   },
-  forHost: (hostKey: HostKey) => ({
-    snapshot: () => callOnHost(hostKey, "workspace_snapshot"),
-    agents: () => callOnHost(hostKey, "available_agents"),
-    agentProbe: (args: Args<"agent_probe">) => callOnHost(hostKey, "agent_probe", args),
-    hcTemplateSave: (args: Args<"hc_template_save">) => callOnHost(hostKey, "hc_template_save", args),
-    botCreate: (args: Args<"bot_create">) => callOnHost(hostKey, "bot_create", args),
-    projectCreate: (args: Args<"project_create">) => callOnHost(hostKey, "project_create", args),
-    projectDelete: (args: Args<"project_delete">) => callOnHost(hostKey, "project_delete", args),
-    projectNewSession: (args: Args<"project_new_session">) => callOnHost(hostKey, "project_new_session", args),
-    projectCompact: (args: Args<"project_compact">) => callOnHost(hostKey, "project_compact", args),
-    projectDetail: (args: Args<"project_detail">) => callOnHost(hostKey, "project_detail", args),
-    projectRecords: (args: Args<"project_records">) => callOnHost(hostKey, "project_records", args),
-    taskCreate: (args: Args<"task_create">) => callOnHost(hostKey, "task_create", args),
-    taskDelete: (args: Args<"task_delete">) => callOnHost(hostKey, "task_delete", args),
-    taskDetail: (args: Args<"task_detail">) => callOnHost(hostKey, "task_detail", args),
-    taskRecords: (args: Args<"task_records">) => callOnHost(hostKey, "task_records", args),
-    workerList: (args: Args<"worker_list">) => callOnHost(hostKey, "worker_list", args),
-    workerStop: (args: Args<"worker_stop">) => callOnHost(hostKey, "worker_stop", args),
-    panelInfo: (args: PanelTarget & { includeContext?: boolean }) => callOnHost(hostKey, "panel_info", args),
-    openTerminal: (target: PanelTarget, cols: number, rows: number, handlers: TerminalHandlers): Promise<TerminalHandle> =>
-      isTauriRuntime() ? tauriOpenTerminal(target, cols, rows, handlers, hostKey) : httpOpenTerminal(target, cols, rows, handlers),
-  }),
+  forHost: (hostKey: HostKey) => hostTransport(hostKey, callOnHost),
   getSession: (): Promise<SessionInfo> =>
     isTauriRuntime()
       ? Promise.resolve({ paired: true, capabilities: { openFiles: true, localRemoteControl: true, isRemote: false } })

@@ -58,3 +58,55 @@ test("network failure notifies disconnect listeners and throws network error", a
     globalThis.fetch = original;
   }
 });
+
+test("terminal input is available only after the server confirms attachment", async () => {
+  const originals = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket, location: globalThis.location };
+  let socket;
+  class FakeSocket {
+    static OPEN = 1;
+    constructor() { socket = this; this.readyState = 0; this.listeners = {}; this.sent = []; }
+    addEventListener(name, fn) { this.listeners[name] = fn; }
+    emit(name, event = {}) { this.listeners[name]?.(event); }
+    send(data) { this.sent.push(data); }
+    close() { this.readyState = 3; }
+  }
+  globalThis.fetch = async () => new Response(JSON.stringify({ ticket: "ticket" }));
+  globalThis.WebSocket = FakeSocket;
+  globalThis.location = { protocol: "https:", host: "example.test" };
+  try {
+    let resolved = false;
+    const opening = httpOpenTerminal({ bot: "b", project: "p" }, 80, 24, { onData() {}, onClose() {} });
+    void opening.then(() => { resolved = true; });
+    await new Promise(setImmediate);
+    assert.ok(socket);
+    socket.readyState = FakeSocket.OPEN;
+    socket.emit("open");
+    assert.equal(JSON.parse(socket.sent[0]).t, "attach");
+    assert.equal(resolved, false);
+    socket.emit("message", { data: JSON.stringify({ t: "attached" }) });
+    const handle = await opening;
+    handle.write("hello");
+    assert.equal(new TextDecoder().decode(socket.sent[1]), "hello");
+    handle.close();
+  } finally { Object.assign(globalThis, originals); }
+});
+
+test("terminal attachment failure rejects without exposing a writable handle", async () => {
+  const originals = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket, location: globalThis.location };
+  let socket;
+  class FakeSocket {
+    constructor() { socket = this; this.listeners = {}; }
+    addEventListener(name, fn) { this.listeners[name] = fn; }
+    close() {}
+  }
+  globalThis.fetch = async () => new Response(JSON.stringify({ ticket: "ticket" }));
+  globalThis.WebSocket = FakeSocket;
+  globalThis.location = { protocol: "http:", host: "example.test" };
+  try {
+    const opening = httpOpenTerminal({}, 80, 24, { onData() {}, onClose() {} });
+    const rejected = assert.rejects(opening, /terminal is not running/);
+    await new Promise(setImmediate);
+    socket.listeners.message({ data: JSON.stringify({ t: "close", reason: "terminal is not running" }) });
+    await rejected;
+  } finally { Object.assign(globalThis, originals); }
+});

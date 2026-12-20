@@ -17,6 +17,7 @@ let TerminalDrawer;
 let TERMINAL_DRAWER_MODE_KEY;
 let readTerminalDrawerMode;
 let saveTerminalDrawerMode;
+let pasteTerminalClipboard;
 let TerminalTouchBar;
 let TOUCH_TERMINAL_KEYS;
 let ActiveWorkers;
@@ -54,7 +55,7 @@ before(async () => {
   });
   ({ resolveOutsidePointerDismiss, DRAWER_KEEP_SELECTOR } = await server.ssrLoadModule("/src/Shell.tsx"));
   ({ FilePreviewDrawer } = await server.ssrLoadModule("/src/components/MediaPreview.tsx"));
-  ({ TerminalDrawer, TERMINAL_DRAWER_MODE_KEY, readTerminalDrawerMode, saveTerminalDrawerMode } = await server.ssrLoadModule("/src/components/TerminalDrawer.tsx"));
+  ({ TerminalDrawer, TERMINAL_DRAWER_MODE_KEY, readTerminalDrawerMode, saveTerminalDrawerMode, pasteTerminalClipboard } = await server.ssrLoadModule("/src/components/TerminalDrawer.tsx"));
   ({ TerminalTouchBar, TOUCH_TERMINAL_KEYS } = await server.ssrLoadModule("/src/components/TerminalTouchBar.tsx"));
   ({ ActiveWorkers } = await server.ssrLoadModule("/src/features/tasks/ActiveWorkers.tsx"));
   ({ ProjectWakes } = await server.ssrLoadModule("/src/features/projects/ProjectWakes.tsx"));
@@ -264,4 +265,19 @@ test("I-UI-4: sidebar collapse and expand toggles do not dismiss open overlays",
       assert.equal(result, "none");
     }
   }
+});
+
+test("clipboard permission cannot redirect input into a replacement terminal", async () => {
+  const writes = [];
+  const first = { write: (text) => writes.push(["first", text]) };
+  const second = { write: (text) => writes.push(["second", text]) };
+  let current = first;
+  let finish;
+  const paste = pasteTerminalClipboard(() => current, () => new Promise((resolve) => { finish = resolve; }));
+  current = second;
+  finish("private text");
+  await paste;
+  assert.deepEqual(writes, []);
+  await pasteTerminalClipboard(() => current, async () => "current text");
+  assert.deepEqual(writes, [["second", "current text"]]);
 });

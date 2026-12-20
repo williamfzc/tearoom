@@ -57,6 +57,14 @@ function statusTone(state: string): StatusTone {
 }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+/** Clipboard permission may outlive the terminal that requested it. */
+export async function pasteTerminalClipboard(current: () => TerminalHandle | null, readText: () => Promise<string>): Promise<void> {
+  const target = current();
+  if (!target) return;
+  const text = await readText();
+  if (text && current() === target) target.write(text);
+}
+
 interface DrawerProps { onModeChange?: (mode: "closed" | "split" | "full") => void }
 export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(function TerminalDrawer({ onModeChange }, ref) {
   const [session, setSession] = useState<Session | null>(null);
@@ -183,6 +191,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
         setLocation(info.directory || "");
         setFeedback(info.attention || (info.live && ["blocked", "error"].includes(info.status)
           ? "Agent is waiting for input in this terminal." : ""));
+        if (info.live) setEmptyMessage("");
         if (info.live && !terminal.current && attaching.current !== run) {
           attaching.current = run;
           try {
@@ -256,7 +265,7 @@ export const TerminalDrawer = forwardRef<TerminalDrawerHandle, DrawerProps>(func
   };
 
   const pasteClipboard = useCallback(async () => {
-    try { const text = await navigator.clipboard.readText(); if (text) viewer.current?.write(text); } catch { /* clipboard unavailable */ }
+    try { await pasteTerminalClipboard(() => viewer.current, () => navigator.clipboard.readText()); } catch { /* clipboard unavailable */ }
   }, []);
   const openMenu = useContextMenu();
   const tone = statusTone(status.state);

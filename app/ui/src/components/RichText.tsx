@@ -39,7 +39,7 @@ function matchTaskLink(before: string, num: string, { tasks, onTask }: TaskLinkP
   );
 }
 
-function linkifyText(text: string, ctx: TaskLinkProps, keyPrefix: string): ReactNode {
+function linkifyText(text: string, ctx: TaskLinkProps, keyPrefix: string, preceding: string): ReactNode {
   if (!ctx.tasks?.length || !ctx.onTask || !text.includes("#")) return text;
   const output: ReactNode[] = [];
   let last = 0;
@@ -47,7 +47,7 @@ function linkifyText(text: string, ctx: TaskLinkProps, keyPrefix: string): React
   for (const match of text.matchAll(/#\d+\b/g)) {
     const start = match.index!;
     const raw = match[0]!;
-    const link = matchTaskLink(text.slice(0, start), raw.slice(1), ctx);
+    const link = matchTaskLink(preceding + text.slice(0, start), raw.slice(1), ctx);
     if (!link) continue;
     if (start > last) output.push(text.slice(last, start));
     output.push(<Fragment key={`${keyPrefix}-${idx++}`}>{link}</Fragment>);
@@ -60,9 +60,14 @@ function linkifyText(text: string, ctx: TaskLinkProps, keyPrefix: string): React
 
 function withTaskLinks(children: ReactNode, ctx: TaskLinkProps): ReactNode {
   if (!ctx.tasks?.length || !ctx.onTask) return children;
-  return Children.map(children, (child, index) => (
-    typeof child === "string" ? linkifyText(child, ctx, `tl-${index}`) : child
-  ));
+  // Markdown splits a formatted prefix such as **PR** from the following number.
+  let preceding = "";
+  return Children.map(children, (child, index) => {
+    const result = typeof child === "string" ? linkifyText(child, ctx, `tl-${index}`, preceding) : child;
+    const value = isValidElement<{ children?: ReactNode }>(child) ? child.props.children : child;
+    preceding = typeof value === "string" ? value : "";
+    return result;
+  });
 }
 
 function TaskCheck({ checked }: { checked: boolean }) {
