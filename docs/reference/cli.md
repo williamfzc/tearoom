@@ -81,6 +81,8 @@ tearoom wake cancel --project <project> --seq <seq>
 
 tearoom agent probe (--command <program> [--arg <arg>...] | --bot <bot>) [--timeout-secs <n>] [--cwd <dir>]
 
+tearoom mcp [--ui-file <path>]
+
 tearoom server serve [--bind <ip:port>] [--advertise <origin>] [--ui-dir <path>] [--allow-public]
 tearoom server pair [--label <name>] [--advertise <origin>] [--ttl <secs>]
 tearoom server pair list [--json]

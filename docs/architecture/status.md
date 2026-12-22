@@ -38,6 +38,18 @@ on the current revision.
 
 ## Known open gaps
 
+### MCP Apps
+
+Phase 1 of [mcp.md](mcp.md) is implemented: `tearoom mcp` serves
+`ui://tearoom/board.html` (embedded `app/dist-mcp/index.html`, no xterm or
+bundled webfont), exposes `open_board` and `cli_info` to the host model plus app-only
+`tearoom_rpc` and `tearoom_poll` over shared `src/workspace/dispatch.rs` and
+`WorkspaceChangeHub`, and renders `McpShell` with host-adaptive theme tokens.
+Three Phase 2 items remain open: S5 on-demand loopback PTY browser jump-out
+(`terminalAccess` is disabled in MCP mode today), deferred reverse context
+bridge (`updateModelContext` / `sendMessage`), and server-side S11 multi-host
+aggregation.
+
 ### Runtime recovery
 
 Automatic `hc` crash recovery is shipped

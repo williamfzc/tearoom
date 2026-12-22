@@ -8,6 +8,33 @@ timestamp: 2026-12-12
 
 # Change log
 
+## 2026-12-22 — Add Phase 1 MCP Apps (SEP-1865) stdio server and embedded Board
+
+Added `tearoom mcp` ([architecture/mcp.md](architecture/mcp.md)) so Tearoom's
+Board, Task inspector, and `Needs you` queue can render inside AI host panels
+while keeping Bots, Workers, Wakes, and the Format-6 Store unchanged. Existing
+Tauri desktop and `tearoom server` browser shells remain intact over the shared
+`app/ui/` codebase.
+
+**Choice:** expose a minimalist 4-tool MCP surface (`open_board` and `cli_info`
+for the host model; app-only `tearoom_rpc` and stateless `tearoom_poll` for the
+UI), sink
+transport-neutral RPC dispatch and `DbWatcher`/`WorkspaceChangeHub` into
+`src/workspace/`, build a separate self-contained `app/dist-mcp/index.html`
+excluding `@xterm/xterm` and bundled webfonts (leaving `app/dist/` and release
+packaging untouched), and render `McpShell` with host-driven SEP-1865 theming
+and `terminalAccess={false}`.
+
+**Refused:** duplicating `tearoom` CLI CRUD as model-facing MCP tools,
+importing `src/gateway/` from `src/mcp/`, embedding a second copy of
+`@xterm/xterm`, or reusing persistent `/#invite=` cookies for local terminal
+jump-outs.
+
+**Reopen:** when dogfooding shows a need for reverse context linkage
+(`updateModelContext` / `sendMessage`), non-CLI hosts (e.g. Claude Desktop
+without shell access), Phase 2 S5 loopback PTY jump-out, or Phase 2 S11
+server-side multi-host aggregation.
+
 ## 2026-12-12 — Separate deployment communication from client access
 
 [Product scope](product.md#deployment-and-access) now includes communication
