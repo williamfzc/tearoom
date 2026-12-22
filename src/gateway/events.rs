@@ -1,67 +1,15 @@
 //! SSE change doorbell (`GET /api/events`) and cross-process SQLite/`hc` watcher.
 use super::auth::{AuthDevice, GatewayState};
-use crate::workspace::blocked_panels::panel_fingerprint;
+use crate::workspace::change_watcher::DbWatcher;
 use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Extension;
 use futures_util::{Stream, StreamExt};
-use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
 use std::convert::Infallible;
-use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
-
-struct DbWatcher {
-    conn: Option<(u64, Connection)>,
-    last_data_version: Option<i64>,
-    last_panel_fp: u64,
-}
-
-impl DbWatcher {
-    fn new() -> Self {
-        Self {
-            conn: None,
-            last_data_version: None,
-            last_panel_fp: panel_fingerprint(),
-        }
-    }
-
-    fn poll_changed(&mut self, db_path: &Path) -> bool {
-        let mut changed = false;
-        let inode = file_inode(db_path);
-        if inode == 0 {
-            if self.conn.take().is_some() {
-                self.last_data_version = None;
-                changed = true;
-            }
-        } else {
-            let need_open = self.conn.as_ref().is_none_or(|(ino, _)| *ino != inode);
-            if need_open {
-                self.conn = open_readonly(db_path).map(|c| (inode, c));
-                self.last_data_version = None;
-                changed = true;
-            }
-            if let Some((_, conn)) = &self.conn {
-                if let Ok(ver) = conn.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0)) {
-                    if self.last_data_version != Some(ver) {
-                        if self.last_data_version.is_some() {
-                            changed = true;
-                        }
-                        self.last_data_version = Some(ver);
-                    }
-                }
-            }
-        }
-        let fp = panel_fingerprint();
-        if fp != self.last_panel_fp {
-            self.last_panel_fp = fp;
-            changed = true;
-        }
-        changed
-    }
-}
 
 pub fn spawn_change_watcher(state: GatewayState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -172,21 +120,4 @@ fn change_event(revision: u64) -> Event {
     Event::default()
         .event("change")
         .data(json!({ "revision": revision }).to_string())
-}
-
-fn open_readonly(path: &Path) -> Option<Connection> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(path, flags).ok()?;
-    let _ = conn.busy_timeout(Duration::from_millis(500));
-    Some(conn)
-}
-
-#[cfg(unix)]
-fn file_inode(path: &Path) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).map(|m| m.ino()).unwrap_or(0)
-}
-#[cfg(not(unix))]
-fn file_inode(path: &Path) -> u64 {
-    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }

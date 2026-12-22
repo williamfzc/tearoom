@@ -7,7 +7,7 @@ pub(in crate::cli) fn activate(_: &Path) -> Result<()> {
     bail!("local collaboration service requires Unix")
 }
 
-pub(in crate::cli) fn auto_resume(_: &Path) -> Result<bool> {
+pub(crate) fn auto_resume(_: &Path) -> Result<bool> {
     bail!("local collaboration service requires Unix")
 }
 

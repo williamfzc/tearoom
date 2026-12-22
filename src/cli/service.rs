@@ -285,9 +285,9 @@ mod shutdown;
 #[path = "service_control_stub.rs"]
 mod control;
 #[cfg(not(unix))]
-pub(in crate::cli) use control::auto_resume;
+pub(crate) use control::auto_resume;
 pub(super) use control::{
     activate, restart_if_running, restart_task_if_running, run_service, service_command,
 };
 #[cfg(unix)]
-pub(in crate::cli) use recovery::auto_resume;
+pub(crate) use recovery::auto_resume;

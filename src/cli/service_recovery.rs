@@ -32,7 +32,7 @@ pub(super) fn restart(root: &Path) -> Result<Value> {
 /// Auto-resume path for `tearoom server serve`: re-checks `desired_state == Running`
 /// under `operation_lock`, adopts an already-running compatible service, and
 /// never revives an explicit stop or resets a `Tripped` circuit breaker.
-pub(in crate::cli) fn auto_resume(root: &Path) -> Result<bool> {
+pub(crate) fn auto_resume(root: &Path) -> Result<bool> {
     let _operation = operation_lock()?;
     let state = read_state()?;
     if state.desired_state == DesiredState::Stopped || state.stopping {

@@ -3,9 +3,6 @@ pub mod auth;
 pub mod events;
 pub mod pairing_store;
 pub mod rpc;
-mod rpc_args;
-mod rpc_args_work;
-mod rpc_work;
 pub mod terminal_ws;
 pub mod ui_assets;
 
