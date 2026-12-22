@@ -1,0 +1,46 @@
+/* Host-adaptive token overrides for MCP Apps (SEP-1865) embeds.
+ * Maps standard host CSS variables onto Tearoom semantic tokens without bundling webfonts. */
+:root[data-runtime="mcp"] {
+  --topbar-h: 44px;
+  --titlebar-inset: 0px;
+  --bg: var(--color-background-primary, #191919);
+  --rail-bg: var(--color-background-secondary, #141414);
+  --surface: var(--color-background-secondary, #242424);
+  --sheet-bg: var(--color-background-primary, #1d1d1d);
+  --surface-subtle: var(--color-background-tertiary, #2c2c2c);
+  --hover: var(--color-background-tertiary, #323232);
+  --active-tint: var(--color-background-tertiary, #2e2e2e);
+  --border: var(--color-border-primary, rgba(255, 255, 255, 0.08));
+  --border-strong: var(--color-border-secondary, rgba(255, 255, 255, 0.16));
+  --ink: var(--color-text-primary, #ebebeb);
+  --muted: var(--color-text-secondary, #9b9b9b);
+  --faint: var(--color-text-tertiary, #6f6f6f);
+  --btn-primary-bg: var(--color-text-primary, #ebebeb);
+  --btn-primary-ink: var(--color-background-primary, #141414);
+  --warn: var(--color-text-warning, #e2a93b);
+  --warn-bg: var(--color-background-warning, rgba(226, 169, 59, 0.11));
+  --ok: var(--color-text-success, #4dab7a);
+  --danger: var(--color-text-danger, #e06c65);
+  --danger-bg: var(--color-background-danger, rgba(224, 108, 101, 0.11));
+}
+:root[data-runtime="mcp"][data-appearance="light"] {
+  --bg: var(--color-background-primary, #ffffff);
+  --rail-bg: var(--color-background-secondary, #f7f7f7);
+  --surface: var(--color-background-secondary, #ffffff);
+  --sheet-bg: var(--color-background-primary, #fbfbfb);
+  --surface-subtle: var(--color-background-tertiary, #f0f0f0);
+  --hover: var(--color-background-tertiary, #e8e8e8);
+  --active-tint: var(--color-background-tertiary, #ececec);
+  --border: var(--color-border-primary, rgba(0, 0, 0, 0.08));
+  --border-strong: var(--color-border-secondary, rgba(0, 0, 0, 0.17));
+  --ink: var(--color-text-primary, #262626);
+  --muted: var(--color-text-secondary, #6b6b6b);
+  --faint: var(--color-text-tertiary, #919191);
+  --btn-primary-bg: var(--color-text-primary, #262626);
+  --btn-primary-ink: var(--color-background-primary, #ffffff);
+  --warn: var(--color-text-warning, #b4690e);
+  --warn-bg: var(--color-background-warning, rgba(180, 105, 14, 0.09));
+  --ok: var(--color-text-success, #2b8a57);
+  --danger: var(--color-text-danger, #d44c47);
+  --danger-bg: var(--color-background-danger, rgba(212, 76, 71, 0.09));
+}

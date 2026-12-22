@@ -7,6 +7,13 @@ import { hostTransport } from "./hostTransport";
 import type { CommandArgs, CommandResult } from "./commands";
 import { activeHostKey, getActiveHost, LOCAL_HOST_KEY, notifyHostRegistryChanged, notifyHostRemoved, setActiveHost, type HostKey } from "./hosts";
 import {
+  isMcpRuntime,
+  mcpOpenExternal,
+  mcpRpc,
+  mcpSubscribeChanges,
+  mcpSupports,
+} from "./mcpTransport";
+import {
   httpGetSession, httpSupports, canSetTaskWorkspace,
   httpLogout,
   httpOpenTerminal,
@@ -93,6 +100,7 @@ function callOnHost<K extends keyof CommandArgs>(
   command: K,
   ...args: Args<K> extends undefined ? [] : [args: Args<K>]
 ): Promise<Result<K>> {
+  if (isMcpRuntime()) return mcpRpc(command, args[0] as Args<K>);
   if (isTauriRuntime()) {
     if (hostKey !== LOCAL_HOST_KEY) {
       return invoke("host_rpc", {
@@ -171,16 +179,24 @@ async function tauriOpenTerminal(
 }
 
 export const transport = {
-  supports: (command: keyof CommandArgs) => isTauriRuntime() || httpSupports(command),
+  supports: (command: keyof CommandArgs) => isMcpRuntime() ? mcpSupports(command) : (isTauriRuntime() || httpSupports(command)),
   get capabilities(): WorkspaceCapabilities {
+    if (isMcpRuntime()) {
+      return { runtimeKind: "mcp", openFiles: true, localRemoteControl: false, isRemote: false, canManageHosts: false, canLogout: false };
+    }
     if (isTauriRuntime()) {
       const active = getActiveHost();
       if (active.kind === "remote") {
-        return { openFiles: false, localRemoteControl: false, isRemote: false, host: active.origin };
+        return { runtimeKind: "tauri", openFiles: false, localRemoteControl: false, isRemote: false, canManageHosts: true, canLogout: false, host: active.origin };
       }
-      return { openFiles: true, localRemoteControl: true, isRemote: false };
+      return { runtimeKind: "tauri", openFiles: true, localRemoteControl: true, isRemote: false, canManageHosts: true, canLogout: false };
     }
-    return { openFiles: false, localRemoteControl: false, isRemote: true, setTaskWorkspace: canSetTaskWorkspace, host: typeof location !== "undefined" ? location.origin : undefined };
+    return { runtimeKind: "http", openFiles: false, localRemoteControl: false, isRemote: true, canManageHosts: false, canLogout: true, setTaskWorkspace: canSetTaskWorkspace, host: typeof location !== "undefined" ? location.origin : undefined };
+  },
+  openExternal: (url: string): Promise<void> => {
+    if (isMcpRuntime()) return mcpOpenExternal(url);
+    if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
+    return Promise.resolve();
   },
   listHosts: () => (isTauriRuntime() ? invoke("host_list") : Promise.resolve([])),
   pairHost: async (invite: string, label?: string) => {
@@ -207,7 +223,7 @@ export const transport = {
     isTauriRuntime() ? Promise.resolve({ paired: true }) : httpRedeemInvite(token, label),
   logout: (): Promise<void> => (isTauriRuntime() ? Promise.resolve() : httpLogout()),
   subscribeChanges: (onChange: (revision: number) => void): (() => void) =>
-    isTauriRuntime() ? () => {} : httpSubscribeChanges(onChange),
+    isMcpRuntime() ? mcpSubscribeChanges(onChange) : (isTauriRuntime() ? () => {} : httpSubscribeChanges(onChange)),
   openTerminal: (target: PanelTarget, cols: number, rows: number, handlers: TerminalHandlers, hostKey?: HostKey): Promise<TerminalHandle> =>
     isTauriRuntime() ? tauriOpenTerminal(target, cols, rows, handlers, hostKey) : httpOpenTerminal(target, cols, rows, handlers),
   snapshot: () => call("workspace_snapshot"),

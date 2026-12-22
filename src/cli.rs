@@ -37,6 +37,7 @@ Everyday work:\n\
   wake      create, list, pause, trigger, or cancel Project Wakes\n\n\
 Runtime and recovery:\n\
   agent     probe CLI readiness over embedded hc\n\
+  mcp       run the stdio MCP Apps server for AI host panels\n\
   server    run the headless Web UI gateway or manage device pairings\n\
   service   manage the local collaboration service and inbox\n\
   hc        inspect or manage embedded terminals\n\
@@ -102,6 +103,7 @@ fn execute(args: &[String]) -> Result<()> {
         "task" => tasks::task_command(rest),
         "wake" => wakes::wake_command(rest),
         "worker" => workers::worker_command(rest),
+        "mcp" => crate::mcp::run(rest),
         "server" => server::server_command(rest),
         "service" => service::service_command(rest),
         "__service" => service::run_service(),
@@ -112,6 +114,9 @@ fn execute(args: &[String]) -> Result<()> {
     }
 }
 
+pub(crate) fn auto_resume_service(root: &std::path::Path) -> Result<bool> {
+    service::auto_resume(root)
+}
 pub(super) fn open_store() -> Result<Store> {
     Store::open_default()
 }

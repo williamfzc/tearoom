@@ -3,16 +3,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { transport } from "./ipc/transport";
 import { LOCAL_HOST_KEY, LOCAL_HOST_LABEL, scopedKey, type HostKey } from "./ipc/hosts";
-import type { BotSummary, TaskSummary } from "./ipc/types";
 import { WorkspacePanes } from "./components/WorkspacePanes";
 import { Icon } from "./components/Icon";
-import { WorkspaceDialog } from "./components/WorkspaceDialog";
 import { FilePreviewDrawer, type PreviewTarget } from "./components/MediaPreview";
+import { ShellModals, type ShellModal } from "./components/ShellModals";
 import type { TerminalDrawerHandle } from "./components/TerminalDrawer";
 import { WorkspaceRail } from "./features/rail/WorkspaceRail";
-import { CreateModal, type CreateKind } from "./features/createModal";
-import { BotSchedulesModal } from "./features/bots/BotSchedulesModal";
-import { BotSettingsModal } from "./features/bots/BotSettingsModal";
+import type { CreateKind } from "./features/createModal";
 import { BotDirectPage } from "./features/bots/BotDirectPage";
 import { ProjectWorkspace } from "./features/projects/ProjectWorkspace";
 import { TaskInspector } from "./features/tasks/TaskInspector";
@@ -24,11 +21,6 @@ import { resolveBotThread } from "./state/workspace-reads";
 
 export { DRAWER_KEEP_SELECTOR, OPEN_POPOVER_SELECTOR, resolveOutsidePointerDismiss, type OverlayDismissTarget };
 
-type Modal =
-  | { kind: CreateKind; projectId?: string; hostKey?: HostKey }
-  | { kind: "bot-settings"; bot: BotSummary; hostKey: HostKey }
-  | { kind: "bot-schedules"; bot: BotSummary; hostKey: HostKey };
-
 function focus(selector: string) {
   document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
 }
@@ -38,7 +30,7 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
     hostKey, hosts, activeHostEntry, localSnapshot, snapshot, agents, route, taskId,
     botThreads, projectRead, taskRead, readError, select, selectBotThread, refresh, retryConnection,
   } = useWorkspace();
-  const [modal, setModal] = useState<Modal | null>(null);
+  const [modal, setModal] = useState<ShellModal | null>(null);
   const [actionError, setActionError] = useState("");
   const [recoveryRequest, setRecoveryRequest] = useState(0);
   const [previewFile, setPreviewFile] = useState<PreviewTarget | null>(null);
@@ -93,7 +85,7 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
     }
     selectBotThread(botId, threadId, hostKey);
   }
-  function openModal(next: Modal) {
+  function openModal(next: ShellModal) {
     const origin = document.activeElement;
     modalFocus.current = origin instanceof HTMLElement ? origin : null;
     setModal(next);
@@ -271,26 +263,12 @@ export function Shell({ terminalAccess = true }: { terminalAccess?: boolean }) {
         </div>
       </section>}
     </WorkspacePanes>
-    {modal && <WorkspaceDialog label={modal.kind === "bot-settings" ? `${modal.bot.name} Settings` : modal.kind === "bot-schedules" ? `${modal.bot.name} Schedules` : `New ${modal.kind}`}
-      returnFocus={modalFocus} onClose={() => setModal(null)}>
-      {modal.kind === "bot-settings" ? <BotSettingsModal bot={modal.bot} hostKey={modal.hostKey}
-        onCancel={() => setModal(null)} onSaved={async () => { setModal(null); await refresh(); }}
-        onDeleted={async () => { navigate("empty", null); await refresh(); }} />
-      : modal.kind === "bot-schedules" ? <BotSchedulesModal bot={modal.bot} hostKey={modal.hostKey}
-        wakes={currentProjectRead?.id === modal.bot.directProjectId ? (currentProjectRead.detail.openWakes ?? []) : []}
-        agents={agents} workerPolicy={settingsSnapshot?.workerPolicy} onCancel={() => setModal(null)}
-        onWakeTerminal={terminalAccess ? ((project, seq, occurrence) => {
-          closePreview(); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`, modal.hostKey);
-        }) : undefined} onChanged={refresh} />
-      : <CreateModal kind={modal.kind} snapshot={snapshot ?? localSnapshot} hosts={hosts} activeHostKey={hostKey}
-        routeKind={route.kind} pinnedHostKey={modal.hostKey} projectId={modal.projectId} onCancel={() => setModal(null)}
-        onBot={async (created, targetHost) => { navigate("bot", created.id, targetHost); }}
-        onProject={async (id, targetHost) => { navigate("project", id, targetHost); }}
-        onTask={async (projectId, created: Pick<TaskSummary, "id">, targetHost) => {
-          setModal(null);
-          select({ kind: "project", id: projectId }, created.id, targetHost);
-          await refresh();
-        }} />}
-    </WorkspaceDialog>}
+    <ShellModals modal={modal} modalFocus={modalFocus} snapshot={snapshot} settingsSnapshot={settingsSnapshot}
+      hosts={hosts} hostKey={hostKey} routeKind={route.kind} currentProjectRead={currentProjectRead} agents={agents}
+      onClose={() => setModal(null)} onNavigate={navigate} onRefresh={refresh}
+      onSelectTask={async (projectId, createdId, targetHost) => { select({ kind: "project", id: projectId }, createdId, targetHost); await refresh(); }}
+      onWakeTerminal={terminalAccess ? (project, seq, occurrence, targetHost) => {
+        closePreview(); drawer.current?.show({ project, wake: { seq, occurrence } }, `Wake e${seq}`, targetHost);
+      } : undefined} />
   </>;
 }

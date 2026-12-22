@@ -40,6 +40,24 @@ fn main() {
         writeln!(out, "    None").unwrap();
     }
     writeln!(out, "}}").unwrap();
+
+    let mcp_dist = manifest.join("app/dist-mcp");
+    let mcp_index = mcp_dist.join("index.html");
+    println!("cargo:rerun-if-changed={}", mcp_dist.display());
+    println!("cargo:rerun-if-changed={}", mcp_index.display());
+    let mut mcp_out =
+        File::create(out_dir.join("embedded_mcp_ui.rs")).expect("create embedded_mcp_ui.rs");
+    if mcp_index.is_file() {
+        let abs = mcp_index.canonicalize().expect("canonical mcp index path");
+        let abs_str = abs.to_string_lossy();
+        writeln!(
+            mcp_out,
+            "pub fn html() -> Option<&'static [u8]> {{ Some(include_bytes!({abs_str:?})) }}"
+        )
+        .unwrap();
+    } else {
+        writeln!(mcp_out, "pub fn html() -> Option<&'static [u8]> {{ None }}").unwrap();
+    }
 }
 
 fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {

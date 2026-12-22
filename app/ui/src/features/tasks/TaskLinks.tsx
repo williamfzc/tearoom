@@ -174,6 +174,7 @@ export function TaskLinks({
                   target="_blank"
                   rel="noopener noreferrer"
                   title={entry.url}
+                  onClick={transport.capabilities.runtimeKind === "mcp" ? (event) => { event.preventDefault(); void transport.openExternal(entry.url); } : undefined}
                 >
                   Open
                 </a>

@@ -1,3 +1,4 @@
 # Vite serves source edits without restarting the Tauri process.
 /app/ui/
 /app/dist/
+/app/dist-mcp/

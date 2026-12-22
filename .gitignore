@@ -4,6 +4,7 @@ bin/
 target/
 /scripts/node_modules/
 app/dist/
+app/dist-mcp/
 app/ui/node_modules/
 
 # Tauri codegen writes JSON schemas here at build time; `app/capabilities/`

@@ -7,6 +7,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { TaskSummary } from "../ipc/types";
 import { taskStatusLabels } from "../presentation";
+import { transport } from "../ipc/transport";
 import { Icon } from "./Icon";
 
 export interface TaskLinkProps {
@@ -118,7 +119,7 @@ function buildComponents(ctx: TaskLinkProps): Components {
     td: ({ children }) => <td>{withTaskLinks(children, ctx)}</td>,
     a: ({ href, children }) => (
       href && HTTP_URL.test(href)
-        ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+        ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={transport.capabilities.runtimeKind === "mcp" ? (event) => { event.preventDefault(); void transport.openExternal(href); } : undefined}>{children}</a>
         : <>{children}</>
     ),
   };

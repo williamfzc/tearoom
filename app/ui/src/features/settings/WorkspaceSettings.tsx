@@ -51,7 +51,7 @@ export function WorkspaceSettings({ path, hostLabel, agents = [], policy = DEFAU
       <header className="f6-head" data-tauri-drag-region="deep"><div className="f6-head-left"><h1 className="room-title" tabIndex={-1}>Settings</h1>{hostLabel && <span className="host-context-label">{hostLabel}</span>}</div></header>
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
-          {SETTINGS_SECTIONS.filter((section) => section.id !== "settings-agents" || canEditPolicy).map((section) => (
+          {SETTINGS_SECTIONS.filter((section) => (section.id !== "settings-agents" || canEditPolicy) && (section.id !== "settings-remote" || transport.capabilities.canManageHosts || transport.capabilities.canLogout)).map((section) => (
             <button key={section.id} type="button" className="settings-nav-item"
               aria-current={activeSection === section.id ? "location" : undefined}
               onClick={() => {
@@ -68,7 +68,7 @@ export function WorkspaceSettings({ path, hostLabel, agents = [], policy = DEFAU
             <header className="settings-section-head">
               <h2 className="settings-section-title">General</h2>
             </header>
-            <ThemeSettings />
+            {transport.capabilities.runtimeKind === "mcp" ? <div className="settings-row"><div className="settings-row-info"><p className="settings-label">Appearance</p><p className="settings-desc">Follows your host app theme.</p></div></div> : <ThemeSettings />}
             <div className="settings-row">
               <div className="settings-row-info">
                 <label className="settings-label" htmlFor="settings-send-mode">When a Bot is working</label>
@@ -111,9 +111,9 @@ export function WorkspaceSettings({ path, hostLabel, agents = [], policy = DEFAU
               </div>
             </div>
           </section>
-          <div id="settings-remote">
-            {transport.capabilities.isRemote ? <RemoteSessionInfo /> : <>{transport.capabilities.localRemoteControl && <RemoteAccess />}<RemoteServers /></>}
-          </div>
+          {(transport.capabilities.canManageHosts || transport.capabilities.canLogout) && <div id="settings-remote">
+            {transport.capabilities.canLogout ? <RemoteSessionInfo /> : <>{transport.capabilities.localRemoteControl && <RemoteAccess />}<RemoteServers /></>}
+          </div>}
           {canEditPolicy && <div id="settings-agents"><WorkerAccess initialAgents={agents} policy={policy || DEFAULT_POLICY} onSave={onSave} /></div>}
           <div id="settings-advanced" onFocus={() => setActiveSection("settings-advanced")}><RuntimeRecovery openRequest={recoveryRequest} onRecovered={onRecovered} /></div>
         </div>

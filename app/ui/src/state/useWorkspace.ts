@@ -113,7 +113,7 @@ export function useWorkspace() {
       void transport.forHost(entry.key).snapshot().then((data) => {
         if (epoch !== registryEpoch.current || !current()) return;
         bgFailedAt.current.delete(entry.key);
-        if (entry.key === LOCAL_HOST_KEY && data.theme) syncThemeConfig(data.theme, themeEpoch);
+        if (entry.key === LOCAL_HOST_KEY && data.theme && transport.capabilities.runtimeKind !== "mcp") syncThemeConfig(data.theme, themeEpoch);
         updateHostEntry(entry.key, { status: "online", error: undefined, snapshot: data });
       }).catch((error) => {
         if (epoch !== registryEpoch.current || !current()) return;
@@ -147,7 +147,7 @@ export function useWorkspace() {
       ]);
       if (token !== sequence.current || !current()) return;
       bgFailedAt.current.delete(targetHost);
-      if (targetHost === LOCAL_HOST_KEY && data.theme) syncThemeConfig(data.theme, themeEpoch);
+      if (targetHost === LOCAL_HOST_KEY && data.theme && transport.capabilities.runtimeKind !== "mcp") syncThemeConfig(data.theme, themeEpoch);
       if (discovered?.agents.length) {
         cachedAgents.current = { ...cachedAgents.current, [targetHost]: discovered.agents };
         setAgentsByHost(cachedAgents.current);
@@ -194,7 +194,7 @@ export function useWorkspace() {
   }, [applySelection, refreshBackgroundHosts, updateHostEntry]);
 
   const syncRegistry = useCallback(async (forceRefresh = true) => {
-    if (transport.capabilities.isRemote) {
+    if (!transport.capabilities.canManageHosts) {
       if (forceRefresh) void refresh({ forceAll: true });
       return;
     }
@@ -265,7 +265,7 @@ export function useWorkspace() {
     let alive = true;
     const scheduleNext = () => {
       if (!alive) return;
-      const intervalMs = transport.capabilities.isRemote ? 30000 : (liveWork.current ? 750 : 3000);
+      const intervalMs = transport.capabilities.runtimeKind === "tauri" ? (liveWork.current ? 750 : 3000) : 30000;
       timer = setTimeout(() => {
         if (!alive) return;
         if (!document.hidden && !pending.current) void refresh().finally(scheduleNext);

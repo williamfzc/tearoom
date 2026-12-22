@@ -19,6 +19,9 @@ export interface TerminalHandlers {
 }
 
 export interface WorkspaceCapabilities {
+  readonly runtimeKind?: "tauri" | "http" | "mcp";
+  readonly canManageHosts?: boolean;
+  readonly canLogout?: boolean;
   readonly setTaskWorkspace?: boolean;
   readonly openFiles: boolean;
   readonly localRemoteControl: boolean;

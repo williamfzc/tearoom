@@ -7,10 +7,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:mcp": "vite build --config vite.config.mcp.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@fontsource-variable/google-sans-flex": "5.3.5",
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
     "@radix-ui/react-dialog": "1.1.15",
     "@radix-ui/react-dropdown-menu": "2.1.16",
     "@tiptap/core": "3.35.2",

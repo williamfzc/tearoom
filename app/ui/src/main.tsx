@@ -2,6 +2,7 @@
 // Renders Shell directly in Tauri desktop, or RemoteRoot when served over HTTP.
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import "./styles/tokens-font.css";
 import "./styles/tokens.css";
 import "../app.css";
 import "../format6.css";

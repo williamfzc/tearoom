@@ -51,11 +51,22 @@ export function themeConfig(): ThemeConfig {
   return current;
 }
 
+function isMcpHost() {
+  return typeof document !== "undefined" && document.documentElement.dataset.runtime === "mcp";
+}
+
 export function resolvedAppearance(): "light" | "dark" {
+  if (isMcpHost()) {
+    return document.documentElement.dataset.appearance === "light" ? "light" : "dark";
+  }
   return current.appearance === "system" ? (system.matches ? "light" : "dark") : current.appearance;
 }
 
 function applyTheme() {
+  if (isMcpHost()) {
+    emit();
+    return;
+  }
   const root = document.documentElement;
   const resolved = resolvedAppearance();
   root.dataset.appearance = resolved;
@@ -74,7 +85,7 @@ function applyTheme() {
 }
 
 export function syncThemeConfig(incoming?: ThemeConfig, expectedEpoch?: number) {
-  if (!incoming || pendingSaves > 0 || (expectedEpoch !== undefined && expectedEpoch !== themeEpoch)) return;
+  if (isMcpHost() || !incoming || pendingSaves > 0 || (expectedEpoch !== undefined && expectedEpoch !== themeEpoch)) return;
   confirmed = incoming;
   current = incoming;
   applyTheme();

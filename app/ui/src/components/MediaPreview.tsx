@@ -105,7 +105,8 @@ export function FilePreviewDrawer({ target, full, onToggleFull, onClose }: {
       {target?.scope === "task" && transport.capabilities.openFiles && <button type="button" className="drawer-action"
         onClick={() => transport.taskFilesOpen({ task: target.id }).catch(() => {})}>Open folder</button>}
       {target?.scope === "link" && /^https?:\/\//i.test(target.url) && <a className="drawer-action link-drawer-open"
-        href={target.url} target="_blank" rel="noopener noreferrer">Open in browser</a>}
+        href={target.url} target="_blank" rel="noopener noreferrer"
+        onClick={transport.capabilities.runtimeKind === "mcp" ? (event) => { event.preventDefault(); void transport.openExternal(target.url); } : undefined}>Open in browser</a>}
     </div>
     <div className="drawer-preview-body">
       {target && (target.scope === "link"
@@ -129,7 +130,8 @@ function LinkPreviewBody({ target }: { target: Extract<PreviewTarget, { scope: "
     {target.error && <p className="helper-text">Preview unavailable: {target.error}</p>}
     <p className="link-preview-url mono">{target.url}</p>
     {safeUrl && <div className="link-preview-actions">
-      <a className="primary link-preview-cta" href={safeUrl} target="_blank" rel="noopener noreferrer">Open in browser</a>
+      <a className="primary link-preview-cta" href={safeUrl} target="_blank" rel="noopener noreferrer"
+        onClick={transport.capabilities.runtimeKind === "mcp" ? (event) => { event.preventDefault(); void transport.openExternal(safeUrl); } : undefined}>Open in browser</a>
     </div>}
   </div>;
 }
@@ -137,7 +139,12 @@ function LinkPreviewBody({ target }: { target: Extract<PreviewTarget, { scope: "
 function PreviewBody({ data, taskId, appearance }: { data: FilePreview; taskId: string; appearance: string }) {
   if (data.kind === "image" && data.dataUrl) return <div className="preview-card"><img className="preview-image" src={data.dataUrl} alt={data.file || "Task image"} onClick={() => openLightbox(data.file, data.dataUrl)} /></div>;
   if (data.kind === "video" && data.dataUrl) return <div className="preview-card"><video className="preview-image" src={data.dataUrl} controls preload="metadata" /></div>;
-  if (data.kind === "html") return <div className="preview-card"><iframe className="preview-html-frame" sandbox="" srcDoc={themedHtml(data.html, appearance)} title={data.file || "HTML preview"} /></div>;
+  if (data.kind === "html") return <div className="preview-card">
+    {transport.capabilities.runtimeKind === "mcp" && transport.capabilities.openFiles && (
+      <div className="preview-bar"><span className="helper-text">Sandboxed preview — open locally if the host blocks nested frames.</span><button type="button" className="secondary" onClick={() => transport.taskFilesOpen({ task: taskId }).catch(() => {})}>Open files folder</button></div>
+    )}
+    <iframe className="preview-html-frame" sandbox="" srcDoc={themedHtml(data.html, appearance)} title={data.file || "HTML preview"} />
+  </div>;
   if (data.kind === "text" && typeof data.text === "string") return <div className="preview-card">{/\.(md|markdown)$/i.test(data.file || "") ? <RichText className="preview-markdown" text={data.text} /> : <pre className="preview-text">{data.text}</pre>}</div>;
   const reason = "reason" in data ? data.reason : undefined; const size = "size" in data ? data.size : undefined;
   return <div className="preview-card"><p className="helper-text">{reason || `Preview unavailable (${size ?? 0} bytes).`}</p>{transport.capabilities.openFiles && <button type="button" className="secondary" onClick={() => transport.taskFilesOpen({ task: taskId }).catch(() => {})}>Open files folder</button>}</div>;

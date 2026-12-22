@@ -46,6 +46,7 @@ frontend-test: frontend-install
 
 frontend-build: frontend-typecheck
 	$(PNPM) --dir app/ui build
+	$(PNPM) --dir app/ui build:mcp
 
 # The desktop app is an Outside face over the same Store; build its UI first.
 app-build: frontend-build
